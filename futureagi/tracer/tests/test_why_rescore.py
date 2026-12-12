@@ -1,0 +1,1204 @@
+"""Re-scoring a change explanation's eval with the version before and the
+version after its change: the estimate, the run it starts, its billing and
+credit refusal, the sample and its bounded read, project scope, and the
+table it adds."""
+
+import importlib
+import math
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from django.db import migrations
+from rest_framework.views import APIView
+
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from conftest import WorkspaceAwareAPIClient
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
+from tracer.models.instant_eval import InstantEvalRun
+from tracer.models.project import Project
+from tracer.models.why import (
+    COMPLETED,
+    FAILED,
+    RESCORE_CONFIG_KEY,
+    RUNNING,
+    WhyExplanation,
+    WhyRescore,
+)
+from tracer.services.clickhouse.v2.query_builders import why_events as sql
+from tracer.services.instant_eval_rows import RUN_MARKER
+from tracer.services.why import events, explanations, rescore
+from tracer.services.why.collectors import eval as eval_lane
+from tracer.views import instant_eval_scale
+
+ONSET = datetime(2026, 11, 25, tzinfo=UTC)
+DAY = timedelta(days=1)
+# Three days before the onset and one after: the before side is as long as
+# the after side.
+START, END = ONSET - 3 * DAY, ONSET + DAY
+CREDITS_PER_ANSWER = 0.06
+
+
+def row_ids(n, prefix="b"):
+    return [f"{prefix}{i:04d}" for i in range(n)]
+
+
+def reads(before=(), after=(), seen=None, targets=("trace",)):
+    """A ClickHouse stand-in: the read of the before side answers ``before``
+    and the read of the after side ``after``; every statement is recorded."""
+    seen = [] if seen is None else seen
+
+    def run(query, params):
+        seen.append((query, params))
+        if "SELECT DISTINCT target_type" in query:
+            return [{"target_type": target} for target in targets]
+        rows = before if params["start"] < ONSET.replace(tzinfo=None) else after
+        offset = rows.index(params["after_row"]) + 1 if "after_row" in params else 0
+        return [{"row_id": key} for key in rows[offset : offset + params["limit"]]]
+
+    return run
+
+
+@pytest.fixture
+def billed(monkeypatch):
+    """Instant eval billed as Cloud bills it; every credit check recorded,
+    refused with ``refuse`` set."""
+    calls = []
+    state = SimpleNamespace(refuse=False, calls=calls)
+
+    def check_usage(org_id, event_type, amount=0):
+        calls.append((event_type, round(amount, 2)))
+        if state.refuse:
+            return SimpleNamespace(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                reason="Free tier limit reached",
+                current_usage=100.0,
+                limit=100.0,
+            )
+        return SimpleNamespace(allowed=True, error_code="", reason="")
+
+    monkeypatch.setattr(
+        "tracer.ee_boundary.jev_credits_per_answer", lambda: CREDITS_PER_ANSWER
+    )
+    monkeypatch.setattr("tracer.ee_boundary.check_usage", check_usage)
+    return state
+
+
+@pytest.fixture(autouse=True)
+def jev_key_saved(monkeypatch):
+    """The organization has the key a Jev eval runs on."""
+    monkeypatch.setattr(
+        "evaluations.engine.instance._get_typesafe_api_key", lambda *args: "test-key"
+    )
+
+
+@pytest.fixture(autouse=True)
+def retained_sources(monkeypatch):
+    monkeypatch.setattr(rescore, "trace_retention_cutoff", lambda org: ONSET)
+    monkeypatch.setattr(
+        rescore.instant_eval_rows,
+        "read_facets",
+        lambda project, unit, ids: {key: {"source_created_at": ONSET} for key in ids},
+    )
+
+
+@pytest.fixture
+def started(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "tfc.temporal.eval_tasks.client.start_eval_task_workflow_sync",
+        lambda task, **kw: calls.append((str(task.id), kw)) or "wf",
+    )
+    # Tests run inside one transaction, so nothing ever commits.
+    monkeypatch.setattr(rescore.transaction, "on_commit", lambda fn, *a, **k: fn())
+    return calls
+
+
+def template(organization, workspace, name="tone", **fields):
+    return EvalTemplate.objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        owner="user",
+        config={"type": "pass_fail", "criteria": "Polite?"},
+        **fields,
+    )
+
+
+def version(used, number, **fields):
+    fields.setdefault("organization", used.organization)
+    fields.setdefault("workspace", used.workspace)
+    return EvalTemplateVersion.objects.create(
+        eval_template=used, version_number=number, **fields
+    )
+
+
+def config_for(project, used, name="Tone"):
+    return CustomEvalConfig.objects.create(
+        name=name,
+        project=project,
+        eval_template=used,
+        config={"output": "Pass/Fail"},
+        mapping={"input": "input"},
+        filters={},
+    )
+
+
+def explanation_of(project, metric, status=COMPLETED, change=None):
+    if change is None:
+        change = {
+            "onset": {"t": ONSET.isoformat(), "delta": -0.2, "p": 0.01},
+            "segments": [],
+            "is_noise": False,
+        }
+    return WhyExplanation.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        status=status,
+        request=explanations.request_for(metric, "Tone", START, END, "hour"),
+        result={"change": change},
+    )
+
+
+def eval_metric(config):
+    return {"type": "eval_metric", "id": str(config.id), "output": "PASS_FAIL"}
+
+
+@pytest.fixture
+def tone(observe_project, organization, workspace):
+    """The project's Tone eval with versions 3 and 4, and an explanation of a
+    change in it."""
+    used = template(organization, workspace)
+    v3 = version(used, 3, model="jev-1.13.0")
+    v4 = version(used, 4, model="jev-latest", is_default=True)
+    config = config_for(observe_project, used)
+    explanation = explanation_of(observe_project, eval_metric(config))
+    return SimpleNamespace(
+        config=config, template=used, v3=v3, v4=v4, explanation=explanation
+    )
+
+
+def written():
+    """What a re-score writes, counted."""
+    return (
+        WhyRescore.no_workspace_objects.count(),
+        EvalTask.no_workspace_objects.count(),
+        InstantEvalRun.objects.count(),
+        CustomEvalConfig.no_workspace_objects.count(),
+    )
+
+
+# ─── Estimate ────────────────────────────────────────────────────────────────
+@pytest.mark.django_db
+def test_the_estimate_spends_nothing_and_returns_credits_and_minutes(
+    tone, billed, started
+):
+    before = written()
+    seen = []
+    found = rescore.estimate(
+        tone.explanation,
+        tone.v3,
+        tone.v4.id,
+        run=reads(row_ids(30), row_ids(20, "a"), seen),
+    )
+    rows = 50
+    assert found == {
+        "unit": "traces",
+        "rows": {"before": 30, "after": 20},
+        "answers": rows * 2,
+        "credits_per_answer": CREDITS_PER_ANSWER,
+        "credits": round(rows * 2 * CREDITS_PER_ANSWER, 2),
+        "minutes": max(1, math.ceil(instant_eval_scale._seconds(rows, 2) / 60)),
+        "allowed": True,
+        "needs_confirm": False,
+    }
+    # Nothing written or started; billing was only asked.
+    assert written() == before
+    assert started == []
+    assert billed.calls == [("jev_evaluator", 6.0)]
+    assert len(seen) == 3
+
+
+@pytest.mark.django_db
+def test_the_estimate_says_when_the_credits_dont_cover_it(tone, billed, started):
+    billed.refuse = True
+    before = written()
+    found = rescore.estimate(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"])
+    )
+    assert found["allowed"] is False
+    assert written() == before
+
+
+# ─── Start ───────────────────────────────────────────────────────────────────
+@pytest.mark.django_db
+def test_start_creates_one_run_with_two_pinned_configs(tone, billed, started, user):
+    before, after = row_ids(30), row_ids(20, "a")
+    made = rescore.start(
+        tone.explanation,
+        tone.v3,
+        tone.v4,
+        confirmed_rows=50,
+        user=user,
+        run=reads(before, after),
+    )
+    made.refresh_from_db()
+    assert made.status == RUNNING
+    assert made.explanation_id == tone.explanation.id
+    assert made.custom_eval_config_id == tone.config.id
+    assert (made.old_version_id, made.new_version_id) == (tone.v3.id, tone.v4.id)
+    assert made.created_by_id == user.id
+    assert made.organization_id == tone.explanation.organization_id
+    assert made.unit == "traces"
+    assert made.windows["before"]["row_ids"] == before
+    assert made.windows["after"]["row_ids"] == after
+    assert made.windows["before"]["start"] == (ONSET - DAY).isoformat()
+    assert made.windows["after"]["end"] == END.isoformat()
+
+    task = EvalTask.no_workspace_objects.get()
+    assert made.eval_task_id == task.id
+    assert task.run_type == RunType.HISTORICAL
+    assert task.row_type == RowType.TRACES
+    assert task.status == EvalTaskStatus.PENDING
+    assert task.filters[RUN_MARKER] is True
+    assert task.filters["instant_ids"] == before + after
+    assert task.filters["instant_config_ids"] == [
+        str(made.old_config_id),
+        str(made.new_config_id),
+    ]
+    copies = {str(c.id): c for c in task.evals.all()}
+    assert set(copies) == {str(made.old_config_id), str(made.new_config_id)}
+    old_copy = copies[str(made.old_config_id)]
+    new_copy = copies[str(made.new_config_id)]
+    assert old_copy.live_pinned_version().id == tone.v3.id
+    assert new_copy.live_pinned_version().id == tone.v4.id
+    for copy, side in ((old_copy, "old"), (new_copy, "new")):
+        assert copy.eval_template_id == tone.config.eval_template_id
+        assert copy.mapping == tone.config.mapping
+        assert copy.config["output"] == "Pass/Fail"
+        assert copy.config[RESCORE_CONFIG_KEY]["side"] == side
+        assert copy.config[RESCORE_CONFIG_KEY]["rescore_id"] == str(made.id)
+    # The original eval is left as it was.
+    tone.config.refresh_from_db()
+    assert tone.config.pinned_version_id is None
+    assert RESCORE_CONFIG_KEY not in tone.config.config
+
+    run = InstantEvalRun.objects.get()
+    assert run.eval_task_id == task.id
+    assert run.unit == run.row_type == "traces"
+    assert run.rows_requested == run.population == 50
+    assert run.questions == 2
+    assert run.credits_estimate == 6.0
+    assert run.answers_synced is True
+    assert started == [(str(task.id), {"replace_existing": False})]
+
+
+@pytest.mark.django_db
+def test_start_bills_through_the_instant_eval_credit_check(tone, billed, started):
+    made = rescore.start(
+        tone.explanation,
+        tone.v3,
+        tone.v4,
+        run=reads(row_ids(10), ["a1"]),
+        confirmed_rows=11,
+    )
+    # 11 rows, two answers each, at Instant eval's credits per answer.
+    assert billed.calls == [("jev_evaluator", 1.32)]
+    assert made.credits_estimate == 1.32
+    assert InstantEvalRun.objects.get().credits_estimate == 1.32
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_the_quote_matches_the_worker_events_for_both_pins(
+    tone, started, monkeypatch, stub_cost_log
+):
+    from decimal import Decimal
+
+    from ee.usage.schemas.billing_config import BillingConfigSchema
+    from ee.usage.services.config import BillingConfig
+    from evaluations.engine.runner import EvalResult
+    from tfc.constants.api_calls import APICallTypeChoices
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.models.trace import Trace
+    from tracer.utils.eval import _execute_evaluation_for_trace
+
+    billing = BillingConfig(
+        BillingConfigSchema(
+            plans={},
+            dimensions={},
+            pricing_tiers={},
+            entitlements={},
+            api_call_types={},
+            ee_bands={},
+            ai_credit_models={},
+            ai_cost_markup=Decimal("1.1"),
+            eval_per_run_fee=Decimal("0.00051"),
+        )
+    )
+    monkeypatch.setattr(BillingConfig, "get", lambda: billing)
+    emitted = []
+    checked = []
+
+    def check(org, event, amount):
+        checked.append((event, amount))
+        return SimpleNamespace(allowed=True)
+
+    monkeypatch.setattr("ee.usage.deployment.DeploymentMode.is_cloud", lambda: True)
+    monkeypatch.setattr("tracer.ee_boundary.check_usage", check)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+    monkeypatch.setattr(
+        "tfc.capabilities.service.check_or_raise", lambda *a, **kw: None
+    )
+    # No feedback is stored, so the lookup finds no examples; it would also
+    # close the test's database connection when it finishes.
+    monkeypatch.setattr(
+        "evaluations.engine.params._get_few_shot_examples", lambda **kw: []
+    )
+
+    def answer(client, model, state, questions, **kwargs):
+        client.attempt = 1
+        client.attempts = [{"attempt": 1, "outcome": "success", "usage": {}}]
+        return {
+            "model": "jev-1.13.0",
+            "answers": {"q1": {"type": "noul", "noul": 0.9}},
+            "usage": {"input_tokens": 10, "output_tokens": 1},
+        }
+
+    monkeypatch.setattr("ee.jev.client.JevSystemOneClient.evaluate", answer)
+    tone.template.config = {
+        "eval_type_id": "CustomPromptEvaluator",
+        "model": "turing_large",
+        "rule_prompt": "Judge {{input}}",
+        "output": "Pass/Fail",
+        "required_keys": ["input"],
+    }
+    tone.template.save(update_fields=["config"])
+    project = tone.config.project
+    traces = [
+        Trace.objects.create(project=project, name=side) for side in rescore.SIDES
+    ]
+
+    def trace_facets(project_id, unit, ids):
+        assert unit == "traces"
+        keys = Trace.objects.filter(project_id=project_id, pk__in=ids).values_list(
+            "pk", flat=True
+        )
+        return {str(pk): {"source_created_at": ONSET} for pk in keys}
+
+    monkeypatch.setattr(rescore.instant_eval_rows, "read_facets", trace_facets)
+    missing = "a6963479-4bd6-4041-a632-3aaad261c8ed"
+    run = reads([missing, str(traces[0].pk)], [str(traces[1].pk)])
+    args = tone.explanation, tone.v3, tone.v4
+    quote = rescore.estimate(*args, run=run)
+    made = rescore.start(*args, run=run, confirmed_rows=sum(quote["rows"].values()))
+    for trace in Trace.objects.filter(
+        project=project, pk__in=made.eval_task.filters["instant_ids"]
+    ):
+        anchor = ObservationSpan.objects.create(
+            id=f"span_{trace.pk}",
+            project=project,
+            trace=trace,
+            name="Root",
+            observation_type="llm",
+        )
+        for copy in (made.old_config, made.new_config):
+            _execute_evaluation_for_trace(
+                trace=trace,
+                anchor_span=anchor,
+                custom_eval_config=copy,
+                eval_task_id=made.eval_task_id,
+                run_params={"input": "Hello"},
+            )
+    assert [event.event_type for event in emitted] == ["jev_evaluator"] * 4
+    assert [event.properties["requested_model"] for event in emitted] == [
+        tone.v3.model,
+        tone.v4.model,
+    ] * len(traces)
+    assert sum(event.amount for event in emitted) == pytest.approx(quote["credits"])
+    assert checked == [("jev_evaluator", quote["credits"])] * 2
+    assert quote["credits"] == made.credits_estimate
+
+    # An ordinary result includes provider cost, which isn't known at admission.
+    ordinary = "turing_large"
+    tone.config.config["run_config"] = {"model": ordinary}
+    tone.config.save(update_fields=["config"])
+    ordinary_pin = version(tone.template, 5, model=ordinary)
+    tone.config.pinned_version = ordinary_pin
+
+    def ordinary_answer(request):
+        assert request.pinned_version.pk == ordinary_pin.pk
+        return EvalResult(
+            value=True,
+            data=request.inputs,
+            reason="Pass",
+            failure=None,
+            runtime=0.01,
+            model_used=ordinary,
+            metrics=None,
+            metadata={},
+            output_type="Pass/Fail",
+            start_time=0.0,
+            end_time=0.01,
+            duration=0.01,
+            cost={"total_cost": 0.1},
+            token_usage={},
+        )
+
+    monkeypatch.setattr("evaluations.engine.run_eval", ordinary_answer)
+    _execute_evaluation_for_trace(
+        trace=traces[0],
+        anchor_span=ObservationSpan.objects.get(trace=traces[0]),
+        custom_eval_config=tone.config,
+        eval_task_id=None,
+        run_params={"input": "Hello"},
+    )
+    event = emitted[-1]
+    assert event.event_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+    cost = 0.1 + billing.get_eval_per_run_fee()
+    assert event.amount == billing.calculate_ai_credits(cost)
+    before = written()
+    for old in (tone.v3, ordinary_pin):
+        if old == ordinary_pin:
+            # Only the old pin now runs the metered evaluator.
+            del tone.config.config["run_config"]
+            tone.config.save(update_fields=["config"])
+        for ask in (rescore.estimate, rescore.start):
+            with pytest.raises(rescore.Refused) as refused:
+                ask(tone.explanation, old, tone.v4, run=run)
+            assert refused.value.code == rescore.UNPRICED
+    assert checked == [("jev_evaluator", quote["credits"])] * 2
+    assert written() == before and len(started) == 1
+
+
+@pytest.mark.django_db
+def test_a_credit_refusal_writes_and_starts_nothing(tone, billed, started):
+    billed.refuse = True
+    before = written()
+    with pytest.raises(rescore.CreditsRefused) as refused:
+        rescore.start(
+            tone.explanation,
+            tone.v3,
+            tone.v4,
+            run=reads(["b1"], ["a1"]),
+            confirmed_rows=2,
+        )
+    assert refused.value.credits == 0.24
+    assert refused.value.check.error_code == "FREE_TIER_LIMIT"
+    assert written() == before
+    assert started == []
+
+
+@pytest.mark.django_db
+def test_billing_that_cannot_answer_refuses_and_writes_nothing(
+    tone, billed, started, monkeypatch
+):
+    def down():
+        raise rescore.instant_run.CreditCheckUnavailable()
+
+    monkeypatch.setattr(rescore.instant_run, "credits_per_answer", down)
+    before = written()
+    for ask in (rescore.estimate, rescore.start):
+        with pytest.raises(rescore.instant_run.CreditCheckUnavailable):
+            ask(tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]))
+    assert written() == before
+    assert started == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ordinary", ["v3", "v4"])
+def test_start_checks_the_provider_required_by_either_pin(
+    tone, billed, started, monkeypatch, ordinary
+):
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+
+    selected = getattr(tone, ordinary)
+    selected.model = "turing_large"
+    selected.save(update_fields=["model"])
+    tone.config.model = "turing_small"
+    tone.config.save(update_fields=["model"])
+    asked = []
+
+    def missing(org_id, workspace_id):
+        asked.append((org_id, workspace_id))
+        raise MissingProviderKeyError("typesafe")
+
+    monkeypatch.setattr("evaluations.engine.instance._get_typesafe_api_key", missing)
+    before = written()
+    args = tone.explanation, tone.v3, tone.v4
+    with pytest.raises(rescore.Refused) as refused:
+        rescore.estimate(*args, run=reads(["b1"], ["a1"]))
+    assert refused.value.code == rescore.UNPRICED
+    with pytest.raises(rescore.Refused) as refused:
+        rescore.start(*args, run=reads(["b1"], ["a1"]), confirmed_rows=2)
+    assert refused.value.code == rescore.JEV_KEY_MISSING
+    assert asked == [
+        (str(tone.explanation.organization_id), str(tone.explanation.workspace_id))
+    ]
+    assert billed.calls == []
+    assert written() == before
+    assert started == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("overrides", ["ordinary", ["model"], None])
+def test_run_overrides_must_be_an_object(tone, billed, started, auth_client, overrides):
+    config = {"run_config": overrides}
+    response = auth_client.patch(
+        f"/tracer/custom-eval-config/{tone.config.pk}/",
+        {"config": config},
+        format="json",
+    )
+    assert response.status_code == 400
+    tone.config.refresh_from_db()
+    assert "run_config" not in tone.config.config
+
+    CustomEvalConfig.objects.filter(pk=tone.config.pk).update(config=config)
+    before = written()
+    for ask in (rescore.estimate, rescore.start):
+        with pytest.raises(rescore.Refused) as refused:
+            ask(tone.explanation, tone.v3, tone.v4, run=reads(["b"], ["a"]))
+        assert refused.value.code == rescore.PIN_UNAVAILABLE
+    assert written() == before
+    assert not billed.calls and not started
+
+
+@pytest.mark.django_db
+def test_a_version_the_pin_would_not_run_writes_and_starts_nothing(
+    tone, billed, started, monkeypatch
+):
+    monkeypatch.setattr(CustomEvalConfig, "live_pinned_version", lambda self: None)
+    before = written()
+    with pytest.raises(rescore.Refused) as refused:
+        rescore.start(
+            tone.explanation,
+            tone.v3,
+            tone.v4,
+            run=reads(["b1"], ["a1"]),
+            confirmed_rows=2,
+        )
+    assert refused.value.code == rescore.PIN_UNAVAILABLE
+    assert written() == before
+    assert started == []
+
+
+@pytest.mark.django_db
+def test_a_long_eval_name_keeps_both_copies_apart(tone, billed, started):
+    CustomEvalConfig.objects.filter(id=tone.config.id).update(name="x" * 255)
+    made = rescore.start(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]), confirmed_rows=2
+    )
+    made.refresh_from_db()
+    names = [made.old_config.name, made.new_config.name]
+    assert all(len(name) <= 255 for name in names)
+    assert names[0].endswith(f" · old v3 · re-score {str(made.id)[:8]}")
+    assert names[1].endswith(f" · new v4 · re-score {str(made.id)[:8]}")
+
+
+@pytest.mark.django_db
+def test_start_waits_while_the_organization_runs_its_most(
+    tone, billed, started, settings
+):
+    settings.INSTANT_EVAL_MAX_ACTIVE_PER_ORG = 0
+    before = written()
+    with pytest.raises(rescore.Busy):
+        rescore.start(
+            tone.explanation,
+            tone.v3,
+            tone.v4,
+            run=reads(["b1"], ["a1"]),
+            confirmed_rows=2,
+        )
+    assert written() == before
+    assert started == []
+
+
+@pytest.mark.django_db
+def test_a_workflow_that_cannot_start_fails_the_rescore(tone, billed, monkeypatch):
+    def refuse(task, **kw):
+        raise RuntimeError("temporal down")
+
+    monkeypatch.setattr(
+        "tfc.temporal.eval_tasks.client.start_eval_task_workflow_sync", refuse
+    )
+    monkeypatch.setattr(rescore.transaction, "on_commit", lambda fn, *a, **k: fn())
+    made = rescore.start(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]), confirmed_rows=2
+    )
+    made.refresh_from_db()
+    assert made.status == FAILED
+    assert made.error == rescore.START_ERROR
+    assert EvalTask.no_workspace_objects.get().status == EvalTaskStatus.FAILED
+
+
+@pytest.mark.django_db
+def test_the_project_lists_and_edits_only_the_source_config(
+    tone, billed, started, auth_client
+):
+    made = rescore.start(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]), confirmed_rows=2
+    )
+    base = "/tracer/custom-eval-config/"
+    for fresh in ("true", "false"):
+        response = auth_client.get(
+            f"{base}list_custom_eval_configs/",
+            {"project_id": str(tone.config.project_id), "fresh": fresh},
+        )
+        assert response.status_code == 200
+        assert [row["id"] for row in response.json()["result"]] == [str(tone.config.pk)]
+    source = f"{base}{tone.config.pk}/"
+    patch = auth_client.patch(source, {"name": "Updated tone"}, format="json")
+    assert patch.status_code == 200
+    patch = auth_client.patch(
+        source, {"config": {RESCORE_CONFIG_KEY: {"side": "old"}}}, format="json"
+    )
+    assert patch.status_code == 400
+    for copy_id in (made.old_config_id, made.new_config_id):
+        detail = f"{base}{copy_id}/"
+        assert auth_client.get(detail).status_code == 404
+        patch = auth_client.patch(detail, {"name": "Other"}, format="json")
+        assert patch.status_code == 400
+        assert auth_client.delete(detail).status_code == 404
+    assert set(made.eval_task.evals.values_list("pk", flat=True)) == {
+        made.old_config_id,
+        made.new_config_id,
+    }
+    assert list(eval_lane._configs(tone.config.project)) == [str(tone.config.id)]
+
+
+@pytest.mark.django_db
+def test_task_details_and_reruns_are_for_ordinary_tasks(
+    tone, billed, started, auth_client, monkeypatch
+):
+    made = rescore.start(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b"], ["a"]), confirmed_rows=2
+    )
+    ordinary = EvalTask.objects.create(project=tone.config.project, name="Tone")
+    ordinary.evals.set([tone.config])
+    base = "/tracer/eval-task/"
+    details = f"{base}get_eval_details/"
+    assert auth_client.get(details, {"eval_id": str(ordinary.pk)}).status_code == 200
+    task = made.eval_task
+    assert auth_client.get(details, {"eval_id": str(task.pk)}).status_code == 404
+    assert auth_client.get(f"{base}{task.pk}/").status_code == 404
+
+    reruns = []
+    monkeypatch.setattr(
+        "tracer.views.eval_task.start_eval_task_workflow_sync",
+        lambda *args, **kwargs: reruns.append(args),
+    )
+    response = auth_client.patch(
+        f"{base}update_eval_task/",
+        {"eval_task_id": str(task.pk), "name": "Updated", "edit_type": "fresh_run"},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "Eval task not found" in response.content.decode()
+    last_run = task.last_run
+    task.refresh_from_db()
+    assert task.last_run == last_run and task.name != "Updated"
+    assert set(task.evals.values_list("pk", flat=True)) == {
+        made.old_config_id,
+        made.new_config_id,
+    }
+    assert not reruns and len(started) == 1
+
+
+def _member_without_workspace(monkeypatch, organization, *, on_request=True):
+    """A client for an organization Member whose requests resolve no
+    workspace. With ``on_request`` the request carries the organization;
+    without it the view has only the user's own organization to go on."""
+    member = User.objects.create_user(
+        email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    if on_request:
+        initial = APIView.initial
+
+        def initial_without_workspace(view, request, *args, **kwargs):
+            request.organization = organization
+            request.workspace = None
+            return initial(view, request, *args, **kwargs)
+
+        monkeypatch.setattr(APIView, "initial", initial_without_workspace)
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=member)
+    return client
+
+
+@pytest.mark.django_db
+def test_without_a_workspace_a_member_lists_the_source_config_only(
+    tone, billed, started, organization, monkeypatch
+):
+    """A request with no workspace lists its organization's configs, whatever
+    the caller's role, and still never a re-score's own copies."""
+    made = rescore.start(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b1"], ["a1"]), confirmed_rows=2
+    )
+    copies = CustomEvalConfig.objects.filter(
+        id__in=[made.old_config_id, made.new_config_id],
+        project=tone.config.project,
+        config__has_key=RESCORE_CONFIG_KEY,
+    )
+    assert copies.count() == 2
+    client = _member_without_workspace(monkeypatch, organization)
+    for fresh in ("true", "false"):
+        response = client.get(
+            "/tracer/custom-eval-config/list_custom_eval_configs/",
+            {"project_id": str(tone.config.project_id), "fresh": fresh},
+        )
+        assert response.status_code == 200, response.content
+        listed = [row["id"] for row in response.json()["result"]]
+        assert listed == [str(tone.config.pk)]
+
+
+@pytest.mark.django_db
+def test_without_a_workspace_a_member_acts_on_ordinary_tasks_only(
+    tone, billed, started, organization, monkeypatch
+):
+    """A request with no workspace reaches its organization's tasks, whatever
+    the caller's role, and still never a re-score's own task."""
+    made = rescore.start(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b"], ["a"]), confirmed_rows=2
+    )
+    ordinary = EvalTask.objects.create(
+        project=tone.config.project, name="Tone", status=EvalTaskStatus.PAUSED
+    )
+    ordinary.evals.set([tone.config])
+    resumed = []
+    monkeypatch.setattr(
+        "tracer.views.eval_task.start_eval_task_workflow_sync",
+        lambda task, **kwargs: resumed.append(str(task.id)),
+    )
+    client = _member_without_workspace(monkeypatch, organization)
+    base = "/tracer/eval-task/"
+    details = f"{base}get_eval_details/"
+    assert client.get(details, {"eval_id": str(ordinary.pk)}).status_code == 200
+    task = made.eval_task
+    assert client.get(details, {"eval_id": str(task.pk)}).status_code == 404
+
+    response = client.post(f"{base}unpause_eval_task/?eval_task_id={ordinary.pk}")
+    assert response.status_code == 200, response.content
+    ordinary.refresh_from_db()
+    assert ordinary.status == EvalTaskStatus.PENDING
+    response = client.post(f"{base}unpause_eval_task/?eval_task_id={task.pk}")
+    assert response.status_code == 400
+    assert "Eval task not found" in response.content.decode()
+    assert resumed == [str(ordinary.pk)]
+
+
+@pytest.mark.django_db
+def test_a_request_without_an_organization_uses_the_users_own(
+    tone, billed, started, organization, monkeypatch
+):
+    """With no organization on the request, the eval-task scope and the config
+    scope fall back to the user's organization, as the view's project scope
+    does. A re-score's own task and copies stay out of scope."""
+    made = rescore.start(
+        tone.explanation, tone.v3, tone.v4, run=reads(["b"], ["a"]), confirmed_rows=2
+    )
+    ordinary = EvalTask.objects.create(project=tone.config.project, name="Tone")
+    ordinary.evals.set([tone.config])
+    client = _member_without_workspace(monkeypatch, organization, on_request=False)
+    details = "/tracer/eval-task/get_eval_details/"
+    response = client.get(details, {"eval_id": str(ordinary.pk)})
+    assert response.status_code == 200, response.content
+    task = made.eval_task
+    assert client.get(details, {"eval_id": str(task.pk)}).status_code == 404
+
+    copies = CustomEvalConfig.objects.filter(
+        id__in=[made.old_config_id, made.new_config_id],
+        project=tone.config.project,
+        config__has_key=RESCORE_CONFIG_KEY,
+    )
+    assert copies.count() == 2
+    for fresh in ("true", "false"):
+        response = client.get(
+            "/tracer/custom-eval-config/list_custom_eval_configs/",
+            {"project_id": str(tone.config.project_id), "fresh": fresh},
+        )
+        assert response.status_code == 200, response.content
+        listed = [row["id"] for row in response.json()["result"]]
+        assert listed == [str(tone.config.pk)]
+
+
+# ─── The sample ──────────────────────────────────────────────────────────────
+@pytest.mark.django_db
+def test_the_sample_is_capped_at_200_rows_per_window(tone):
+    seen = []
+    found = rescore.plan(tone.explanation, tone.v3, tone.v4, run=reads())
+    # A row read before the onset is not read again after it.
+    taken = rescore.sample(
+        found, reads(row_ids(250), ["b0000", *row_ids(250, "a")], seen)
+    )
+    assert len(taken["before"]) == len(taken["after"]) == 200
+    assert taken["before"] == row_ids(200)
+    assert "b0000" not in taken["after"]
+    # The after side reads past the rows the before side took.
+    assert [params["limit"] for _, params in seen] == [201, 401]
+    assert [(params["start"], params["end"]) for _, params in seen] == [
+        ((ONSET - DAY).replace(tzinfo=None), ONSET.replace(tzinfo=None)),
+        (ONSET.replace(tzinfo=None), END.replace(tzinfo=None)),
+    ]
+    assert {params["config_id"] for _, params in seen} == {str(tone.config.id)}
+
+
+@pytest.mark.django_db
+def test_the_combined_sample_must_fit_the_deployment_limit(
+    tone, billed, started, settings
+):
+    settings.INSTANT_EVAL_MAX_ROWS = 3
+    args = tone.explanation, tone.v3, tone.v4
+    before = written()
+    large = reads(["b1", "b2"], ["a1", "a2"])
+    for ask, kwargs in ((rescore.estimate, {}), (rescore.start, {"confirmed_rows": 4})):
+        with pytest.raises(rescore.Refused) as refused:
+            ask(*args, run=large, **kwargs)
+        assert refused.value.code == rescore.TOO_LARGE
+    assert written() == before
+    assert not started
+    run = reads(["b1"], ["a1", "a2"])
+    quote = rescore.estimate(*args, run=run)
+    made = rescore.start(*args, run=run, confirmed_rows=sum(quote["rows"].values()))
+    assert made.eval_task.spans_limit == 3
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("threshold", [1, 100])
+def test_a_larger_sample_requires_the_revised_count(
+    tone, billed, started, settings, threshold
+):
+    settings.INSTANT_EVAL_CONFIRM_ROWS = threshold
+    args = tone.explanation, tone.v3, tone.v4
+    before = written()
+    original = rescore.estimate(*args, run=reads(["b1"], ["a1"]))
+    run = reads(["b1", "b2"], ["a1"])
+    confirmed = sum(original["rows"].values())
+    for ceiling in (None, confirmed):
+        with pytest.raises(rescore.ConfirmRequired) as held:
+            rescore.start(*args, run=run, confirmed_rows=ceiling, confirm=True)
+        assert held.value.quote == rescore.estimate(*args, run=run)
+        assert held.value.quote["needs_confirm"] == (threshold < 3)
+    if threshold < 3:
+        with pytest.raises(rescore.ConfirmRequired):
+            rescore.start(*args, run=run, confirmed_rows=3)
+    billed.refuse = True
+    revised = rescore.estimate(*args, run=run)
+    assert revised["allowed"] is False
+    with pytest.raises(rescore.ConfirmRequired) as held:
+        rescore.start(*args, run=run, confirmed_rows=confirmed, confirm=True)
+    assert held.value.quote == revised
+    with pytest.raises(rescore.CreditsRefused) as denied:
+        rescore.start(*args, run=run, confirmed_rows=3, confirm=True)
+    assert denied.value.credits == revised["credits"]
+    assert written() == before
+    assert not started
+    billed.refuse = False
+    made = rescore.start(*args, run=run, confirmed_rows=3, confirm=True)
+    assert made.eval_task.spans_limit == 3
+
+
+@pytest.mark.django_db
+def test_only_retained_source_rows_are_quoted_and_saved(
+    tone, billed, started, monkeypatch
+):
+    args = tone.explanation, tone.v3, tone.v4
+    stamps = {"old": ONSET - DAY, "unknown": None, "b": ONSET, "a": ONSET + DAY}
+
+    def facets(project, unit, ids):
+        assert project == str(tone.explanation.project_id) and unit == "traces"
+        return {key: {"source_created_at": stamps[key]} for key in ids if key in stamps}
+
+    monkeypatch.setattr(rescore.instant_eval_rows, "read_facets", facets)
+    before = written()
+    for ask in (rescore.estimate, rescore.start):
+        with pytest.raises(rescore.Refused) as refused:
+            ask(*args, run=reads(["old", "unknown", "absent"], ["a"]))
+        assert refused.value.code == rescore.EMPTY_SAMPLE
+    assert written() == before and not started
+    monkeypatch.setattr(rescore, "SAMPLE_PER_WINDOW", 2)
+    monkeypatch.setattr(rescore, "MAX_SAMPLE_PAGES", 2)
+    bounded = []
+    with pytest.raises(rescore.Refused) as refused:
+        rescore.estimate(*args, run=reads(row_ids(4) + ["b"], ["a"], bounded))
+    assert refused.value.code == rescore.SAMPLE_LIMIT
+    assert [p["limit"] for _, p in bounded if "limit" in p] == [3, 3]
+    pages = []
+    run = reads(["old", "unknown", "b"], ["b", "old", "absent", "a"], pages)
+    quote = rescore.estimate(*args, run=run)
+    continuations = [(query, p) for query, p in pages if "after_row" in p]
+    assert [p["after_row"] for _, p in continuations] == ["unknown", "absent"]
+    for query, _ in continuations:
+        assert (
+            "(cityHash64(row_id), row_id) > (cityHash64(%(after_row)s), %(after_row)s)"
+            in query
+        )
+    assert quote["rows"] == {"before": 1, "after": 1}
+    made = rescore.start(*args, run=run, confirmed_rows=2)
+    assert made.eval_task.filters["instant_ids"] == ["b", "a"]
+    assert made.windows["before"]["row_ids"] == ["b"]
+    assert made.credits_estimate == quote["credits"]
+
+
+@pytest.mark.django_db
+def test_the_before_window_stays_inside_the_explanations_window(observe_project, tone):
+    short = explanation_of(observe_project, eval_metric(tone.config))
+    short.request["window"]["start"] = (ONSET - timedelta(hours=6)).isoformat()
+    found = rescore.plan(short, tone.v3, tone.v4, run=reads())
+    assert found.windows["before"] == (ONSET - timedelta(hours=6), ONSET)
+    assert found.windows["after"] == (ONSET, END)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("empty", ["before", "after"])
+def test_an_empty_side_refuses_and_writes_nothing(tone, billed, started, empty):
+    rows = {"before": ["b1"], "after": ["a1"]}
+    rows[empty] = []
+    run = reads(rows["before"], rows["after"])
+    before = written()
+    with pytest.raises(rescore.Refused) as refused:
+        rescore.start(tone.explanation, tone.v3, tone.v4, run=run)
+    assert refused.value.code == rescore.EMPTY_SAMPLE
+    assert str(refused.value) == f"No eligible traces remain {empty} the change."
+    assert written() == before
+
+
+@pytest.mark.django_db
+def test_with_no_cluster_to_read_nothing_is_written(tone, billed, monkeypatch):
+    def absent(query, params):
+        raise events.NotConnected
+
+    monkeypatch.setattr(events, "connected_rows", absent)
+    before = written()
+    with pytest.raises(events.NotConnected):
+        rescore.start(tone.explanation, tone.v3, tone.v4)
+    assert written() == before
+
+
+@pytest.mark.django_db
+def test_the_sample_reads_the_unit_the_eval_scores(tone, observe_project):
+    later = EvalTask.objects.create(
+        project=observe_project,
+        name="Session scores",
+        filters={},
+        row_type=RowType.SESSIONS,
+        run_type=RunType.CONTINUOUS,
+    )
+    later.evals.set([tone.config])
+    args = tone.explanation, tone.v3, tone.v4
+    seen = []
+    run = reads(["s1"], ["s2"], seen, targets=("span",))
+    found = rescore.plan(*args, run=run)
+    assert found.unit == "spans"
+    rescore.sample(found, run)
+    query, window = seen[0]
+    assert "WHERE row_live AND row_scored" in query
+    assert window["start"] == START.replace(tzinfo=None)
+    assert window["end"] == END.replace(tzinfo=None)
+    for query, params in seen[1:]:
+        assert "observation_span_id AS row_key" in query
+        assert "target_type = %(target)s" in query and params["target"] == "span"
+    with pytest.raises(rescore.Refused) as refused:
+        rescore.plan(*args, run=reads(targets=("span", "trace")))
+    assert refused.value.code == rescore.UNIT_NOT_SUPPORTED
+
+
+@pytest.mark.parametrize(
+    "table, live, version_column",
+    [
+        ("tracer_eval_logger_v2", "(is_deleted = 0) AS row_live", "_version"),
+        (
+            "tracer_eval_logger",
+            "_peerdb_is_deleted = 0 AND (deleted = 0 OR deleted IS NULL)",
+            "_peerdb_version",
+        ),
+    ],
+)
+def test_the_sample_read_is_bounded_by_config_window_and_count(
+    table, live, version_column
+):
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    end = start + timedelta(days=7)
+    query, params = sql.rescore_sample_query(
+        "c1", "traces", start, end, 200, "PASS_FAIL", table
+    )
+    for bound in (
+        f"FROM {table}",
+        "PREWHERE custom_eval_config_id = toUUID(%(config_id)s)",
+        "created_at >= %(start)s AND created_at < %(end)s",
+        "trace_id AS row_key",
+        live,
+        f"ORDER BY {version_column} DESC",
+        "LIMIT 1 BY id",
+        "output_bool IS NOT NULL AND (error = 0",
+        "WHERE row_live AND row_scored AND target_type = %(target)s",
+        "AND row_key IS NOT NULL",
+        "toString(row_key) NOT IN ('', '00000000-0000-0000-0000-000000000000')",
+        "ORDER BY cityHash64(row_id), row_id",
+        "LIMIT %(limit)s",
+        "max_bytes_to_read = %(read_bytes)s",
+        "read_overflow_mode = 'throw'",
+        "max_result_rows = %(result_rows)s",
+        "result_overflow_mode = 'throw'",
+    ):
+        assert bound in query
+    # The live test reads the newest version of each row, after the collapse.
+    assert query.index("LIMIT 1 BY id") < query.index("WHERE row_live")
+    assert "FINAL" not in query
+    assert params["config_id"] == "c1"
+    assert params["limit"] == 200
+    assert params["start"] == datetime(2026, 11, 1)
+    assert params["end"] == datetime(2026, 11, 8)
+    assert "project_id" not in params
+
+
+def test_the_sample_read_names_each_units_column_and_no_other():
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    for unit, column in (
+        ("traces", "trace_id"),
+        ("spans", "observation_span_id"),
+        ("sessions", "trace_session_id"),
+    ):
+        query, params = sql.rescore_sample_query(
+            "c1", unit, start, start + DAY, 200, "SCORE"
+        )
+        assert f"{column} AS row_key" in query
+        assert "output_float IS NOT NULL AND isFinite(output_float)" in query
+        assert params["target"] == unit.removesuffix("s")
+    with pytest.raises(KeyError):
+        sql.rescore_sample_query("c1", "users", start, start + DAY, 200, "SCORE")
+
+
+# ─── What may be re-scored ───────────────────────────────────────────────────
+@pytest.mark.django_db
+def test_only_a_completed_explanation_of_a_change_in_an_eval(observe_project, tone):
+    metric = eval_metric(tone.config)
+    noise = {"onset": None, "segments": [], "is_noise": True}
+    cases = [
+        (
+            explanation_of(observe_project, metric, status="running"),
+            rescore.NOT_COMPLETED,
+        ),
+        (
+            explanation_of(observe_project, {"type": "system_metric", "id": "cost"}),
+            rescore.NOT_AN_EVAL,
+        ),
+        (explanation_of(observe_project, metric, change=noise), rescore.NO_CHANGE),
+    ]
+    for explanation, code in cases:
+        with pytest.raises(rescore.Refused) as refused:
+            rescore.plan(explanation, tone.v3, tone.v4)
+        assert refused.value.code == code
+
+
+@pytest.mark.django_db
+def test_both_versions_must_differ(tone):
+    with pytest.raises(rescore.Refused) as refused:
+        rescore.plan(tone.explanation, tone.v4, tone.v4.id)
+    assert refused.value.code == rescore.SAME_VERSION
+
+
+@pytest.mark.django_db
+def test_a_composite_eval_cannot_be_pinned(observe_project, organization, workspace):
+    used = template(organization, workspace, name="all", template_type="composite")
+    v1, v2 = version(used, 1), version(used, 2)
+    config = config_for(observe_project, used, name="All")
+    explanation = explanation_of(observe_project, eval_metric(config))
+    with pytest.raises(rescore.Refused) as refused:
+        rescore.plan(explanation, v1, v2)
+    assert refused.value.code == rescore.PIN_UNAVAILABLE
+
+
+@pytest.mark.django_db
+def test_the_rescore_stays_in_the_explanations_project(
+    observe_project, organization, workspace, tone
+):
+    # A version of another template, of another organization's template, made
+    # for another organization, deleted, or not a version at all.
+    other_org = Organization.objects.create(name="Other")
+    other_template = template(organization, workspace, name="other")
+    foreign = template(other_org, None, name="theirs")
+    made_for_other = version(tone.template, 7, organization=other_org, workspace=None)
+    gone = version(tone.template, 8)
+    EvalTemplateVersion.objects.filter(id=gone.id).update(deleted=True)
+    for wrong in (
+        version(other_template, 5),
+        version(foreign, 6, organization=other_org, workspace=None),
+        made_for_other,
+        gone,
+        "not-a-version",
+    ):
+        with pytest.raises(rescore.Refused) as refused:
+            rescore.plan(tone.explanation, tone.v3, wrong)
+        assert refused.value.code == rescore.VERSION_NOT_FOUND
+
+    # An explanation that names an eval of another project.
+    other_project = Project.objects.create(
+        name="Other project",
+        organization=organization,
+        workspace=workspace,
+        model_type=observe_project.model_type,
+        trace_type="observe",
+    )
+    theirs = config_for(other_project, tone.template, name="Theirs")
+    crossed = explanation_of(observe_project, eval_metric(theirs))
+    # A deleted eval, and a re-score's own copy, are not re-scored either.
+    deleted = config_for(observe_project, tone.template, name="Deleted")
+    CustomEvalConfig.objects.filter(id=deleted.id).update(deleted=True)
+    copy = config_for(observe_project, tone.template, name="Copy")
+    CustomEvalConfig.objects.filter(id=copy.id).update(
+        config={RESCORE_CONFIG_KEY: {"side": "old"}}
+    )
+    for explanation in (
+        crossed,
+        explanation_of(observe_project, eval_metric(deleted)),
+        explanation_of(observe_project, eval_metric(copy)),
+    ):
+        with pytest.raises(rescore.Refused) as refused:
+            rescore.plan(explanation, tone.v3, tone.v4)
+        assert refused.value.code == rescore.NOT_FOUND
+
+
+# ─── The table ───────────────────────────────────────────────────────────────
+def test_the_migration_creates_one_new_table_only():
+    migration = importlib.import_module("tracer.migrations.0153_whyrescore").Migration
+    assert len(migration.operations) == 1
+    (operation,) = migration.operations
+    assert isinstance(operation, migrations.CreateModel)
+    assert operation.name == "WhyRescore"
+    assert operation.options["db_table"] == "tracer_why_rescore"
+    assert WhyRescore._meta.db_table == "tracer_why_rescore"
+    # The link to the eval task adds no database constraint, so the
+    # migration takes no lock on the busy eval task table.
+    fields = dict(operation.fields)
+    assert fields["eval_task"].db_constraint is False
+    assert WhyRescore._meta.get_field("eval_task").db_constraint is False
+    # It follows both migrations numbered 0151: the eval version pin directly,
+    # change explanations through 0152.
+    assert ("tracer", "0151_customevalconfig_pinned_version") in migration.dependencies
+    assert ("tracer", "0152_changemarker") in migration.dependencies
+    marker = importlib.import_module("tracer.migrations.0152_changemarker").Migration
+    assert ("tracer", "0151_whyexplanation") in marker.dependencies

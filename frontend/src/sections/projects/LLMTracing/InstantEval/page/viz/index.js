@@ -10,6 +10,9 @@ export { default as AskTimeline } from "./AskTimeline";
 export { default as AskPatterns } from "./AskPatterns";
 export { default as AskHeatmap } from "./AskHeatmap";
 export { default as AskCrossTab } from "./AskCrossTab";
+// Not a chart of the shape above: a run's answers split in two.
+export { default as SplitBars } from "./SplitBars";
+export { splitModel } from "./askSplit";
 export { findPatterns, fisherExact, benjaminiHochberg } from "./askStats";
 export { buildTimeline, chooseBinMs } from "./timelineBins";
 export {

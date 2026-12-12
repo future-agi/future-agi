@@ -1,0 +1,140 @@
+import { useNavigate } from "react-router-dom";
+import { paths } from "src/routes/paths";
+import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { useCancellable } from "src/sections/projects/Insights/insightsHooks";
+import { MAX_HANDOVER } from "src/sections/projects/LLMTracing/InstantEval/page/askPopulation";
+import {
+  askLink,
+  insightsReportLink,
+} from "src/sections/projects/observeHandoff";
+import { Events, trackEvent } from "src/utils/Mixpanel";
+
+// A topic's two hand-offs, shared by its page and its overview row: Check
+// every session (a yes/no question in the hub's Ask) and Explain in Reports
+// (a new report in the hub's Reports). Both hand over the topic's sampled
+// sessions, collected from the report run, capped by MAX_HANDOVER.
+
+// A root cause longer than this is cut, so the question stays well inside
+// the composer's limit.
+const CAUSE_MAX = 1500;
+
+const handedOver = (rows) =>
+  rows.slice(0, MAX_HANDOVER).map((row) => ({
+    id: row.unit_id,
+    time: row.time || "",
+    user_id: row.user_id || "",
+  }));
+
+/**
+ * The yes/no question Check every session asks: written from the root cause
+ * the report found for the topic, else whether a session is about it.
+ */
+export function checkQuestion(topic) {
+  const cause = String(topic.insight?.root_cause ?? "").trim();
+  if (!cause) return `Is this session about “${topic.name}”?`;
+  const cut =
+    cause.length > CAUSE_MAX ? `${cause.slice(0, CAUSE_MAX).trimEnd()}…` : cause;
+  return `Does this session show the cause found for “${topic.name}”? ${cut}`;
+}
+
+/** Ask a yes/no question of each of the topic's sampled sessions. */
+export function checkEverySeed(topic, rows) {
+  const population = handedOver(rows);
+  const n = population.length;
+  const counted = `${formatCount(n)} ${n === 1 ? "session" : "sessions"}`;
+  return {
+    unit: "sessions",
+    population,
+    label: `Topic is ${topic.name} · ${counted}`,
+    source: "Topics",
+    questions: [{ question: checkQuestion(topic), answerType: "yes_no" }],
+  };
+}
+
+/** A new report over the topic's sampled sessions. */
+export const newReportSeed = (topic, rows) => ({
+  unit: "sessions",
+  population: handedOver(rows),
+  question: `Why do sessions end up in “${topic.name}”?`,
+  label: topic.name,
+  source: `Topics: ${topic.name}`,
+});
+
+/**
+ * The seeds' way back to the topic page (observeHandoff.handoffBack): the
+ * hub's Ask and New report say where they came from, with a link back.
+ */
+export const topicBack = (observeId, lens, topic, from) => ({
+  label: "Back to topic",
+  href: paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id),
+  from,
+});
+
+// A level-2 topic collects its sessions by its sub-category.
+const unitParams = (topic) =>
+  topic.level === 2 ? { sub_category_id: topic.id } : { category_id: topic.id };
+
+// The topic as the report run holds it (its level and root cause), under
+// the name and id shown: an overview row carries neither.
+const categoryOf = (run, topic) => ({
+  ...(run?.result?.categories ?? []).find((c) => c.id === topic.id),
+  ...topic,
+});
+
+/**
+ * `{busy, error, reset, check(topic), explain(topic)}` for one lens's report
+ * run. Each action collects the topic's sessions, then opens the hub's Ask
+ * or Reports with them; `topics_bridge_clicked` carries `from` when given.
+ */
+export function useTopicHandoffs({ observeId, lens, run, from }) {
+  const navigate = useNavigate();
+  const collecting = useCancellable("The sessions could not be collected.");
+
+  const handOff = (to, topic, link) =>
+    collecting.run(async (signal) => {
+      const category = categoryOf(run, topic);
+      const rows = await collectRunUnits(run.id, unitParams(category), signal);
+      const href = link(category, rows);
+      trackEvent(Events.topicsBridgeClicked, {
+        project_id: observeId,
+        lens: lens.id,
+        to,
+        ...(from ? { from } : {}),
+      });
+      navigate(href);
+    });
+
+  return {
+    busy: collecting.state.status === "busy",
+    error: collecting.state.status === "error" ? collecting.state.error : null,
+    reset: collecting.reset,
+    check: (topic) =>
+      handOff("ask", topic, (category, rows) => {
+        if (!rows.length) throw new Error("No sessions to check.");
+        const seed = {
+          ...checkEverySeed(category, rows),
+          back: topicBack(
+            observeId,
+            lens,
+            category,
+            `From topic: ${category.name}`,
+          ),
+        };
+        return askLink(observeId, seed, { target: "hub" });
+      }),
+    explain: (topic) =>
+      handOff("reports", topic, (category, rows) => {
+        const seed = {
+          ...newReportSeed(category, rows),
+          back: topicBack(
+            observeId,
+            lens,
+            category,
+            `From Topics: ${lens.name} · ${category.name}`,
+          ),
+        };
+        return insightsReportLink(observeId, seed, { target: "hub" });
+      }),
+  };
+}

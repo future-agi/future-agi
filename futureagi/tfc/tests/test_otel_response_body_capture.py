@@ -29,6 +29,8 @@ ROUTED_PREFIXES = [
 LANGFUSE_INGESTION = "/api/public/ingestion"
 # The single-span OTel ingest endpoint; its body is a JSON list of spans.
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
+# Change explanations: the collection and each saved explanation.
+WHY_EXPLANATIONS = "/tracer/why/explanations/"
 # The bulk create endpoints; their bodies hold lists of raw spans or traces.
 BULK_SPAN_CREATE = "/tracer/observation-span/bulk_create/"
 BULK_TRACE_CREATE = "/tracer/trace/bulk_create/"
@@ -49,7 +51,12 @@ DETAIL_FORMS = [
 # Original routes plus one path under every configured excluded prefix, so a
 # prefix added later is covered for responses as well as requests.
 EXCLUDED_PATHS = sorted(
-    {"/saml2_auth/complete/", "/telemetry/register/", LANGFUSE_INGESTION}
+    {
+        "/saml2_auth/complete/",
+        "/telemetry/register/",
+        "/tracer/instant-eval/recent/",
+        LANGFUSE_INGESTION,
+    }
     | {prefix.rstrip("/") + "/example/" for prefix in ROUTED_PREFIXES}
 )
 
@@ -197,6 +204,36 @@ def test_a_langfuse_ingestion_request_body_is_not_captured(settings, path, captu
             {"batch": [{"type": "trace-create", "body": {"input": marker}}]}
         ),
         content_type="application/json",
+    )
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(span, request)
+    attributes = _attributes(span)
+    assert attributes["http.route"] == path
+    assert ("http.request.body" in attributes) is captured
+    assert (marker in str(attributes)) is captured
+
+
+@pytest.mark.parametrize(
+    "path,captured",
+    [
+        (WHY_EXPLANATIONS, False),
+        (WHY_EXPLANATIONS.rstrip("/"), False),
+        (f"{WHY_EXPLANATIONS}6f1c2a9e-0000-4000-8000-000000000001/", False),
+        ("/tracer/why/events/", True),
+    ],
+)
+def test_a_change_explanation_request_body_is_not_captured(settings, path, captured):
+    """Its scope filters carry values read from span attributes. Another Why
+    route, as a control, still has the same body captured."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    marker = "SYNTHETIC_FILTER_VALUE"
+    body = {
+        "metric": {"type": "system_metric", "id": "error_rate"},
+        "scope": {"filters": [{"key": "attr:language", "op": "eq", "value": marker}]},
+    }
+    request = RequestFactory().post(
+        path, data=json.dumps(body), content_type="application/json"
     )
     request.user = MagicMock(is_authenticated=False)
     span = MagicMock()

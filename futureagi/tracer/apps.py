@@ -48,6 +48,7 @@ class SdkConfig(AppConfig):
             trace_investigation,  # noqa: F401
             trace_scan,  # noqa: F401
             trace_session,  # noqa: F401
+            why,  # noqa: F401
         )
         from tracer.services.feed_escalation_settings import provision_policy
 

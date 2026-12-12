@@ -833,6 +833,170 @@ def _filter_classifier_read_settings(builder: Any) -> dict[str, Any]:
     return settings
 
 
+_SESSION_USER_PRESENCE_OPS = frozenset({"is_null", "is_not_null"})
+_SESSION_USER_LOOKUP_TIMEOUT_MS = 30_000
+
+
+def _session_user_labels(ui_filters: list[dict[str, Any]]) -> tuple[str, ...]:
+    """The user labels a session task's native User ID filters name, checked
+    before any read.
+
+    An operator the Sessions view can't apply is refused, and so is a positive
+    selection that names no user: read as the Sessions view reads it, that
+    filter would be dropped and every session would match.
+    """
+
+    from tracer.services.instant_eval_rows import _USER_OPS
+    from tracer.services.user_filter_capabilities import is_native_user_id_filter
+    from tracer.utils.filters import FilterEngine
+
+    labels: dict[str, None] = {}
+    for item in ui_filters:
+        if not is_native_user_id_filter(item):
+            continue
+        _, config = FilterEngine._normalize_filter_params(item)
+        op = config.get("filter_op") or "in"
+        if op not in _USER_OPS:
+            raise EvalTaskSelectionRejected(_SAFE_UNSUPPORTED_FILTER_MESSAGE)
+        if op in _SESSION_USER_PRESENCE_OPS:
+            continue
+        values = config.get("filter_value")
+        values = values if isinstance(values, list) else [values]
+        values = [str(value) for value in values if value not in (None, "")]
+        if not values and op in ("in", "equals"):
+            raise EvalTaskSelectionRejected(_SAFE_UNSUPPORTED_FILTER_MESSAGE)
+        labels.update(dict.fromkeys(values))
+    return tuple(labels)
+
+
+def _read_session_user_ids(
+    analytics: Any,
+    project_id: str,
+    labels: tuple[str, ...],
+    *,
+    cap_ms: int,
+) -> dict[str, list[str]]:
+    """Every label's user ids in this project, from one read.
+
+    Labels are external user identifiers, so the read runs with the driver's
+    statement logging and the query span suppressed, and a failure keeps only
+    its error class. A timeout or brief ClickHouse outage is retried later, as
+    one in discovery is; any other failure is raised. Either way the cursor
+    never moves past sessions the filter could not be checked against.
+    """
+
+    from tracer.services.clickhouse.client import _quiet_retained_driver
+
+    found: dict[str, list[str]] = {label: [] for label in labels}
+    if not labels:
+        return found
+    try:
+        with _quiet_retained_driver():
+            result = analytics.execute_ch_query(
+                "SELECT user_id, toString(end_user_id) AS end_user_id "
+                "FROM end_users FINAL "
+                "WHERE project_id = toUUID(%(project_id)s) AND is_deleted = 0 "
+                "AND user_id IN %(labels)s",
+                {"project_id": str(project_id), "labels": tuple(labels)},
+                timeout_ms=cap_ms,
+                settings={},
+                server_execution_cap_ms=cap_ms,
+            )
+    except Exception as exc:  # noqa: BLE001 - every failure is re-raised as one of two errors that carry no query text
+        if (
+            not isinstance(exc, TimeoutError)
+            and not is_read_budget_error(exc)
+            and not is_clickhouse_query_error(exc)
+        ):
+            raise RuntimeError(f"User lookup failed: {type(exc).__name__}") from None
+        raise EvalTaskReadBudgetExceeded(_SAFE_READ_BUDGET_MESSAGE) from None
+    for row in result.data or []:
+        ids = found.get(str(row.get("user_id")))
+        if ids is not None and row.get("end_user_id"):
+            ids.append(str(row["end_user_id"]))
+    return found
+
+
+def _combined_session_user_leaves(
+    leaves: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Resolved User ID leaves as the session classifier must read them.
+
+    The classifier answers a presence check alone and ignores any user id
+    leaf beside it. A user id leaf already requires a user, so "has a user"
+    beside one adds nothing; "has no user" beside one, or both presence checks
+    together, matches no session.
+    """
+
+    from tracer.services.clickhouse.query_builders.base import NIL_UUID
+
+    presence = {
+        leaf["filter_config"]["filter_op"]
+        for leaf in leaves
+        if leaf["filter_config"]["filter_op"] in _SESSION_USER_PRESENCE_OPS
+    }
+    by_id = [
+        leaf
+        for leaf in leaves
+        if leaf["filter_config"]["filter_op"] not in _SESSION_USER_PRESENCE_OPS
+    ]
+    if not presence or (not by_id and len(presence) == 1):
+        return leaves
+    if presence == {"is_not_null"}:
+        return by_id
+    return [
+        {
+            "column_id": "end_user_id",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "text",
+                "filter_op": "in",
+                "filter_value": [NIL_UUID],
+            },
+        }
+    ]
+
+
+def _resolve_session_user_filters(
+    analytics: Any,
+    project_id: str,
+    ui_filters: list[dict[str, Any]],
+    *,
+    budget: Any | None = None,
+) -> list[dict[str, Any]]:
+    """A session task's native User ID filters, read as the Sessions view and
+    Ask read them: each user label resolved to that project's user ids on
+    every pass, so a user first seen after the task was saved is still
+    matched. The session builder can't read the label itself.
+
+    The lookup takes one statement of ``budget`` (the workflow's shared read
+    budget) when there is one, and one bounded statement otherwise.
+    """
+
+    from tracer.services.instant_eval_rows import _session_user_filters
+    from tracer.services.user_filter_capabilities import is_native_user_id_filter
+
+    native = [item for item in ui_filters if is_native_user_id_filter(item)]
+    if not native:
+        return ui_filters
+    labels = _session_user_labels(native)
+    found: dict[str, list[str]] = {}
+    if labels:
+        cap_ms = (
+            budget.timeout_ms()
+            if budget is not None
+            else _SESSION_USER_LOOKUP_TIMEOUT_MS
+        )
+        found = _read_session_user_ids(analytics, project_id, labels, cap_ms=cap_ms)
+    leaves = _session_user_filters(
+        project_id, native, lookup=lambda label: found.get(label, [])
+    )
+    return [
+        *(item for item in ui_filters if not is_native_user_id_filter(item)),
+        *_combined_session_user_leaves(leaves),
+    ]
+
+
 def _resolve_continuous_rows(
     task: EvalTask,
     *,
@@ -876,6 +1040,13 @@ def _resolve_continuous_rows(
         return ResolvedRowSet((), (), True, window_floor=floor)
     analytics = V2AnalyticsQueryService()
     try:
+        if task.row_type == RowType.SESSIONS:
+            # Checked before any read; the labels are resolved only once a
+            # candidate needs classifying.
+            _session_user_labels(ui_filters)
+        # Discovery reads the saved filters. Resolved user ids would hide the
+        # user changes a User ID filter depends on, such as a label moving to
+        # another user.
         discover = partial(
             discover_continuous_candidates,
             analytics,
@@ -911,6 +1082,13 @@ def _resolve_continuous_rows(
                 full_state,
                 covered_through=candidates.covered_through,
                 window_floor=floor,
+            )
+        if task.row_type == RowType.SESSIONS:
+            ui_filters = _resolve_session_user_filters(
+                analytics,
+                str(task.project_id),
+                ui_filters,
+                budget=workflow_budget,
             )
 
         query_type, key_field = _BUILDER_BY_ROW_TYPE[task.row_type]

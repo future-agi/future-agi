@@ -1,0 +1,256 @@
+import React, { useId, useState } from "react";
+import PropTypes from "prop-types";
+import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
+import { ReleaseNotes } from "./CauseRows";
+import { BalanceNote, PairedBars } from "./ChipPopover";
+import InteractionGrid from "./InteractionGrid";
+import ToolSpeedProof from "./ToolSpeedProof";
+import {
+  LANE_ICON,
+  STATE,
+  STATE_WORD,
+  sourceTip,
+  toolProofOf,
+} from "./whyApi";
+
+// The changes that were checked and are not the cause, one quiet line per
+// lane as the strip shows them: the change's icon, its name and "Not it",
+// then the changes that landed after it started, "Came after". The name's
+// tooltip says which source it came from and when it landed. The rest opens
+// from the name: for one that came after, the reason and a release's notes;
+// and the proof, both groups on the same days, greyed, with the full names,
+// ranges and how many traces each had in the bars' tooltip, the balance
+// check, and for one ruled out the grid of both groups by the other lane. A
+// tool change ruled out shows its speed per hour, and the sessions that held
+// meanwhile.
+
+// The design system's focus ring.
+const focusRing = {
+  "&.Mui-focusVisible, &:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "border.focus",
+    outlineOffset: 2,
+  },
+};
+
+function RuledOutRow({ row, unit, lowerWorse, result }) {
+  const [open, setOpen] = useState(false);
+  const proofId = useId();
+  const proof = Boolean(row.comparison);
+  const grid = row.grid ?? null;
+  const notes = row.notes ?? [];
+  // One that came after keeps to when it landed, as its chip does.
+  const toolProof =
+    row.lane === "tool" && row.state !== STATE.AFTER
+      ? toolProofOf(result, row.eventId)
+      : null;
+  const expandable =
+    proof ||
+    Boolean(grid) ||
+    Boolean(row.reason) ||
+    notes.length > 0 ||
+    Boolean(toolProof);
+  const word = STATE_WORD[row.state] ?? STATE_WORD[STATE.NOT_IT];
+  const tip = sourceTip([row.lane], row.at);
+  const content = (
+    <>
+      <Typography
+        variant="s1"
+        component="span"
+        noWrap
+        sx={{ color: "text.secondary", minWidth: 0 }}
+      >
+        {row.label}
+      </Typography>
+      <Typography
+        variant="s3"
+        component="span"
+        sx={{ color: "text.tertiary", flexShrink: 0 }}
+      >
+        {word}
+      </Typography>
+    </>
+  );
+  return (
+    <Box
+      data-testid="why-ruled-out-row"
+      data-lane={row.lane}
+      data-state={row.state ?? STATE.NOT_IT}
+    >
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={1}
+        sx={{ minHeight: 32 }}
+      >
+        <Iconify
+          icon={LANE_ICON[row.lane] ?? "solar:info-circle-linear"}
+          width={14}
+          aria-hidden
+          sx={{ color: "text.tertiary", flexShrink: 0 }}
+        />
+        <Tooltip
+          title={tip}
+          describeChild
+          disableHoverListener={!tip}
+          disableFocusListener={!tip}
+          arrow
+        >
+          {expandable ? (
+            <ButtonBase
+              aria-expanded={open}
+              aria-controls={open ? proofId : undefined}
+              aria-label={`${row.label}, ${word}`}
+              data-testid="why-ruled-out-name"
+              onClick={() => setOpen((value) => !value)}
+              sx={{
+                gap: 1,
+                minWidth: 0,
+                px: 0.5,
+                mx: -0.5,
+                borderRadius: "4px",
+                "&:hover": { bgcolor: "action.hover" },
+                ...focusRing,
+              }}
+            >
+              {content}
+              <Iconify
+                icon="solar:alt-arrow-down-linear"
+                width={14}
+                aria-hidden
+                sx={{
+                  color: "text.tertiary",
+                  flexShrink: 0,
+                  transform: open ? "rotate(180deg)" : "none",
+                }}
+              />
+            </ButtonBase>
+          ) : (
+            <Box
+              component="span"
+              tabIndex={tip ? 0 : undefined}
+              data-testid="why-ruled-out-name"
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                minWidth: 0,
+                borderRadius: "4px",
+                ...focusRing,
+              }}
+            >
+              {content}
+            </Box>
+          )}
+        </Tooltip>
+      </Stack>
+      {expandable && open && (
+        <Box id={proofId} sx={{ pl: 2.75, pb: 1 }} data-testid="why-proof">
+          {row.reason && !toolProof?.held && (
+            <Typography
+              variant="s1"
+              component="p"
+              data-testid="why-ruled-out-reason"
+              sx={{
+                color: "text.secondary",
+                mb: proof || notes.length || toolProof ? 0.5 : 0,
+              }}
+            >
+              {row.reason}
+            </Typography>
+          )}
+          {notes.length > 0 && (
+            <Box sx={{ mb: proof || toolProof ? 0.5 : 0 }}>
+              <ReleaseNotes notes={notes} />
+            </Box>
+          )}
+          {proof && (
+            <Stack gap={1}>
+              <PairedBars
+                lane={row.lane}
+                label={row.label}
+                comparison={row.comparison}
+                unit={unit}
+                muted
+                compact
+              />
+              <BalanceNote comparison={row.comparison} unit={unit} />
+            </Stack>
+          )}
+          {grid && (
+            <Box sx={{ mt: proof ? 1 : 0 }}>
+              <InteractionGrid
+                grid={grid}
+                unit={unit}
+                lowerWorse={lowerWorse}
+              />
+            </Box>
+          )}
+          {toolProof && (
+            <Box sx={{ mt: proof ? 1 : 0 }}>
+              <ToolSpeedProof proof={toolProof} />
+            </Box>
+          )}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+RuledOutRow.propTypes = {
+  row: PropTypes.object.isRequired,
+  unit: PropTypes.string,
+  lowerWorse: PropTypes.bool,
+  result: PropTypes.object,
+};
+
+export default function RuledOut({
+  rows,
+  unit = "",
+  lowerWorse = null,
+  result = null,
+}) {
+  if (!rows.length) return null;
+  return (
+    <Box data-testid="why-ruled-out" sx={{ mt: 2 }}>
+      <Typography
+        variant="s3"
+        component="p"
+        sx={{ color: "text.tertiary", mb: 0.5 }}
+      >
+        {`Checked, not the cause · ${rows.length}`}
+      </Typography>
+      {rows.map((row) => (
+        <RuledOutRow
+          key={row.lane}
+          row={row}
+          unit={unit}
+          lowerWorse={lowerWorse}
+          result={result}
+        />
+      ))}
+    </Box>
+  );
+}
+
+RuledOut.propTypes = {
+  /** ruledOutRows(result, sources). */
+  rows: PropTypes.arrayOf(
+    PropTypes.shape({
+      lane: PropTypes.string.isRequired,
+      state: PropTypes.oneOf([STATE.NOT_IT, STATE.AFTER]),
+      label: PropTypes.string.isRequired,
+      at: PropTypes.string,
+      comparison: PropTypes.object,
+      grid: PropTypes.object,
+      reason: PropTypes.string,
+      notes: PropTypes.array,
+    }),
+  ).isRequired,
+  unit: PropTypes.string,
+  /** lowerIsWorse(request): which side of the measure is worse, if any. */
+  lowerWorse: PropTypes.bool,
+  /** The explanation's snapshot, for a tool change's proof. */
+  result: PropTypes.object,
+};

@@ -245,6 +245,7 @@ def _run_for_target(
         _execute_evaluation_for_session,
         _execute_evaluation_for_trace,
         _find_anchor_span,
+        _mapping_template_for,
         _process_mapping,
         _write_eval_logger,
         resolve_session_mapping_lean_first,
@@ -252,7 +253,6 @@ def _run_for_target(
     )
 
     task_id = entry.eval_task_id
-    template_id = config.eval_template_id
 
     with (
         eval_read_source("clickhouse"),
@@ -261,6 +261,9 @@ def _run_for_target(
             output_metadata=entry.output_metadata,
         ),
     ):
+        # The template id, or for a pinned run the template as its version
+        # saw it, so the mapping reads the optional keys of the version that runs.
+        template_id = _mapping_template_for(config)
         if entry.target_type == EvalTargetType.SPAN:
             span = get_observation_span(
                 entry.observation_span_id,

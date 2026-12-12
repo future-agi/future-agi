@@ -3,8 +3,11 @@ import configsFixture from "src/sections/projects/Insights/__tests__/fixtures/co
 import runFixture from "src/sections/projects/Insights/__tests__/fixtures/run_sessions_failures_v2.json";
 import { formatDay } from "src/sections/projects/Insights/insightsFormat";
 import {
+  TOPIC_LENSES,
   asOfDay,
+  categoryResolution,
   finishedRun,
+  lensTopicCount,
   pickSources,
   sampleOf,
   sampleText,
@@ -22,6 +25,22 @@ const runAt = (id, status, finished = null) => ({
   finished_at: finished,
 });
 const report = (id, unit, lens, latest_run, runs) => ({ id, unit, lens, latest_run, runs });
+
+describe("categoryResolution", () => {
+  it("is the category's resolved share of its sessions", () => {
+    const category = run.result.categories.find((c) => c.id === "a55e9078defc");
+    // 16 of 30 resolved.
+    expect(categoryResolution(category)).toBeCloseTo(16 / 30);
+  });
+
+  it("is null without outcomes or sessions", () => {
+    expect(categoryResolution({ stats: { count: 5 } })).toBeNull();
+    expect(
+      categoryResolution({ stats: { count: 0, outcomes: { resolved: 0 } } }),
+    ).toBeNull();
+    expect(categoryResolution(undefined)).toBeNull();
+  });
+});
 
 describe("pickSources", () => {
   it("maps session reports to their Topics lens", () => {
@@ -149,5 +168,40 @@ describe("topicsOverview", () => {
       ["x", null, null],
     ]);
     expect(other.sessions).toBe(2);
+  });
+});
+
+describe("lensTopicCount", () => {
+  it("counts the topics of a lens's newest finished report", () => {
+    const sources = pickSources(configs);
+    expect(lensTopicCount(sources.short)).toBe(3);
+    // The full run has no distribution; its categories count the same.
+    expect(lensTopicCount({ config: failures, run })).toBe(
+      topicsOverview("short", failures, run).topics.length,
+    );
+  });
+
+  it("leaves Other and unmatched out, as the overview does", () => {
+    const distribution = [
+      { category_id: "a", name: "Billing", count: 4, status: "active" },
+      { category_id: "o", name: "Other", count: 2, status: "active" },
+      { category_id: "u", name: "Unsorted", count: 1, status: "unmatched" },
+    ];
+    expect(lensTopicCount({ config: failures, run: { distribution } })).toBe(1);
+  });
+
+  it("has no count without a finished report", () => {
+    expect(lensTopicCount(null)).toBeNull();
+    expect(lensTopicCount({ config: failures, run: null })).toBeNull();
+    expect(lensTopicCount({ config: failures, run: { id: "r" } })).toBeNull();
+  });
+});
+
+describe("TOPIC_LENSES", () => {
+  it("gives every lens a one-line description", () => {
+    TOPIC_LENSES.forEach((lens) => {
+      expect(lens.description).toMatch(/^Groups sessions by /);
+      expect(lens.description.split(" ").length).toBeLessThanOrEqual(10);
+    });
   });
 });

@@ -12,6 +12,7 @@ import {
 import { paths } from "src/routes/paths";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   INSIGHTS_NEW_PARAM,
   INSIGHTS_SEED_PARAM,
@@ -37,6 +38,7 @@ import RerunDialog from "./RerunDialog";
 //   ?report=<id>[&run=<id>]      a report, its latest run or the given one
 //     [&category=<id>]           the category explorer instead of the report
 //     [&example=<unit id>]       the example panel open over either
+//   ?state=empty                 in the Insights hub, the first visit
 const LENS_PARAM = "lens";
 const REPORT_PARAM = "report";
 const RUN_PARAM = "run";
@@ -46,6 +48,13 @@ const OBSERVE_TAB_PARAM = "tab";
 const RAIL_KEY = "insights-rail-collapsed";
 // Below this width the rail and the report's table don't fit side by side.
 const RAIL_FITS_WIDTH = 1440;
+// The rail's list with no reports yet, for the empty preview.
+const NO_CONFIGS = {
+  data: [],
+  isLoading: false,
+  isError: false,
+  refetch: () => {},
+};
 
 // The saved choice, or null when the viewer hasn't made one.
 const readRailCollapsed = () => {
@@ -67,6 +76,8 @@ export default function InsightsView() {
   const runId = searchParams.get(RUN_PARAM);
   const categoryId = searchParams.get(CATEGORY_PARAM);
   const exampleId = searchParams.get(EXAMPLE_PARAM);
+  const { inHub } = useInsightsHub();
+  const previewEmpty = inHub && searchParams.get("state") === "empty";
   const seed = useMemo(() => readHandoff(seedKey), [seedKey]);
   const configs = useInsightsConfigs(observeId);
   const [rerunConfig, setRerunConfig] = useState(null);
@@ -91,9 +102,9 @@ export default function InsightsView() {
   // With nothing chosen, open the most recent report.
   const firstId = configs.data?.[0]?.id;
   useEffect(() => {
-    if (isNew || reportId || !firstId) return;
+    if (isNew || reportId || previewEmpty || !firstId) return;
     go({ [REPORT_PARAM]: firstId }, { replace: true });
-  }, [isNew, reportId, firstId, go]);
+  }, [isNew, reportId, previewEmpty, firstId, go]);
 
   const toggleRail = () => {
     const next = !collapsed;
@@ -144,7 +155,9 @@ export default function InsightsView() {
   const projectGone = configs.isError && projectMissing(configs.error);
 
   let content;
-  if (projectGone) {
+  if (previewEmpty) {
+    content = <InsightsEmpty onNew={newReport} />;
+  } else if (projectGone) {
     content = (
       <Box sx={{ px: 3, pt: 2.5, maxWidth: 1180, mx: "auto" }}>
         <Alert
@@ -242,7 +255,7 @@ export default function InsightsView() {
         sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
         <ReportRail
-          configsQuery={configs}
+          configsQuery={previewEmpty ? NO_CONFIGS : configs}
           selectedId={isNew ? null : reportId}
           // The category explorer has its own tree, so it gets the width.
           collapsed={collapsed || Boolean(reportId && categoryId)}

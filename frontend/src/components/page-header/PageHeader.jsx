@@ -7,10 +7,11 @@ import Iconify from "src/components/iconify";
 // Future AGI Design System · Page header. One header for every page: a 16px
 // title (with an optional status badge next to it), one line of description
 // in fg.tertiary, actions on the right — at most one primary button. No icon
-// tiles, no coloured titles. `info` puts the description in a tooltip instead.
+// tiles, no coloured titles. `info` puts the description in a tooltip instead;
+// `infoButton` is an ⓘ control of the page's own (one that opens a popover).
 // Page rhythm: header → tabs 12px, tabs → toolbar 12px, toolbar → table 8px.
 
-export default function PageHeader({ title, badge, description, info, actions, back, sx }) {
+export default function PageHeader({ title, badge, description, info, infoButton, actions, back, sx }) {
   return (
     <Stack
       direction="row"
@@ -35,6 +36,7 @@ export default function PageHeader({ title, badge, description, info, actions, b
                 <Iconify icon="solar:info-circle-linear" width={14} sx={{ color: "text.disabled" }} />
               </Tooltip>
             )}
+            {infoButton}
             {badge}
           </Stack>
           {description && (
@@ -58,6 +60,7 @@ PageHeader.propTypes = {
   badge: PropTypes.node,
   description: PropTypes.node,
   info: PropTypes.node,
+  infoButton: PropTypes.node,
   actions: PropTypes.node,
   back: PropTypes.node,
   sx: PropTypes.object,

@@ -1,7 +1,10 @@
 """Real PostgreSQL lock compatibility and primary-only privacy decisions."""
 
+import json
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
 from unittest import mock
 
 import pytest
@@ -11,8 +14,21 @@ from django.utils import timezone
 
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.project import Project
+from tracer.models.trace import Trace
+from tracer.models.why import COMPLETED, WhyExplanation
 from tracer.services import analysis_retention as retention
-from tracer.tests.test_analysis_retention import instant, report
+from tracer.services.why import explanations
+from tracer.tests.test_analysis_retention import _pair, instant, report
+from tracer.tests.test_source_deletion_fence import blocked_query, worker
+from tracer.tests.test_why_explanations import RUNS, _explanation
+from tracer.tests.test_why_explanations import licensed as licensed
+from tracer.tests.test_why_explanations import services as services
+from tracer.views.trace import _soft_delete_trace_tree
+
+EXPLANATIONS = "/tracer/why/explanations/"
+# What every example pair here quotes (``_pair``).
+QUOTED = "private source text"
+FLIPS = {"worse": 1, "better": 0, "same": 19, "matched_on": "same day"}
 
 
 @pytest.mark.django_db(transaction=True)
@@ -235,3 +251,155 @@ def test_late_live_child_cannot_materialize_under_deleted_project(
         )
         assert not InstantEvalRow.objects.filter(task=task).exists()
         assert EvalTask._base_manager.get(pk=task.id).deleted
+
+
+def _before_behaviour(project):
+    """A change explanation run, on the stubbed reads, through every stage
+    before the behaviour stage."""
+    built = _explanation(project)
+    behaviour = explanations.STAGES.index(explanations.BEHAVIOUR)
+    for stage in RUNS[:behaviour]:
+        stage(str(built.id))
+    return built
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("first", ["deletion", "save"])
+def test_a_pair_whose_trace_is_deleted_while_it_is_saved_is_never_served(
+    auth_client, observe_project, services, licensed, monkeypatch, first
+):
+    """The behaviour stage saves its example pair under the project row's
+    lock, the lock a trace's deletion holds while it retires copies. When
+    the deletion holds the row first, it commits while the save waits, and
+    the save then sees the new source generation and leaves the pair out.
+    When the save holds it first, the deletion waits, then finds the saved
+    pair and retires the explanation, its quoted turns emptied. Either way
+    no read serves the deleted trace's turns, and while the row is held an
+    explanation in another project saves its pair."""
+    monkeypatch.setattr("tfc.ee_gates.forget_analysis_evidence", lambda run_id: None)
+    monkeypatch.setattr(
+        "tracer.services.project_deletion._pause_eval_task_workflows", lambda ids: None
+    )
+    monkeypatch.setattr(
+        "tfc.ee_gates.trace_retention_cutoff", lambda organization_id, **kwargs: None
+    )
+    elsewhere = Project.objects.create(
+        name="Unrelated project",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        model_type=observe_project.model_type,
+        trace_type=observe_project.trace_type,
+    )
+    trace = Trace.objects.create(project=observe_project)
+    quoting = _pair(str(uuid.uuid4()), trace.id.hex)
+    unquoted = _pair(str(uuid.uuid4()), uuid.uuid4().hex)
+    built = _before_behaviour(observe_project)
+    unrelated = _before_behaviour(elsewhere)
+    pair_read, proceed = Event(), Event()
+    module = explanations._behaviour()
+    read = module.summarise
+
+    def summarise(project, start, end, candidate, run=None):
+        found = read(project, start, end, candidate, run)
+        pair = unquoted
+        if project.id == observe_project.id:
+            pair = quoting
+            if first == "deletion":
+                # The pair is read; the deletion takes the row before it is
+                # saved.
+                pair_read.set()
+                assert proceed.wait(10)
+        return {**found, "flips": FLIPS, "example_pair": pair, "pairs_reason": None}
+
+    def behaviour(explanation):
+        """The behaviour stage of ``explanation``, as a worker runs it."""
+        return lambda: explanations.summarise_behaviour(str(explanation.id))
+
+    def delete():
+        return _soft_delete_trace_tree([trace])
+
+    monkeypatch.setattr(module, "summarise", summarise)
+    ready, pid = Event(), []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+
+        def while_held(waiting):
+            """One side holds the project row and ``waiting`` waits for it."""
+            sql = blocked_query(waiting)
+            assert Project._meta.db_table in sql and "FOR NO KEY UPDATE" in sql
+            # No other project's row is held: its explanation saves meanwhile.
+            other = pool.submit(worker, behaviour(unrelated), Event(), [])
+            other.result(timeout=10)
+
+        if first == "deletion":
+            saving = pool.submit(worker, behaviour(built), ready, pid)
+            try:
+                assert ready.wait(5) and pair_read.wait(5)
+                with transaction.atomic():
+                    # The deletion holds the row until this block commits.
+                    delete()
+                    proceed.set()
+                    while_held(pid[0])
+            finally:
+                proceed.set()
+            saving.result(timeout=10)
+        else:
+            keep = explanations._keep
+            deleting = []
+
+            def keep_while_the_deletion_waits(explanation, stage, **parts):
+                if explanation.id == built.id:
+                    # The save holds the row; the deletion starts and waits.
+                    deleting.append(pool.submit(worker, delete, ready, pid))
+                    assert ready.wait(5)
+                    while_held(pid[0])
+                keep(explanation, stage, **parts)
+
+            monkeypatch.setattr(explanations, "_keep", keep_while_the_deletion_waits)
+            explanations.summarise_behaviour(str(built.id))
+            (deleted,) = deleting
+            deleted.result(timeout=10)
+
+    stored = WhyExplanation._base_manager.get(pk=built.pk)
+    summary = stored.result["behaviour"]["summary"]
+    # The counts stay either way, as when a deleted run gives no example.
+    assert summary["flips"] == FLIPS
+    if stored.deleted:
+        # Saved first, then retired: its quoted turns are emptied and the run
+        # cannot finish.
+        pair = summary["example_pair"]
+        assert [pair[side]["turns"] for side in ("before", "after")] == [[], []]
+        with pytest.raises(explanations.Stopped):
+            explanations.save(str(built.id))
+    else:
+        # The save saw the new generation and left the pair out.
+        assert summary["example_pair"] is None
+        explanations.save(str(built.id))
+    # Which side held the row first decides which of the two it is.
+    assert stored.deleted is (first == "save")
+    listed = auth_client.get(EXPLANATIONS, {"project_id": str(observe_project.id)})
+    shown = auth_client.get(f"{EXPLANATIONS}{built.id}/")
+    assert listed.status_code == 200, listed.content
+    assert (str(built.id) in listed.content.decode()) is not stored.deleted
+    assert shown.status_code == (404 if stored.deleted else 200), shown.content
+    for response in (listed, shown):
+        assert QUOTED not in response.content.decode()
+    final = WhyExplanation._base_manager.get(pk=built.pk)
+    assert QUOTED not in json.dumps(final.result)
+    assert Trace._base_manager.get(pk=trace.pk).deleted
+
+    # The explanation in another project kept its pair and serves it.
+    explanations.save(str(unrelated.id))
+    kept = WhyExplanation._base_manager.get(pk=unrelated.pk)
+    assert (kept.deleted, kept.status) == (False, COMPLETED)
+    assert kept.result["behaviour"]["summary"]["example_pair"] == unquoted
+    served = auth_client.get(f"{EXPLANATIONS}{unrelated.id}/")
+    assert served.status_code == 200, served.content
+    example = served.json()["result"]["result"]["behaviour"]["summary"]["example_pair"]
+    assert example == unquoted
+    observe_project.refresh_from_db()
+    elsewhere.refresh_from_db()
+    generations = (
+        observe_project.analysis_source_generation,
+        elsewhere.analysis_source_generation,
+    )
+    assert generations == (1, 0)

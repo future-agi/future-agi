@@ -1,0 +1,448 @@
+import React from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+import ChangeMarkers, {
+  MAX_MARKERS,
+  changeMarkers,
+  placeLabels,
+} from "../ChangeMarkers";
+import {
+  MODEL_EVENT,
+  PROMPT_CAUSE_SOURCES,
+  PROMPT_EVENT,
+  explanation,
+} from "./whyFixtures";
+
+const theme = createTheme({ palette: palette("light") });
+
+// The window the fixture's request covers.
+const FROM = Date.parse("2026-11-18T00:00:00+00:00");
+const TO = Date.parse("2026-12-02T00:00:00+00:00");
+const ONSET = Date.parse("2026-11-24T22:00:00+00:00");
+const RANGE = { from: FROM, to: TO };
+
+// A change no strip row names.
+const change = (id, kind, at, label) => ({
+  id,
+  kind,
+  at,
+  label,
+  ramp: null,
+  origin: `span attribute ${kind}`,
+  ref: id,
+  diff: null,
+});
+
+const withEvents = (extra, result = {}) => {
+  const base = explanation().result;
+  return explanation({
+    result: { events: [...base.events, ...extra], ...result },
+  }).result;
+};
+
+// The fixture with its ruled-out model change 14h after the onset, near it.
+const nearModel = () => {
+  const base = explanation().result;
+  return explanation({
+    result: {
+      events: base.events.map((event) =>
+        event.id === MODEL_EVENT
+          ? { ...event, at: "2026-11-25T12:00:00+00:00" }
+          : event,
+      ),
+    },
+  }).result;
+};
+
+// A partial verdict: no single cause, the prompt change the largest part.
+const partial = () =>
+  explanation({
+    result: {
+      cause_event_id: null,
+      waterfall: [{ kind: "step", event_id: PROMPT_EVENT }],
+      sources: PROMPT_CAUSE_SOURCES.map((row) =>
+        row.source === "prompt" ? { ...row, state: "partly" } : row,
+      ),
+    },
+  }).result;
+
+const renderMarkers = (result, range = RANGE, plot = null) =>
+  render(
+    <ThemeProvider theme={theme}>
+      <ChangeMarkers
+        result={result}
+        from={range.from}
+        to={range.to}
+        plot={plot}
+      />
+    </ThemeProvider>,
+  );
+
+describe("changeMarkers", () => {
+  it("keeps at most three near the onset, the cause first", () => {
+    const result = withEvents([
+      change("kb:1", "kb", "2026-11-24T10:00:00+00:00", "Docs index"),
+      change("tool:1", "tool", "2026-11-25T08:00:00+00:00", "Refund tool"),
+      change("eval:1", "eval", "2026-11-23T12:00:00+00:00", "Tone v4"),
+    ]);
+    const markers = changeMarkers(result, RANGE);
+    expect(markers).toHaveLength(MAX_MARKERS);
+    // Left to right: the nearest change before, the cause on the onset, the
+    // nearest change after. The model change the strip rules out landed
+    // 35h after the onset, too far to count as near it.
+    expect(markers.map((m) => m.label)).toEqual([
+      "Docs index",
+      "Prompt v2.4",
+      "Refund tool",
+    ]);
+    expect(markers.map((m) => m.events[0].state)).toEqual(["", "Cause", ""]);
+  });
+
+  it("keeps a ruled-out change only near the onset", () => {
+    expect(
+      changeMarkers(explanation().result, RANGE).map((m) => m.label),
+    ).toEqual(["Prompt v2.4"]);
+    expect(changeMarkers(nearModel(), RANGE).map((m) => m.label)).toEqual([
+      "Prompt v2.4",
+      "claude-haiku-5-5",
+    ]);
+  });
+
+  it("marks only the cause as the main dot", () => {
+    const markers = changeMarkers(nearModel(), RANGE);
+    expect(markers.map((m) => [m.label, m.main])).toEqual([
+      ["Prompt v2.4", true],
+      ["claude-haiku-5-5", false],
+    ]);
+  });
+
+  it("with only part causes, fills no dot and snaps none to the onset", () => {
+    const result = partial();
+    const [lead] = changeMarkers(result, RANGE);
+    // The largest part still comes first, where it landed.
+    expect(lead.label).toBe("Prompt v2.4");
+    expect(lead.main).toBe(false);
+    expect(lead.t).toBe(Date.parse("2026-11-24T22:10:00+00:00"));
+    expect(lead.events[0].state).toBe("Part cause");
+
+    renderMarkers(result);
+    const dots = screen.getAllByTestId("why-change-marker");
+    expect(dots.map((dot) => dot.getAttribute("data-fill"))).not.toContain(
+      "filled",
+    );
+    expect(screen.queryByTestId("why-change-connector")).toBeNull();
+  });
+
+  it("reads a second measured change on one lane from the waterfall", () => {
+    const earlier = change(
+      "prompt:2",
+      "prompt",
+      "2026-11-24T12:00:00+00:00",
+      "Prompt v2.3",
+    );
+    const result = withEvents([earlier], {
+      waterfall: [
+        { kind: "step", event_id: PROMPT_EVENT },
+        { kind: "step", event_id: "prompt:2" },
+      ],
+    });
+    const markers = changeMarkers(result, RANGE);
+    const byLabel = Object.fromEntries(
+      markers.map((m) => [m.label, m.events[0].state]),
+    );
+    // The strip's prompt row names only the cause.
+    expect(byLabel).toEqual({
+      "Prompt v2.4": "Cause",
+      "Prompt v2.3": "Part cause",
+    });
+  });
+
+  it("reads each change of a joint step as a part cause", () => {
+    const routing = change(
+      "gateway:1",
+      "gateway",
+      "2026-11-24T12:00:00+00:00",
+      "Routing",
+    );
+    const result = withEvents([routing], {
+      cause_event_id: null,
+      waterfall: [{ kind: "joint", event_ids: [PROMPT_EVENT, "gateway:1"] }],
+    });
+    const marker = changeMarkers(result, RANGE).find(
+      (m) => m.label === "Routing",
+    );
+    expect(marker.events[0].state).toBe("Part cause");
+  });
+
+  it("snaps the cause onto the onset, not the minute it landed", () => {
+    const [cause] = changeMarkers(explanation().result, RANGE);
+    expect(cause.t).toBe(ONSET);
+    expect(cause.frac).toBeCloseTo((ONSET - FROM) / (TO - FROM));
+    // Its hover still gives the time it landed.
+    expect(cause.events[0].when).toBe("Nov 24, 22:10 UTC");
+  });
+
+  it("puts changes less than an hour apart on one dot, 'A + B'", () => {
+    const result = withEvents([
+      change("gateway:1", "gateway", "2026-11-24T22:40:00+00:00", "Routing"),
+    ]);
+    const [first] = changeMarkers(result, RANGE);
+    expect(first.label).toBe("Prompt v2.4 + Routing");
+    expect(first.main).toBe(true);
+    expect(first.events.map((e) => e.id)).toEqual([PROMPT_EVENT, "gateway:1"]);
+  });
+
+  it("keeps changes an hour or more apart on their own dots", () => {
+    const result = withEvents([
+      change("gateway:1", "gateway", "2026-11-24T23:10:00+00:00", "Routing"),
+    ]);
+    const labels = changeMarkers(result, RANGE).map((m) => m.label);
+    expect(labels).toContain("Prompt v2.4");
+    expect(labels).toContain("Routing");
+  });
+
+  it("groups changes by when they landed, not by the cause's place", () => {
+    // 55 minutes after the cause landed, 65 after the onset it is drawn on.
+    const result = withEvents([
+      change("gateway:1", "gateway", "2026-11-24T23:05:00+00:00", "Routing"),
+    ]);
+    expect(changeMarkers(result, RANGE).map((m) => [m.label, m.t])).toEqual([
+      ["Prompt v2.4 + Routing", ONSET],
+    ]);
+  });
+
+  it("keeps a cause that landed hours before the onset with its neighbour", () => {
+    const base = explanation().result;
+    const early = base.events.map((event) =>
+      event.id === PROMPT_EVENT
+        ? { ...event, at: "2026-11-24T19:00:00+00:00" }
+        : event,
+    );
+    const neighbour = change(
+      "gateway:1",
+      "gateway",
+      "2026-11-24T19:40:00+00:00",
+      "Routing",
+    );
+    const result = explanation({
+      result: { events: [...early, neighbour] },
+    }).result;
+    const markers = changeMarkers(result, RANGE);
+    expect(markers.map((m) => [m.label, m.main, m.t])).toEqual([
+      ["Prompt v2.4 + Routing", true, ONSET],
+    ]);
+  });
+
+  it("puts dots too close to tell apart on the plot on one", () => {
+    const result = withEvents([
+      change("gateway:1", "gateway", "2026-11-24T23:10:00+00:00", "Routing"),
+    ]);
+    // 14 days over 700px: the 70 minutes between them are about 2px.
+    const markers = changeMarkers(result, { ...RANGE, width: 700 });
+    expect(markers.map((m) => [m.label, m.main])).toEqual([
+      ["Prompt v2.4 + Routing", true],
+    ]);
+    expect(markers[0].t).toBe(ONSET);
+    expect(markers[0].events.map((e) => e.id)).toEqual([
+      PROMPT_EVENT,
+      "gateway:1",
+    ]);
+  });
+
+  it("leaves out an unnamed change far from the onset", () => {
+    const result = withEvents([
+      change("kb:1", "kb", "2026-11-19T00:00:00+00:00", "Docs index"),
+    ]);
+    const labels = changeMarkers(result, RANGE).map((m) => m.label);
+    expect(labels).not.toContain("Docs index");
+  });
+
+  it("draws nothing outside the plot, and nothing with no onset in it", () => {
+    // The plot ends before the model change, near the onset as it is.
+    const short = { from: FROM, to: Date.parse("2026-11-25T06:00:00Z") };
+    expect(
+      changeMarkers(nearModel(), short).map((m) => m.events[0].id),
+    ).not.toContain(MODEL_EVENT);
+    const noOnset = explanation({
+      result: { change: { onset: null, segments: [], is_noise: true } },
+    }).result;
+    expect(changeMarkers(noOnset, RANGE)).toEqual([]);
+    const later = { from: Date.parse("2026-11-25T00:00:00Z"), to: TO };
+    expect(changeMarkers(explanation().result, later)).toEqual([]);
+    expect(changeMarkers(explanation().result, {})).toEqual([]);
+  });
+});
+
+describe("placeLabels", () => {
+  const PLOT = { left: 0, width: 700 };
+  const marker = (key, frac, label, main = false) => ({
+    key,
+    frac,
+    label,
+    main,
+    events: [],
+  });
+
+  it("puts a label right, else left, and drops a dot with no room", () => {
+    const placed = placeLabels(
+      [
+        marker("cause", 0.5, "Prompt v2.4", true),
+        // Its label would run over the cause's on either side.
+        marker("crowded", 0.52, "A label too long to fit anywhere"),
+        // Near the right edge: its label turns to the left.
+        marker("edge", 0.99, "Routing"),
+      ],
+      PLOT,
+    );
+    expect(placed.map((m) => [m.key, m.onLeft])).toEqual([
+      ["cause", false],
+      ["edge", true],
+    ]);
+    expect(placed[0].x).toBe(350);
+  });
+
+  it("always keeps the main dot, its label cut to the room left", () => {
+    const [main] = placeLabels([marker("cause", 0.5, "Prompt v2.4", true)], {
+      left: 0,
+      width: 40,
+    });
+    expect(main.key).toBe("cause");
+    expect(main.maxWidth).toBe(10);
+  });
+
+  it("places dots on the plot's edges", () => {
+    const [last] = placeLabels([marker("cause", 1, "Prompt v2.4", true)], PLOT);
+    expect(last.onLeft).toBe(true);
+    expect(last.maxWidth).toBeGreaterThan(0);
+    const placed = placeLabels(
+      [marker("cause", 0, "Prompt v2.4", true), marker("next", 0.5, "Routing")],
+      PLOT,
+    );
+    expect(placed.map((m) => [m.key, m.onLeft])).toEqual([
+      ["cause", false],
+      ["next", false],
+    ]);
+  });
+});
+
+describe("ChangeMarkers", () => {
+  it("draws the cause filled with a dashed line up, the others hollow", () => {
+    renderMarkers(nearModel());
+    const row = screen.getByTestId("why-change-markers");
+    const dots = within(row).getAllByTestId("why-change-marker");
+    expect(dots.map((dot) => dot.getAttribute("data-fill"))).toEqual([
+      "filled",
+      "hollow",
+    ]);
+    expect(screen.getAllByTestId("why-change-connector")).toHaveLength(1);
+    expect(within(row).getByText("Prompt v2.4")).toBeInTheDocument();
+    expect(within(row).getByText("claude-haiku-5-5")).toBeInTheDocument();
+  });
+
+  it("runs the dashed line up to the plot once the chart reports it", () => {
+    renderMarkers(explanation().result, RANGE, {
+      left: 48,
+      width: 700,
+      bottom: 190,
+    });
+    const line = screen.getByTestId("why-change-connector");
+    expect(getComputedStyle(line).top).toBe("190px");
+    const dot = screen.getByTestId("why-change-marker");
+    expect(parseFloat(getComputedStyle(dot).left)).toBeCloseTo(
+      48 + ((ONSET - FROM) / (TO - FROM)) * 700,
+    );
+  });
+
+  it("names each dot with its label, time and what the run found", () => {
+    renderMarkers(nearModel());
+    expect(
+      screen.getByRole("button", {
+        name: "Prompt v2.4, Nov 24, 22:10 UTC, Cause",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "claude-haiku-5-5, Nov 25, 12:00 UTC, Not it",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the time, the state word and the origin on hover", async () => {
+    renderMarkers(explanation().result);
+    fireEvent.mouseOver(
+      screen.getByRole("button", {
+        name: "Prompt v2.4, Nov 24, 22:10 UTC, Cause",
+      }),
+    );
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Nov 24, 22:10 UTC · Cause");
+    expect(tip).toHaveTextContent("Prompt v2.4");
+    expect(tip).toHaveTextContent("span attribute prompt_version");
+  });
+
+  it("lists both changes in the hover of a shared dot", async () => {
+    renderMarkers(
+      withEvents([
+        change("gateway:1", "gateway", "2026-11-24T22:40:00+00:00", "Routing"),
+      ]),
+    );
+    fireEvent.mouseOver(
+      screen.getByRole("button", { name: /^Prompt v2\.4 \+ Routing,/ }),
+    );
+    const tip = await screen.findByRole("tooltip");
+    expect(within(tip).getByText("Prompt v2.4")).toBeInTheDocument();
+    expect(within(tip).getByText("Routing")).toBeInTheDocument();
+    expect(within(tip).getByText("Nov 24, 22:40 UTC")).toBeInTheDocument();
+  });
+
+  it("scrolls to the cause row on a click, when the page shows one", () => {
+    const scrollIntoView = vi.fn();
+    const row = document.createElement("div");
+    row.setAttribute("data-testid", "why-cause-row");
+    row.setAttribute("data-event", PROMPT_EVENT);
+    row.scrollIntoView = scrollIntoView;
+    document.body.appendChild(row);
+    try {
+      renderMarkers(explanation().result);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Prompt v2.4, Nov 24, 22:10 UTC, Cause",
+        }),
+      );
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      row.remove();
+    }
+  });
+
+  it("does nothing on a click when its change has no cause row", () => {
+    // The page shows a row for the cause only.
+    const scrollIntoView = vi.fn();
+    const row = document.createElement("div");
+    row.setAttribute("data-testid", "why-cause-row");
+    row.setAttribute("data-event", PROMPT_EVENT);
+    row.scrollIntoView = scrollIntoView;
+    document.body.appendChild(row);
+    try {
+      renderMarkers(nearModel());
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "claude-haiku-5-5, Nov 25, 12:00 UTC, Not it",
+        }),
+      );
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      row.remove();
+    }
+  });
+
+  it("renders nothing with no changes to mark", () => {
+    const noOnset = explanation({
+      result: { change: { onset: null, segments: [], is_noise: true } },
+    }).result;
+    renderMarkers(noOnset);
+    expect(screen.queryByTestId("why-change-markers")).toBeNull();
+  });
+});

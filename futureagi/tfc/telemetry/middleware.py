@@ -46,10 +46,12 @@ logger = structlog.get_logger(__name__)
 # Defaults
 DEFAULT_MAX_BODY_SIZE = 8192
 DEFAULT_MAX_ITEMS = 50
+WHY_COMPARE_PATH = "/tracer/why/compare/"
 # Paths whose bodies are never recorded. A "*" stands for one path segment,
 # such as an id.
 SENSITIVE_BODY_PATH_PREFIXES = (
     "/telemetry/",
+    WHY_COMPARE_PATH,
     "/saml2_auth/",
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-jobs/secret-values/",
@@ -84,6 +86,12 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # An agent step's detail carries its raw port payloads and error message,
     # and is polled while the step runs.
     "/agent-playground/executions/*/nodes/",
+    "/tracer/instant-eval/recent/",
+    # A change explanation's question and its saved copy carry filter values
+    # taken from span attributes.
+    "/tracer/why/explanations/",
+    # A change explanation's example pair quotes two runs' transcripts.
+    "/tracer/why/behaviour/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
@@ -110,6 +118,9 @@ def sensitive_path_pattern(prefix: str) -> re.Pattern[str]:
     Django redirects it), with a format suffix such as ".json", or before a query."""
     stem = re.escape(prefix.rstrip("/")).replace(r"\*", "[^/]+")
     return re.compile(stem + r"(?:[/.?#]|$)")
+
+
+WHY_COMPARE_PATH_PATTERN = sensitive_path_pattern(WHY_COMPARE_PATH)
 
 
 def sensitive_exact_path_pattern(path: str) -> re.Pattern[str]:
@@ -163,7 +174,10 @@ def is_sensitive_body_path(path: str, method: str | None = None) -> bool:
 
 
 def recorded_path(request: HttpRequest) -> str:
-    """Path for telemetry and request logs, without detail IDs on updates."""
+    """Path for telemetry and request logs, without detail IDs on updates. A
+    change comparison is its bare route, whatever its mount or format suffix."""
+    if WHY_COMPARE_PATH_PATTERN.match(request.path_info):
+        return WHY_COMPARE_PATH
     for methods, pattern in SENSITIVE_UPDATE_BODY_PATHS:
         if request.method in methods and (match := pattern.match(request.path_info)):
             prefix = request.META.get("SCRIPT_NAME", "").rstrip("/")
@@ -356,7 +370,7 @@ class OTelContextMiddleware:
             span.set_attribute("http.url", url)
 
             # Query parameters (masked)
-            if request.GET:
+            if path != WHY_COMPARE_PATH and request.GET:
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute("http.query_params", _safe_json(params))
 

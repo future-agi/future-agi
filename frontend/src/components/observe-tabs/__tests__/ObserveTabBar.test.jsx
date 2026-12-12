@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
+  act,
   render,
   screen,
   fireEvent,
@@ -8,9 +9,11 @@ import {
   cleanup,
 } from "src/utils/test-utils";
 import React from "react";
+import { Route, Routes } from "react-router-dom";
 import ObserveTabBar, { typingInto } from "../ObserveTabBar";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import { setTopicsTabOverride } from "src/sections/insights-hub/topicsTabFlag";
 
 // Creating a view needs edit rights on Observe projects in this workspace.
 const workspace = vi.hoisted(() => ({
@@ -51,14 +54,27 @@ const renderWithCtx = ({
   activeTab = "traces",
   selectedTab,
   projectSource,
+  projectName,
   canSaveView,
   onTabChange = () => {},
+  // Mount the bar on "/" only, as Observe's route does, so leaving unmounts it.
+  routed = false,
 } = {}) => {
   // resolveTabType reads selectedTab from the URL (not getTabType).
   window.history.pushState(
     {},
     "Test page",
     selectedTab ? `/?selectedTab=${selectedTab}` : "/",
+  );
+  const bar = (
+    <ObserveTabBar
+      projectId="p1"
+      activeTab={activeTab}
+      onTabChange={onTabChange}
+      projectSource={projectSource}
+      projectName={projectName}
+      canSaveView={canSaveView}
+    />
   );
   return render(
     <ObserveHeaderContext.Provider
@@ -71,13 +87,14 @@ const renderWithCtx = ({
         getViewConfig,
       }}
     >
-      <ObserveTabBar
-        projectId="p1"
-        activeTab={activeTab}
-        onTabChange={onTabChange}
-        projectSource={projectSource}
-        canSaveView={canSaveView}
-      />
+      {routed ? (
+        <Routes>
+          <Route path="/" element={bar} />
+          <Route path="*" element={<div>Another page</div>} />
+        </Routes>
+      ) : (
+        bar
+      )}
     </ObserveHeaderContext.Provider>,
   );
 };
@@ -417,6 +434,255 @@ describe("ObserveTabBar — Insights hub link-out", () => {
         name: "Open in Insights hub, Enterprise feature",
       }),
     ).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+  });
+});
+
+// With topicsTab on too, the hub opens a project on Topics, which reads
+// Insights reports, so the link's mark follows the Insights capability.
+describe("ObserveTabBar — Insights hub link-out with Topics on", () => {
+  const LOCKED = "Open in Insights hub, Enterprise feature";
+
+  beforeEach(() => {
+    mockSavedViewsList = [];
+    capabilities.denied = new Set();
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+  });
+
+  afterEach(() => {
+    cleanup();
+    setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
+  });
+
+  it("opens this project's Topics in the hub", () => {
+    renderWithCtx();
+    expect(
+      screen.getByRole("link", { name: "Open in Insights hub" }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
+  });
+
+  it("is marked when Insights is denied", () => {
+    capabilities.denied = new Set(["insights"]);
+    renderWithCtx();
+    expect(screen.getByRole("link", { name: LOCKED })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/topics",
+    );
+  });
+
+  it("is not marked when only Instant eval is denied", () => {
+    capabilities.denied = new Set(["instant_eval"]);
+    renderWithCtx();
+    expect(
+      screen.getByRole("link", { name: "Open in Insights hub" }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
+  });
+
+  it("still opens a voice project's Ask", () => {
+    renderWithCtx({ projectSource: "simulator" });
+    expect(
+      screen.getByRole("link", { name: "Open in Insights hub" }),
+    ).toHaveAttribute("href", "/dashboard/insights/p1/ask");
+  });
+});
+
+// With both flags on, the link-out's tooltip names the project and its hub
+// tabs, and T opens Topics where the project has it.
+describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
+  const hubLink = () => document.querySelector("[data-insights-hub-link]");
+  const tooltipOf = async (element) => {
+    fireEvent.mouseOver(element);
+    return (await screen.findByRole("tooltip")).textContent;
+  };
+  const press = (key, target = document) => fireEvent.keyDown(target, { key });
+
+  beforeEach(() => {
+    mockSavedViewsList = [];
+    capabilities.denied = new Set();
+  });
+
+  afterEach(() => {
+    cleanup();
+    setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
+  });
+
+  it("names the project and its tabs, with the T hint, when Topics is on", async () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx({ projectName: "Support bot" });
+    expect(await tooltipOf(hubLink())).toBe(
+      "Opens Insights for Support bot: Topics, Ask and Reports · Press T",
+    );
+  });
+
+  it("says this project when the name is not known", async () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx();
+    expect(await tooltipOf(hubLink())).toBe(
+      "Opens Insights for this project: Topics, Ask and Reports · Press T",
+    );
+  });
+
+  it("names only Ask, with no T hint, for a voice project", async () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx({ projectSource: "simulator", projectName: "Concierge" });
+    expect(await tooltipOf(hubLink())).toBe(
+      "Opens Insights for Concierge: Ask",
+    );
+  });
+
+  it("keeps the marked tooltip's Enterprise prefix", async () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    capabilities.denied = new Set(["insights"]);
+    renderWithCtx({ projectName: "Support bot" });
+    expect(await tooltipOf(hubLink())).toBe(
+      "Enterprise feature · Opens Insights for Support bot: Topics, Ask and Reports · Press T",
+    );
+  });
+
+  it("keeps the old tooltip while the topicsTab flag is off", async () => {
+    setInsightsHubOverride(true);
+    renderWithCtx({ projectName: "Support bot" });
+    expect(await tooltipOf(hubLink())).toBe("Open in Insights hub");
+  });
+
+  it.each(["t", "T"])("opens this project's Topics on %s", (key) => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    const onTabChange = vi.fn();
+    renderWithCtx({ onTabChange });
+    press(key);
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+    expect(onTabChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the insightsHub flag is off", { hub: false, topics: true }],
+    ["the topicsTab flag is off", { hub: true, topics: false }],
+  ])("does nothing on T when %s", (_label, { hub, topics }) => {
+    setInsightsHubOverride(hub);
+    setTopicsTabOverride(topics);
+    const onTabChange = vi.fn();
+    renderWithCtx({ onTabChange });
+    press("t");
+    expect(window.location.pathname).toBe("/");
+    expect(onTabChange).not.toHaveBeenCalled();
+  });
+
+  it("does nothing on T for a voice project", () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx({ projectSource: "simulator" });
+    press("t");
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it.each([
+    ["an input", "<input />"],
+    ["a textarea", "<textarea></textarea>"],
+    ["an editable element", '<div contenteditable="true" tabindex="0"></div>'],
+    ["a select", "<select><option>One</option></select>"],
+    ["a textbox role", '<div role="textbox" tabindex="0"></div>'],
+  ])("does not take T typed into %s", (_label, html) => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx();
+    const host = document.createElement("div");
+    host.innerHTML = html;
+    document.body.appendChild(host);
+    const field = host.firstElementChild;
+    try {
+      field.focus();
+      press("t", field);
+      expect(window.location.pathname).toBe("/");
+    } finally {
+      host.remove();
+    }
+  });
+
+  // Each is followed by a plain T on the same target, which does open Topics.
+  it.each([
+    ["a held key's repeat", { repeat: true }],
+    ["an IME composition", { isComposing: true }],
+    ["an IME composition reported as key code 229", { keyCode: 229 }],
+    ["Ctrl+T", { ctrlKey: true }],
+    ["Cmd+T", { metaKey: true }],
+    ["Alt+T", { altKey: true }],
+  ])("does not take %s as T", (_label, init) => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    const onTabChange = vi.fn();
+    renderWithCtx({ onTabChange });
+    fireEvent.keyDown(document.body, { key: "t", ...init });
+    expect(window.location.pathname).toBe("/");
+    fireEvent.keyDown(document.body, { key: "t" });
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+    expect(onTabChange).not.toHaveBeenCalled();
+  });
+
+  it("does not take T while the Save view popover holds focus", async () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx();
+    // Focused first, so closing the popover hands focus back to it.
+    document.querySelector("[data-create-view-btn]").focus();
+    clickCreateViewButton();
+    const input = await screen.findByRole("textbox");
+    const popover = input.closest(".MuiPopover-root");
+    expect(popover).not.toBeNull();
+    fireEvent.change(input, { target: { value: "Draft view" } });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    press("t", cancel);
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByRole("textbox")).toHaveValue("Draft view");
+
+    // Closed, the popover no longer holds T.
+    fireEvent.click(cancel);
+    await waitFor(() => expect(popover).not.toBeInTheDocument());
+    press("t");
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+  });
+
+  it("stops taking T when a flag turns off while it is mounted", () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx();
+    act(() => setTopicsTabOverride(false));
+    const entries = window.history.length;
+    press("t");
+    expect(window.location.pathname).toBe("/");
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("takes T no more once it has left Observe", () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    renderWithCtx({ routed: true });
+    press("t");
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+    // The bar unmounted with Observe's route.
+    expect(screen.getByText("Another page")).toBeInTheDocument();
+    expect(document.querySelector("[data-insights-hub-link]")).toBeNull();
+    const entries = window.history.length;
+    press("t");
+    expect(window.location.pathname).toBe("/dashboard/insights/p1/topics");
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("leaves A on the Insights tab", () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    const onTabChange = vi.fn();
+    renderWithCtx({ onTabChange });
+    press("a");
+    expect(onTabChange).toHaveBeenCalledWith("insights");
+    expect(window.location.pathname).toBe("/");
   });
 });
 

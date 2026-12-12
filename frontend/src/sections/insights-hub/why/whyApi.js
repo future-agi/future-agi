@@ -1,0 +1,3433 @@
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
+import {
+  INTERACTIVE_REQUEST_TIMEOUT_MS,
+  PROPERTY_CATALOG_LEGACY_PAGE_SIZE,
+} from "src/config/runtime_limits";
+import { errorStatus } from "src/sections/projects/requestErrors";
+import { WHY_SEED_SOURCE } from "src/sections/projects/observeHandoff";
+
+// The saved change explanation the explainer page shows, and the pure
+// readers that turn its snapshot into what the page draws. Every field of
+// the snapshot may be missing or null (an older or partial run), so each
+// reader falls back to an honest empty answer instead of a made-up one.
+
+// ---------------------------------------------------------------- request
+
+export const whyKeys = {
+  explanation: (explanationId) => ["why", "explanation", explanationId],
+  // A split read is the same read whenever its body is.
+  split: (body) => ["why", "split", body],
+  // Every list of a project's releases starts with this key.
+  projectMarkers: (projectId) => ["why", "markers", projectId],
+  markers: (projectId, recent = false, window = null) => [
+    "why",
+    "markers",
+    projectId,
+    recent ? "recent" : "all",
+    ...(window ? [window.start, window.end] : []),
+  ],
+  promptVersion: (versionId) => ["why", "prompt-version", versionId],
+  evalMeasures: (projectId) => ["why", "eval-measures", projectId],
+};
+
+// A run still working: the page polls until it completes or fails.
+export const OPEN_STATUSES = ["pending", "running"];
+export const POLL_MS = 2000;
+// Refusals that a retry does not change.
+const FINAL_ERRORS = new Set([400, 401, 402, 403, 404]);
+
+/** Whether a read refused with this HTTP status can work on a retry. */
+export const isFinalError = (status) => FINAL_ERRORS.has(status);
+
+// The code a split read answers with when only its eval is gone from the
+// project: the project itself is still there to read.
+const EVAL_GONE = "eval_not_found";
+const ACCESS_REFUSALS = new Set([402, 403, 404]);
+
+/**
+ * Whether a read was refused because the project (or Insights) is out of
+ * this person's reach: no access, no licence, or no project. An eval that
+ * is gone from a readable project is not such a refusal.
+ */
+export function isAccessRefusal(error) {
+  if (!ACCESS_REFUSALS.has(errorStatus(error))) return false;
+  const code = error?.response?.data?.code ?? error?.code;
+  return code !== EVAL_GONE;
+}
+
+/**
+ * The read's refetchInterval: every POLL_MS while the run is still
+ * working, and not at all once the read has failed (the page then offers a
+ * retry instead).
+ */
+export const pollInterval = (query) =>
+  query?.state?.status !== "error" &&
+  OPEN_STATUSES.includes(query?.state?.data?.status)
+    ? POLL_MS
+    : false;
+
+/** The read's retry: twice, except for a refusal a retry does not change. */
+export const shouldRetry = (count, error) =>
+  !FINAL_ERRORS.has(errorStatus(error)) && count < 2;
+
+/**
+ * One explanation: `{status, stage, progress, request, result, …}`. The
+ * path is resolved here, inside the read, so a path missing from the
+ * generated contract fails the read instead of the page's render.
+ */
+export async function fetchExplanation(explanationId, signal) {
+  const response = await axios.get(
+    apiPath("/tracer/why/explanations/{explanation_id}/", {
+      explanation_id: explanationId,
+    }),
+    { signal },
+  );
+  return response?.data?.result ?? null;
+}
+
+export function useWhyExplanation(explanationId, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: whyKeys.explanation(explanationId),
+    queryFn: ({ signal }) => fetchExplanation(explanationId, signal),
+    enabled: enabled && Boolean(explanationId),
+    refetchInterval: pollInterval,
+    refetchOnWindowFocus: false,
+    retry: shouldRetry,
+  });
+}
+
+// ---------------------------------------------------------------- lanes
+
+// The eight places a change can come from, in the strip's lane order. The
+// ids are the backend's lane keys.
+export const LANES = [
+  "prompt",
+  "model",
+  "agent",
+  "tool",
+  "kb",
+  "gateway",
+  "eval",
+  "traffic",
+];
+
+/** The chip's word for a lane. */
+export const LANE_WORD = {
+  prompt: "Prompt",
+  model: "Model",
+  agent: "Agent",
+  tool: "Tool",
+  kb: "KB",
+  gateway: "Gateway",
+  eval: "Eval",
+  traffic: "Traffic",
+};
+
+/** The lane's full name, for the popover and the chip's label. */
+export const LANE_LABEL = {
+  prompt: "Prompts",
+  model: "Model & provider",
+  agent: "Agent versions",
+  tool: "Tools & APIs",
+  kb: "Knowledge base",
+  gateway: "Gateway",
+  eval: "Evals",
+  traffic: "Kinds of requests",
+};
+
+export const LANE_ICON = {
+  prompt: "solar:notes-linear",
+  model: "solar:cpu-bolt-linear",
+  agent: "solar:branching-paths-up-linear",
+  tool: "solar:tuning-2-linear",
+  kb: "solar:book-2-linear",
+  gateway: "solar:routing-2-linear",
+  eval: "solar:checklist-linear",
+  traffic: "solar:users-group-rounded-linear",
+};
+
+export const STATE = Object.freeze({
+  CAUSE: "cause",
+  PARTLY: "partly",
+  NOT_IT: "not_it",
+  AFTER: "after",
+  NOT_TESTED: "not_tested",
+  NO_CHANGE: "no_change",
+  NOT_CONNECTED: "not_connected",
+});
+
+// The strip reads "what it is" first, then "what it isn't", then the lanes
+// with nothing to read.
+export const STATE_ORDER = [
+  STATE.CAUSE,
+  STATE.PARTLY,
+  STATE.NOT_IT,
+  STATE.AFTER,
+  STATE.NOT_TESTED,
+  STATE.NO_CHANGE,
+  STATE.NOT_CONNECTED,
+];
+
+/** The word in front of a state's group of chips; no-change has none. */
+export const GROUP_LABEL = {
+  [STATE.CAUSE]: "Cause",
+  [STATE.PARTLY]: "Part cause",
+  [STATE.NOT_IT]: "Not it",
+  [STATE.AFTER]: "Came after",
+  [STATE.NOT_TESTED]: "Not checked",
+  [STATE.NO_CHANGE]: null,
+  [STATE.NOT_CONNECTED]: "Connect",
+};
+
+/** The state in words, for the popover and screen readers. */
+export const STATE_WORD = {
+  [STATE.CAUSE]: "Cause",
+  [STATE.PARTLY]: "Part cause",
+  [STATE.NOT_IT]: "Not it",
+  [STATE.AFTER]: "Came after",
+  [STATE.NOT_TESTED]: "Not checked",
+  [STATE.NO_CHANGE]: "No change",
+  [STATE.NOT_CONNECTED]: "Not connected",
+};
+
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+
+/**
+ * A chip's accessible name: the word it shows first (so a voice command
+ * that says it matches), the lane's full name when that is not the same
+ * word, then the state, e.g. "KB (Knowledge base), Not connected".
+ */
+export function chipName(lane, state) {
+  const word = LANE_WORD[lane] ?? String(lane);
+  const label = LANE_LABEL[lane] ?? word;
+  const name = label.startsWith(word) ? label : `${word} (${label})`;
+  return STATE_WORD[state] ? `${name}, ${STATE_WORD[state]}` : name;
+}
+
+// Lanes the run itself found with no data source (`result.lanes`).
+function unconnectedLanes(result) {
+  const rows = Array.isArray(result?.lanes) ? result.lanes : [];
+  return new Set(
+    rows
+      .filter((row) => row && row.state === STATE.NOT_CONNECTED)
+      .map((row) => row.source),
+  );
+}
+
+/**
+ * The strip's eight chips in display order: by state, then lane order. A
+ * lane the snapshot does not report, reports in a state the page does not
+ * know, or that the run found with no data source, reads not connected: it
+ * was not checked, so it never shows as "no change".
+ */
+export function stripSources(result) {
+  const rows = Array.isArray(result?.sources) ? result.sources : [];
+  const byLane = new Map();
+  rows.forEach((row) => {
+    if (row && LANES.includes(row.source) && !byLane.has(row.source)) {
+      byLane.set(row.source, row);
+    }
+  });
+  const unconnected = unconnectedLanes(result);
+  return LANES.map((lane, index) => {
+    const row = byLane.get(lane);
+    let state = STATE_ORDER.includes(row?.state)
+      ? row.state
+      : STATE.NOT_CONNECTED;
+    if (state === STATE.NO_CHANGE && unconnected.has(lane)) {
+      state = STATE.NOT_CONNECTED;
+    }
+    return {
+      lane,
+      state,
+      word: isText(row?.word) ? row.word : "",
+      reason: isText(row?.reason) ? row.reason : null,
+      origin: isText(row?.origin) ? row.origin : "",
+      eventId: isText(row?.event_id) ? row.event_id : null,
+      index,
+    };
+  }).sort(
+    (a, b) =>
+      STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) ||
+      a.index - b.index,
+  );
+}
+
+/** Consecutive chips of one state, each group once with its label. */
+export function groupSources(sources) {
+  const groups = [];
+  sources.forEach((source) => {
+    const last = groups[groups.length - 1];
+    if (last && last.state === source.state) last.sources.push(source);
+    else {
+      groups.push({
+        state: source.state,
+        label: GROUP_LABEL[source.state],
+        sources: [source],
+      });
+    }
+  });
+  return groups;
+}
+
+// ---------------------------------------------------------------- verdict
+
+export const CONFIDENCE = Object.freeze({
+  VERY_LIKELY: "very_likely",
+  LIKELY: "likely",
+  TIMING_ONLY: "timing_only",
+  CANT_SEPARATE: "cant_separate",
+});
+
+export const CONFIDENCE_WORD = {
+  [CONFIDENCE.VERY_LIKELY]: "Very likely",
+  [CONFIDENCE.LIKELY]: "Likely",
+  [CONFIDENCE.TIMING_ONLY]: "Only timing so far",
+  [CONFIDENCE.CANT_SEPARATE]: "Can't separate yet",
+};
+
+/**
+ * How sure the page says it is. The server already caps the verdict at
+ * "Likely" while a lane is not checked; the page holds the same cap, so a
+ * snapshot that says otherwise is never shown stronger than its strip.
+ */
+export function shownConfidence(result, sources = stripSources(result)) {
+  const confidence = result?.confidence;
+  if (!CONFIDENCE_WORD[confidence]) return null;
+  const capped =
+    sources.some((source) => source.state === STATE.NOT_CONNECTED) ||
+    (Array.isArray(result?.confidence_capped_by) &&
+      result.confidence_capped_by.length > 0);
+  if (confidence === CONFIDENCE.VERY_LIKELY && capped) return CONFIDENCE.LIKELY;
+  return confidence;
+}
+
+/**
+ * The first line of the headline's ⓘ: how sure, in a word, and for a
+ * "Likely" held there by sources that were not checked, how many, e.g.
+ * "Likely · 6 sources not connected". Null with no confidence.
+ */
+export function confidenceLine(result, sources = stripSources(result)) {
+  const shown = shownConfidence(result, sources);
+  if (!shown) return null;
+  const word = CONFIDENCE_WORD[shown];
+  if (shown !== CONFIDENCE.LIKELY) return word;
+  const missing = new Set(
+    sources
+      .filter((source) => source.state === STATE.NOT_CONNECTED)
+      .map((source) => source.lane),
+  );
+  const named = Array.isArray(result?.confidence_capped_by)
+    ? result.confidence_capped_by
+    : [];
+  // Lanes the server names that the strip shows as read: their read failed.
+  const unread = new Set(
+    named.filter((lane) => LANES.includes(lane) && !missing.has(lane)),
+  );
+  const noun = (n) => `${n} source${n === 1 ? "" : "s"}`;
+  if (missing.size && unread.size) {
+    const total = noun(missing.size + unread.size);
+    const split = `${missing.size} not connected, ${unread.size} not read`;
+    return `${word} · ${total}: ${split}`;
+  }
+  if (missing.size) return `${word} · ${noun(missing.size)} not connected`;
+  if (unread.size) return `${word} · ${noun(unread.size)} not read`;
+  return word;
+}
+
+// Checks that did not run say nothing about this verdict.
+const UNRUN_CHECKS = new Set(["not_applicable", "not_available"]);
+
+/** The checks the headline's ⓘ lists: those that ran, passed or failed. */
+export function shownChecks(result) {
+  const checks = Array.isArray(result?.checks) ? result.checks : [];
+  return checks.filter(
+    (check) =>
+      check &&
+      (isText(check.label) || isText(check.text)) &&
+      !UNRUN_CHECKS.has(check.state),
+  );
+}
+
+/** The change that leads: the cause, or else the largest measured part. */
+export function leadEventId(result) {
+  if (isText(result?.cause_event_id)) return result.cause_event_id;
+  const steps = Array.isArray(result?.waterfall) ? result.waterfall : [];
+  const step = steps.find((s) => s?.kind === "step" && isText(s.event_id));
+  return step ? step.event_id : null;
+}
+
+export function eventById(result, eventId) {
+  if (!eventId || !Array.isArray(result?.events)) return null;
+  return result.events.find((event) => event?.id === eventId) ?? null;
+}
+
+/**
+ * The same-days comparison for a change, when both sides carry a value:
+ * `{ withValue, withoutValue, withCi, withoutCi, withN, withoutN, effect,
+ * reweighted, balanced }`. `effect` is the gap inside each day and
+ * `reweighted` the gap inside each day and mix of what else the traces ran.
+ * `balanced` is false when the two groups ran on different mixes (the
+ * ranges then describe the reweighted gap), true when they are alike, and
+ * null when that was not checked or the groups are too small to tell.
+ */
+export function comparisonFor(result, eventId) {
+  const cmp = eventId ? result?.comparisons?.[eventId] : null;
+  const got = cmp?.with;
+  const other = cmp?.without;
+  if (!isNumber(got?.value) || !isNumber(other?.value)) return null;
+  const balanced = cmp.balance?.balanced;
+  return {
+    withValue: got.value,
+    withoutValue: other.value,
+    withCi: isNumber(got.ci) ? got.ci : null,
+    withoutCi: isNumber(other.ci) ? other.ci : null,
+    withN: isNumber(got.n) ? got.n : null,
+    withoutN: isNumber(other.n) ? other.n : null,
+    effect: isNumber(cmp.effect) ? cmp.effect : null,
+    reweighted: isNumber(cmp.reweighted_effect) ? cmp.reweighted_effect : null,
+    balanced: typeof balanced === "boolean" ? balanced : null,
+  };
+}
+
+// ---------------------------------------------------------------- numbers
+
+/** A time from the snapshot in ms, or null when it does not parse. */
+export function timeOf(value) {
+  const t = Date.parse(value ?? "");
+  return Number.isFinite(t) ? t : null;
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+const pad = (n) => String(n).padStart(2, "0");
+
+/** "Nov 24, 22:10 UTC", or "" for a time that does not parse. */
+export function formatWhen(value) {
+  const t = timeOf(value);
+  if (t === null) return "";
+  const d = new Date(t);
+  const day = `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  return `${day}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
+}
+
+const dayOf = (value) => formatWhen(value).split(",")[0];
+
+/**
+ * "Nov 18 – Dec 1" from an explanation's window `{start, end}`, or "". The
+ * window's end is exclusive, so its last day is the day of the moment
+ * before it.
+ */
+export function windowText(range) {
+  const start = dayOf(range?.start);
+  const end = timeOf(range?.end);
+  const last = end === null ? "" : dayOf(new Date(end - 1).toISOString());
+  return start && last ? `${start} – ${last}` : "";
+}
+
+export function unitOf(result) {
+  const unit = result?.series?.unit;
+  return isText(unit) ? unit : "";
+}
+
+// `fixed` keeps the trailing zeros, so numbers read at the same decimals.
+function trim(value, digits, fixed = false) {
+  return Number(value.toFixed(digits)).toLocaleString("en-US", {
+    minimumFractionDigits: fixed ? digits : 0,
+    maximumFractionDigits: digits,
+  });
+}
+
+// The decimals a value is written with in its unit.
+function unitDigits(value, unit) {
+  if (unit === "ms") return 0;
+  if (unit === "USD") return Math.abs(value) >= 1 ? 2 : 3;
+  return Math.abs(value) < 10 ? 1 : 0;
+}
+
+// `value` in its unit, its size written by `write`.
+function inUnit(value, unit, write) {
+  if (unit === "%") return `${write(value)}%`;
+  if (unit === "ms") return `${write(value)} ms`;
+  if (unit === "USD") {
+    return `${value < 0 ? "−" : ""}$${write(Math.abs(value))}`;
+  }
+  return write(value);
+}
+
+/**
+ * A value in the metric's unit: "61%", "1,240 ms", "$0.042", "120", at the
+ * unit's own decimals or at `digits` decimals when given.
+ */
+export function formatValue(value, unit, digits = null) {
+  if (!isNumber(value)) return "–";
+  // Past the decimals a number can be written to, it is written as stored.
+  if (digits > 20) return inUnit(value, unit, (n) => String(n));
+  const places = digits ?? unitDigits(value, unit);
+  return inUnit(value, unit, (n) => trim(n, places));
+}
+
+// Two measurements closer than this share of the larger one are the same
+// value: the gap is float noise, not a change.
+const SAME_SHARE = 1e-9;
+
+/** Whether two measurements are the same value, read from the numbers. */
+export const sameValue = (a, b) =>
+  Math.abs(a - b) <= SAME_SHARE * Math.max(Math.abs(a), Math.abs(b));
+
+// The fewest decimals that show a number's first digit: 0 for 31, 2 for
+// 0.04, 6 for 0.000002.
+const leadDigits = (value) =>
+  value === 0 ? 0 : Math.max(0, -Math.floor(Math.log10(Math.abs(value))));
+
+/**
+ * Two levels of one measure, `[beforeText, afterText]`, written together at
+ * one number of decimals: the unit's own, or more when a level that is not 0
+ * would read as 0 or the gap between them would not show. So $0.000049 and
+ * $0.000051 read "$0.000049" and "$0.000051", never "$0" and "$0.0001", and
+ * the two read alike only when they are the same value.
+ */
+export function formatPair(before, after, unit) {
+  if (!isNumber(before) || !isNumber(after) || sameValue(before, after)) {
+    return [formatValue(before, unit), formatValue(after, unit)];
+  }
+  let digits = Math.max(
+    unitDigits(before, unit),
+    unitDigits(after, unit),
+    leadDigits(before),
+    leadDigits(after),
+    leadDigits(after - before),
+  );
+  // Rounding can still meet at a boundary; one more decimal parts them.
+  while (
+    digits <= 20 &&
+    formatValue(before, unit, digits) === formatValue(after, unit, digits)
+  ) {
+    digits += 1;
+  }
+  return [formatValue(before, unit, digits), formatValue(after, unit, digits)];
+}
+
+/** A change without its sign: "31 points", "120 ms", "$0.015". */
+export function formatAmount(amount, unit) {
+  if (!isNumber(amount)) return "–";
+  const size = Math.abs(amount);
+  if (unit === "%") return `${trim(size, size < 10 ? 1 : 0)} points`;
+  // A change too small for the unit's decimals still shows its first digit.
+  const digits = Math.max(unitDigits(size, unit), leadDigits(size));
+  return formatValue(size, unit, digits);
+}
+
+/**
+ * The metric before and after the change: `{ before, after, delta }` from
+ * the change point (the first segment's mean and the onset's step), or null
+ * when nothing moved.
+ */
+export function changeOf(result) {
+  const change = result?.change;
+  const onset = change?.onset;
+  const before = change?.segments?.[0]?.mean;
+  if (change?.is_noise || !isNumber(onset?.delta) || !isNumber(before)) {
+    return null;
+  }
+  return { before, after: before + onset.delta, delta: onset.delta };
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+// How long after the onset the backend compares the two groups.
+export const COMPARE_AFTER_MS = 7 * 24 * HOUR_MS;
+// The backend keeps a change only once it reaches this share of an hour.
+const MIN_SHARE = 0.05;
+// The rollout is reached at the first hour this close to its peak share.
+const REACHED = 0.9;
+
+/**
+ * The rollout band from the change's hourly ramp, or null: from its first
+ * hour to the first hour at or near its peak share, labelled with the peak.
+ * The ramp runs to the window's end with 0 for hours without the change, so
+ * a rolled-back change ends at 0; the peak is read up to `until` only.
+ */
+export function rolloutOf(ramp, until) {
+  const hours = (Array.isArray(ramp) ? ramp : [])
+    .map((r) => ({ t: timeOf(r?.t), share: r?.share }))
+    .filter((r) => r.t !== null && isNumber(r.share))
+    .sort((a, b) => a.t - b.t);
+  const compared = hours.filter((r) => r.t <= until);
+  if (!compared.length) return null;
+  const peak = Math.max(...compared.map((r) => r.share));
+  if (peak < MIN_SHARE) return null;
+  const reached = compared.find((r) => r.share >= peak * REACHED);
+  const from = compared[0].t;
+  // A change at its peak in its first hour still gets that hour's width.
+  const to = Math.max(reached.t, from + HOUR_MS);
+  return { from, to, share: peak };
+}
+
+/**
+ * A change's rollout over the days the run compared, `{ from, to, share }`,
+ * or null without an onset, a series point or a real share. The waterfall
+ * reads the share over the whole comparison; with `until`, the peak is read
+ * only up to that time, so a chart that ends there labels a share it shows.
+ */
+export function rolloutFor(result, eventId, until = Infinity) {
+  const event = eventById(result, eventId);
+  if (!event || !changeOf(result)) return null;
+  const onset = timeOf(result.change.onset.t);
+  const points = Array.isArray(result?.series?.points)
+    ? result.series.points
+    : [];
+  const plotted = points.some(
+    (point) => isNumber(point?.value) && timeOf(point?.t) !== null,
+  );
+  if (onset === null || !plotted) return null;
+  return rolloutOf(event.ramp, Math.min(until, onset + COMPARE_AFTER_MS));
+}
+
+/** "84% rolled out". */
+export const rolloutText = (share) => `${Math.round(share * 100)}% rolled out`;
+
+const DAY_MS = 24 * HOUR_MS;
+// The dose chart needs this many days of the rollout, each at a different
+// share, to draw a line.
+export const DOSE_MIN_DAYS = 3;
+// Daily shares closer than this count as the same share.
+const DOSE_SHARE_STEP = 0.05;
+
+// How many different shares `xs` holds: from the lowest up, a share counts
+// once it is a step above the last one counted.
+function shareLevels(xs) {
+  let levels = 0;
+  let last = -Infinity;
+  [...xs]
+    .sort((a, b) => a - b)
+    .forEach((x) => {
+      // The small allowance keeps float noise from hiding a full step.
+      if (x - last < DOSE_SHARE_STEP - 1e-9) return;
+      levels += 1;
+      last = x;
+    });
+  return levels;
+}
+
+const utcDay = (t) => Math.floor(t / DAY_MS) * DAY_MS;
+const hourOf = (t) => Math.floor(t / HOUR_MS) * HOUR_MS;
+
+// How a day's value comes from its hourly points, by what the metric counts:
+// a total per bucket (cost, span count) as its mean per hour, the basis the
+// waterfall reads it on; a percentile only from a single point, since
+// hourly percentiles do not average into a daily one; any other rate as the
+// mean weighted by the points' counts.
+const PER_BUCKET_TOTALS = new Set(["cost", "span_count"]);
+const PERCENTILES = new Set(["latency_p50", "latency_p95"]);
+
+function dayValue(list, metric) {
+  if (!list.length) return null;
+  const system = metric?.type === "system_metric";
+  if (system && PERCENTILES.has(metric.id)) {
+    return list.length === 1 ? list[0].value : null;
+  }
+  const weighted =
+    !(system && PER_BUCKET_TOTALS.has(metric.id)) &&
+    list.every((p) => isNumber(p.n) && p.n > 0);
+  const weight = (p) => (weighted ? p.n : 1);
+  const total = list.reduce((sum, p) => sum + weight(p), 0);
+  return list.reduce((sum, p) => sum + p.value * weight(p), 0) / total;
+}
+
+// The series' bucket: the request's, or for an older request, hourly when
+// two points are less than a day apart.
+function bucketOf(request, times) {
+  const asked = request?.window?.bucket;
+  if (asked === "hour" || asked === "day") return asked;
+  const sorted = [...times].sort((a, b) => a - b);
+  return sorted.some((t, i) => i > 0 && t - sorted[i - 1] < DAY_MS)
+    ? "hour"
+    : "day";
+}
+
+/**
+ * The days the dose chart can place, oldest first: `[{ t, x, y, gradual }]`.
+ * `x` is the day's mean hourly rollout and `y` the metric over the same
+ * hours. The ramp has a row for each hour the change's lane saw traffic from
+ * the change's first hour on; an hour before that, inside the window the run
+ * read, ran without the change (0). An hour after it with no row had no
+ * traffic and an hour outside that window is not known: neither is counted.
+ * With hourly points a day reads the hours whose share is known; a daily
+ * point holds its whole UTC day, so it is placed only when the whole day
+ * lies inside that window. `gradual` is a day that ran most of its hours at
+ * a share between none and all of the traffic.
+ */
+function doseDays(result, event, request) {
+  const ramp = new Map();
+  listOf(event?.ramp).forEach((row) => {
+    const t = timeOf(row?.t);
+    if (t === null || !isNumber(row?.share)) return;
+    ramp.set(hourOf(t), Math.min(1, Math.max(0, row.share)));
+  });
+  if (!ramp.size) return [];
+  const first = Math.min(...ramp.keys());
+  // Where shares are known: the request's window and the span the lanes
+  // were read over, when the snapshot keeps it.
+  const edges = [request?.window, result?.events_window].map((range) => ({
+    start: timeOf(range?.start),
+    end: timeOf(range?.end),
+  }));
+  const from = Math.max(...edges.map((edge) => edge.start ?? -Infinity));
+  const to = Math.min(...edges.map((edge) => edge.end ?? Infinity));
+  const shareAt = (hour) => {
+    if (hour < from || hour + HOUR_MS > to) return null;
+    if (ramp.has(hour)) return ramp.get(hour);
+    return hour < first ? 0 : null;
+  };
+  const points = result?.series?.points;
+  const times = listOf(points)
+    .map((point) => timeOf(point?.t))
+    .filter((t) => t !== null);
+  const hourly = bucketOf(request, times) === "hour";
+  // The shares known for a point at `t`: its own hour's, or for a daily
+  // point each known hour of a day that lies wholly inside the window.
+  const sharesOf = (t) => {
+    if (hourly) {
+      const share = shareAt(hourOf(t));
+      return share === null ? [] : [share];
+    }
+    const start = utcDay(t);
+    if (start < from || start + DAY_MS > to) return [];
+    const shares = [];
+    for (let hour = start; hour < start + DAY_MS; hour += HOUR_MS) {
+      const share = shareAt(hour);
+      if (share !== null) shares.push(share);
+    }
+    return shares;
+  };
+  const days = new Map();
+  listOf(points).forEach((point) => {
+    const t = timeOf(point?.t);
+    if (t === null || !isNumber(point?.value)) return;
+    const shares = sharesOf(t);
+    if (!shares.length) return;
+    const day = utcDay(t);
+    const entry = days.get(day) ?? { shares: [], values: [] };
+    entry.shares.push(...shares);
+    entry.values.push({ value: point.value, n: point.n });
+    days.set(day, entry);
+  });
+  const placed = [];
+  days.forEach(({ shares, values }, day) => {
+    const y = dayValue(values, request?.metric);
+    if (y === null) return;
+    const x = shares.reduce((sum, share) => sum + share, 0) / shares.length;
+    const between = shares.filter(
+      (share) => share >= MIN_SHARE && share <= 1 - MIN_SHARE,
+    ).length;
+    placed.push({ t: day, x, y, gradual: between * 2 > shares.length });
+  });
+  return placed.sort((p, q) => p.t - q.t);
+}
+
+/**
+ * The dose chart's dots, oldest first: `[{ t, x, y }]`, the days of
+ * doseDays the change ran on (days at 0, as after a rollback, are left out).
+ * None at all unless one of them ran mostly part of the way rolled out: a
+ * change switched on at once, or on and then off, has no such day.
+ */
+function dosePoints(result, event, request) {
+  const ran = doseDays(result, event, request).filter((day) => day.x > 0);
+  if (!ran.some((day) => day.gradual)) return [];
+  return ran.map(({ t, x, y }) => ({ t, x, y }));
+}
+
+/**
+ * The least-squares line through `{ x, y }` points: `{ a, b }`, y = a + b·x.
+ * A slope within the float error of its own sum is 0: three days at 0, 30
+ * and 0 on shares evenly apart have no slope, whatever the sum's last bit.
+ */
+export function fitLine(points) {
+  const n = points.length;
+  const mx = points.reduce((sum, p) => sum + p.x, 0) / n;
+  const my = points.reduce((sum, p) => sum + p.y, 0) / n;
+  const sxx = points.reduce((sum, p) => sum + (p.x - mx) ** 2, 0);
+  const terms = points.map((p) => (p.x - mx) * (p.y - my));
+  const sxy = terms.reduce((sum, term) => sum + term, 0);
+  const error = 1e-9 * terms.reduce((sum, term) => sum + Math.abs(term), 0);
+  const b = sxx > 0 && Math.abs(sxy) > error ? sxy / sxx : 0;
+  return { a: my - b * mx, b };
+}
+
+const TICK_STEPS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100];
+
+/**
+ * Three evenly spaced round ticks that cover `lo`–`hi`: `[t0, t1, t2]`, with
+ * the smallest round step that reaches.
+ */
+export function niceTicks(lo, hi) {
+  const raw = (hi - lo) / 2 || Math.abs(hi) || 1;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const steps = TICK_STEPS.map((k) => k * mag).filter((k) => k >= raw);
+  const step =
+    steps.find((k) => Math.floor(lo / k) * k + 2 * k >= hi - 1e-9) ??
+    steps[steps.length - 1];
+  const first = Math.floor(lo / step) * step;
+  // `toPrecision` drops float noise; `+ 0` turns a negative zero into zero.
+  const tick = (i) => Number((first + i * step).toPrecision(12)) + 0;
+  return [tick(0), tick(1), tick(2)];
+}
+
+// The most decimals a small slope is written with.
+const SLOPE_MAX_DIGITS = 12;
+
+/**
+ * Whether the metric followed the change's rollout, day by day: `{ title,
+ * slopeText, sign, points, a, b, minX, maxX, bracket, unit }`, or null with
+ * no dots (see dosePoints: `x` is a day's mean hourly rollout, not its share
+ * of the requests, and `y` the metric over the same hours; `request` gives
+ * the bucket, window and metric) or fewer than three at different shares.
+ * The line is the least-squares fit, y = a + b·x; `sign` is its own way, never
+ * rounded, the title names the fitted line, and a small slope keeps the
+ * digits that show it in `slopeText`. `bracket` is the
+ * waterfall's "not explained" part, `{ from, to, text }` from Before, drawn
+ * beside the line's start: the part that would be left at full rollout. It
+ * is null when the waterfall has none or the change is not the cause.
+ */
+export function doseModel(
+  result,
+  eventId,
+  model = waterfallModel(result),
+  request = null,
+) {
+  const event = eventById(result, eventId);
+  const points = dosePoints(result, event, request);
+  const xs = points.map((p) => p.x);
+  if (shareLevels(xs) < DOSE_MIN_DAYS) return null;
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const { a, b } = fitLine(points);
+  const unit = unitOf(result);
+  const perTen = b / 10;
+  const digits = partDigits(perTen, unit);
+  const sign = Math.sign(perTen) + 0;
+  const part = formatPart(
+    perTen,
+    unit,
+    sign === 0
+      ? digits
+      : Math.max(digits, Math.min(leadDigits(perTen), SLOPE_MAX_DIGITS)),
+  );
+  const amount = unit === "%" ? `${part} points` : part;
+  let title = "Flat fitted line";
+  if (sign < 0) title = "Fitted line falls";
+  else if (sign > 0) title = "Fitted line rises";
+  const before = model?.columns?.find((column) => column.key === "before");
+  const rest = model?.columns?.find((column) => column.kind === "rest");
+  const own = model?.columns?.find(
+    (column) => column.kind === "step" && column.eventIds?.[0] === eventId,
+  );
+  const bracket =
+    before && rest && own?.cause
+      ? {
+          from: before.shown,
+          to: before.shown + rest.shown,
+          text: formatPart(rest.shown, model.unit, model.digits),
+        }
+      : null;
+  return {
+    title,
+    slopeText: `${amount} per 10% more`,
+    sign,
+    points,
+    a,
+    b,
+    minX,
+    maxX,
+    bracket,
+    unit,
+  };
+}
+
+// Which way is worse: an eval falling, or an error rate, a latency or a cost
+// rising. Span counts have no better side.
+const WORSE_WHEN_UP = new Set([
+  "error_rate",
+  "latency_p50",
+  "latency_p95",
+  "cost",
+]);
+
+/** true when the change is bad, false when good, null when it is neither. */
+export function changeIsWorse(request, delta) {
+  if (!isNumber(delta) || delta === 0) return null;
+  const metric = request?.metric;
+  if (metric?.type === "eval_metric") return delta < 0;
+  if (WORSE_WHEN_UP.has(metric?.id)) return delta > 0;
+  return null;
+}
+
+// "PASS_FAIL" as the server saves an eval's output type; older spellings
+// ("Pass/Fail", "pass_fail") read the same.
+const isPassFail = (output) =>
+  isText(output) &&
+  output.toUpperCase().replace(/[\s/-]+/g, "_") === "PASS_FAIL";
+
+/**
+ * Which way is worse, for choosing the page's action: as changeIsWorse,
+ * except that an eval is known to be worse when it falls only for a pass
+ * rate whose verdict is not reversed. A score can be better high or low,
+ * and the snapshot does not say which, so its direction is null; so is a
+ * reversed eval's.
+ */
+export function actionWorse(request, delta) {
+  const metric = request?.metric;
+  if (
+    metric?.type === "eval_metric" &&
+    (!isPassFail(metric.output) || metric.reverse_output)
+  ) {
+    return null;
+  }
+  return changeIsWorse(request, delta);
+}
+
+// System metrics whose saved label is a word the page does not show ("p95").
+const METRIC_LABEL = {
+  latency_p50: "latency (typical)",
+  latency_p95: "latency (slowest 1 in 20)",
+};
+
+/**
+ * The measure in the page's words: the request's label, or the
+ * explanation's, with the system metrics the page names itself mapped to
+ * that name. "" with neither.
+ */
+export function metricLabel(explanation) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
+    return METRIC_LABEL[metric.id];
+  }
+  if (isText(explanation?.request?.label)) return explanation.request.label;
+  return isText(explanation?.label) ? explanation.label : "";
+}
+
+/**
+ * The page title: the question, with the level before and after when
+ * something moved, e.g. "Why did error rate rise from 2.1% to 35%?".
+ */
+export function questionOf(explanation) {
+  const result = explanation?.result;
+  const change = changeOf(result);
+  if (!change) return shortQuestionOf(explanation);
+  const label = metricLabel(explanation) || "this number";
+  const unit = unitOf(result);
+  const verb = change.delta < 0 ? "drop" : "rise";
+  const [before, after] = formatPair(change.before, change.after, unit);
+  return `Why did ${label} ${verb} from ${before} to ${after}?`;
+}
+
+/**
+ * The question without its levels, as a hand-off names the explanation it
+ * came from: "Why did error rate rise?", "Did error rate change?" when
+ * nothing moved, or "Why did error rate change?" before it was read.
+ */
+export function shortQuestionOf(explanation) {
+  const label = metricLabel(explanation) || "this number";
+  const result = explanation?.result;
+  const change = changeOf(result);
+  if (change) return `Why did ${label} ${change.delta < 0 ? "drop" : "rise"}?`;
+  // The change point ran and found nothing that moved.
+  if (result?.change) return `Did ${label} change?`;
+  return `Why did ${label} change?`;
+}
+
+/**
+ * "Nov 18 – Dec 1" from the explanation's window, or "". The window's end
+ * is exclusive, so its last day is the day of the moment before it.
+ */
+export function windowLabel(request) {
+  return windowText(request?.window);
+}
+
+const dayOfTime = (t) => formatWhen(new Date(t).toISOString()).split(",")[0];
+
+/**
+ * The days from one time to another, both included: "Nov 25–Dec 1",
+ * "Nov 18–24" within one month, or "Nov 24" within one day. "" when either
+ * is missing or they are out of order.
+ */
+export function dayRange(first, last) {
+  if (!isNumber(first) || !isNumber(last) || last < first) return "";
+  const from = dayOfTime(first);
+  const to = dayOfTime(last);
+  if (from === to) return from;
+  const [toMonth, toDay] = to.split(" ");
+  return `${from}–${from.split(" ")[0] === toMonth ? toDay : to}`;
+}
+
+/**
+ * The days on either side of the change, the same two stretches the before
+ * and after levels are read from: `{ before, after, from }`, e.g.
+ * "Nov 18–24", "Nov 25–Dec 1" and when it changed. The after days
+ * start on the first full day after the change, unless that leaves none; a
+ * comparison around a release keeps the release's own day. A stretch's end
+ * is its last point; the window's end is exclusive. Null when nothing moved
+ * or the snapshot holds no times for them.
+ */
+export function changeDayWindows(explanation) {
+  const result = explanation?.result;
+  if (!changeOf(result)) return null;
+  const segments = Array.isArray(result.change.segments)
+    ? result.change.segments
+    : [];
+  const [beforeSide, afterSide] = segments;
+  const windowEnd = timeOf(explanation?.request?.window?.end);
+  let afterLast = timeOf(afterSide?.end);
+  if (afterLast !== null && windowEnd !== null) {
+    afterLast = Math.min(afterLast, windowEnd - 1);
+  }
+  const afterStart = timeOf(afterSide?.start);
+  let afterFirst = afterStart;
+  if (afterStart !== null && !comparedRelease(explanation)) {
+    const nextDay = Math.ceil(afterStart / DAY_MS) * DAY_MS;
+    if (afterLast !== null && nextDay <= afterLast) afterFirst = nextDay;
+  }
+  const before = dayRange(timeOf(beforeSide?.start), timeOf(beforeSide?.end));
+  const after = dayRange(afterFirst, afterLast);
+  if (!before || !after) return null;
+  // A release can land between two points: the onset is its own time.
+  const from =
+    formatWhen(result.change.onset?.t) || formatWhen(afterSide.start);
+  return { before, after, from };
+}
+
+/**
+ * The delta badge's hover text: the level before and after, then the two
+ * stretches, e.g. "92% → 61% · Before Nov 18–24 · After Nov 25–Dec 1".
+ * "" when nothing moved.
+ */
+export function deltaTip(explanation) {
+  const result = explanation?.result;
+  const change = changeOf(result);
+  if (!change) return "";
+  const unit = unitOf(result);
+  const levels = formatPair(change.before, change.after, unit).join(" → ");
+  const windows = changeDayWindows(explanation);
+  if (!windows) return levels;
+  return `${levels} · Before ${windows.before} · After ${windows.after}`;
+}
+
+// ---------------------------------------------------------------- headline
+
+/** The eyebrow over the headline, by the snapshot's family. */
+export const FAMILY_WORD = {
+  agent: "Your agent changed",
+  users: "Your users changed",
+  measurement: "How it's measured changed",
+  noise: "Normal ups and downs",
+};
+
+/** The family's eyebrow, or "" for a snapshot with no family. */
+export const familyWord = (result) => FAMILY_WORD[result?.family] ?? "";
+
+// The numbers the server ends a cause or part-cause headline with.
+const POINTS_TAIL = /^(.+?) · ([\d.,]+) of ([\d.,]+) points$/;
+const SHARE_VERDICTS = new Set(["cause", "partial"]);
+const toNumber = (text) => Number(String(text).replace(/,/g, ""));
+
+/**
+ * The headline as the page shows it: `{ text, points }`. A cause or part
+ * causes read as their share of the change, "Prompt v2.4 · explains 97%",
+ * and their points ("30 of 31 points") move to the ⓘ. Any other headline
+ * shows as the server wrote it, and a missing one as "No verdict" (a
+ * completed snapshot is final, so it is not "yet").
+ */
+export function headlineOf(result) {
+  const verdict = result?.verdict;
+  if (!isText(verdict?.headline)) return { text: "No verdict", points: null };
+  const text = verdict.headline.trim();
+  const match = SHARE_VERDICTS.has(verdict.kind)
+    ? POINTS_TAIL.exec(text)
+    : null;
+  if (!match) return { text, points: null };
+  const part = Math.abs(toNumber(match[2]));
+  const whole = Math.abs(toNumber(match[3]));
+  if (!isNumber(part) || !isNumber(whole) || whole === 0) {
+    return { text, points: null };
+  }
+  const share = Math.min(100, Math.round((part / whole) * 100));
+  return {
+    text: `${match[1]} · explains ${share}%`,
+    points: `${match[2]} of ${match[3]} points`,
+  };
+}
+
+/**
+ * When a saved explanation's numbers are from, and whether the change has
+ * recovered since: `[{ key, text, tip }]`, e.g. "Numbers as of Dec 2, 00:00
+ * UTC" and "Recovered on Dec 3".
+ */
+export function snapshotNotes(explanation) {
+  const notes = [];
+  const asOf = formatWhen(explanation?.snapshot_at);
+  if (asOf) {
+    notes.push({
+      key: "snapshot",
+      text: `Numbers as of ${asOf}`,
+      tip: "When these numbers are from",
+    });
+  }
+  if (explanation?.truth_status === "recovered") {
+    const day = formatWhen(explanation.recovered_at).split(",")[0];
+    notes.push({
+      key: "recovered",
+      text: day ? `Recovered on ${day}` : "Recovered",
+      tip: "The number has gone back since this was saved",
+    });
+  }
+  return notes;
+}
+
+const NOISE_TIP =
+  "How often normal ups and downs alone would make a gap this big.";
+const RANGE_TIP = "Where the real gap most likely sits, 95 times in 100.";
+const BAND_TIP = "Where this number sits on ordinary days.";
+
+/**
+ * The two "how sure" tiles from `result.odds`: the chance of noise, and the
+ * likely range of the gap (or, with no change, the normal range). No odds,
+ * no tiles: nothing is shown that the run did not measure.
+ */
+export function oddsTiles(result) {
+  const odds = result?.odds;
+  if (!odds || typeof odds !== "object") return [];
+  const unit = unitOf(result);
+  const tiles = [];
+  if (isText(odds.bucket)) {
+    tiles.push({
+      key: "noise",
+      value: odds.bucket,
+      label: "Chance of noise",
+      tooltip: NOISE_TIP,
+    });
+  }
+  if (isNumber(odds.range)) {
+    tiles.push({
+      key: "range",
+      value: `±${formatAmount(odds.range, unit)}`,
+      label: "Likely range",
+      tooltip: RANGE_TIP,
+    });
+  } else if (isNumber(odds.lo) && isNumber(odds.hi)) {
+    tiles.push({
+      key: "range",
+      value: `${formatValue(odds.lo, unit)}–${formatValue(odds.hi, unit)}`,
+      label: "Normal range",
+      tooltip: BAND_TIP,
+    });
+  }
+  return tiles;
+}
+
+// ---------------------------------------------------------------- breakdown
+
+/**
+ * `parts` and `total` rounded to `digits` decimals so that the rounded parts
+ * add up to the rounded total, as the backend rounds a split: every part is
+ * rounded down, then the units still missing go to the parts with the
+ * largest remainders. The total rounds half away from zero. Returns
+ * `[roundedParts, roundedTotal]`.
+ */
+export function largestRemainder(parts, total, digits) {
+  const scale = 10 ** digits;
+  const target =
+    Math.floor(Math.abs(total) * scale + 0.5) * (total < 0 ? -1 : 1);
+  const units = parts.map((part) => Math.floor(part * scale));
+  const rest = target - units.reduce((sum, unit) => sum + unit, 0);
+  const left = (i) => parts[i] * scale - units[i];
+  const byRemainder = (a, b) =>
+    rest > 0 ? left(b) - left(a) : left(a) - left(b);
+  // The sort is stable, so parts that tie take the units in their order.
+  const order = parts.map((_, i) => i).sort(byRemainder);
+  order.slice(0, Math.abs(rest)).forEach((i) => {
+    units[i] += rest > 0 ? 1 : -1;
+  });
+  // `+ 0` turns a negative zero into zero.
+  return [units.map((unit) => unit / scale + 0), target / scale + 0];
+}
+
+/**
+ * Decimals for the parts of a change: tenths below 5 and whole numbers
+ * from 5, as the backend rounds a split, and for money cents (tenths of a
+ * cent below $1), which whole numbers would lose.
+ */
+export function partDigits(delta, unit) {
+  const size = isNumber(delta) ? Math.abs(delta) : 0;
+  if (unit === "USD") return size < 1 ? 3 : 2;
+  return size < 5 ? 1 : 0;
+}
+
+const MAX_DECIMALS = 6;
+
+// The decimals `value`, already rounded to `digits`, is written with once
+// its trailing zeros go: 2 for −10.45, 1 for −10.4, 0 for −31.
+function decimalsUsed(value, digits) {
+  const size = Math.abs(value);
+  // From 1e21 up `toFixed` writes an exponent and no decimals.
+  if (size >= 1e21) return 0;
+  const text = size.toFixed(digits);
+  const point = text.indexOf(".");
+  return point === -1 ? 0 : text.slice(point + 1).replace(/0+$/, "").length;
+}
+
+// The decimals that write a number with three significant digits, as the
+// verdict's headline writes its points ("30.2 of 31 points").
+function headlineDecimals(value) {
+  const size = Math.abs(value);
+  return size > 0 ? Math.max(0, 2 - Math.floor(Math.log10(size))) : 0;
+}
+
+/**
+ * Decimals for the waterfall: those the headline writes the change with,
+ * or more when the points it counts as explained need them ("30.2 of 31
+ * points" puts the cause at "−30.2").
+ */
+export function waterfallDigits(delta, explained) {
+  const digits = [delta, explained].filter(isNumber).map(headlineDecimals);
+  // A vanishing change would ask for more decimals than a number can show.
+  return digits.length ? Math.min(Math.max(...digits), MAX_DECIMALS) : 1;
+}
+
+// Enough decimals to write a number exactly far enough to tell an exact
+// half from one that only looks like it (30.15 is 30.1499… in binary).
+const EXACT_DECIMALS = 100;
+
+/**
+ * `value` at `digits` decimals as the headline rounds it: the number as
+ * stored, not as written, to the nearest, and an exact half to the even
+ * neighbour. So 30.15, stored as 30.1499…, rounds to 30.1.
+ */
+export function roundLikeHeadline(value, digits) {
+  if (!isNumber(value)) return 0;
+  const size = Math.abs(value);
+  // From 1e21 up `toFixed` writes an exponent; such a number has no
+  // decimals to round.
+  if (size >= 1e21) return value;
+  // `toFixed` rounds the stored number, and an exact half up.
+  let rounded = Number(size.toFixed(digits));
+  const exact = size.toFixed(EXACT_DECIMALS);
+  const point = exact.indexOf(".");
+  const kept = exact.slice(0, digits ? point + 1 + digits : point);
+  const tie = /^50*$/.test(exact.slice(point + 1 + digits));
+  if (tie && Number(kept.at(-1)) % 2 === 0) rounded = Number(kept);
+  // `+ 0` turns a negative zero into zero.
+  return Math.sign(value) * rounded + 0;
+}
+
+/** A level in its unit at `digits` decimals: "92.4%", "1,240 ms". */
+export function formatLevel(value, unit, digits) {
+  if (!isNumber(value)) return "–";
+  const rounded = Number(value.toFixed(digits));
+  const sign = rounded < 0 ? "−" : "";
+  const size = trim(Math.abs(rounded), digits);
+  if (unit === "%") return `${sign}${size}%`;
+  if (unit === "ms") return `${sign}${size} ms`;
+  if (unit === "USD") return `${sign}$${size}`;
+  return `${sign}${size}`;
+}
+
+/**
+ * A part's size at `digits` decimals, with no sign and no unit: "10.40",
+ * "30.2", "0.015". This is the one place a part's points are written: the
+ * waterfall's bars and the cause rows write them through `formatPart`, and
+ * the headline writes the cause's points with it directly, so one part
+ * reads as the same string everywhere. With `fixed`, the trailing zeros
+ * stay ("10.40", not "10.4"). Zero stays "0".
+ */
+export function formatPartSize(value, digits, fixed = true) {
+  if (!isNumber(value)) return "–";
+  const rounded = Number(value.toFixed(digits));
+  return trim(Math.abs(rounded), digits, fixed && rounded !== 0);
+}
+
+/**
+ * A signed part in its unit: "−30", "+2.5", "+120 ms", "+$0.015". With
+ * `fixed`, every part keeps `digits` decimals, so the parts of one change
+ * read alike: "−10.45" beside "+0.60", not "+0.6". Zero stays "0".
+ */
+export function formatPart(value, unit, digits, fixed = false) {
+  if (!isNumber(value)) return "–";
+  const rounded = Number(value.toFixed(digits));
+  const sign = rounded < 0 ? "−" : rounded > 0 ? "+" : "";
+  const size = formatPartSize(value, digits, fixed);
+  if (unit === "ms") return `${sign}${size} ms`;
+  if (unit === "USD") return `${sign}$${size}`;
+  return `${sign}${size}`;
+}
+
+const STEP_KINDS = ["step", "joint"];
+const LEAD_STATES = [STATE.NOT_TESTED, STATE.AFTER];
+const isRow = (row) => Boolean(row) && typeof row === "object";
+const listOf = (value) => (Array.isArray(value) ? value : []);
+const lanesOf = (value) => listOf(value).filter((l) => LANES.includes(l));
+
+// The open leads the backend names for a large unexplained rest.
+function leadsOf(leads) {
+  const lanes = lanesOf(leads?.sources);
+  if (!LEAD_STATES.includes(leads?.state) || !lanes.length) return null;
+  return { state: leads.state, lanes };
+}
+
+// The parts rounded so they add up to `total`. The cause, when there is
+// one, keeps its own rounding, so its bar reads as the headline's points;
+// the other parts, the rest included, share what is left with the
+// largest-remainder rule.
+function roundParts(values, causeIndex, total, digits) {
+  if (causeIndex === -1) return largestRemainder(values, total, digits)[0];
+  const scale = 10 ** digits;
+  const fixed = roundLikeHeadline(values[causeIndex], digits);
+  const left = Math.round(total * scale) - Math.round(fixed * scale);
+  const others = values.filter((_, i) => i !== causeIndex);
+  const [spread] = largestRemainder(others, left / scale, digits);
+  return values.map((_, i) => {
+    if (i === causeIndex) return fixed;
+    return spread[i < causeIndex ? i : i - 1];
+  });
+}
+
+/**
+ * The waterfall from `result.waterfall`: `{ columns, delta, total, digits,
+ * partDecimals, unit }`, or null with no measured part (a verdict on
+ * timing alone, or nothing that moved) or no Before. The columns are Before, one per
+ * measured part (changes that landed together share one), what is not
+ * explained, and After: `{ key, kind, label, value | d, shown, eventIds,
+ * lanes, cause, head, rollout, leads }`. `rollout` is the cause's peak
+ * share as the fork chart reads it, null on every other column.
+ *
+ * Numbers agree with the headline, which writes three significant digits:
+ * `digits` are the decimals it writes the change and the points it counts
+ * with, and the change rounds to `total` the way it does. The cause keeps
+ * its own rounding, so its bar reads the headline's points; the other
+ * parts, the rest included, are rounded with the largest-remainder rule so
+ * every printed part adds up to the printed change. Before is rounded to
+ * the same decimals and After is that plus `total`, so the end bars agree
+ * with the parts. `partDecimals` are the most decimals a printed part
+ * needs, which every part is written with. The rest's column is left out
+ * when it rounds to nothing.
+ * `head` marks the one column that carries colour: the cause, else the
+ * changes that landed together, else the largest part.
+ */
+export function waterfallModel(result) {
+  const rows = listOf(result?.waterfall).filter(isRow);
+  const steps = rows.filter(
+    (row) => STEP_KINDS.includes(row.kind) && isNumber(row.d),
+  );
+  const anchors = rows.filter(
+    (row) => row.kind === "anchor" && isNumber(row.value),
+  );
+  if (!steps.length || !anchors.length) return null;
+  const restRow = rows.find((row) => row.kind === "rest") ?? null;
+  const restD = isNumber(restRow?.d) ? restRow.d : 0;
+  const before = anchors[0].value;
+  const after =
+    anchors.length > 1
+      ? anchors[anchors.length - 1].value
+      : before + steps.reduce((sum, step) => sum + step.d, 0) + restD;
+  const delta = after - before;
+  const unit = unitOf(result);
+  const causeId = isText(result?.cause_event_id) ? result.cause_event_id : null;
+  const idsOf = (step) =>
+    listOf(step.kind === "joint" ? step.event_ids : [step.event_id]).filter(
+      isText,
+    );
+  const causeIndex =
+    causeId === null
+      ? -1
+      : steps.findIndex(
+          (step) => step.kind === "step" && idsOf(step)[0] === causeId,
+        );
+  // The headline counts the cause's points, or every part's without one;
+  // changes that landed together get no points in it.
+  const joint = steps.some((step) => step.kind === "joint");
+  let explained = null;
+  if (causeIndex !== -1) explained = steps[causeIndex].d;
+  else if (!joint) explained = steps.reduce((sum, step) => sum + step.d, 0);
+  const digits = waterfallDigits(delta, explained);
+  const total = roundLikeHeadline(delta, digits);
+  const shown = roundParts(
+    [...steps.map((step) => step.d), restD],
+    causeIndex,
+    total,
+    digits,
+  );
+  const parts = steps.map((step, i) => {
+    const together = step.kind === "joint";
+    const ids = idsOf(step);
+    return {
+      key: `${step.kind}-${i}`,
+      kind: step.kind,
+      label: isText(step.label) ? step.label : "This change",
+      d: step.d,
+      shown: shown[i],
+      eventIds: ids,
+      lanes: lanesOf(together ? step.sources : [step.source]),
+      cause: i === causeIndex,
+      head: false,
+      rollout:
+        i === causeIndex ? (rolloutFor(result, causeId)?.share ?? null) : null,
+    };
+  });
+  const head =
+    parts.find((part) => part.cause) ??
+    parts.find((part) => part.kind === "joint") ??
+    parts[0];
+  head.head = true;
+  const beforeShown = Number(before.toFixed(digits)) + 0;
+  const afterShown = Number((beforeShown + total).toFixed(digits)) + 0;
+  const columns = [
+    {
+      key: "before",
+      kind: "anchor",
+      label: "Before",
+      value: before,
+      shown: beforeShown,
+    },
+    ...parts,
+  ];
+  const rest = shown[steps.length];
+  if (rest !== 0) {
+    columns.push({
+      key: "rest",
+      kind: "rest",
+      label: "Not explained",
+      d: restD,
+      shown: rest,
+      leads: leadsOf(restRow?.leads),
+    });
+  }
+  columns.push({
+    key: "after",
+    kind: "anchor",
+    label: "After",
+    value: after,
+    shown: afterShown,
+  });
+  // The parts are written with the most decimals any of them needs, so
+  // they read alike ("−10.45" beside "+0.60"), and whole parts stay whole.
+  const partDecimals = Math.max(
+    ...shown.map((value) => decimalsUsed(value, digits)),
+  );
+  return { columns, delta, total, digits, partDecimals, unit };
+}
+
+// The cause's points in the last part of a saved headline ("30.2" in
+// "Prompt v2.4 · 30.2 of 31 points"): the number that part starts with,
+// after any "$", just before " of " or " ms of ".
+const HEADLINE_POINTS = /^(\D*)(\d[\d,]*(?:\.\d+)?)(?=(?: ms)? of )/;
+const HEADLINE_SEPARATOR = " · ";
+
+/**
+ * The saved headline with the cause's points written as the waterfall's
+ * bar and the cause row write them (`formatPartSize` at the model's
+ * `partDecimals`), so the three read the same string: "10.40 of 9.75
+ * points" beside "−10.40", not "10.4". Only that number changes; any "$"
+ * in front of it, the total and the words stay as saved. The headline is
+ * kept as saved with no cause in the waterfall, or when its number is not
+ * the cause's points (more than about 1% off).
+ */
+export function causeHeadline(headline, model) {
+  if (!isText(headline)) return headline;
+  const cause = listOf(model?.columns).find((column) => column?.cause);
+  if (!cause || !isNumber(cause.d) || !isNumber(cause.shown)) return headline;
+  const cut = headline.lastIndexOf(HEADLINE_SEPARATOR);
+  const head =
+    cut === -1 ? "" : headline.slice(0, cut + HEADLINE_SEPARATOR.length);
+  const tail = headline.slice(head.length);
+  const match = tail.match(HEADLINE_POINTS);
+  if (!match) return headline;
+  const [whole, before, written] = match;
+  const saved = Number(written.replace(/,/g, ""));
+  const point = written.indexOf(".");
+  const decimals = point === -1 ? 0 : written.length - point - 1;
+  const size = Math.abs(cause.d);
+  const slack = Math.max(size * 0.01, 0.5 * 10 ** -decimals) + 1e-9;
+  if (!Number.isFinite(saved) || Math.abs(saved - size) > slack) {
+    return headline;
+  }
+  const points = formatPartSize(cause.shown, model.partDecimals);
+  return `${head}${before}${points}${tail.slice(whole.length)}`;
+}
+
+const DIFF_OPS = { "+": "add", "-": "del", " ": "same" };
+
+function unifiedLines(text) {
+  const all = text.split(/\r?\n/);
+  // File headers come before the first hunk; a removed line can start
+  // with "--", so only those are left out.
+  const hunk = all.findIndex((line) => line.startsWith("@@"));
+  const body = hunk === -1 ? all : all.slice(hunk);
+  return body
+    .filter((line) => line && !line.startsWith("@@"))
+    .map((line) => ({ op: line[0], text: line.slice(1) }));
+}
+
+/**
+ * A prompt change's old → new diff as lines `{ op: "add" | "del" | "same",
+ * text }`, or [] when there is none to show. Each saved change has a `diff`,
+ * null until a collector saves one. Two shapes are read: a list of
+ * `{ op, text }` with op "+", "-" or " " (also under `lines`), and unified
+ * diff text, without its file and hunk headers. A diff with no added or
+ * removed line shows nothing.
+ */
+export function promptDiffLines(diff) {
+  let lines = [];
+  if (typeof diff === "string") lines = unifiedLines(diff);
+  else {
+    const rows = Array.isArray(diff) ? diff : listOf(diff?.lines);
+    lines = rows
+      .filter((row) => isRow(row) && typeof row.text === "string")
+      .map((row) => ({ op: row.op, text: row.text }));
+  }
+  const shown = lines
+    .filter((line) => DIFF_OPS[line.op])
+    .map((line) => ({ op: DIFF_OPS[line.op], text: line.text }));
+  return shown.some((line) => line.op !== "same") ? shown : [];
+}
+
+const textOf = (value) => (isText(value) ? value.trim() : "");
+// A prompt version as Prompts names it: "v2", "v2.4", or a bare "2.4".
+const VERSION = /^v?\d+(\.\d+)*$/i;
+const versionText = (value) => (/^\d/.test(value) ? `v${value}` : value);
+
+// The template and version a prompt change's label names: "support-main
+// v2.4", or a label moved to a version, "production → v2.4". Other labels
+// name neither.
+function labelParts(label) {
+  const text = textOf(label);
+  if (text.includes(" removed from ")) return {};
+  const moved = text.split(" → ");
+  if (moved.length === 2 && VERSION.test(moved[1].trim())) {
+    return { label: moved[0].trim(), version: moved[1].trim() };
+  }
+  const cut = text.lastIndexOf(" ");
+  const version = cut > 0 ? text.slice(cut + 1) : "";
+  if (!VERSION.test(version)) return {};
+  return { template: text.slice(0, cut), version };
+}
+
+// The names a saved diff carries: the old and new versions in a unified
+// diff's file headers, or `template`, `label`, `from` and `to` beside its
+// `lines`.
+function diffNames(diff) {
+  if (typeof diff === "string") {
+    const lines = diff.split(/\r?\n/);
+    const hunk = lines.findIndex((line) => line.startsWith("@@"));
+    const head = hunk === -1 ? [] : lines.slice(0, hunk);
+    const named = (mark) => {
+      const line = head.find((row) => row.startsWith(mark));
+      const value = line ? line.slice(mark.length).trim() : "";
+      return VERSION.test(value) ? value : "";
+    };
+    return { from: named("--- "), to: named("+++ ") };
+  }
+  if (!isRow(diff) || Array.isArray(diff)) return {};
+  return {
+    template: textOf(diff.template),
+    label: textOf(diff.label),
+    from: textOf(diff.from),
+    to: textOf(diff.to),
+  };
+}
+
+/**
+ * The header over a prompt change's diff, "support-main · refund flow
+ * (v2.3 → v2.4)", from the names the change and its saved diff carry. Only
+ * the parts known are written, and the old version only beside the new one;
+ * "" when the change names none.
+ */
+export function promptDiffTitle(event) {
+  if (event?.kind !== "prompt") return "";
+  const named = labelParts(event.label);
+  const saved = diffNames(event.diff);
+  const to = saved.to || named.version || "";
+  const names = [saved.template || named.template, saved.label || named.label]
+    .filter(Boolean)
+    .join(" · ");
+  let versions = to ? versionText(to) : "";
+  if (to && saved.from) {
+    versions = `${versionText(saved.from)} → ${versionText(to)}`;
+  }
+  if (!names) return versions;
+  return versions ? `${names} (${versions})` : names;
+}
+
+/**
+ * The other measures the run compared for a change on the same days:
+ * `{ key, label, withoutText, withText, same }`, each side in its own
+ * unit. `same` is from the numbers: two different values are written with
+ * enough decimals to tell them apart. A measure with a side missing is
+ * left out.
+ */
+export function alsoMovedOf(result, eventId) {
+  const rows = eventId ? result?.comparisons?.[eventId]?.also_moved : null;
+  return listOf(rows)
+    .filter(
+      (row) =>
+        isRow(row) &&
+        isText(row.label) &&
+        isNumber(row.with) &&
+        isNumber(row.without),
+    )
+    .map((row, i) => {
+      const unit = textOf(row.unit);
+      // Read from the numbers, however small: a fourfold change below a
+      // millionth of a dollar is still a change, and float noise is not.
+      const same = sameValue(row.with, row.without);
+      const [withoutText, withText] = formatPair(row.without, row.with, unit);
+      return {
+        key: `${textOf(row.metric) || "measure"}-${i}`,
+        label: row.label.trim(),
+        withoutText,
+        withText,
+        same,
+      };
+    });
+}
+
+// The side of a comparison without the change, named for its lane.
+const OTHER_GROUP = { prompt: "Other versions", model: "Other models" };
+// A grid splits by the lane the change is not on: its by-lane → the
+// change's lane.
+const GRID_OTHER_LANE = { prompt: "model", model: "prompt" };
+// How the compare stage writes the traces whose level of a lane it could not
+// read: a version or model the spans did not record, not one that was absent.
+const NOT_SET_LEVEL = "(not set)";
+const NO_LEVEL = { prompt: "Prompt not recorded", model: "Model not recorded" };
+// The grid shows two levels of the other lane, as the compare stage keeps.
+const GRID_LEVELS = 2;
+// A prompt label moved onto a version: it shares the version's ref, but its
+// label names the move, not the version.
+const LABEL_MOVE_PREFIX = "prompt:label-";
+
+// A level of the lane a grid splits by, in the page's words: a model as it
+// ran ("openai/gpt-5.1-mini"); a set of prompt versions by the names of the
+// changes the run saw for them, else by a short id.
+function levelName(result, lane, level) {
+  if (level === NOT_SET_LEVEL) return NO_LEVEL[lane] ?? "Not set";
+  if (lane !== "prompt") return level;
+  const names = new Map(
+    listOf(result?.events)
+      .filter(
+        (event) =>
+          isRow(event) &&
+          event.kind === "prompt" &&
+          !textOf(event.id).startsWith(LABEL_MOVE_PREFIX) &&
+          isText(event.label) &&
+          event.ref !== null &&
+          event.ref !== undefined,
+      )
+      .map((event) => [String(event.ref), event.label.trim()]),
+  );
+  return level
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean)
+    .map((id) => names.get(id) ?? `Version ${id.slice(0, 8)}`)
+    .join(" + ");
+}
+
+function gridCell(cell) {
+  if (!isRow(cell) || !isNumber(cell.value)) return null;
+  return {
+    value: cell.value,
+    n: isNumber(cell.n) ? cell.n : null,
+    ci: isNumber(cell.ci) ? cell.ci : null,
+  };
+}
+
+/**
+ * Both groups of a change by the largest levels of the other lane, on the
+ * same days: `{ by, withName, withoutName, rows: [{ key, name, cells }] }`
+ * with `cells` the with group, then the without group, each `{ value, n,
+ * ci }` or null where it had too few traces. null when the run kept no
+ * grid, or no cell has a value.
+ */
+export function interactionGridOf(result, eventId) {
+  const grid = eventId
+    ? result?.comparisons?.[eventId]?.interaction_grid
+    : null;
+  // The change's own lane.
+  const lane = Object.hasOwn(GRID_OTHER_LANE, grid?.by ?? "")
+    ? GRID_OTHER_LANE[grid.by]
+    : null;
+  if (!lane) return null;
+  const rows = listOf(grid.columns)
+    .filter((column) => isRow(column) && isText(column.level))
+    .slice(0, GRID_LEVELS)
+    .map((column, i) => ({
+      key: `${i}-${column.level}`,
+      name: levelName(result, grid.by, column.level),
+      cells: [gridCell(column.with), gridCell(column.without)],
+    }));
+  if (!rows.some((row) => row.cells.some(Boolean))) return null;
+  const event = eventById(result, eventId);
+  return {
+    by: grid.by,
+    withName: isText(event?.label) ? event.label.trim() : LANE_WORD[lane],
+    withoutName: OTHER_GROUP[lane],
+    rows,
+  };
+}
+
+/**
+ * Which side of a measure is worse: true when a lower value is, false when
+ * a higher one is, null when neither is.
+ */
+export function lowerIsWorse(request) {
+  return changeIsWorse(request, -1);
+}
+
+// Cells closer than this read alike, so none is marked: three points of a
+// rate, else this share of the largest value.
+const GRID_STEP_POINTS = 3;
+const GRID_STEP_SHARE = 0.05;
+// The cells in this part of the spread nearest the worse side are marked.
+const GRID_WORSE_PART = 0.34;
+
+/**
+ * A tone per grid cell, in the rows' order: "worse" for a cell near the
+ * worse side of the spread, when the cells differ by more than a small step
+ * and the measure has a worse side; "plain" for the other cells with a
+ * value; "empty" for a cell with too few traces.
+ */
+export function gridTones(rows, unit, lowerWorse) {
+  const values = listOf(rows)
+    .flatMap((row) => listOf(row?.cells))
+    .filter(Boolean)
+    .map((cell) => cell.value);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const spread = high - low;
+  const step =
+    unit === "%"
+      ? GRID_STEP_POINTS
+      : GRID_STEP_SHARE * Math.max(Math.abs(low), Math.abs(high));
+  const marks = typeof lowerWorse === "boolean" && spread > step;
+  const worse = (value) =>
+    lowerWorse
+      ? value <= low + spread * GRID_WORSE_PART
+      : value >= high - spread * GRID_WORSE_PART;
+  return listOf(rows).map((row) =>
+    listOf(row?.cells).map((cell) => {
+      if (!cell) return "empty";
+      return marks && worse(cell.value) ? "worse" : "plain";
+    }),
+  );
+}
+
+/**
+ * A measure's two sides, `{ withText, withoutText }`, written together at
+ * one number of decimals, so two values that differ never read alike
+ * ("$0.0001" beside "$0.0004", not "$0" twice); "–" for a side with none,
+ * and a side alone still shows its first digit, never a 0 it is not.
+ */
+function sideTexts(withValue, withoutValue, unit) {
+  if (isNumber(withValue) && isNumber(withoutValue)) {
+    const [withoutText, withText] = formatPair(withoutValue, withValue, unit);
+    return { withText, withoutText };
+  }
+  const alone = (value) =>
+    isNumber(value)
+      ? formatValue(
+          value,
+          unit,
+          Math.max(unitDigits(value, unit), leadDigits(value)),
+        )
+      : formatValue(value, unit);
+  return { withText: alone(withValue), withoutText: alone(withoutValue) };
+}
+
+// A side the comparison returned: a value, or null for one it could not
+// measure (no root span for a latency). A side it did not return is no side.
+const isSide = (value) => value === null || isNumber(value);
+
+// A group of traces ran on one model only when that model holds all of its
+// traces; the backend writes each share to four decimals.
+const ONE_MODEL_SHARE = 0.9999;
+
+/**
+ * The one model a group's distribution (`{ model: share }`) says all of its
+ * traces ran on, or null when they ran on more than one, or on a model the
+ * spans did not record ("(not set)") or the backend did not list ("(other)").
+ */
+function oneModel(dist) {
+  if (!isRow(dist)) return null;
+  const ran = Object.entries(dist).filter(
+    ([, share]) => isNumber(share) && share > 0,
+  );
+  if (ran.length !== 1) return null;
+  const [[name, share]] = ran;
+  return isText(name) && !name.startsWith("(") && share >= ONE_MODEL_SHARE
+    ? name
+    : null;
+}
+
+/**
+ * The table's two column names for a change to the model `name`: a side is
+ * named for its model only when every trace of it ran on that one model;
+ * otherwise it is the group it is, "With name" or "Without name".
+ */
+function cohortNames(sides, name) {
+  const dists = sides?.by === "model" ? sides : null;
+  const without = oneModel(dists?.without_dist);
+  return {
+    withName: oneModel(dists?.with_dist) ? name : `With ${name}`,
+    withoutName: without ?? `Without ${name}`,
+  };
+}
+
+const capitalise = (text) =>
+  text ? `${text[0].toUpperCase()}${text.slice(1)}` : text;
+
+/**
+ * The two models on the same days, for a model change: `{ withName,
+ * withoutName, rows: [{ key, label, withText, withoutText }] }`, the number
+ * explained first (named `label`), then each other measure the run kept,
+ * each side in its own unit and "–" where a side is missing. null for a
+ * change on another lane, or when the run kept no other measure: the bars
+ * already show the number explained.
+ */
+export function modelTableOf(result, eventId, label = "") {
+  const event = eventById(result, eventId);
+  if (event?.kind !== "model") return null;
+  const cmp = result?.comparisons?.[eventId];
+  const measures = listOf(cmp?.also_moved)
+    .filter(
+      (row) =>
+        isRow(row) &&
+        isText(row.label) &&
+        isSide(row.with) &&
+        isSide(row.without),
+    )
+    .map((row, i) => ({
+      key: `${textOf(row.metric) || "measure"}-${i}`,
+      label: row.label.trim(),
+      ...sideTexts(row.with, row.without, textOf(row.unit)),
+    }));
+  if (!measures.length) return null;
+  // The number explained keeps its row with one side missing, as the others.
+  const got = cmp?.with?.value;
+  const other = cmp?.without?.value;
+  const head =
+    isNumber(got) || isNumber(other)
+      ? [
+          {
+            key: "explained",
+            label: capitalise(textOf(label)) || "This number",
+            ...sideTexts(got, other, unitOf(result)),
+          },
+        ]
+      : [];
+  const name = isText(event.label) ? event.label.trim() : LANE_WORD.model;
+  return {
+    ...cohortNames(cmp?.sides, name),
+    rows: [...head, ...measures],
+  };
+}
+
+// A release marker keeps at most this many notes.
+const MAX_NOTES = 10;
+
+/** `value` as a link target when it is an http(s) URL, else null. */
+export function httpLink(value) {
+  if (!isText(value)) return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A release's notes from its marker's `metadata`, `{ key, name, text,
+ * href }`: at most ten string values, each shown as text. Only the `url`
+ * note links, and only to an http(s) address. [] for any other change.
+ */
+export function releaseNotes(event) {
+  const metadata = event?.kind === "agent" ? event.metadata : null;
+  if (!isRow(metadata) || Array.isArray(metadata)) return [];
+  return Object.entries(metadata)
+    .filter(([, value]) => isText(value))
+    .slice(0, MAX_NOTES)
+    .map(([name, value]) => ({
+      key: name,
+      name,
+      text: value.trim(),
+      href: name === "url" ? httpLink(value) : null,
+    }));
+}
+
+// When the first and the last of some changes landed, as the snapshot
+// writes them, `{ at, until }`. Both are null unless every one has a time.
+function landedSpan(result, eventIds) {
+  const times = eventIds.map((id) => {
+    const at = eventById(result, id)?.at;
+    return { t: timeOf(at), at };
+  });
+  if (!times.length || times.some(({ t }) => t === null)) {
+    return { at: null, until: null };
+  }
+  times.sort((a, b) => a.t - b.t);
+  return { at: times[0].at, until: times[times.length - 1].at };
+}
+
+/**
+ * The cause rows under the waterfall, one per measured part in its order:
+ * `{ key, kind, label, lanes, eventId, at, until, shown, cause, comparison,
+ * diff, diffTitle, alsoMoved, modelTable, notes, dose }`. Changes that
+ * landed together share one row, with no event, comparison, diff, notes or
+ * dose chart of their own; its `at` is when the first of them landed and
+ * `until` when the last did, both null unless every one has a time. A single
+ * change has no `until`. `dose` is doseModel's, null for a change without
+ * enough rollout. `label` names the number explained in a model change's
+ * table.
+ */
+export function causeRows(
+  result,
+  model = waterfallModel(result),
+  request,
+  label = "",
+) {
+  if (!model) return [];
+  return model.columns
+    .filter((column) => STEP_KINDS.includes(column.kind))
+    .map((column) => {
+      const single = column.kind === "step";
+      const eventId = single ? (column.eventIds[0] ?? null) : null;
+      const event = eventById(result, eventId);
+      const landed = single
+        ? { at: event?.at ?? null, until: null }
+        : landedSpan(result, column.eventIds);
+      return {
+        key: column.key,
+        kind: column.kind,
+        label: column.label,
+        lanes: column.lanes,
+        eventId,
+        at: landed.at,
+        until: landed.until,
+        shown: column.shown,
+        cause: column.cause,
+        comparison: comparisonFor(result, eventId),
+        diff:
+          single && event?.kind === "prompt"
+            ? promptDiffLines(event.diff)
+            : [],
+        diffTitle: single ? promptDiffTitle(event) : "",
+        alsoMoved: alsoMovedOf(result, eventId),
+        modelTable: single ? modelTableOf(result, eventId, label) : null,
+        notes: single ? releaseNotes(event) : [],
+        dose: single ? doseModel(result, eventId, model, request) : null,
+      };
+    });
+}
+
+// The time of day in a formatWhen string, "22:10".
+const clockOf = (value) => formatWhen(value).split(", ")[1]?.split(" ")[0];
+
+/**
+ * When some changes landed, from the first to the last: "Nov 24, 22:10 –
+ * Nov 26, 09:00 UTC", with the day written once when both are on it, "Nov
+ * 24, 22:10 – 23:30 UTC". Just the first when the last reads the same or
+ * has no time, and "" when the first has none.
+ */
+export function formatSpan(at, until) {
+  const from = formatWhen(at);
+  const to = formatWhen(until);
+  if (!from || !to || to === from) return from;
+  const start = from.replace(/ UTC$/, "");
+  return dayOf(until) === dayOf(at)
+    ? `${start} – ${clockOf(until)} UTC`
+    : `${start} – ${to}`;
+}
+
+/**
+ * A change's tooltip in a row: the source it came from, then when it
+ * landed, e.g. "Prompts · Nov 24, 22:10 UTC", or for changes that landed
+ * together, from the first to the last. "" with neither.
+ */
+export function sourceTip(lanes, at, until = null) {
+  const names = listOf(lanes)
+    .map((lane) => LANE_LABEL[lane] ?? "")
+    .filter(Boolean)
+    .join(" + ");
+  return [names, formatSpan(at, until)].filter(Boolean).join(" · ");
+}
+
+// Why a change that came after is not the cause: when it landed, against
+// when the number started to move, e.g. "Landed Nov 27, after it started
+// Nov 24". On the same day the day is written once with both times, "Nov 24
+// UTC: started 22:00, landed 23:30". null with neither day known.
+function afterReason(result, at) {
+  const landed = dayOf(at);
+  const start = onsetDay(result);
+  if (!landed && !start) return null;
+  if (landed && landed === start) {
+    const began = clockOf(result.change.onset.t);
+    return `${landed} UTC: started ${began}, landed ${clockOf(at)}`;
+  }
+  const head = landed ? `Landed ${landed}` : "Landed";
+  return start
+    ? `${head}, after it started ${start}`
+    : `${head}, after it started`;
+}
+
+// The states listed as checked and not the cause, in the order shown.
+const RULED_OUT = [STATE.NOT_IT, STATE.AFTER];
+
+/**
+ * The changes checked and not the cause, one per lane as the strip shows
+ * them: the changes ruled out ("Not it"), then those that landed after the
+ * number started to move ("Came after"). `{ lane, state, eventId, label,
+ * at, comparison, grid, reason, notes }`. The comparison, when the run kept
+ * one, is the proof: both groups on the same days, and for a change ruled
+ * out the grid of both groups by the other lane. A change that came after has
+ * its reason, when it landed, and a release's notes; one ruled out has none
+ * (null, []). A change that came after is listed by its lane even with no
+ * change saved for it: named by the lane, its reason is the strip's word.
+ * The snapshot keeps one row per lane, not a role per change, so a second
+ * change in the same lane is not listed.
+ */
+export function ruledOutRows(result, sources = stripSources(result)) {
+  return RULED_OUT.flatMap((state) =>
+    sources
+      .filter(
+        (source) =>
+          source.state === state && (source.eventId || state === STATE.AFTER),
+      )
+      .map((source) => {
+        const event = eventById(result, source.eventId);
+        const at = event?.at ?? null;
+        const after = state === STATE.AFTER;
+        // The strip's word for one that came after ends "after it started",
+        // which its reason already says.
+        const word = after ? "" : source.word;
+        let reason = null;
+        if (after) {
+          reason = event
+            ? afterReason(result, at)
+            : source.word || afterReason(result, at);
+        } else if (source.lane === "tool") {
+          // A tool change ruled out says why: the sessions that held.
+          reason = source.reason ?? null;
+        }
+        return {
+          lane: source.lane,
+          state,
+          eventId: source.eventId,
+          label: isText(event?.label)
+            ? event.label
+            : word || LANE_LABEL[source.lane],
+          at,
+          comparison: comparisonFor(result, source.eventId),
+          grid: after ? null : interactionGridOf(result, source.eventId),
+          reason,
+          notes: after ? releaseNotes(event) : [],
+        };
+      }),
+  );
+}
+
+// An hour with fewer calls of a tool than this says too little about it;
+// the tool lane leaves such hours out the same way.
+const TOOL_MIN_CALLS = 5;
+const TOOL_TITLE = {
+  latency: "Slowest 1 in 20 calls",
+  errors: "Tool calls that failed",
+};
+const TOOL_HELD_WHILE = {
+  latency: "the tool slowed",
+  errors: "tool errors rose",
+};
+// The group without the leading change, named for its lane.
+const HELD_BY = { prompt: "Other versions", model: "Other models" };
+
+// A tool's latency: "640 ms", or from a second up "3.1 s".
+function toolMs(ms) {
+  return Math.round(ms) >= 1000
+    ? `${trim(ms / 1000, 1)} s`
+    : `${trim(ms, 0)} ms`;
+}
+
+// Whether the run ruled this tool change out because the sessions without
+// the leading change held: its lane row then carries the reason.
+function heldRow(result, eventId) {
+  return listOf(result?.sources).find(
+    (row) =>
+      isRow(row) &&
+      row.source === "tool" &&
+      row.event_id === eventId &&
+      row.state === STATE.NOT_IT &&
+      isText(row.reason),
+  );
+}
+
+// Points `{ x, y }`, oldest first, make a line from two distinct hours up.
+const drawable = (points) =>
+  points.length > 1 && points[points.length - 1].x > points[0].x;
+
+/**
+ * The hours the sessions without the leading change were observed in, as
+ * its comparison saved them (`without.series`), `{ x, y }` oldest first; []
+ * when it saved fewer than two to draw.
+ */
+function controlPoints(result, leadId) {
+  const series = leadId ? result?.comparisons?.[leadId]?.without?.series : null;
+  const points = listOf(series)
+    .filter(
+      (point) =>
+        isRow(point) &&
+        isNumber(point.value) &&
+        isNumber(point.n) &&
+        point.n > 0,
+    )
+    .map((point) => ({ x: timeOf(point.t), y: point.value }))
+    .filter((point) => point.x !== null)
+    .sort((a, b) => a.x - b.x);
+  return drawable(points) ? points : [];
+}
+
+/**
+ * The proof for a tool change, from the hours its event keeps (`diff`):
+ * `{ metric, title, points, at, change, held }`. `points` are `{ x, y }`
+ * per hour with enough calls, the slowest 1 in 20 in ms or the share of
+ * calls that failed, and [] with fewer than two hours to draw; `change` is
+ * "3.1 s, was 1.2 s" ("" when a side is missing). `held`, `{ label, text,
+ * points, range }`, is set only when the run ruled the change out because
+ * the sessions without the leading change held: `text` gives the level the
+ * run saved for them after the step (its reason when it saved none),
+ * `points` their observed hours ([] when the run kept none) and `range` the
+ * size of the change explained. null for any other change, or with neither
+ * hours to draw nor a before and after.
+ */
+export function toolProofOf(result, eventId) {
+  const event = eventById(result, eventId);
+  const diff = event?.kind === "tool" ? event.diff : null;
+  if (!isRow(diff) || typeof TOOL_TITLE[diff.metric] !== "string") {
+    return null;
+  }
+  const latency = diff.metric === "latency";
+  const readHour = (hour) => {
+    if (!isRow(hour) || !isNumber(hour.n) || hour.n < TOOL_MIN_CALLS) {
+      return null;
+    }
+    const x = timeOf(hour.t);
+    const y = latency
+      ? hour.p95_ms
+      : isNumber(hour.errors)
+        ? hour.errors / hour.n
+        : null;
+    return x !== null && isNumber(y) ? { x, y } : null;
+  };
+  const points = listOf(diff.series)
+    .map(readHour)
+    .filter(Boolean)
+    .sort((a, b) => a.x - b.x);
+  const sideOf = (side) => {
+    const value = latency ? side?.p95_ms : side?.error_rate;
+    return isNumber(value) ? value : null;
+  };
+  const write = (value) =>
+    latency ? toolMs(value) : formatValue(value * 100, "%");
+  const before = sideOf(diff.before);
+  const after = sideOf(diff.after);
+  const change =
+    before !== null && after !== null
+      ? `${write(after)}, was ${write(before)}`
+      : "";
+  // A measured before and after stands without a line to draw.
+  const drawn = drawable(points);
+  if (!drawn && !change) return null;
+  let held = null;
+  const row = heldRow(result, eventId);
+  if (row) {
+    const leadId = leadEventId(result);
+    const label = HELD_BY[eventById(result, leadId)?.kind];
+    if (typeof label === "string") {
+      // The level the run saved for them after the step, not their average
+      // over the whole window; an older run saved only its reason.
+      const value = isNumber(row.held_value)
+        ? formatValue(row.held_value, unitOf(result))
+        : null;
+      const delta = changeOf(result)?.delta;
+      held = {
+        label,
+        text: value
+          ? `Held at ${value} as ${TOOL_HELD_WHILE[diff.metric]}`
+          : row.reason.trim(),
+        points: controlPoints(result, leadId),
+        // Their line is drawn against the size of the change explained, so
+        // the small shift that still counts as holding is drawn small.
+        range: isNumber(delta) ? Math.abs(delta) : null,
+      };
+    }
+  }
+  return {
+    metric: diff.metric,
+    title: TOOL_TITLE[diff.metric],
+    points: drawn ? points : [],
+    at: timeOf(event.at),
+    change,
+    held,
+  };
+}
+
+const ATTRIBUTE_PREFIX = "attr:";
+const SERVICE_NAME = "service_name";
+
+/**
+ * The span attributes a change in each lane is itself a value of, as the
+ * backend lists them: splitting by one would only draw the change again.
+ */
+export const OWN_ATTRIBUTES = {
+  prompt: [
+    "gen_ai.prompt.template.name",
+    "gen_ai.prompt.template.version",
+    "gen_ai.prompt.template.label",
+  ],
+  model: [
+    "llm.model_name",
+    "gen_ai.request.model",
+    "gen_ai.response.model",
+    "llm.request.model",
+  ],
+};
+
+const WHERE_ROWS = 4;
+// Why a split has no rows, when the page says so. A split that does not
+// apply (nothing moved, a metric that cannot be split) shows nothing.
+const SPLIT_REASONS = {
+  unavailable: "Could not be read for this window",
+  too_many_segments: "Too many values to split by",
+};
+
+/** The segment key in words: "service", or the attribute's own name. */
+export function segmentWord(key) {
+  if (key === SERVICE_NAME) return "service";
+  if (isText(key) && key.startsWith(ATTRIBUTE_PREFIX)) {
+    const name = key.slice(ATTRIBUTE_PREFIX.length);
+    // A name that would read as the service split, or as nothing at all
+    // (spaces only, or spaces at an end), is quoted, each space shown as ␣.
+    const plain = name !== "service" && name.trim() === name && name !== "";
+    if (plain) return name;
+    return `Attribute ${JSON.stringify(name).replace(/ /g, "␣")}`;
+  }
+  return "";
+}
+
+/**
+ * The segment keys the leading change is itself a value of: a split by one
+ * would only draw again what the fork chart draws.
+ */
+export function ownSplitKeys(result) {
+  const lead = eventById(result, leadEventId(result));
+  return (OWN_ATTRIBUTES[lead?.kind] ?? []).map(
+    (name) => ATTRIBUTE_PREFIX + name,
+  );
+}
+
+/**
+ * Where in the traffic the change sits, from the saved split
+ * (`result.decompose`), or from `saved` in its shape, `{ segment_key,
+ * split, reason }`, for a split picked on the page: `{ title, key, by,
+ * answer, rows, even, unit }`, or null with nothing to show: no split, one
+ * that does not apply, or a split by the leading change's own attribute,
+ * which the fork chart already draws. A split that could not be read keeps
+ * its title, with the reason as the answer and no rows. The rows are the
+ * values the split shows, at most four (the backend's Other row is left
+ * out): `{ key, label, before, after, change, changeText, n, range, worst }`.
+ * Numbers keep the split's own rounding (`digits`, `delta_display`); only an
+ * uneven split has a worst row, read from the row's own flag.
+ */
+export function whereModel(result, saved = result?.decompose) {
+  if (!isRow(saved)) return null;
+  const key = isText(saved.segment_key) ? saved.segment_key : null;
+  if (key && ownSplitKeys(result).includes(key)) return null;
+  const split = isRow(saved.split) ? saved.split : null;
+  const unit = isText(split?.unit) ? split.unit : unitOf(result);
+  const delta = isNumber(split?.delta) ? split.delta : changeOf(result)?.delta;
+  const title =
+    !isNumber(delta) || delta === 0
+      ? "Where it changed"
+      : delta < 0
+        ? "Where it dropped"
+        : "Where it rose";
+  const by = segmentWord(key);
+  const segments = listOf(split?.segments).filter(
+    (row) => isRow(row) && row.kind !== "other",
+  );
+  if (!segments.length) {
+    const reason = SPLIT_REASONS[saved.reason];
+    return reason
+      ? { title, key, by, answer: reason, rows: [], even: null, unit }
+      : null;
+  }
+  const digits = Number.isInteger(split.digits)
+    ? split.digits
+    : partDigits(delta, unit);
+  const even = typeof split.even === "boolean" ? split.even : null;
+  const rows = segments.slice(0, WHERE_ROWS).map((row, i) => {
+    const before = isNumber(row.r0) ? row.r0 : null;
+    const after = isNumber(row.r1) ? row.r1 : null;
+    const change = isNumber(row.change) ? row.change : null;
+    const named =
+      row.kind !== "not_set" && row.key !== null && row.key !== undefined
+        ? String(row.key)
+        : "";
+    let changeText = "–";
+    if (change !== null) changeText = formatPart(change, unit, digits);
+    else if (after !== null && before === null) changeText = "New";
+    else if (before !== null && after === null) changeText = "Gone";
+    return {
+      key: `${row.kind ?? "value"}-${named || i}`,
+      label: named.trim() ? named : "Not set",
+      before,
+      after,
+      change,
+      changeText,
+      n: isNumber(row.n1) ? row.n1 : null,
+      range: isNumber(row.range) ? row.range : null,
+      worst: even === false && row.worst === true,
+    };
+  });
+  const overall = formatPart(
+    isNumber(split.delta_display) ? split.delta_display : delta,
+    unit,
+    digits,
+  );
+  const worst = rows.find((row) => row.worst);
+  const across = key === SERVICE_NAME ? "services" : "values";
+  let answer = `${overall} overall`;
+  if (worst) {
+    answer = `${worst.label} ${worst.changeText} · overall ${overall}`;
+  } else if (even === true) {
+    answer = `Even across ${across} · ${overall} overall`;
+  }
+  return { title, key, by, answer, rows, even, unit };
+}
+
+// ---------------------------------------------------------------- cost split
+
+const COST_METRIC = "cost";
+const OVERLAP = "overlap";
+
+/** The two factors a change in cost per run splits into, in this order. */
+export const COST_FACTORS = [
+  { key: "tokens_per_trace", label: "Tokens per run" },
+  { key: "cost_per_token", label: "Price per token" },
+];
+
+const PER_MILLION = 1e6;
+
+function isCostMetric(explanation) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  return metric?.type !== "eval_metric" && metric?.id === COST_METRIC;
+}
+
+/** A relative change as a signed percent: "+9%", "−12%", "+0.4%". */
+export function formatPercentChange(change) {
+  if (!isNumber(change)) return "–";
+  const pct = change * 100;
+  const digits = Math.abs(pct) < 1 ? 1 : 0;
+  const rounded = Number(pct.toFixed(digits));
+  // "0%" is no change at all; one under a tenth of a percent keeps its sign.
+  if (rounded === 0 && pct !== 0) return `${pct < 0 ? "−" : "+"}<0.1%`;
+  const sign = rounded < 0 ? "−" : rounded > 0 ? "+" : "";
+  return `${sign}${trim(Math.abs(rounded), digits)}%`;
+}
+
+// A price per 1M tokens, always with cents: "$2.50", "$0.075".
+function formatPrice(value) {
+  const text = Math.abs(value).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: Math.abs(value) < 1 ? 3 : 2,
+  });
+  return `${value < 0 ? "−" : ""}$${text}`;
+}
+
+// A factor's values before and after, for its tooltip: tokens as counts,
+// a price per token per million tokens, which a cent rounding would lose.
+function factorValues(key, factor) {
+  if (!isNumber(factor.before) || !isNumber(factor.after)) return "";
+  if (key === "cost_per_token") {
+    const before = formatPrice(factor.before * PER_MILLION);
+    const after = formatPrice(factor.after * PER_MILLION);
+    return `${before} → ${after} per 1M tokens`;
+  }
+  const before = formatValue(factor.before, "");
+  const after = formatValue(factor.after, "");
+  return `${before} → ${after} tokens`;
+}
+
+/**
+ * The cost split for changes that landed together on the cost metric, from
+ * the saved split's factors (`result.decompose.split.factors`): `{ rows,
+ * total, totalText }`, or null for any other verdict or metric, or when
+ * either factor is missing (one alone does not multiply into the change).
+ * `total` is the whole change in cost per run, `after / before − 1` of the
+ * split's own totals, or the factors' product without them. Each row is
+ * `{ key, label, lane, change, changeText, width, tip }`, in the factors'
+ * order. `lane` is null: the saved split measures no factor per change, so
+ * no change is named as a factor's source. `width` is its bar's share of the
+ * track, by the size of the factor's log ratio, so the factor that moved
+ * cost per run more has the longer bar even when the two pull apart.
+ */
+export function costFactorsModel(explanation) {
+  const result = explanation?.result;
+  if (result?.verdict?.kind !== OVERLAP || !isCostMetric(explanation)) {
+    return null;
+  }
+  const split = isRow(result?.decompose?.split) ? result.decompose.split : null;
+  const factors = isRow(split?.factors) ? split.factors : null;
+  if (!factors) return null;
+  const read = COST_FACTORS.map((item) => ({
+    ...item,
+    factor: factors[item.key],
+  }));
+  const valid = ({ factor }) =>
+    isRow(factor) && isNumber(factor.change) && factor.change > -1;
+  if (!read.every(valid)) return null;
+  const totals =
+    isNumber(split.before) && isNumber(split.after) && split.before > 0;
+  const ratio = totals
+    ? split.after / split.before
+    : read.reduce((product, { factor }) => product * (1 + factor.change), 1);
+  const total = ratio - 1;
+  if (!isNumber(total)) return null;
+  // The factors multiply into the change, so their log ratios add up to its
+  // own: bars on that scale show which factor moved it more.
+  const sizes = read.map(({ factor }) => Math.abs(Math.log1p(factor.change)));
+  const whole = Math.abs(Math.log1p(total));
+  const scale = Math.max(isNumber(whole) ? whole : 0, ...sizes) || 1;
+  const rows = read.map(({ key, label, factor }, i) => ({
+    key,
+    label,
+    lane: null,
+    change: factor.change,
+    changeText: formatPercentChange(factor.change),
+    width: (sizes[i] / scale) * 100,
+    tip: [label, factorValues(key, factor)].filter(Boolean).join(" · "),
+  }));
+  return { rows, total, totalText: formatPercentChange(total) };
+}
+
+// ---------------------------------------------------------------- hand-offs
+
+const toIso = (t) => new Date(t).toISOString();
+
+/**
+ * The windows an explanation reads, as ISO pairs: `{ window, before,
+ * after }`. `window` is the explanation's own; `before` and `after` are the
+ * windows of the same length either side of the onset that the split
+ * compares (`before` starts no earlier than the window), null without an
+ * onset inside the window. Null without a window.
+ */
+export function changeWindows(explanation) {
+  const start = timeOf(explanation?.request?.window?.start);
+  const end = timeOf(explanation?.request?.window?.end);
+  if (start === null || end === null || end <= start) return null;
+  const window = [toIso(start), toIso(end)];
+  const result = explanation?.result;
+  const onset = changeOf(result) ? timeOf(result.change.onset.t) : null;
+  if (onset === null || onset <= start || onset >= end) {
+    return { window, before: null, after: null };
+  }
+  return {
+    window,
+    before: [toIso(Math.max(start, onset - (end - onset))), toIso(onset)],
+    after: [toIso(onset), toIso(end)],
+  };
+}
+
+// The lanes whose changes split traces: the version or model each ran.
+const SPLIT_LANES = ["prompt", "model"];
+const OTHER_SIDE = { prompt: "other versions", model: "other models" };
+
+/**
+ * The leading change against the rest, `{ lane, value, label }`, for an
+ * answer split by version or model; null when the change leading is not a
+ * prompt version or a model.
+ */
+export function versionSplit(result) {
+  const event = eventById(result, leadEventId(result));
+  const ref = event?.ref;
+  if (!event || !SPLIT_LANES.includes(event.kind)) return null;
+  if (ref === null || ref === undefined || String(ref) === "") return null;
+  return {
+    lane: event.kind,
+    value: String(ref),
+    label: isText(event.label) ? event.label : String(ref),
+  };
+}
+
+/** The scope in words: "Whole project · Nov 18 – Dec 1". */
+export function scopeText(explanation) {
+  return ["Whole project", windowLabel(explanation?.request)]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// The seed both hand-offs share: the explanation's scope (the whole
+// project, its window as a custom range), the windows it compares, the
+// split by version, and the page's question without its levels and id, so
+// the page it opens can name the explanation and go back to it.
+function scopeSeed(explanation) {
+  const windows = changeWindows(explanation);
+  const scope = explanation?.request?.scope;
+  const id = explanation?.id;
+  return {
+    unit: "traces",
+    filters: Array.isArray(scope?.filters) ? scope.filters : [],
+    ...(windows ? { dateOption: "Custom", window: windows.window } : {}),
+    label: scopeText(explanation),
+    source: WHY_SEED_SOURCE,
+    title: shortQuestionOf(explanation),
+    explanationId:
+      id === undefined || id === null || id === "" ? null : String(id),
+    windows: windows ? { before: windows.before, after: windows.after } : null,
+    split: versionSplit(explanation?.result),
+  };
+}
+
+/**
+ * What the hub's Ask opens with for a question about this change: the
+ * scope, the question, the windows and the split. The question carries no
+ * answer type: Ask's editor sets it, and it can be changed there before it
+ * runs. Ask reads the scope and the question; while the explainer flag is
+ * on it also splits the run's answers by `split` (or, without one, before
+ * and after the onset from `windows`). A suggested question that names its
+ * worse answer carries it as `bad`, so the split can show which side reads
+ * worse.
+ */
+export function askSeed(explanation, question) {
+  const bad = askQuestions(explanation).find(
+    (item) => item.question === question,
+  )?.bad;
+  return {
+    ...scopeSeed(explanation),
+    questions: [{ question }],
+    ...(bad ? { bad } : {}),
+  };
+}
+
+const onsetDay = (result) =>
+  changeOf(result) ? dayOf(result.change.onset.t) : "";
+
+// Suggestions at most.
+const ASK_CHIPS = 3;
+
+// The question the explanation's family asks of each trace first: whether
+// it was scored correctly when the way it is measured changed, whether it
+// is a new kind of request when the users changed, and otherwise whether
+// replies changed after the change that leads. Null with nothing to name.
+// `bad` is the worse answer where the question has one: No for the score,
+// and Yes for a change in replies when the number got worse.
+function familyQuestion(explanation) {
+  const result = explanation?.result;
+  const family = result?.family ?? explanation?.family;
+  if (family === "noise") return null;
+  if (family === "measurement") {
+    return { key: "score", question: "Was this scored correctly?", bad: "No" };
+  }
+  if (family === "users") {
+    return { key: "requests", question: "Is this a new kind of request?" };
+  }
+  const event = eventById(result, leadEventId(result));
+  const name = isText(event?.label) ? event.label.trim() : "";
+  if (!name) return null;
+  const worse =
+    changeIsWorse(explanation?.request, changeOf(result)?.delta) === true;
+  return {
+    key: "cause",
+    question: `Did replies change after ${name}?`,
+    ...(worse ? { bad: "Yes" } : {}),
+  };
+}
+
+// The named value where it moved most, from "Where it dropped".
+function whereQuestion(explanation) {
+  const worst = whereModel(explanation?.result)?.rows?.find(
+    (row) => row.worst && row.label !== "Not set",
+  );
+  if (!worst) return null;
+  const result = explanation?.result;
+  const worse = changeIsWorse(explanation?.request, changeOf(result)?.delta);
+  return {
+    key: "where",
+    question:
+      worse === true
+        ? `What went wrong in ${worst.label}?`
+        : `What changed in ${worst.label}?`,
+  };
+}
+
+/**
+ * Suggested questions, `{ key, question }`, up to three, written only from
+ * what the snapshot saved: the family's question (or the change that
+ * leads), the value where it moved most, and what changed around the day
+ * the number started to move.
+ */
+export function askQuestions(explanation) {
+  const day = onsetDay(explanation?.result);
+  return [
+    familyQuestion(explanation),
+    whereQuestion(explanation),
+    day ? { key: "day", question: `What changed around ${day}?` } : null,
+  ]
+    .filter(Boolean)
+    .slice(0, ASK_CHIPS);
+}
+
+/** The question a report from this change starts with. */
+export function reportQuestion(explanation) {
+  const result = explanation?.result;
+  const split = versionSplit(result);
+  if (split) {
+    const other = OTHER_SIDE[split.lane];
+    return `What do traces with ${split.label} do differently from ${other}?`;
+  }
+  const day = onsetDay(result);
+  if (day) return `What changed around ${day}?`;
+  return `What changed in ${metricLabel(explanation) || "this number"}?`;
+}
+
+// The Observe filter on the model each trace ran, as the Traces filter
+// panel's Model field writes it. A change explanation names a model
+// "provider/model", a trace either that or the bare name, so both match.
+function modelFilter(value) {
+  const bare = value.includes("/") ? value.slice(value.indexOf("/") + 1) : "";
+  return {
+    column_id: "model",
+    display_name: "Model",
+    filter_config: {
+      col_type: "SYSTEM_METRIC",
+      filter_type: "text",
+      filter_op: "in",
+      filter_value: bare && bare !== value ? [value, bare] : [value],
+    },
+  };
+}
+
+/**
+ * What the hub's new report opens with: a starting question, and the
+ * traffic after the change as its scope (the after window, or the whole
+ * window without an onset), narrowed to the model when a model leads. The
+ * Observe filters have no prompt version, so a version split keeps the
+ * window alone. The windows and the split ride along; the report reads the
+ * scope and the question.
+ */
+export function reportSeed(explanation) {
+  const seed = scopeSeed(explanation);
+  const after = seed.windows?.after ?? null;
+  const byModel = seed.split?.lane === "model";
+  const days = after
+    ? windowLabel({ window: { start: after[0], end: after[1] } })
+    : windowLabel(explanation?.request);
+  return {
+    ...seed,
+    filters: byModel
+      ? [...seed.filters, modelFilter(seed.split.value)]
+      : seed.filters,
+    ...(after ? { dateOption: "Custom", window: after } : {}),
+    label: [byModel ? seed.split.label : "Whole project", days]
+      .filter(Boolean)
+      .join(" · "),
+    question: reportQuestion(explanation),
+  };
+}
+
+// ---------------------------------------------------------------- split picker
+
+/** The split by service, which every project has. */
+export const SERVICE_SPLIT = SERVICE_NAME;
+
+/**
+ * The body of POST /tracer/why/decompose/ that splits the explanation's
+ * change by `segmentKey` over the windows its saved split compares, the
+ * same length either side of the onset. The leading change goes with it,
+ * so the server refuses a split by its own attribute too. Null without a
+ * project, a metric, an onset inside the window or a key, and for cost,
+ * which splits into factors, not by key.
+ */
+export function splitRequest(explanation, projectId, segmentKey) {
+  const windows = changeWindows(explanation);
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  if (!isText(projectId) || !isText(segmentKey) || !windows?.before) {
+    return null;
+  }
+  if (!isText(metric?.type) || !isText(metric?.id)) return null;
+  // A split reads the whole project: an explanation asked inside filters
+  // keeps its saved split only, rather than compare traffic it left out.
+  if (listOf(explanation?.request?.scope?.filters).length > 0) {
+    return null;
+  }
+  if (isCostMetric(explanation)) return null;
+  const lead = eventById(explanation.result, leadEventId(explanation.result));
+  return {
+    project_id: projectId,
+    metric: { type: metric.type, id: metric.id },
+    before: { start: windows.before[0], end: windows.before[1] },
+    after: { start: windows.after[0], end: windows.after[1] },
+    segment_key: segmentKey,
+    ...(LANES.includes(lead?.kind) ? { candidate: { kind: lead.kind } } : {}),
+  };
+}
+
+/** One split read: its result, in the shape the saved split keeps. */
+export async function fetchSplit(body, signal) {
+  const response = await axios.post(apiPath("/tracer/why/decompose/"), body, {
+    signal,
+  });
+  return response?.data?.result ?? null;
+}
+
+/**
+ * The change split by a picked key. Each read is a bounded scan, so a key
+ * is read once: no retry, and not again while it is cached. Off without a
+ * read to make.
+ */
+export function useWhySplit(explanation, projectId, segmentKey) {
+  const body = splitRequest(explanation, projectId, segmentKey);
+  return useQuery({
+    queryKey: whyKeys.split(body),
+    queryFn: ({ signal }) => fetchSplit(body, signal),
+    enabled: Boolean(body),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    retry: false,
+    // The section says what failed; the server's own words are not shown.
+    meta: { errorHandled: true },
+  });
+}
+
+/** Where it moved for a picked key, from its read, as `whereModel` reads it. */
+export const pickedWhereModel = (result, segmentKey, split) =>
+  whereModel(result, { segment_key: segmentKey, split, reason: null });
+
+/** What the section says when a picked split could not be read. */
+export function splitErrorText(error) {
+  const status = errorStatus(error);
+  if (status === 400) return "Can't split by this key";
+  if (status === 503) return SPLIT_REASONS.unavailable;
+  return "Could not load this split";
+}
+
+/**
+ * The keys the picker lists, `{ key, label }`: the service, then each
+ * attribute the property catalog names, once each, as `attr:<name>`.
+ */
+export function splitOptions(metrics) {
+  const options = [{ key: SERVICE_NAME, label: segmentWord(SERVICE_NAME) }];
+  const seen = new Set([SERVICE_NAME]);
+  listOf(metrics).forEach((metric) => {
+    const name = metric?.name;
+    // The split reads an attribute's string values only, so an attribute
+    // seen with any other type (or with none named) is not offered. A name
+    // of spaces is a name; only an empty one is not.
+    const types = metric?.attribute_types;
+    if (typeof name !== "string" || name === "") return;
+    if (!Array.isArray(types) || types.length !== 1) return;
+    if (types[0] !== "string") return;
+    const key = ATTRIBUTE_PREFIX + name;
+    if (seen.has(key)) return;
+    seen.add(key);
+    options.push({ key, label: segmentWord(key) });
+  });
+  return options;
+}
+
+// ---------------------------------------------------------------- words
+
+/**
+ * Words the way the page's word budget counts them: whitespace-separated
+ * tokens that hold a letter or a digit.
+ */
+export function countWords(text) {
+  return String(text ?? "")
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+}
+
+// ---------------------------------------------------------------- scope
+
+// ATTRIBUTE_PREFIX is declared with the split readers above.
+const SERVICE_KEY = "service_name";
+
+const isScopeKey = (key) =>
+  key === SERVICE_KEY ||
+  (isText(key) &&
+    key.startsWith(ATTRIBUTE_PREFIX) &&
+    key.length > ATTRIBUTE_PREFIX.length);
+
+/**
+ * The filters a saved explanation was asked inside, `[{ key, op, value }]`,
+ * or [] for the whole project. A row the page cannot read is left out.
+ */
+export function scopeFilters(explanation) {
+  const filters = explanation?.request?.scope?.filters;
+  if (!Array.isArray(filters)) return [];
+  return filters
+    .filter(
+      (filter) =>
+        filter &&
+        isScopeKey(filter.key) &&
+        filter.op === "eq" &&
+        typeof filter.value === "string",
+    )
+    .map(({ key, op, value }) => ({ key, op, value }));
+}
+
+/**
+ * A filter in words, e.g. "Language is Spanish" or "Service is checkout".
+ * Only the name's first letter is raised; the value is shown as saved.
+ */
+export function filterText(filter) {
+  const name =
+    filter.key === SERVICE_KEY
+      ? "Service"
+      : filter.key.slice(ATTRIBUTE_PREFIX.length);
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} is ${filter.value}`;
+}
+
+/**
+ * Whether the page was opened from a view with filters on: the link that
+ * opened it sets `location.state.filters` to a non-empty list.
+ */
+export function openedFiltered(locationState) {
+  const filters = locationState?.filters;
+  return Array.isArray(filters) && filters.length > 0;
+}
+
+// ---------------------------------------------------------------- compare
+
+/** The comparison of the days before a release with the days after it. */
+export const COMPARE_BEFORE_MARKER = "before_marker";
+
+/** The share of one answer in an Ask run, as the explainer names it. */
+export const ASK_ANSWER = "ask_answer";
+
+// The saved comparison around a release, or null.
+function comparedRelease(explanation) {
+  const compare = explanation?.request?.compare;
+  return compare?.mode === COMPARE_BEFORE_MARKER ? compare : null;
+}
+
+/**
+ * The body that asks the same question as a saved explanation: its
+ * project, measure, window and any scope filters. With a release's id it
+ * compares the days before that release with the days after it; the server
+ * works out both sides from the release's time and takes only the window's
+ * length from here. Without one, `compare` and `marker_id` are left out.
+ */
+export function explanationRequest(explanation, { markerId = null } = {}) {
+  const request = explanation?.request ?? {};
+  const metric = request.metric ?? explanation?.metric ?? {};
+  const window = request.window ?? {};
+  const body = {
+    project_id: explanation?.project_id ?? null,
+    metric:
+      metric.type === ASK_ANSWER
+        ? {
+            type: metric.type,
+            task_id: metric.task_id,
+            config_id: metric.config_id,
+            label: metric.label,
+          }
+        : { type: metric.type, id: metric.id },
+    start: window.start,
+    end: window.end,
+  };
+  if (isText(window.bucket)) body.bucket = window.bucket;
+  const filters = scopeFilters(explanation);
+  if (filters.length > 0) body.scope = { filters };
+  // An Ask answer keeps the step its page found, unless compared around a
+  // release instead.
+  if (
+    metric.type === ASK_ANSWER &&
+    isText(request.split_at) &&
+    !isText(markerId)
+  ) {
+    body.split_at = request.split_at;
+  }
+  if (isText(markerId)) {
+    // A comparison's window holds both sides of its release; asked again,
+    // each side is as long as one of them.
+    const side = comparedRelease(explanation)?.before;
+    if (isText(side?.start) && isText(side?.end)) {
+      body.start = side.start;
+      body.end = side.end;
+    }
+    body.compare = COMPARE_BEFORE_MARKER;
+    body.marker_id = markerId;
+  }
+  return body;
+}
+
+/** The release a saved explanation was compared against, or null. */
+export function comparedMarkerId(explanation) {
+  const compare = comparedRelease(explanation);
+  return isText(compare?.marker_id) ? compare.marker_id : null;
+}
+
+/**
+ * What a comparison around a release was read against, in the words its
+ * sources give, e.g. "Before and after v1.4.2, against the same weekday".
+ * "" for an explanation that is not one.
+ */
+export function baselineWord(explanation) {
+  const compare = comparedRelease(explanation);
+  if (!compare) return "";
+  const sources = explanation?.result?.sources;
+  const row = Array.isArray(sources)
+    ? sources.find((source) => source?.source === "baseline")
+    : null;
+  if (isText(row?.word)) return row.word;
+  return isText(compare.name) ? `Before and after ${compare.name}` : "";
+}
+
+/**
+ * Starts an explanation: `{ id, status }`. `config` goes to the request,
+ * e.g. `{ upgradeRefusalHandled: true }` from a caller that says a licence
+ * refusal itself, so the app does not also say it in a toast.
+ */
+export async function startExplanation(body, config = null) {
+  const path = apiPath("/tracer/why/explanations/");
+  const args = config ? [path, body, config] : [path, body];
+  const response = await axios.post(...args);
+  return response?.data?.result ?? null;
+}
+
+// ---------------------------------------------------------------- measures
+
+/** The system metrics an explanation can ask about, in the page's words. */
+export const SYSTEM_MEASURES = Object.freeze([
+  { type: "system_metric", id: "error_rate", label: "Error rate" },
+  { type: "system_metric", id: "latency_p50", label: "Latency (typical)" },
+  {
+    type: "system_metric",
+    id: "latency_p95",
+    label: "Latency (slowest 1 in 20)",
+  },
+  { type: "system_metric", id: "cost", label: "Cost" },
+  { type: "system_metric", id: "span_count", label: "Span count" },
+]);
+
+/** Whether a saved explanation is about this measure. */
+export function isCurrentMeasure(explanation, measure) {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  return Boolean(
+    metric &&
+      measure &&
+      metric.type === measure.type &&
+      String(metric.id ?? "").toLowerCase() ===
+        String(measure.id ?? "").toLowerCase(),
+  );
+}
+
+/**
+ * The body that asks a saved explanation's question about another measure:
+ * the same project and windows, also around the same release. An Ask
+ * answer's step is that answer's own, so it is left out. Filters are read
+ * for system metrics only, so an eval is asked about the whole project.
+ */
+export function measureRequest(explanation, measure) {
+  const body = explanationRequest(explanation, {
+    markerId: comparedMarkerId(explanation),
+  });
+  delete body.split_at;
+  if (measure.type !== "system_metric") delete body.scope;
+  return { ...body, metric: { type: measure.type, id: measure.id } };
+}
+
+// Evals that return choices have no single value to explain.
+const CHOICE_OUTPUTS = new Set(["CHOICE", "CHOICES"]);
+
+/** A project's evals from the metrics catalog, as measures. */
+export function evalMeasures(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter(
+      (row) =>
+        row?.category === "eval_metric" &&
+        isText(row.name) &&
+        !CHOICE_OUTPUTS.has(
+          String(row.output_type ?? row.outputType ?? "").toUpperCase(),
+        ),
+    )
+    .map((row) => {
+      const name = row.display_name ?? row.displayName;
+      return {
+        type: "eval_metric",
+        id: row.name,
+        label: isText(name) ? name : row.name,
+      };
+    });
+}
+
+/**
+ * One page of the project's evals, one per configured eval: `{ measures,
+ * listed, hasMore }`. `listed` counts the evals the page held before those
+ * that cannot be explained were left out, so a project with no evals reads
+ * apart from one whose evals all return choices.
+ */
+export async function fetchEvalMeasures(projectId, signal, page = 1) {
+  const response = await axios.get(apiPath("/tracer/dashboard/metrics/"), {
+    params: {
+      project_ids: projectId,
+      per_eval_config: true,
+      category: "eval_metric",
+      exclude_custom_attributes: true,
+      page,
+      page_size: PROPERTY_CATALOG_LEGACY_PAGE_SIZE,
+    },
+    signal,
+    timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+  });
+  const result = response?.data?.result;
+  return {
+    measures: evalMeasures(result?.metrics),
+    listed: listOf(result?.metrics).length,
+    hasMore: result?.has_more === true,
+  };
+}
+
+/**
+ * The project's evals a page at a time: the next page is read only when
+ * asked for (fetchNextPage), one page per ask.
+ */
+export function useEvalMeasures(projectId, { enabled = true } = {}) {
+  return useInfiniteQuery({
+    queryKey: whyKeys.evalMeasures(projectId),
+    queryFn: ({ pageParam, signal }) =>
+      fetchEvalMeasures(projectId, signal, pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (last, pages) =>
+      last?.hasMore ? pages.length + 1 : undefined,
+    enabled: enabled && Boolean(projectId),
+    refetchOnWindowFocus: false,
+    retry: shouldRetry,
+    // The menu says it couldn't load them.
+    meta: { errorHandled: true },
+  });
+}
+
+// ---------------------------------------------------------------- actions
+
+/** The page's actions, by the id the click event sends. */
+export const ACTION = Object.freeze({
+  OPEN_PROMPT: "open_prompt",
+  ADD_MARKER: "add_marker",
+  REPLAY: "replay",
+  MARK_EXPECTED: "mark_expected",
+  ALERT: "alert",
+  OPEN_TOPIC: "open_topic",
+});
+
+// The actions the page can take. The others keep their place for their
+// verdicts and show once they are added here.
+export const BUILT_ACTIONS = Object.freeze([
+  ACTION.OPEN_PROMPT,
+  ACTION.ADD_MARKER,
+]);
+
+// Verdicts with no measured cause (besides changes that landed together),
+// so the next step is to find one.
+const NO_CAUSE_VERDICTS = ["timing", "unknown"];
+
+const REPLAY_ACTION = { id: ACTION.REPLAY, label: "Run replay", tip: "" };
+const MARK_EXPECTED_ACTION = {
+  id: ACTION.MARK_EXPECTED,
+  label: "Mark as expected",
+  tip: "",
+};
+const ALERT_ACTION = { id: ACTION.ALERT, label: "Set alert", tip: "" };
+const OPEN_TOPIC_ACTION = {
+  id: ACTION.OPEN_TOPIC,
+  label: "Open topic",
+  tip: "",
+};
+const ADD_MARKER_ACTION = {
+  id: ACTION.ADD_MARKER,
+  label: "Add release marker",
+  tip: "Record a release your traces don't show",
+};
+
+// The way to the prompt behind the cause: it opens in Prompts, where its
+// earlier versions are. Only a version Prompts knows (the change carries
+// its id as `ref`) can be found there. The snapshot does not say which
+// version came before it, so the link names none and recommends none; the
+// tooltip gives the level the sessions without the change held.
+function openPromptAction(result) {
+  const event = eventById(result, result?.cause_event_id);
+  if (event?.kind !== "prompt" || !isText(event.ref)) return null;
+  const without = comparisonFor(result, event.id)?.withoutValue;
+  const tip = [
+    "Opens the prompt in Prompts",
+    isNumber(without)
+      ? `without this change: ${formatValue(without, unitOf(result))}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return {
+    id: ACTION.OPEN_PROMPT,
+    label: "Open prompt",
+    tip,
+    versionId: event.ref,
+  };
+}
+
+/**
+ * The one primary action that fits the verdict: `{ id, label, tip }`, or
+ * null when none does. Normal ups and downs get an alert. Changes that
+ * landed together are replayed, else a missing release is recorded. A
+ * change in how it is measured is marked as expected. Changes that fit
+ * only by timing, or none at all, go the way of changes that landed
+ * together. A change for the better is marked as expected; a change in
+ * the kinds of requests opens its topic; a prompt that caused a change
+ * for the worse opens in Prompts. Each verdict tries its actions in
+ * order and keeps the first in `built`. `worse` is actionWorse(): with no
+ * known better side the prompt is not offered.
+ */
+export function primaryAction(
+  result,
+  { worse = null, built = BUILT_ACTIONS } = {},
+) {
+  const kind = result?.verdict?.kind;
+  if (!isText(kind)) return null;
+  const findOne = [REPLAY_ACTION, ADD_MARKER_ACTION];
+  let candidates = [];
+  if (kind === "noise") candidates = [ALERT_ACTION];
+  else if (kind === "overlap") candidates = findOne;
+  else if (result.family === "measurement") {
+    candidates = [MARK_EXPECTED_ACTION];
+  } else if (NO_CAUSE_VERDICTS.includes(kind)) candidates = findOne;
+  else if (worse === false) candidates = [MARK_EXPECTED_ACTION];
+  else if (result.family === "users") candidates = [OPEN_TOPIC_ACTION];
+  else if (kind === "cause" && worse === true) {
+    candidates = [openPromptAction(result)];
+  } else if (kind === "partial") candidates = [REPLAY_ACTION];
+  return (
+    candidates.find((action) => action && built.includes(action.id)) ?? null
+  );
+}
+
+/**
+ * One prompt version as Prompts reads it (`{ id, template_version,
+ * original_template, … }`), for the template the "Open prompt" link opens.
+ */
+export async function fetchPromptVersion(versionId, signal) {
+  const response = await axios.get(
+    apiPath(
+      "/model-hub/prompt-history-executions/execution-details/{execution_id}/",
+      { execution_id: versionId },
+    ),
+    { signal },
+  );
+  return response?.data?.result ?? null;
+}
+
+export function usePromptVersion(versionId, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: whyKeys.promptVersion(versionId),
+    queryFn: ({ signal }) => fetchPromptVersion(versionId, signal),
+    enabled: enabled && isText(versionId),
+    refetchOnWindowFocus: false,
+    retry: shouldRetry,
+  });
+}
+
+/** The version's template id, or null when the read has none. */
+export function templateIdOf(version) {
+  const id = version?.original_template;
+  return isText(id) ? id : null;
+}
+
+// ---------------------------------------------------------------- ask
+
+// The longest window an explanation reads.
+export const MAX_WINDOW_HOURS = 42 * 24;
+
+/**
+ * The body that explains a step in an Ask answer's share: the run's own
+ * window in whole UTC hours, so asking twice sends the same question. A
+ * run longer than the explainer reads keeps the stretch around `at`, the
+ * day the share stepped.
+ */
+export function askExplanationRequest({
+  projectId,
+  taskId,
+  configId,
+  answer,
+  from,
+  to,
+  at,
+}) {
+  let start = Math.floor(from / HOUR_MS);
+  let end = Math.ceil(to / HOUR_MS);
+  if (end <= start) end = start + 1;
+  if (end - start > MAX_WINDOW_HOURS) {
+    const middle = Number.isFinite(at)
+      ? Math.floor(at / HOUR_MS)
+      : end - MAX_WINDOW_HOURS / 2;
+    start = Math.max(
+      start,
+      Math.min(middle - MAX_WINDOW_HOURS / 2, end - MAX_WINDOW_HOURS),
+    );
+    end = start + MAX_WINDOW_HOURS;
+  }
+  const iso = (hours) => new Date(hours * HOUR_MS).toISOString();
+  const body = {
+    project_id: projectId,
+    metric: {
+      type: ASK_ANSWER,
+      task_id: taskId,
+      config_id: configId,
+      label: answer,
+    },
+    start: iso(start),
+    end: iso(end),
+    bucket: "hour",
+  };
+  // The explainer reads the change across the step this page found, by the
+  // same rule, rather than looking for one of its own.
+  if (Number.isFinite(at) && at > start * HOUR_MS && at < end * HOUR_MS) {
+    body.split_at = new Date(at).toISOString();
+  }
+  return body;
+}
+
+// ---------------------------------------------------------------- releases
+
+// The Compare list: the newest releases of the last 30 days.
+export const RECENT_MARKER_DAYS = 30;
+export const MAX_COMPARE_MARKERS = 10;
+
+/**
+ * A project's newest release markers, latest first. With `recent`, only
+ * the ones the Compare list offers: the 10 newest of the last 30 days. With
+ * a `window` (`{ start, end }`, ISO times, the end left out), only those
+ * inside it: the server applies it before its limit on how many it lists.
+ */
+export async function fetchMarkers(
+  projectId,
+  signal,
+  { recent = false, window = null } = {},
+) {
+  const params = { project_id: projectId };
+  if (recent) params.recent = 1;
+  if (window) {
+    params.start = window.start;
+    params.end = window.end;
+  }
+  const response = await axios.get(apiPath("/tracer/why/markers/"), {
+    params,
+    signal,
+    // Each reader says a refusal in place (no lines, or the Compare menu's
+    // own words), so the app adds no upgrade toast for it.
+    upgradeRefusalHandled: true,
+  });
+  const markers = response?.data?.result?.markers;
+  return Array.isArray(markers) ? markers : [];
+}
+
+export function useWhyMarkers(
+  projectId,
+  { enabled = true, recent = false, window = null } = {},
+) {
+  return useQuery({
+    queryKey: whyKeys.markers(projectId, recent, window),
+    queryFn: ({ signal }) => fetchMarkers(projectId, signal, { recent, window }),
+    enabled: enabled && Boolean(projectId),
+    // A chart whose window moves keeps the same list's releases while the
+    // new window's load, so its lines do not blink out. Never another
+    // project's.
+    placeholderData: (previous, previousQuery) => {
+      const key = previousQuery?.queryKey;
+      const sameList =
+        Boolean(window) &&
+        key?.length > 4 &&
+        key[2] === projectId &&
+        key[3] === (recent ? "recent" : "all");
+      return sameList ? previous : undefined;
+    },
+    refetchOnWindowFocus: false,
+    retry: shouldRetry,
+    // A chart draws no lines and Compare says it couldn't load them: no
+    // toast, also for a 404 while the server's switch is off.
+    meta: { errorHandled: true },
+  });
+}
+
+/**
+ * The releases the Compare list offers: the 10 newest from the last 30
+ * days, latest first. A release timed later than now is left out until
+ * its time comes.
+ */
+export function recentMarkers(markers, now = Date.now()) {
+  const since = now - RECENT_MARKER_DAYS * DAY_MS;
+  return (Array.isArray(markers) ? markers : [])
+    .filter((marker) => marker && isText(marker.id) && isText(marker.name))
+    .map((marker) => ({ marker, t: timeOf(marker.at) }))
+    .filter(({ t }) => t !== null && t >= since && t <= now)
+    .sort((a, b) => b.t - a.t)
+    .slice(0, MAX_COMPARE_MARKERS)
+    .map(({ marker }) => marker);
+}
+
+/**
+ * Records a release by hand and returns its marker. The same name and time
+ * again returns the marker already recorded.
+ */
+export async function recordMarker({ projectId, name, at }) {
+  const response = await axios.post(apiPath("/tracer/why/markers/"), {
+    project_id: projectId,
+    name,
+    at,
+  });
+  return response?.data?.result ?? null;
+}
+
+// ---------------------------------------------------------------- expected
+
+// A character the marker's name keeps: not a control, format or separator
+// character, as the server reads a name.
+const PRINTABLE = /[^\p{C}\p{Z}]/u;
+
+/**
+ * The change "Mark as expected" marks: the one that leads (the cause, or
+ * else the largest measured part), when the snapshot names it with a label
+ * that has printable text and a time. Null otherwise.
+ */
+export function expectedChange(result) {
+  const event = eventById(result, leadEventId(result));
+  if (!event || !isText(event.label) || !PRINTABLE.test(event.label)) {
+    return null;
+  }
+  return timeOf(event.at) !== null ? event : null;
+}
+
+/**
+ * Whether the page offers "Mark as expected": for a change in how the
+ * number is measured (the eval itself changed) and for a change for the
+ * better, when the snapshot names the change.
+ */
+export function canMarkExpected(result, worse) {
+  if (!expectedChange(result)) return false;
+  return result?.family === "measurement" || worse === false;
+}
+
+/**
+ * Marks an explanation's change as expected and returns its marker. The
+ * same change again returns the marker already recorded. The path is
+ * resolved inside the call, so one missing from the generated contract
+ * fails the action, not the page's render.
+ */
+export async function markExpected(explanationId) {
+  const response = await axios.post(
+    apiPath("/tracer/why/explanations/{explanation_id}/expected/", {
+      explanation_id: explanationId,
+    }),
+  );
+  return response?.data?.result ?? null;
+}
+
+// The deploy commit's committer time in ISO-8601 UTC, for a CI system with
+// no pipeline start time. It stays the same across re-runs, but can be days
+// old.
+export const COMMIT_TIME_SHELL =
+  "AT=$(TZ=UTC git show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd HEAD)";
+export const COMMIT_TIME_POWERSHELL =
+  "$AT = ([datetimeoffset](git show -s --format=%cI HEAD)).UtcDateTime.ToString(\"yyyy-MM-dd'T'HH:mm:ss'Z'\", [Globalization.CultureInfo]::InvariantCulture)";
+
+const MARKERS_PATH = "/tracer/why/markers/";
+
+/**
+ * A value as a POSIX shell single-quoted word: the shell reads it as
+ * written, with no `$`, backtick or backslash expansion.
+ */
+export const shellQuote = (value) =>
+  `'${String(value).replace(/'/g, "'\\''")}'`;
+
+// The ASCII quote and U+2018, U+2019, U+201A and U+201B.
+const PS_QUOTES = new RegExp("['\\u2018\\u2019\\u201A\\u201B]", "g");
+
+/**
+ * A value as a PowerShell single-quoted string, read as written.
+ * PowerShell also takes the typographic single quotes as quotes, so each
+ * of them is doubled too.
+ */
+export const powerShellQuote = (value) =>
+  `'${String(value).replace(PS_QUOTES, "$&$&")}'`;
+
+/**
+ * The curl that records a release from CI. The keys stay in the CI's
+ * environment: the snippet names the variables, never a key, and hands
+ * them to curl on its input rather than as arguments. jq writes the JSON
+ * body from VERSION and AT, so any release name is sent as written. With
+ * no known API address it names a variable for that too. With a known
+ * workspace it names the project's workspace, so a key not bound to one
+ * reaches it.
+ */
+export function markerShellSnippet({ baseUrl, projectId, workspaceId }) {
+  const url = baseUrl
+    ? shellQuote(`${baseUrl}${MARKERS_PATH}`)
+    : `"\${FI_BASE_URL}${MARKERS_PATH}"`;
+  return [
+    "# Set VERSION to the release's name and AT to when it went out.",
+    `BODY=$(jq -nc --arg project_id ${shellQuote(projectId)} --arg name "$VERSION" --arg at "$AT" \\`,
+    "  '{project_id: $project_id, name: $name, at: $at}')",
+    "printf 'X-Api-Key: %s\\nX-Secret-Key: %s\\n' \"$FI_API_KEY\" \"$FI_SECRET_KEY\" |",
+    `  curl -fsS -X POST ${url} \\`,
+    "    -H @- \\",
+    ...(workspaceId
+      ? [`    -H ${shellQuote(`X-Workspace-Id: ${workspaceId}`)} \\`]
+      : []),
+    "    -H 'Content-Type: application/json' \\",
+    '    --data-binary "$BODY"',
+  ].join("\n");
+}
+
+/**
+ * The same call for a Windows runner, in PowerShell. ConvertTo-Json
+ * writes the body, and the call does not follow a redirect with the keys.
+ */
+export function markerPowerShellSnippet({ baseUrl, projectId, workspaceId }) {
+  const url = baseUrl
+    ? powerShellQuote(`${baseUrl}${MARKERS_PATH}`)
+    : `"$env:FI_BASE_URL${MARKERS_PATH}"`;
+  return [
+    "# Set $VERSION to the release's name and $AT to when it went out.",
+    "$headers = @{",
+    '  "X-Api-Key" = $env:FI_API_KEY',
+    '  "X-Secret-Key" = $env:FI_SECRET_KEY',
+    ...(workspaceId
+      ? [`  "X-Workspace-Id" = ${powerShellQuote(workspaceId)}`]
+      : []),
+    "}",
+    `$body = @{ project_id = ${powerShellQuote(projectId)}; name = $VERSION; at = $AT } | ConvertTo-Json`,
+    `Invoke-RestMethod -Method Post -Uri ${url} -Headers $headers -ContentType "application/json" -Body $body -MaximumRedirection 0 -ErrorAction Stop`,
+  ].join("\n");
+}

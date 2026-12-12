@@ -13,10 +13,13 @@ It is the two-sided ``erfc(z / sqrt(2))`` with
 variance of its cell means. In one cell that is the group's own half-width,
 ``1.96 * 100 * sqrt(q(1-q)/n)`` for one pass/fail item per trace. The
 balance check gives each dimension's largest standardised mean difference
-(SMD) over its levels.
+(SMD) over its levels. The interaction grid shows each group's value by the
+largest levels of the other lane, so a reader can see which axis moves, and
+the sides give what each group ran on the candidate's own lane.
 """
 
 import math
+from datetime import UTC, datetime
 
 from model_hub.models.run_prompt import PromptVersion
 from tracer.services.clickhouse.v2.query_builders import why_compare
@@ -60,12 +63,23 @@ SUMS = (
     "e_sum",
     "s_sum",
     "c_sum",
+    "l_sum",
+    "r_sum",
+    "g_sum",
+    "o_sum",
+    "t_sum",
 )
 # Other measures of the same two groups: (id, label, unit).
 OTHER_MEASURES = (
     ("error_rate", "Error rate", "%"),
     ("cost_per_trace", "Cost per trace", "USD"),
+    ("mean_latency", "Mean latency", "ms"),
+    ("llm_calls_per_trace", "LLM calls per trace", "calls"),
+    ("output_tokens_per_trace", "Output tokens per trace", "tokens"),
+    ("tool_calls_per_trace", "Tool calls per trace", "calls"),
 )
+# The interaction grid shows this many levels of the other lane.
+GRID_LEVELS = 2
 
 
 class SessionsOnly(Exception):
@@ -73,10 +87,15 @@ class SessionsOnly(Exception):
     compare by."""
 
 
+def other_lane(kind) -> str:
+    """The lane a candidate of ``kind`` is not on."""
+    return MODEL if kind == PROMPT else PROMPT
+
+
 def default_balance(kind) -> list[str]:
     """The day, to reweight by, and the set of values each trace ran on the
     other lane."""
-    return [DAY, MODEL if kind == PROMPT else PROMPT]
+    return [DAY, other_lane(kind)]
 
 
 def _versions(project):
@@ -91,14 +110,14 @@ def _versions(project):
 
 def prompt_peers(project, version_id) -> list[str] | None:
     """The other versions of the candidate's template, newest first, or None
-    when the project cannot see the version."""
-    version = _versions(project).filter(id=version_id).first()
+    when the project cannot see the version. Peers come from the same
+    visible versions."""
+    visible = _versions(project)
+    version = visible.filter(id=version_id).first()
     if version is None:
         return None
     peers = (
-        PromptVersion.no_workspace_objects.filter(
-            original_template_id=version.original_template_id
-        )
+        visible.filter(original_template_id=version.original_template_id)
         .exclude(id=version.id)
         .order_by("-created_at")
         .values_list("id", flat=True)[:MAX_PEERS]
@@ -136,6 +155,30 @@ def _side(sums: dict[str, float]) -> dict:
     items, traces = sums["m_sum"], int(sums["traces"])
     value = sums["y_sum"] / items if items else None
     return {"value": value, "n": traces, "items": round(items), "ci": None}
+
+
+def _control_series(rows, items) -> list[dict]:
+    """Pool observed items, not cell means. A series is evidence only if the
+    live observations account for the whole control denominator."""
+    totals: dict[int, float] = {}
+    counts: dict[int, int] = {}
+    for row in rows:
+        if row["had"]:
+            continue
+        for hour, total, count in zip(*row.get("control_hours", ()), strict=True):
+            totals[hour] = totals.get(hour, 0.0) + total
+            counts[hour] = counts.get(hour, 0) + count
+    if sum(counts.values()) != items:
+        return []
+    return [
+        {
+            "t": datetime.fromtimestamp(hour, UTC).isoformat(),
+            "value": totals[hour] / counts[hour],
+            "n": counts[hour],
+        }
+        for hour in sorted(counts)
+        if counts[hour] > 0
+    ]
 
 
 def _variance(sums: dict[str, float]) -> float:
@@ -259,10 +302,20 @@ def _balanced(checked: list[dict], n_with: float, n_without: float) -> bool | No
 
 
 def _measures(sums: dict[str, float]) -> dict[str, float | None]:
-    spans, traces = sums["s_sum"], sums["traces"]
+    """Each other measure of one group. A trace's latency is its root span's;
+    a trace with no root span in the window is left out of the mean."""
+    spans, traces, rooted = sums["s_sum"], sums["traces"], sums["r_sum"]
+
+    def per_trace(key):
+        return sums[key] / traces if traces else None
+
     return {
         "error_rate": 100 * sums["e_sum"] / spans if spans else None,
-        "cost_per_trace": sums["c_sum"] / traces if traces else None,
+        "cost_per_trace": per_trace("c_sum"),
+        "mean_latency": sums["l_sum"] / rooted if rooted else None,
+        "llm_calls_per_trace": per_trace("g_sum"),
+        "output_tokens_per_trace": per_trace("o_sum"),
+        "tool_calls_per_trace": per_trace("t_sum"),
     }
 
 
@@ -286,9 +339,73 @@ def _also_moved(metric, sums: dict[bool, dict[str, float]]) -> list[dict]:
     ]
 
 
+def _grid_cell(rows) -> dict | None:
+    """``{value, n, items, ci}``: the mean of the rows' items, their traces,
+    the items and the mean's own 95% half-width; None under MIN_TRACES
+    traces."""
+    sums = _sums(rows)
+    if sums["traces"] < MIN_TRACES or sums["m_sum"] <= 0:
+        return None
+    error = max(math.sqrt(_variance(sums)), _floor(sums["traces"]))
+    return {
+        "value": sums["y_sum"] / sums["m_sum"],
+        "n": int(sums["traces"]),
+        "items": round(sums["m_sum"]),
+        "ci": Z95 * error,
+    }
+
+
+def interaction_grid(kind, rows, dims) -> dict | None:
+    """``{by, columns: [{level, with, without}]}``: each group's value in the
+    GRID_LEVELS levels of the other lane with the most traces, from the rows
+    the groups are read from; traces on any other level are in no column.
+    A tie goes to a set level before NOT_SET. None when that lane is not
+    balanced on, so the rows carry no level of it, or there are no rows."""
+    lane = other_lane(kind)
+    if lane not in dims or not rows:
+        return None
+    totals: dict[str, float] = {}
+    for row in rows:
+        level = _level(lane, row)
+        totals[level] = totals.get(level, 0.0) + float(row["traces"])
+    levels = sorted(totals, key=lambda level: (-totals[level], level == NOT_SET, level))
+    columns: list[dict] = []
+    for level in levels[:GRID_LEVELS]:
+        inside = [row for row in rows if _level(lane, row) == level]
+        cells = {
+            had: _grid_cell([row for row in inside if bool(row["had"]) is had])
+            for had in SIDES
+        }
+        columns.append({"level": level, "with": cells[True], "without": cells[False]})
+    return {"by": lane, "columns": columns}
+
+
+def side_sets(kind, rows, sums) -> dict:
+    """Both groups' shares for the union of their most frequent sets."""
+    counts = {
+        level or NOT_SET: (int(with_n), int(without_n))
+        for row in rows
+        for level, with_n, without_n in row["side_levels"]
+    }
+
+    def dist(index, total):
+        ordered = sorted(counts, key=lambda level: (-counts[level][index], level))
+        shares = {level: round(counts[level][index] / total, 4) for level in ordered}
+        remainder = total - sum(pair[index] for pair in counts.values())
+        if remainder:
+            shares[OTHER] = round(remainder / total, 4)
+        return shares
+
+    return {
+        "by": kind,
+        "with_dist": dist(0, sums[True]["traces"]),
+        "without_dist": dist(1, sums[False]["traces"]),
+    }
+
+
 def compare(project, metric, start, end, candidate, balance_on, run=None) -> dict:
     """``{with, without, effect, p, share, balance, reweighted_effect,
-    also_moved, days, unit, skipped_session_rows}``.
+    also_moved, interaction_grid, sides, days, unit, skipped_session_rows}``.
 
     ``candidate`` is ``{kind, value}``, plus ``peers`` for a prompt version
     (the other versions of its template). Each side's ``value`` is the mean
@@ -309,12 +426,24 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     None or empty. ``balanced`` is None when no dimension but the day was
     checked or the groups are too small to tell.
 
+    ``also_moved`` gives both groups' value of every other measure on the
+    same days. ``interaction_grid`` splits both groups by the largest levels
+    of the other lane on the same days; a cell is None under MIN_TRACES
+    traces, and the grid is None when that lane is not balanced on or no
+    day had both groups. ``sides`` gives each group's share of traces per
+    set it ran on the candidate's own lane on the same days; it is None
+    when no day had both groups.
+
     An eval's rows in the window that score a session have no trace, so they
     are in neither group and not in ``share``'s whole; ``skipped_session_rows``
     counts them, and is 0 for a span metric. Both count only rows with a
     verdict, as the whole does. Raises ``SessionsOnly`` when the window has
     such rows and no row with a trace, and ``events.NotConnected`` when there
     is no cluster to read.
+
+    The without side also carries ``series``, its hourly points
+    ``[{t, value, n}]``, when the hourly control observations account for
+    all its items; each hour keeps its item count as its weight.
     """
     run = run or events.connected_rows
     dims = list(balance_on)
@@ -338,7 +467,12 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
     balance: dict = {"dimension": [], "balanced": None}
     reweighted: float | None = None
     also_moved: list[dict] = []
+    grid: dict | None = None
+    ran: dict | None = None
     if days:
+        control = _control_series(kept, other["items"])
+        if control:
+            other["series"] = control
         by_day = _stratified(kept, [DAY])
         tested = by_day
         effect = by_day["gap"] if by_day else None
@@ -357,6 +491,8 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
             p = p_value(tested["gap"], tested["ci_with"], tested["ci_without"])
             got["ci"], other["ci"] = tested["ci_with"], tested["ci_without"]
         also_moved = _also_moved(metric, sums)
+        grid = interaction_grid(candidate["kind"], kept, dims)
+        ran = side_sets(candidate["kind"], kept, sums)
     return {
         "with": got,
         "without": other,
@@ -366,6 +502,8 @@ def compare(project, metric, start, end, candidate, balance_on, run=None) -> dic
         "balance": balance,
         "reweighted_effect": reweighted,
         "also_moved": also_moved,
+        "interaction_grid": grid,
+        "sides": ran,
         "days": len(days),
         "unit": UNIT,
         "skipped_session_rows": skipped,

@@ -41,12 +41,15 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
 )
 from model_hub.models.score import Score
 from model_hub.utils.eval_list import derive_output_type
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -82,6 +85,8 @@ from tracer.serializers.trace import (
     TraceAgentGraphResponseSerializer,
     TraceDetailQuerySerializer,
     TraceDetailResponseSerializer,
+    TraceEvalNamesQuerySerializer,
+    TraceEvalNamesResponseSerializer,
     TraceExportQuerySerializer,
     TraceGraphDataRequestSerializer,
     TraceIndexQuerySerializer,
@@ -1199,6 +1204,33 @@ def _build_agent_graph_pg(project_id, filters, builder):
 
 def _get_request_organization(request):
     return getattr(request, "organization", None)
+
+
+def _eval_catalog_projects(request):
+    organization = getattr(request, "organization", None)
+    workspace = getattr(request, "workspace", None)
+    if organization is None:
+        return Project.no_workspace_objects.none()
+    if workspace is not None:
+        if workspace.organization_id != organization.pk or not workspace.is_active:
+            return Project.no_workspace_objects.none()
+    elif not (
+        OrganizationMembership.no_workspace_objects.using("default")
+        .filter(
+            Q(level__in=(Level.ADMIN, Level.OWNER))
+            | Q(
+                level__isnull=True,
+                role__in=(OrganizationRoles.ADMIN, OrganizationRoles.OWNER),
+            ),
+            user=request.user,
+            organization=organization,
+            is_active=True,
+            deleted=False,
+        )
+        .exists()
+    ):
+        return Project.no_workspace_objects.none()
+    return _project_queryset_for_request(request)
 
 
 def _has_voice_conversation_roots(
@@ -2948,32 +2980,29 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.bad_request("Trace properties could not be loaded")
 
     @validated_request(
+        query_serializer=TraceEvalNamesQuerySerializer,
         responses={
+            200: TraceEvalNamesResponseSerializer,
             400: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
-        }
+        },
     )
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], pagination_class=None)
     def get_eval_names(self, request, *args, **kwargs):
-        """
-        Fetch all evaluation template names.
-        """
+        """List matching evaluation options for an observe project."""
         project_id = None
         try:
-            project_id = self.request.query_params.get("project_id", None)
-            project = (
-                _project_queryset_for_request(self.request)
-                .filter(id=project_id)
-                .first()
-            )
+            query = request.validated_query_data
+            project_id = query["project_id"]
+            project = _eval_catalog_projects(request).filter(id=project_id).first()
 
-            if not project_id or not project or project.trace_type != "observe":
+            if not project or project.trace_type != "observe":
                 return self._gm.bad_request(
                     "Project id is required and project should be of type observe"
                 )
 
-            name = self.request.query_params.get("name", None)
+            name = query.get("name")
 
             # ClickHouse dispatch: resolve which eval config IDs have data
             # Eval results live on CH25, while their physical table name is an
@@ -2991,11 +3020,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # listable. The custom_eval_config_id IN (…) scope hits the eval
             # table's leading sort key, so unbounded-in-time stays memory-safe
             # (no OOM) unlike the old trace-join discovery.
+            project_configs = CustomEvalConfig.objects.filter(
+                project_id=project_id, deleted=False
+            )
+            if eval_id := query.get("eval_id"):
+                project_configs = project_configs.filter(pk=eval_id)
             project_config_ids = [
-                str(cid)
-                for cid in CustomEvalConfig.objects.filter(
-                    project_id=project_id, deleted=False
-                ).values_list("id", flat=True)
+                str(cid) for cid in project_configs.values_list("id", flat=True)
             ]
             eval_config_ids = (
                 analytics.get_eval_config_ids_with_data_ch(
@@ -3009,10 +3040,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # Config lookup always from PG (small config table)
             configs = (
-                CustomEvalConfig.objects.filter(
+                project_configs.filter(
                     id__in=eval_config_ids,
-                    deleted=False,
-                    eval_template__config__output__in=["score", "Pass/Fail", "choices"],
+                    eval_template__config__output__in=EvalOutputType.values,
                 )
                 .select_related("eval_template")
                 .values(
@@ -3025,9 +3055,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             if name:
                 configs = configs.filter(name__icontains=name)
-                return self._gm.success_response(configs)
-
-            return self._gm.success_response(configs)
+            return self._gm.success_response(list(configs))
 
         except Exception as exc:
             if is_clickhouse_api_read_unavailable_error(exc):

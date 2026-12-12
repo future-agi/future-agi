@@ -748,6 +748,13 @@ _TRACE_PROJECT_SCOPE = filed(
     ),
     table="traces",
 )
+_WHY_BEHAVIOUR = filed(
+    PROJECT_SET,
+    why=(
+        "behaviour by version reads the spans of the one project the view took "
+        "from project_queryset_for_request, which uses Project.no_workspace_objects"
+    ),
+)
 
 # Every entry is decided: a reader is filed under the category whose claim holds,
 # with a reason, and a reader nobody filed fails the case that reads this table.
@@ -1778,6 +1785,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="Observe cohort summary reads the project authorized by trace_skills_projection through projects_in_scope, which excludes simulation projects",
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.why_behaviour": {
+        "_newest": _WHY_BEHAVIOUR,
+        "_ROOTS": _WHY_BEHAVIOUR,
+        "arrival_query": _WHY_BEHAVIOUR,
+        "measures_query": _WHY_BEHAVIOUR,
+        "pairs_query": _WHY_BEHAVIOUR,
+        "path_query": _WHY_BEHAVIOUR,
+        "transcript_query": _WHY_BEHAVIOUR,
+    },
     "tracer.services.clickhouse.v2.query_builders.columns": {
         "json_path": filed(
             NO_SPAN_TABLE,
@@ -1808,12 +1824,18 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.v2.query_builders.why_events": {
+        "eval_hash_query": _EVAL_ROWS_OF_A_CONFIG,
+        "rescore_sample_query": _EVAL_ROWS_OF_A_CONFIG,
+        "_scored_rows": _EVAL_ROWS_OF_A_CONFIG,
+        "rescore_targets_query": _EVAL_ROWS_OF_A_CONFIG,
         "model_ramp_query": filed(
             PROJECT_SET,
             why=(
                 "model ramp of a change explanation reads the LLM spans of the one "
                 "project the view took from project_queryset_for_request, which "
-                "uses Project.no_workspace_objects"
+                "uses Project.no_workspace_objects; the saved-explanation workflow "
+                "reads for the project of a WhyExplanation row, which only the "
+                "create view makes, from that same queryset"
             ),
         ),
         "prompt_linked_query": filed(
@@ -1821,7 +1843,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "linked prompt ramp of a change explanation reads the LLM spans of "
                 "the one project the view took from project_queryset_for_request, "
-                "which uses Project.no_workspace_objects"
+                "which uses Project.no_workspace_objects; the saved-explanation "
+                "workflow reads for the project of a WhyExplanation row, which only "
+                "the create view makes, from that same queryset"
             ),
         ),
         "prompt_unlinked_query": filed(
@@ -1829,7 +1853,19 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "unlinked prompt ramp of a change explanation reads the LLM spans of "
                 "the one project the view took from project_queryset_for_request, "
-                "which uses Project.no_workspace_objects"
+                "which uses Project.no_workspace_objects; the saved-explanation "
+                "workflow reads for the project of a WhyExplanation row, which only "
+                "the create view makes, from that same queryset"
+            ),
+        ),
+        "tool_shift_query": filed(
+            PROJECT_SET,
+            why=(
+                "tool lane of a change explanation reads the tool spans of the one "
+                "project the view took from project_queryset_for_request, which "
+                "uses Project.no_workspace_objects; the saved-explanation workflow "
+                "reads for the project of a WhyExplanation row, which only the "
+                "create view makes, from that same queryset"
             ),
         ),
     },
@@ -1867,9 +1903,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_span_traces": filed(
             PROJECT_SET,
             why=(
-                "change comparison of the error rate: reads the spans of the one "
-                "project the view took from project_queryset_for_request, which uses "
-                "Project.no_workspace_objects"
+                "error-rate comparison counts stored spans for the single project "
+                "the view resolved in the request's organization and workspace scope"
+            ),
+        ),
+        "_trace_spans": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of the error rate or an eval metric: reads the "
+                "spans of the one project the view took from "
+                "project_queryset_for_request, which uses Project.no_workspace_objects"
             ),
         ),
     },
@@ -1901,6 +1944,17 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.run_session_evals": {
+        "run_session_evals_query": filed(
+            BY_ID_ALONE,
+            why=(
+                "eval results of a report run: reads the spans and eval rows of the "
+                "session ids the run kept, pinned to the run's project and window, "
+                "for an eval config checked to belong to that project; a run is only "
+                "created for a project its view took from a project manager"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.session_detail": {
         "_LIVE_SESSION_SPANS_TEMPLATE": filed(
             BY_ID_ALONE, why="session detail by session id"
@@ -1917,6 +1971,33 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
         "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
         "SessionTraceEvidenceQuery.probe": _SESSION_RECORDING_EVIDENCE,
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_decompose": {
+        "_latest_spans": filed(
+            PROJECT_SET,
+            why="both candidate identities and their versions read one authorized project",
+        ),
+        "cost_factors_query": filed(
+            PROJECT_SET,
+            why="the cost split reads spans for the same authorized project",
+        ),
+        "eval_segments_query": filed(
+            PROJECT_SET,
+            why=(
+                "segment split of an eval metric reads the spans of the one project "
+                "the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the eval config it reads is checked "
+                "to belong to that project first"
+            ),
+        ),
+        "span_segments_query": filed(
+            PROJECT_SET,
+            why=(
+                "segment split of a span metric reads the spans of the one project "
+                "the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.span_list": {
         "SpanListQueryBuilderV2._latest_state_source_sql": _SPAN_LIST_SOURCE,
@@ -1962,16 +2043,35 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "eval series of the metric explainer: eval rows of one eval config, "
                 "which the series view first checks belongs to the one project it "
                 "took from project_queryset_for_request, which uses "
-                "Project.no_workspace_objects"
+                "Project.no_workspace_objects; the saved-explanation workflow and "
+                "its recheck sweep read the eval config a WhyExplanation row names, "
+                "which only the create view makes after that same check, and check "
+                "again at the start of each stage and each recheck that it is "
+                "still the row project's own and not deleted"
             ),
             table="tracer_eval_logger",
+        ),
+        "scoped_state_source": filed(
+            PROJECT_SET,
+            why=(
+                "scoped system series of the metric explainer: the latest live "
+                "span versions of the one project system_series_query was given; "
+                "only a saved explanation with a scope narrows the series, and "
+                "the saved-explanation workflow and its recheck sweep read for "
+                "the project of a WhyExplanation row, which only the create view "
+                "makes, from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
         ),
         "system_series_query": filed(
             PROJECT_SET,
             why=(
                 "system series of the metric explainer: hourly aggregate states of "
                 "the one project the series view took from "
-                "project_queryset_for_request, which uses Project.no_workspace_objects"
+                "project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the saved-explanation workflow and "
+                "its recheck sweep read for the project of a WhyExplanation row, "
+                "which only the create view makes, from that same queryset"
             ),
         ),
     },
@@ -2071,6 +2171,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.prev_next_trace_by_start_time": _DEAD_SPAN_READER,
         "CHSpanReader.recent_root_trace_ids_by_project": _PROJECT_WIDE_READ,
         "CHSpanReader.root_ids_by_project": _PROJECT_WIDE_READ,
+        "CHSpanReader.root_ids_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.root_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.root_trace_candidates": filed(
             ROW_DRIVEN,
@@ -2085,6 +2186,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.sole_live_trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.span_ids_in_several_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.time_bucket_aggregate": _DEAD_SPAN_READER,
         "CHSpanReader.time_bucket_aggregate_with_filters": _DEAD_SPAN_READER,
         "CHSpanReader.totals_by_trace_ids": filed(
@@ -2818,6 +2920,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "first and last span start of the trace, session or user ids an "
                 "Instant eval run reads; the run's project only narrows the read"
+            ),
+        ),
+        "_VERSION_SQL": filed(
+            BY_ID_ALONE,
+            why=(
+                "prompt version of the first LLM span of the trace, session or "
+                "span ids an Instant eval run reads; the run's project only "
+                "narrows the read"
             ),
         ),
     },
@@ -4133,6 +4243,9 @@ ROW_TYPES = {
     "model_hub.AnnotationsLabels.project": USER_MADE,
     "prism.AgentccProject.tracer_project": USER_MADE,
     "simulate.AgentDefinition.production_project": USER_MADE,
+    # The release view resolves its project through project_queryset_for_request;
+    # the expected-mark view uses an explanation scoped to that same queryset.
+    "tracer.ChangeMarker.project": USER_MADE,
     "tracer.CustomEvalConfig.project": USER_MADE,
     # Definitions are created through the visible project queryset. Versions,
     # runs and deliveries point to the metric, not directly to a project.
@@ -4187,6 +4300,10 @@ ROW_TYPES = {
     "tracer.TraceScanResult.project": JOB_THROUGH_MANAGERS,
     "tracer.TraceSession.project": TRACE_STORE_ROW,
     "tracer.UserAlertMonitor.project": USER_MADE,
+    # Made only by the change explanations view, which resolves the project
+    # through project_queryset_for_request (Project.no_workspace_objects), a
+    # manager that leaves simulation projects out.
+    "tracer.WhyExplanation.project": USER_MADE,
 }
 
 

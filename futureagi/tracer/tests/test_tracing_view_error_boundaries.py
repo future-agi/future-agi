@@ -831,11 +831,11 @@ def _eval_name_call(monkeypatch, exc):
     analytics = MagicMock()
     analytics.get_eval_config_ids_with_data_ch.side_effect = exc
     monkeypatch.setattr(
-        trace_view, "_project_queryset_for_request", lambda _request: project_scope
+        trace_view, "_eval_catalog_projects", lambda _request: project_scope
     )
     monkeypatch.setattr(trace_view.CustomEvalConfig, "objects", config_manager)
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", lambda: analytics)
-    request = SimpleNamespace(query_params={"project_id": PROJECT_ID})
+    request = SimpleNamespace(validated_query_data={"project_id": PROJECT_ID})
     view = trace_view.TraceView()
     view.request = request
     return unwrap(trace_view.TraceView.get_eval_names)(view, request)
@@ -993,12 +993,12 @@ def test_eval_name_picker_uses_direct_write_v2_service(monkeypatch):
         side_effect=AssertionError("legacy ClickHouse service must not be used")
     )
     monkeypatch.setattr(
-        trace_view, "_project_queryset_for_request", lambda _request: project_scope
+        trace_view, "_eval_catalog_projects", lambda _request: project_scope
     )
     monkeypatch.setattr(trace_view.CustomEvalConfig, "objects", config_manager)
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", v2_factory)
     monkeypatch.setattr(trace_view, "AnalyticsQueryService", legacy_factory)
-    request = SimpleNamespace(query_params={"project_id": PROJECT_ID})
+    request = SimpleNamespace(validated_query_data={"project_id": PROJECT_ID})
     view = trace_view.TraceView()
     view.request = request
 

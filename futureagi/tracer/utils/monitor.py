@@ -48,6 +48,12 @@ _EVAL_OUTPUT_TYPE_MAP = {
 }
 
 
+def monitor_eval_output(eval_template) -> str | None:
+    config = getattr(eval_template, "config", None)
+    output = config.get("output") if isinstance(config, dict) else None
+    return _EVAL_OUTPUT_TYPE_MAP.get(output) if isinstance(output, str) else None
+
+
 def uses_choice_threshold(eval_template) -> bool:
     """True when the eval's alert metric is the share of one chosen label.
 
@@ -97,9 +103,7 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
             # ValidationError = non-UUID junk in the free CharField ``metric``
             # — a permanent misconfig, not a transient failure to retry.
             raise MonitorConfigError(f"Eval config {monitor.metric} not found") from e
-        raw_output = custom_eval_config.eval_template.config.get("output")
-        # Normalize the stored EvalOutputType value to the builder's key.
-        eval_output_type = _EVAL_OUTPUT_TYPE_MAP.get(raw_output)
+        eval_output_type = monitor_eval_output(custom_eval_config.eval_template)
         if eval_output_type is None:
             raise MonitorConfigError(f"Eval config {monitor.metric} has no output type")
         eval_config_id = str(monitor.metric)

@@ -103,6 +103,8 @@ describe("dashboard route registry", () => {
   });
 
   it.each([
+    ["topics", "insights"],
+    ["topics/:lens/:topicId", "insights"],
     ["ask", "instant_eval"],
     ["reports", "insights"],
   ])("gates the hub's %s tab on %s, as Observe does", (path, feature) => {
@@ -126,7 +128,7 @@ describe("Insights hub routes", () => {
     return matchRoutes(routes, url)?.map((match) => match.route.path);
   };
 
-  it.each(["ask", "reports"])(
+  it.each(["topics", "ask", "reports"])(
     "matches /dashboard/insights/%s as the pick-a-project page, not a project",
     (tab) => {
       expect(hubMatch(`/dashboard/insights/${tab}`)).toEqual([
@@ -144,6 +146,10 @@ describe("Insights hub routes", () => {
       ["dashboard", "insights", ":observeId", "reports"],
     ],
     ["/dashboard/insights/p1", ["dashboard", "insights", ":observeId"]],
+    [
+      "/dashboard/insights/p1/topics/short/t1",
+      ["dashboard", "insights", ":observeId", "topics/:lens/:topicId"],
+    ],
   ])("matches %s as a project's hub", (url, expected) => {
     expect(hubMatch(url)).toEqual(expected);
   });
@@ -546,6 +552,79 @@ describe("New agent", () => {
     const agents = findChildRoute(dashboardRoute, "agents");
     expect(findChildRoute(agents, "connect")).toBeTruthy();
     expect(findChildRoute(agents.children[0], "connect")).toBeUndefined();
+  });
+});
+
+// The change explainer is registered only while its flag is on (the Router
+// passes useWhyExplainerRoute()); with it off its URLs reach the 404 as
+// before the page existed.
+describe("The change explainer route", () => {
+  const URL = "/dashboard/insights/p1/reports/why/e1";
+  const leaf = (options) => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, ...options }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, URL);
+    return matches?.[matches.length - 1]?.route;
+  };
+
+  it.each([
+    ["off", { whyExplainer: false }],
+    ["not passed", {}],
+  ])("falls through to the 404 when the flag is %s", (_label, options) => {
+    expect(leaf(options)).toBe(CATCH_ALL);
+  });
+
+  it("opens the explainer under Reports, in the Insights gate, when on", () => {
+    const route = leaf({ whyExplainer: true });
+    expect(route.path).toBe("reports/why/:explanationId");
+    expect(route.element.type).toBe(CapabilityGate);
+    expect(route.element.props.feature).toBe("insights");
+    expect(paths.dashboard.insightsHub.why("p1", "e1")).toBe(URL);
+  });
+
+  it.each([
+    ["off", { whyExplainer: false }],
+    ["not passed", {}],
+  ])("has no list of explanations when the flag is %s", (_label, options) => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, ...options }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, "/dashboard/insights/p1/reports/why");
+    expect(matches?.[matches.length - 1]?.route).toBe(CATCH_ALL);
+  });
+
+  it("opens the list of explanations under Reports, in the Insights gate, when on", () => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, whyExplainer: true }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, "/dashboard/insights/p1/reports/why");
+    const route = matches?.[matches.length - 1]?.route;
+    expect(route.path).toBe("reports/why");
+    expect(route.element.type).toBe(CapabilityGate);
+    expect(route.element.props.feature).toBe("insights");
+    expect(paths.dashboard.insightsHub.whyList("p1")).toBe(
+      "/dashboard/insights/p1/reports/why",
+    );
+    // One explanation still opens its own page.
+    expect(leaf({ whyExplainer: true }).path).toBe(
+      "reports/why/:explanationId",
+    );
+  });
+
+  it("leaves the Reports tab where it is when on", () => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, whyExplainer: true }),
+      CATCH_ALL,
+    ];
+    expect(
+      matchRoutes(routes, "/dashboard/insights/p1/reports")?.map(
+        (match) => match.route.path,
+      ),
+    ).toEqual(["dashboard", "insights", ":observeId", "reports"]);
   });
 });
 

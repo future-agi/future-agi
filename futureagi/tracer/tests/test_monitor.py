@@ -438,16 +438,15 @@ class TestUserAlertMonitorCreateAPI:
             response.json()
         )
 
-    def test_create_score_eval_without_choice_succeeds(
-        self, auth_client, organization, workspace, observe_project
+    @pytest.mark.parametrize("output, accepted", [("score", True), ("float", False)])
+    def test_create_score_eval_without_choice(
+        self, auth_client, organization, workspace, observe_project, output, accepted
     ):
-        """The frontend no longer sends threshold_metric_value for score evals;
-        that must be accepted even when the template carries labels."""
         eval_config = self._create_eval_config(
             organization,
             workspace,
             observe_project,
-            "score",
+            output,
             ["Complete", "Partial", "Incomplete"],
         )
 
@@ -465,6 +464,16 @@ class TestUserAlertMonitorCreateAPI:
             },
             format="json",
         )
+
+        if not accepted:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert "This evaluation output is not supported for alerts." in str(
+                response.json()
+            )
+            assert not UserAlertMonitor.objects.filter(
+                metric=str(eval_config.id)
+            ).exists()
+            return
 
         assert response.status_code == status.HTTP_200_OK
         monitor = UserAlertMonitor.objects.get(name="Score Eval Alert No Choice")

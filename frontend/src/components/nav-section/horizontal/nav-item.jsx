@@ -26,6 +26,7 @@ const NavItem = forwardRef(
       disabled,
       disabledTooltip,
       caption,
+      tooltip,
       roles,
       //
       open,
@@ -39,6 +40,23 @@ const NavItem = forwardRef(
     ref,
   ) => {
     const subItem = depth !== 1;
+
+    // `tooltip`: what the item opens, on hover only (no caption line). It
+    // describes the link, which keeps its title as its name.
+    const withTooltip = (link) =>
+      tooltip ? (
+        <CustomTooltip
+          show
+          describeChild
+          title={tooltip}
+          placement="bottom"
+          arrow
+        >
+          {link}
+        </CustomTooltip>
+      ) : (
+        link
+      );
 
     const renderContent = (
       <StyledNavItem
@@ -127,7 +145,7 @@ const NavItem = forwardRef(
         </Link>
       );
 
-    return (
+    return withTooltip(
       <Link
         component={RouterLink}
         href={path}
@@ -140,7 +158,7 @@ const NavItem = forwardRef(
         }}
       >
         {renderContent}
-      </Link>
+      </Link>,
     );
   },
 );
@@ -157,6 +175,7 @@ NavItem.propTypes = {
   disabledTooltip: PropTypes.string,
   hasChild: PropTypes.bool,
   caption: PropTypes.string,
+  tooltip: PropTypes.string,
   externalLink: PropTypes.bool,
   currentRole: PropTypes.string,
   roles: PropTypes.arrayOf(PropTypes.string),

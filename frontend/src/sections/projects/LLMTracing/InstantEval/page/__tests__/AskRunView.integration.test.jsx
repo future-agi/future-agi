@@ -12,6 +12,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
 import { statusColors } from "src/utils/runStatus";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 
@@ -24,12 +25,35 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
   default: () => null,
 }));
+// The features a test turns off.
+const capability = vi.hoisted(() => ({ denied: new Set() }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureDenied: () => false,
+  useFeatureDenied: (feature) => capability.denied.has(feature),
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// What the view asks the release lines for. With `real`, a test reads them
+// through the real hook, over the HTTP mock.
+const releaseHook = vi.hoisted(() => ({ calls: [], none: [], real: false }));
+vi.mock(
+  "src/sections/insights-hub/why/releaseMarkers",
+  async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+      ...actual,
+      useReleaseMarkers: (...args) => {
+        releaseHook.calls.push(args);
+        return releaseHook.real
+          ? actual.useReleaseMarkers(...args)
+          : releaseHook.none;
+      },
+    };
+  },
+);
 
+import { CAPABILITY } from "src/hooks/useCapabilities";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import { setWhyExplainerOverride } from "src/sections/insights-hub/why/whyExplainerFlag";
 import AskRunView from "../AskRunView";
 import { ROWS_PAGE } from "../useAskRows";
 
@@ -41,7 +65,7 @@ const QUESTION = {
   answerType: "yes_no",
   labels: ["Yes", "No"],
 };
-const theme = createTheme({ palette: palette("light") });
+const theme = createTheme({ palette: palette("light"), typography });
 const row = (i, answer = "Yes") => ({
   id: `s${i}`,
   time: "2026-10-13T14:00:00Z",
@@ -110,7 +134,102 @@ function renderRun(run, props = {}) {
 
 beforeEach(() => {
   http.get.mockReset();
+  releaseHook.calls.length = 0;
+  releaseHook.real = false;
+  capability.denied.clear();
   globalThis.sessionStorage?.clear?.();
+});
+
+afterEach(() => {
+  setInsightsHubOverride(null);
+  setWhyExplainerOverride(null);
+});
+
+describe("the timeline's release lines", () => {
+  it("reads the releases over the run's own window", async () => {
+    http.get.mockResolvedValue(response([], 0));
+    const run = runOf({ status: "done" });
+    renderRun(run);
+    // The window's end is left out, so a release later in the last column
+    // of the timeline is not drawn.
+    expect(releaseHook.calls.at(-1)).toEqual([
+      "project-1",
+      run.window,
+      { enabled: true },
+    ]);
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("reads no releases without the Insights licence", async () => {
+    setInsightsHubOverride(true);
+    setWhyExplainerOverride(true);
+    releaseHook.real = true;
+    capability.denied.add(CAPABILITY.INSIGHTS);
+    http.get.mockResolvedValue(response([], 0));
+    renderRun(runOf({ status: "done" }));
+    expect(releaseHook.calls.at(-1)[2]).toEqual({ enabled: false });
+    // The run's own reads still go out; the releases read never does.
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+    expect(
+      http.get.mock.calls.filter(([url]) =>
+        String(url).includes("/tracer/why/markers/"),
+      ),
+    ).toEqual([]);
+  });
+
+  it("draws the project's releases in the run's window on its timeline", async () => {
+    setInsightsHubOverride(true);
+    setWhyExplainerOverride(true);
+    releaseHook.real = true;
+    const markers = [
+      { id: "m1", name: "v1.4.2", at: "2026-10-14T12:00:00Z" },
+      // At the window's end, the right edge of its last column.
+      { id: "m2", name: "v1.5.0", at: "2026-11-01T00:00:00Z" },
+    ];
+    http.get.mockImplementation((url) =>
+      Promise.resolve(
+        url.includes("/tracer/why/markers/")
+          ? { data: { result: { markers } } }
+          : response([], 0),
+      ),
+    );
+    const run = runOf({ status: "done" });
+    // The run's counts a day at a time, across its window.
+    const DAY = 24 * 60 * 60 * 1000;
+    const from = Date.parse(run.window[0]);
+    run.summary = {
+      ...run.summary,
+      timeline: {
+        bin_ms: DAY,
+        from,
+        to: Date.parse(run.window[1]),
+        bins: Array.from({ length: 31 }, (_, i) => ({
+          t: from + i * DAY,
+          n: 1,
+          counts: { [CONFIG]: { Yes: 1 } },
+        })),
+      },
+    };
+    renderRun(run);
+    const timeline = screen.getByRole("region", {
+      name: "Timeline of answers",
+    });
+    const lines = () => within(timeline).queryAllByTestId("ask-release-line");
+    // The one at the window's end is left out.
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    expect(lines()[0]).toHaveTextContent("v1.4.2 · Oct 14");
+    // Read over the run's window, widened to whole hours.
+    expect(http.get).toHaveBeenCalledWith(
+      expect.stringContaining("/tracer/why/markers/"),
+      expect.objectContaining({
+        params: {
+          project_id: "project-1",
+          start: "2026-10-01T00:00:00.000Z",
+          end: "2026-11-01T00:00:00.000Z",
+        },
+      }),
+    );
+  });
 });
 
 describe("the live rows table with real paging and handoff", () => {

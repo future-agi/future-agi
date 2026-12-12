@@ -1,0 +1,547 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { endpoints } from "src/utils/axios";
+import { getContractedApiMethods } from "src/api/contracts/api-surface";
+import {
+  assertContractedResponse,
+  validateContractedRequestConfig,
+  validateContractedResponse,
+} from "src/api/contracts/openapi-contract";
+import { countWords } from "../whyApi";
+import {
+  ALERT_EVERY_MINUTES,
+  ALERT_KIND,
+  ALERT_LABEL,
+  CHECKED_EVERY,
+  MONITOR_TYPE,
+  NAME_MAX,
+  alertOnOffer,
+  alertPlan,
+  monitorFor,
+  monitorPayload,
+} from "../whyAlerts";
+import { explanation } from "./whyFixtures";
+
+const EVAL_ID = "7d9f3c1e-0000-4000-8000-000000000001";
+
+// Alerts' list of the project's evals, as GET /tracer/trace/get_eval_names/
+// returns it.
+const listed = (over = {}) => ({
+  id: EVAL_ID,
+  name: "Task completion",
+  output_type: "Pass/Fail",
+  choices: ["Passed", "Failed"],
+  ...over,
+});
+
+// The fixture's change: 92 before, -31 at the onset (so 61 after).
+const changeOf = (over = {}) => {
+  const base = explanation().result.change;
+  return { ...base, onset: { ...base.onset, ...over } };
+};
+
+const withMetric = (metric, { label = "", result = {} } = {}) => {
+  const base = explanation();
+  return explanation({
+    request: { ...base.request, metric, label },
+    result,
+  });
+};
+
+// The number has gone back since the change, so a repeat can be watched for.
+const recovered = (exp) => ({ ...exp, truth_status: "recovered" });
+
+// The same explanation read over days rather than hours.
+const daily = (exp) => ({
+  ...exp,
+  request: {
+    ...exp.request,
+    window: { ...exp.request.window, bucket: "day" },
+  },
+});
+
+const scoreEval = (result = {}) =>
+  withMetric(
+    { type: "eval_metric", id: EVAL_ID, output: "SCORE" },
+    { label: "Task completion", result },
+  );
+
+const noise = (band, over = {}) => ({
+  family: "noise",
+  verdict: { kind: "noise", headline: "Not a real change" },
+  change: {
+    ...explanation().result.change,
+    is_noise: true,
+    normal_band: band,
+  },
+  cause_event_id: null,
+  ...over,
+});
+
+describe("the alert request's contract", () => {
+  it("lists the create the drawer makes", () => {
+    expect(getContractedApiMethods("/tracer/user-alerts/")).toEqual(
+      expect.arrayContaining(["post"]),
+    );
+  });
+
+  describe("the eval list the menu reads first", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("is read through a path the contract lists", () => {
+      expect(endpoints.project.getTraceEvals()).toBe(
+        "/tracer/trace/get_eval_names/",
+      );
+      expect(getContractedApiMethods("/tracer/trace/get_eval_names/")).toEqual(
+        expect.arrayContaining(["get"]),
+      );
+    });
+
+    // With strict response checks on, the axios guard throws on an answer
+    // the contract does not describe, and the menu would offer no alert.
+    it("answers in the shape the contract describes, under strict checks", () => {
+      vi.stubEnv("VITE_API_CONTRACT_STRICT_RESPONSES", "true");
+      const response = {
+        config: {
+          url: endpoints.project.getTraceEvals(),
+          method: "get",
+          params: { project_id: "3f1c9a52-0000-4000-8000-0000000000aa" },
+        },
+        status: 200,
+        data: {
+          status: true,
+          result: [
+            listed(),
+            listed({
+              id: "7d9f3c1e-0000-4000-8000-000000000002",
+              name: "Helpfulness",
+              output_type: "score",
+              choices: null,
+            }),
+          ],
+        },
+      };
+      // Checked, not skipped.
+      const checked = validateContractedResponse(response);
+      expect(checked.skipped).toBeUndefined();
+      expect(checked.endpoint).toBeDefined();
+      expect(() => assertContractedResponse(response)).not.toThrow();
+    });
+  });
+
+  // Outside production builds the axios contract guard checks each request
+  // body against the generated contract before it is sent.
+  it.each([
+    ["a pass/fail eval", () => recovered(explanation())],
+    [
+      "a score eval",
+      () => scoreEval({ change: changeOf({ direction: "up", delta: 5 }) }),
+    ],
+  ])("sends a body the contract takes, for %s", (_label, make) => {
+    const data = monitorPayload(alertPlan(make()), {
+      projectId: "3f1c9a52-0000-4000-8000-0000000000aa",
+      organizationId: "3f1c9a52-0000-4000-8000-0000000000bb",
+    });
+    const result = validateContractedRequestConfig({
+      url: "/tracer/user-alerts/",
+      method: "post",
+      data,
+    });
+    expect(result).toMatchObject({ ok: true });
+    // Checked, not skipped.
+    expect(result.skipped).toBeUndefined();
+    expect(result.endpoint).toBeDefined();
+  });
+});
+
+describe("monitorFor", () => {
+  it("watches a pass/fail eval's Passed share and a score eval's mean", () => {
+    expect(monitorFor(explanation())).toMatchObject({
+      type: MONITOR_TYPE.EVAL,
+      metric: EVAL_ID,
+      output: "PASS_FAIL",
+      choice: "Passed",
+      unit: "%",
+      name: "Task completion",
+      worseUp: false,
+    });
+    expect(monitorFor(scoreEval())).toMatchObject({
+      type: MONITOR_TYPE.EVAL,
+      metric: EVAL_ID,
+      output: "SCORE",
+      choice: null,
+    });
+  });
+
+  it("reads the output type whatever its spelling", () => {
+    for (const output of ["PASS_FAIL", "pass_fail", "Pass/Fail"]) {
+      expect(
+        monitorFor(
+          withMetric({ type: "eval_metric", id: EVAL_ID, output }),
+        )?.choice,
+      ).toBe("Passed");
+    }
+  });
+
+  it.each([
+    ["error rate", { type: "system_metric", id: "error_rate" }],
+    ["cost", { type: "system_metric", id: "cost" }],
+    ["span count", { type: "system_metric", id: "span_count" }],
+    ["p95 latency", { type: "system_metric", id: "latency_p95" }],
+    ["p50 latency", { type: "system_metric", id: "latency_p50" }],
+    [
+      "an eval with choices",
+      { type: "eval_metric", id: EVAL_ID, output: "CHOICES" },
+    ],
+    ["an eval of unknown output", { type: "eval_metric", id: EVAL_ID }],
+    ["an eval with no id", { type: "eval_metric", id: "", output: "SCORE" }],
+  ])("has no alert type for %s", (_label, metric) => {
+    expect(monitorFor(withMetric(metric))).toBeNull();
+  });
+});
+
+describe("alertPlan and its payload", () => {
+  const payloadOf = (exp, options = {}) =>
+    monitorPayload(alertPlan(exp), { projectId: "p1", ...options });
+
+  it("alerts on a repeat of a drop in a pass/fail eval, below the level after", () => {
+    const plan = alertPlan(recovered(explanation()));
+    expect(plan).toMatchObject({
+      kind: ALERT_KIND.REPEAT,
+      label: "Alert on repeat",
+      operator: "less_than",
+      value: 61,
+      threshold: 0.61,
+      name: "Task completion below 61%",
+      every: "hour",
+      frequency: 60,
+    });
+    expect(payloadOf(recovered(explanation()))).toEqual({
+      name: "Task completion below 61%",
+      project: "p1",
+      metric_type: "evaluation_metrics",
+      metric: EVAL_ID,
+      threshold_metric_value: "Passed",
+      threshold_type: "static",
+      threshold_operator: "less_than",
+      critical_threshold_value: 0.61,
+      alert_frequency: ALERT_EVERY_MINUTES.hour,
+      filters: {},
+    });
+  });
+
+  // An alert checks the interval before each check; an explanation read by
+  // the day groups by UTC calendar day, which no alert's interval matches.
+  it("offers no alert for an explanation read by the day", () => {
+    expect(alertPlan(daily(recovered(explanation())))).toBeNull();
+    expect(
+      alertPlan(daily(explanation({ result: noise({ lo: 88, hi: 95 }) }))),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["a bucket an alert cannot check", "week"],
+    ["no bucket", undefined],
+  ])("offers no alert for %s", (_label, bucket) => {
+    const exp = recovered(explanation());
+    expect(
+      alertPlan({
+        ...exp,
+        request: { ...exp.request, window: { ...exp.request.window, bucket } },
+      }),
+    ).toBeNull();
+  });
+
+  it("alerts if a rise in a score eval is reversed, below the level before", () => {
+    const exp = scoreEval({ change: changeOf({ direction: "up", delta: 5 }) });
+    expect(alertPlan(exp)).toMatchObject({
+      kind: ALERT_KIND.REVERSED,
+      label: "Alert if reversed",
+      value: 92,
+    });
+    const body = payloadOf(exp);
+    expect(body).toEqual({
+      name: "Task completion below 92%",
+      project: "p1",
+      metric_type: "evaluation_metrics",
+      metric: EVAL_ID,
+      threshold_type: "static",
+      threshold_operator: "less_than",
+      critical_threshold_value: 0.92,
+      alert_frequency: ALERT_EVERY_MINUTES.hour,
+      filters: {},
+    });
+    // A score eval's alert watches its mean, never a label's share.
+    expect(body).not.toHaveProperty("threshold_metric_value");
+  });
+
+  it("alerts when an eval leaves its normal range on the low side", () => {
+    const exp = explanation({ result: noise({ lo: 88.2, hi: 95.1 }) });
+    expect(alertPlan(exp)).toMatchObject({
+      kind: ALERT_KIND.OUTSIDE,
+      label: "Alert outside range",
+      operator: "less_than",
+      value: 88,
+      threshold: 0.88,
+      name: "Task completion below 88%",
+    });
+  });
+
+  it("reads the normal range from the odds when the change point saved none", () => {
+    const exp = explanation({
+      result: noise(
+        { lo: null, hi: null, method: "none" },
+        { odds: { p: 0.4, bucket: "1 in 2", lo: 70, hi: 95, inside: true } },
+      ),
+    });
+    expect(alertPlan(exp)).toMatchObject({
+      kind: ALERT_KIND.OUTSIDE,
+      value: 70,
+      threshold: 0.7,
+    });
+  });
+
+  // Alerts watches latency only as span response time, the hour's average.
+  // In this hour 2 calls in 20 take 5 s: the p95 the explanation reads is
+  // far above the range's 1,240 ms edge while the average stays under it, so
+  // an average alert at that edge would never fire.
+  it("offers no alert for p95 latency, which no alert type reads", () => {
+    const calls = [...Array(18).fill(400), 5000, 5000];
+    const sorted = [...calls].sort((a, b) => a - b);
+    const p95 = sorted[Math.ceil(0.95 * sorted.length) - 1];
+    const mean = calls.reduce((sum, ms) => sum + ms, 0) / calls.length;
+    expect(p95).toBeGreaterThan(1240);
+    expect(mean).toBeLessThan(1240);
+    const exp = withMetric(
+      { type: "system_metric", id: "latency_p95" },
+      { result: noise({ lo: 800, hi: 1240 }) },
+    );
+    expect(alertPlan(exp)).toBeNull();
+    expect(alertPlan(recovered(exp))).toBeNull();
+  });
+
+  it("keeps one decimal for a share under 10%, in the name and the threshold", () => {
+    const exp = explanation({
+      truth_status: "recovered",
+      result: {
+        change: {
+          ...explanation().result.change,
+          segments: [{ ...explanation().result.change.segments[0], mean: 9 }],
+          onset: { ...changeOf().onset, delta: -4.44 },
+        },
+      },
+    });
+    expect(alertPlan(exp)).toMatchObject({
+      value: 4.6,
+      threshold: 0.046,
+      name: "Task completion below 4.6%",
+    });
+  });
+
+  it("keeps a score above 100, which has no cap, but not a pass rate", () => {
+    const high = (make) =>
+      make({
+        family: "noise",
+        verdict: { kind: "noise" },
+        change: {
+          ...explanation().result.change,
+          is_noise: true,
+          normal_band: { lo: 120, hi: 140 },
+        },
+      });
+    expect(alertPlan(high(scoreEval))).toMatchObject({
+      value: 120,
+      threshold: 1.2,
+    });
+    expect(alertPlan(high((result) => explanation({ result })))).toBeNull();
+  });
+
+  it("sends no Slack address: the alert's channels are set in Alerts", () => {
+    expect(payloadOf(recovered(explanation()))).not.toHaveProperty(
+      "slack_webhook_url",
+    );
+  });
+
+  it.each([
+    [
+      "error rate",
+      () =>
+        withMetric(
+          { type: "system_metric", id: "error_rate" },
+          { result: { change: changeOf({ direction: "up", delta: 4 }) } },
+        ),
+    ],
+    [
+      "cost",
+      () =>
+        withMetric(
+          { type: "system_metric", id: "cost" },
+          { result: { change: changeOf({ direction: "up", delta: 4 }) } },
+        ),
+    ],
+    [
+      "span count",
+      () => withMetric({ type: "system_metric", id: "span_count" }),
+    ],
+    [
+      "p95 latency outside its normal range",
+      () =>
+        withMetric(
+          { type: "system_metric", id: "latency_p95" },
+          { result: noise({ lo: 800, hi: 1240 }) },
+        ),
+    ],
+    [
+      "normal ups and downs with no normal range",
+      () => explanation({ result: noise({ lo: null, hi: null }) }),
+    ],
+    [
+      "a range whose low edge is below zero",
+      () => explanation({ result: noise({ lo: -3, hi: 40 }) }),
+    ],
+    ["no verdict", () => explanation({ result: { verdict: null } })],
+    [
+      "an explanation of part of the project",
+      () =>
+        explanation({
+          truth_status: "recovered",
+          request: {
+            ...explanation().request,
+            scope: { filters: [{ column_id: "topic" }] },
+          },
+        }),
+    ],
+    ["a change for the worse that has not recovered", () => explanation()],
+    [
+      "a change in how the number is measured",
+      () =>
+        explanation({
+          truth_status: "recovered",
+          result: { family: "measurement" },
+        }),
+    ],
+    [
+      "a change not yet explained",
+      () =>
+        explanation({
+          truth_status: "recovered",
+          result: { verdict: { kind: "unknown" } },
+        }),
+    ],
+  ])("offers no alert for %s", (_label, make) => {
+    expect(alertPlan(make())).toBeNull();
+  });
+
+  it("treats an empty scope as the whole project", () => {
+    expect(
+      alertPlan(
+        explanation({
+          truth_status: "recovered",
+          request: { ...explanation().request, scope: { filters: [] } },
+        }),
+      )?.kind,
+    ).toBe(ALERT_KIND.REPEAT);
+  });
+
+  it("keeps every label within three words and the fixture's name within eight", () => {
+    for (const label of Object.values(ALERT_LABEL)) {
+      expect(countWords(label)).toBeLessThanOrEqual(3);
+    }
+    for (const line of Object.values(CHECKED_EVERY)) {
+      expect(countWords(line)).toBeLessThanOrEqual(8);
+    }
+    expect(
+      countWords(alertPlan(recovered(explanation())).name),
+    ).toBeLessThanOrEqual(8);
+  });
+
+  // Alerts keeps names of up to 255 characters; a longer one is refused.
+  const named = (label) =>
+    recovered(
+      withMetric(
+        { type: "eval_metric", id: EVAL_ID, output: "pass_fail" },
+        { label },
+      ),
+    );
+
+  it("fits a longest eval name into a name Alerts keeps, condition intact", () => {
+    const label = "E".repeat(255);
+    const { name } = payloadOf(named(label));
+    expect(Array.from(name)).toHaveLength(NAME_MAX);
+    expect(name.endsWith("… below 61%")).toBe(true);
+    expect(label.startsWith(name.slice(0, name.indexOf("…")))).toBe(true);
+  });
+
+  it("cuts a long many-word eval name without losing the condition", () => {
+    const words = [];
+    for (let index = 0; index < 40; index += 1) words.push(`grounded${index}`);
+    const label = words.join(" ");
+    expect(label.length).toBeGreaterThan(NAME_MAX);
+    const { name } = payloadOf(named(label));
+    expect(Array.from(name).length).toBeLessThanOrEqual(NAME_MAX);
+    expect(name.endsWith("… below 61%")).toBe(true);
+    const head = name.slice(0, name.indexOf("…"));
+    expect(head).not.toMatch(/\s$/);
+    // The start of the eval's name, as the alert names it.
+    expect(`G${label.slice(1)}`.startsWith(head)).toBe(true);
+  });
+
+  it("keeps a many-word eval name that fits whole", () => {
+    const label = "answer stays grounded in the retrieved refund policy";
+    expect(payloadOf(named(label)).name).toBe(
+      "Answer stays grounded in the retrieved refund policy below 61%",
+    );
+  });
+});
+
+describe("alertOnOffer", () => {
+  const passFail = () => alertPlan(recovered(explanation()));
+  const score = () =>
+    alertPlan(scoreEval({ change: changeOf({ direction: "up", delta: 5 }) }));
+
+  it("offers a pass-rate alert when the eval's labels include Passed", () => {
+    expect(alertOnOffer(passFail(), [listed()])).toMatchObject({
+      kind: ALERT_KIND.REPEAT,
+      monitor: { choice: "Passed" },
+    });
+  });
+
+  it.each([
+    ["labels without Passed", { choices: ["Pass", "Fail"] }],
+    ["no labels", { choices: [] }],
+    ["labels that are not a list", { choices: null }],
+    ["another output on Alerts' list", { output_type: "choices" }],
+  ])("offers no pass-rate alert for an eval with %s", (_label, over) => {
+    expect(alertOnOffer(passFail(), [listed(over)])).toBeNull();
+  });
+
+  it("offers a score alert only when Alerts lists the eval as a score", () => {
+    expect(
+      alertOnOffer(score(), [listed({ output_type: "score", choices: null })]),
+    ).toMatchObject({ kind: ALERT_KIND.REVERSED, monitor: { choice: null } });
+    // Alerts lists only the outputs it reads, so an eval whose saved output
+    // it does not read is missing from the list.
+    expect(alertOnOffer(score(), [])).toBeNull();
+    expect(
+      alertOnOffer(score(), [listed({ output_type: "Pass/Fail" })]),
+    ).toBeNull();
+  });
+
+  it("offers nothing for another eval, or before the list is read", () => {
+    expect(
+      alertOnOffer(passFail(), [
+        listed({ id: "7d9f3c1e-0000-4000-8000-000000000002" }),
+      ]),
+    ).toBeNull();
+    expect(alertOnOffer(passFail(), undefined)).toBeNull();
+    expect(alertOnOffer(null, [listed()])).toBeNull();
+  });
+
+  it("matches the eval's id whatever its case", () => {
+    expect(
+      alertOnOffer(passFail(), [listed({ id: EVAL_ID.toUpperCase() })]),
+    ).not.toBeNull();
+  });
+});

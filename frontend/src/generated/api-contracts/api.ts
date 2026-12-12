@@ -902,7 +902,11 @@ import type {
   InsightPreviewResponseApi,
   InsightRunCreateApi,
   InsightRunCreatedResponseApi,
+  InsightRunEvalsRequestApi,
+  InsightRunEvalsResponseApi,
   InsightRunResponseApi,
+  InsightRunSliceRequestApi,
+  InsightRunSliceResponseApi,
   InsightRunStopResponseApi,
   InsightUnitsResponseApi,
   InstantEvalBadRequestApi,
@@ -912,6 +916,8 @@ import type {
   InstantEvalEstimateResponseApi,
   InstantEvalExportQueryApi,
   InstantEvalLimitErrorApi,
+  InstantEvalRecentDenialApi,
+  InstantEvalRecentResponseApi,
   InstantEvalRowsQueryApi,
   InstantEvalRowsResponseApi,
   InstantEvalRunsResponseApi,
@@ -1911,6 +1917,7 @@ import type {
   TraceErrorTaskResponseApi,
   TraceErrorTaskUpdateRequestApi,
   TraceErrorTaskUpdateResponseApi,
+  TraceEvalNamesResponseApi,
   TraceGraphDataRequestApi,
   TraceIndexQueryApi,
   TraceListQueryApi,
@@ -1987,6 +1994,7 @@ import type {
   TracerInsightsRunsMediaListParams,
   TracerInsightsRunsUnitsListParams,
   TracerInstantEvalExportListParams,
+  TracerInstantEvalRecentListParams,
   TracerInstantEvalRowsListParams,
   TracerInstantEvalRunsListParams,
   TracerInstantEvalSummaryListParams,
@@ -2044,7 +2052,6 @@ import type {
   TracerSqlQueryReadParams,
   TracerTraceAgentGraphParams,
   TracerTraceAnnotationGetAnnotationValuesParams,
-  TracerTraceGetEvalNames200,
   TracerTraceGetEvalNamesParams,
   TracerTraceGetGraphMethodsParams,
   TracerTraceGetTraceExportDataParams,
@@ -2074,6 +2081,8 @@ import type {
   TracerUserAlertsMetricOptionsParams,
   TracerUsersListParams,
   TracerWhyEventsListParams,
+  TracerWhyExplanationsListParams,
+  TracerWhyMarkersListParams,
   TracesTabApiResponseApi,
   TrendsTabApiResponseApi,
   TrialRoutesResponseApi,
@@ -2174,11 +2183,25 @@ import type {
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WhyBehaviourRequestApi,
+  WhyBehaviourResponseApi,
   WhyChangePointsRequestApi,
   WhyChangePointsResponseApi,
   WhyCompareRequestApi,
   WhyCompareResponseApi,
+  WhyDecomposeRequestApi,
+  WhyDecomposeResponseApi,
   WhyEventsResponseApi,
+  WhyExpectedMarkerResponseApi,
+  WhyExplanationCreatedResponseApi,
+  WhyExplanationDetailResponseApi,
+  WhyExplanationLicenseResponseApi,
+  WhyExplanationListResponseApi,
+  WhyExplanationRequestApi,
+  WhyMarkerDeletedResponseApi,
+  WhyMarkerListResponseApi,
+  WhyMarkerRequestApi,
+  WhyMarkerResponseApi,
   WhySeriesRequestApi,
   WhySeriesResponseApi,
   WorkspaceConfigPlansListParams,
@@ -111484,6 +111507,103 @@ export const tracerInsightsRunsAskCreate = async (
   );
 };
 
+export type tracerInsightsRunsEvalsCreateResponse200 = {
+  data: InsightRunEvalsResponseApi;
+  status: 200;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerInsightsRunsEvalsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type tracerInsightsRunsEvalsCreateResponseSuccess =
+  tracerInsightsRunsEvalsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerInsightsRunsEvalsCreateResponseError = (
+  | tracerInsightsRunsEvalsCreateResponse400
+  | tracerInsightsRunsEvalsCreateResponse402
+  | tracerInsightsRunsEvalsCreateResponse403
+  | tracerInsightsRunsEvalsCreateResponse404
+  | tracerInsightsRunsEvalsCreateResponse429
+  | tracerInsightsRunsEvalsCreateResponse500
+  | tracerInsightsRunsEvalsCreateResponse503
+  | tracerInsightsRunsEvalsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse =
+  | tracerInsightsRunsEvalsCreateResponseSuccess
+  | tracerInsightsRunsEvalsCreateResponseError;
+
+export const getTracerInsightsRunsEvalsCreateUrl = (runId: string) => {
+  return `/tracer/insights/runs/${runId}/evals/`;
+};
+
+/**
+ * Eval results for the sessions a report run kept, inside the
+window it read: per eval, the pass rate (pass/fail evals) or the mean
+score (score evals) in percent, over all of them, per session and
+per UTC day. A kept session's evals count when written up to
+run_session_evals.EVAL_LATE_DAYS days after the window's end, so a
+day can fall after the window.
+ */
+export const tracerInsightsRunsEvalsCreate = async (
+  runId: string,
+  insightRunEvalsRequestApi: InsightRunEvalsRequestApi,
+  options?: RequestInit,
+): Promise<tracerInsightsRunsEvalsCreateResponse> => {
+  return apiMutator<tracerInsightsRunsEvalsCreateResponse>(
+    getTracerInsightsRunsEvalsCreateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(insightRunEvalsRequestApi),
+    },
+  );
+};
+
 export type tracerInsightsRunsMediaListResponse200 = {
   data: Blob;
   status: 200;
@@ -111592,6 +111712,106 @@ export const tracerInsightsRunsMediaList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerInsightsRunsSliceCreateResponse200 = {
+  data: InsightRunSliceResponseApi;
+  status: 200;
+};
+
+export type tracerInsightsRunsSliceCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerInsightsRunsSliceCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerInsightsRunsSliceCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerInsightsRunsSliceCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerInsightsRunsSliceCreateResponse422 = {
+  data: ApiErrorResponseApi;
+  status: 422;
+};
+
+export type tracerInsightsRunsSliceCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerInsightsRunsSliceCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerInsightsRunsSliceCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerInsightsRunsSliceCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 422 | 429 | 500 | 503
+  >;
+};
+
+export type tracerInsightsRunsSliceCreateResponseSuccess =
+  tracerInsightsRunsSliceCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerInsightsRunsSliceCreateResponseError = (
+  | tracerInsightsRunsSliceCreateResponse400
+  | tracerInsightsRunsSliceCreateResponse402
+  | tracerInsightsRunsSliceCreateResponse403
+  | tracerInsightsRunsSliceCreateResponse404
+  | tracerInsightsRunsSliceCreateResponse422
+  | tracerInsightsRunsSliceCreateResponse429
+  | tracerInsightsRunsSliceCreateResponse500
+  | tracerInsightsRunsSliceCreateResponse503
+  | tracerInsightsRunsSliceCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerInsightsRunsSliceCreateResponse =
+  | tracerInsightsRunsSliceCreateResponseSuccess
+  | tracerInsightsRunsSliceCreateResponseError;
+
+export const getTracerInsightsRunsSliceCreateUrl = (runId: string) => {
+  return `/tracer/insights/runs/${runId}/slice/`;
+};
+
+/**
+ * The sessions a report run kept that also match Observe filters,
+in the run's order. The run's own window decides time. No filters
+give every session the run kept.
+ */
+export const tracerInsightsRunsSliceCreate = async (
+  runId: string,
+  insightRunSliceRequestApi: InsightRunSliceRequestApi,
+  options?: RequestInit,
+): Promise<tracerInsightsRunsSliceCreateResponse> => {
+  return apiMutator<tracerInsightsRunsSliceCreateResponse>(
+    getTracerInsightsRunsSliceCreateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(insightRunSliceRequestApi),
     },
   );
 };
@@ -112161,6 +112381,105 @@ export const tracerInstantEvalExportCreate = async (
   );
 };
 
+export type tracerInstantEvalRecentListResponse200 = {
+  data: InstantEvalRecentResponseApi;
+  status: 200;
+};
+
+export type tracerInstantEvalRecentListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerInstantEvalRecentListResponse402 = {
+  data: InstantEvalRecentDenialApi;
+  status: 402;
+};
+
+export type tracerInstantEvalRecentListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerInstantEvalRecentListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerInstantEvalRecentListResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerInstantEvalRecentListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerInstantEvalRecentListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 500 | 503>;
+};
+
+export type tracerInstantEvalRecentListResponseSuccess =
+  tracerInstantEvalRecentListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerInstantEvalRecentListResponseError = (
+  | tracerInstantEvalRecentListResponse400
+  | tracerInstantEvalRecentListResponse402
+  | tracerInstantEvalRecentListResponse403
+  | tracerInstantEvalRecentListResponse404
+  | tracerInstantEvalRecentListResponse500
+  | tracerInstantEvalRecentListResponse503
+  | tracerInstantEvalRecentListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerInstantEvalRecentListResponse =
+  | tracerInstantEvalRecentListResponseSuccess
+  | tracerInstantEvalRecentListResponseError;
+
+export const getTracerInstantEvalRecentListUrl = (
+  params?: TracerInstantEvalRecentListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/instant-eval/recent/?${stringifiedParams}`
+    : `/tracer/instant-eval/recent/`;
+};
+
+/**
+ * The latest Instant eval questions of each Observe project the caller
+can open, one run each, as History lists them, with their project.
+ */
+export const tracerInstantEvalRecentList = async (
+  params?: TracerInstantEvalRecentListParams,
+  options?: RequestInit,
+): Promise<tracerInstantEvalRecentListResponse> => {
+  return apiMutator<tracerInstantEvalRecentListResponse>(
+    getTracerInstantEvalRecentListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type tracerInstantEvalRowsListResponse200 = {
   data: InstantEvalRowsResponseApi;
   status: 200;
@@ -112607,7 +112926,9 @@ export const getTracerInstantEvalSummaryListUrl = (
 /**
  * Everything the Ask page's charts draw for one run, as counts:
 progress, answer totals, a timeline in the viewer's time zone, and the
-counts per day, hour, user, model, turns and error.
+counts per day, hour, user, model, turns and error. With ``split``,
+also the answers of the run's rows of a model, a prompt version or a
+window against the rest.
  */
 export const tracerInstantEvalSummaryList = async (
   params: TracerInstantEvalSummaryListParams,
@@ -121308,7 +121629,7 @@ export const tracerTraceCompareTraces = async (
 };
 
 export type tracerTraceGetEvalNamesResponse200 = {
-  data: TracerTraceGetEvalNames200;
+  data: TraceEvalNamesResponseApi;
   status: 200;
 };
 
@@ -121350,7 +121671,7 @@ export type tracerTraceGetEvalNamesResponse =
   | tracerTraceGetEvalNamesResponseError;
 
 export const getTracerTraceGetEvalNamesUrl = (
-  params?: TracerTraceGetEvalNamesParams,
+  params: TracerTraceGetEvalNamesParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -121372,10 +121693,10 @@ export const getTracerTraceGetEvalNamesUrl = (
 };
 
 /**
- * Fetch all evaluation template names.
+ * List matching evaluation options for an observe project.
  */
 export const tracerTraceGetEvalNames = async (
-  params?: TracerTraceGetEvalNamesParams,
+  params: TracerTraceGetEvalNamesParams,
   options?: RequestInit,
 ): Promise<tracerTraceGetEvalNamesResponse> => {
   return apiMutator<tracerTraceGetEvalNamesResponse>(
@@ -124134,6 +124455,83 @@ export const tracerV1HealthList = async (
   });
 };
 
+export type tracerWhyBehaviourCreateResponse200 = {
+  data: WhyBehaviourResponseApi;
+  status: 200;
+};
+
+export type tracerWhyBehaviourCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyBehaviourCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyBehaviourCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyBehaviourCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyBehaviourCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyBehaviourCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyBehaviourCreateResponseSuccess =
+  tracerWhyBehaviourCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyBehaviourCreateResponseError = (
+  | tracerWhyBehaviourCreateResponse400
+  | tracerWhyBehaviourCreateResponse402
+  | tracerWhyBehaviourCreateResponse403
+  | tracerWhyBehaviourCreateResponse404
+  | tracerWhyBehaviourCreateResponse503
+  | tracerWhyBehaviourCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyBehaviourCreateResponse =
+  | tracerWhyBehaviourCreateResponseSuccess
+  | tracerWhyBehaviourCreateResponseError;
+
+export const getTracerWhyBehaviourCreateUrl = () => {
+  return `/tracer/why/behaviour/`;
+};
+
+/**
+ * What runs that had a prompt version or model do differently from
+runs on the same days that did not.
+ */
+export const tracerWhyBehaviourCreate = async (
+  whyBehaviourRequestApi: WhyBehaviourRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyBehaviourCreateResponse> => {
+  return apiMutator<tracerWhyBehaviourCreateResponse>(
+    getTracerWhyBehaviourCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyBehaviourRequestApi),
+    },
+  );
+};
+
 export type tracerWhyChangePointsCreateResponse200 = {
   data: WhyChangePointsResponseApi;
   status: 200;
@@ -124287,6 +124685,84 @@ export const tracerWhyCompareCreate = async (
   );
 };
 
+export type tracerWhyDecomposeCreateResponse200 = {
+  data: WhyDecomposeResponseApi;
+  status: 200;
+};
+
+export type tracerWhyDecomposeCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyDecomposeCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyDecomposeCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyDecomposeCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyDecomposeCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyDecomposeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyDecomposeCreateResponseSuccess =
+  tracerWhyDecomposeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyDecomposeCreateResponseError = (
+  | tracerWhyDecomposeCreateResponse400
+  | tracerWhyDecomposeCreateResponse402
+  | tracerWhyDecomposeCreateResponse403
+  | tracerWhyDecomposeCreateResponse404
+  | tracerWhyDecomposeCreateResponse503
+  | tracerWhyDecomposeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyDecomposeCreateResponse =
+  | tracerWhyDecomposeCreateResponseSuccess
+  | tracerWhyDecomposeCreateResponseError;
+
+export const getTracerWhyDecomposeCreateUrl = () => {
+  return `/tracer/why/decompose/`;
+};
+
+/**
+ * How much of a metric change each segment carries, and whether the
+change is even across them; for cost, its split into tokens per trace
+and cost per token.
+ */
+export const tracerWhyDecomposeCreate = async (
+  whyDecomposeRequestApi: WhyDecomposeRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyDecomposeCreateResponse> => {
+  return apiMutator<tracerWhyDecomposeCreateResponse>(
+    getTracerWhyDecomposeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyDecomposeRequestApi),
+    },
+  );
+};
+
 export type tracerWhyEventsListResponse200 = {
   data: WhyEventsResponseApi;
   status: 200;
@@ -124375,6 +124851,624 @@ export const tracerWhyEventsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerWhyExplanationsListResponse200 = {
+  data: WhyExplanationListResponseApi;
+  status: 200;
+};
+
+export type tracerWhyExplanationsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyExplanationsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyExplanationsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyExplanationsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyExplanationsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyExplanationsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyExplanationsListResponseSuccess =
+  tracerWhyExplanationsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyExplanationsListResponseError = (
+  | tracerWhyExplanationsListResponse400
+  | tracerWhyExplanationsListResponse402
+  | tracerWhyExplanationsListResponse403
+  | tracerWhyExplanationsListResponse404
+  | tracerWhyExplanationsListResponse503
+  | tracerWhyExplanationsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyExplanationsListResponse =
+  | tracerWhyExplanationsListResponseSuccess
+  | tracerWhyExplanationsListResponseError;
+
+export const getTracerWhyExplanationsListUrl = (
+  params: TracerWhyExplanationsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/why/explanations/?${stringifiedParams}`
+    : `/tracer/why/explanations/`;
+};
+
+/**
+ * A project's explanations, newest first. Without Instant eval an
+Ask answer's explanation is still listed, by its id and run, but
+without the answer, its label or its headline.
+ */
+export const tracerWhyExplanationsList = async (
+  params: TracerWhyExplanationsListParams,
+  options?: RequestInit,
+): Promise<tracerWhyExplanationsListResponse> => {
+  return apiMutator<tracerWhyExplanationsListResponse>(
+    getTracerWhyExplanationsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerWhyExplanationsCreateResponse200 = {
+  data: WhyExplanationCreatedResponseApi;
+  status: 200;
+};
+
+export type tracerWhyExplanationsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyExplanationsCreateResponse402 = {
+  data: WhyExplanationLicenseResponseApi;
+  status: 402;
+};
+
+export type tracerWhyExplanationsCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyExplanationsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyExplanationsCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerWhyExplanationsCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyExplanationsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 429 | 503>;
+};
+
+export type tracerWhyExplanationsCreateResponseSuccess =
+  tracerWhyExplanationsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyExplanationsCreateResponseError = (
+  | tracerWhyExplanationsCreateResponse400
+  | tracerWhyExplanationsCreateResponse402
+  | tracerWhyExplanationsCreateResponse403
+  | tracerWhyExplanationsCreateResponse404
+  | tracerWhyExplanationsCreateResponse429
+  | tracerWhyExplanationsCreateResponse503
+  | tracerWhyExplanationsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyExplanationsCreateResponse =
+  | tracerWhyExplanationsCreateResponseSuccess
+  | tracerWhyExplanationsCreateResponseError;
+
+export const getTracerWhyExplanationsCreateUrl = () => {
+  return `/tracer/why/explanations/`;
+};
+
+/**
+ * Start building an explanation of a metric's change in a window, or
+in the days either side of a recorded release. The same question
+while one is still running returns that one.
+ */
+export const tracerWhyExplanationsCreate = async (
+  whyExplanationRequestApi: WhyExplanationRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyExplanationsCreateResponse> => {
+  return apiMutator<tracerWhyExplanationsCreateResponse>(
+    getTracerWhyExplanationsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyExplanationRequestApi),
+    },
+  );
+};
+
+export type tracerWhyExplanationsReadResponse200 = {
+  data: WhyExplanationDetailResponseApi;
+  status: 200;
+};
+
+export type tracerWhyExplanationsReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyExplanationsReadResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyExplanationsReadResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyExplanationsReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyExplanationsReadResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyExplanationsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyExplanationsReadResponseSuccess =
+  tracerWhyExplanationsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyExplanationsReadResponseError = (
+  | tracerWhyExplanationsReadResponse400
+  | tracerWhyExplanationsReadResponse402
+  | tracerWhyExplanationsReadResponse403
+  | tracerWhyExplanationsReadResponse404
+  | tracerWhyExplanationsReadResponse503
+  | tracerWhyExplanationsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyExplanationsReadResponse =
+  | tracerWhyExplanationsReadResponseSuccess
+  | tracerWhyExplanationsReadResponseError;
+
+export const getTracerWhyExplanationsReadUrl = (explanationId: string) => {
+  return `/tracer/why/explanations/${explanationId}/`;
+};
+
+/**
+ * An explanation's progress while it runs, and its snapshot once
+completed. An Ask answer's explanation needs Instant eval as well, as
+asking it did.
+ */
+export const tracerWhyExplanationsRead = async (
+  explanationId: string,
+  options?: RequestInit,
+): Promise<tracerWhyExplanationsReadResponse> => {
+  return apiMutator<tracerWhyExplanationsReadResponse>(
+    getTracerWhyExplanationsReadUrl(explanationId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse200 = {
+  data: WhyExpectedMarkerResponseApi;
+  status: 200;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse201 = {
+  data: WhyExpectedMarkerResponseApi;
+  status: 201;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 402 | 403 | 404 | 429 | 503
+  >;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponseSuccess = (
+  | tracerWhyExplanationsExpectedCreateResponse200
+  | tracerWhyExplanationsExpectedCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type tracerWhyExplanationsExpectedCreateResponseError = (
+  | tracerWhyExplanationsExpectedCreateResponse400
+  | tracerWhyExplanationsExpectedCreateResponse402
+  | tracerWhyExplanationsExpectedCreateResponse403
+  | tracerWhyExplanationsExpectedCreateResponse404
+  | tracerWhyExplanationsExpectedCreateResponse429
+  | tracerWhyExplanationsExpectedCreateResponse503
+  | tracerWhyExplanationsExpectedCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyExplanationsExpectedCreateResponse =
+  | tracerWhyExplanationsExpectedCreateResponseSuccess
+  | tracerWhyExplanationsExpectedCreateResponseError;
+
+export const getTracerWhyExplanationsExpectedCreateUrl = (
+  explanationId: string,
+) => {
+  return `/tracer/why/explanations/${explanationId}/expected/`;
+};
+
+/**
+ * Mark the change a completed explanation found as expected: a
+marker named after it, at its time. Marking the same change again,
+from this explanation or another, returns the marker already
+recorded, with 200. An Ask answer's explanation needs Instant eval
+as well, as reading it does. Signed-in sessions only.
+ */
+export const tracerWhyExplanationsExpectedCreate = async (
+  explanationId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyExplanationsExpectedCreateResponse> => {
+  return apiMutator<tracerWhyExplanationsExpectedCreateResponse>(
+    getTracerWhyExplanationsExpectedCreateUrl(explanationId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type tracerWhyMarkersListResponse200 = {
+  data: WhyMarkerListResponseApi;
+  status: 200;
+};
+
+export type tracerWhyMarkersListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyMarkersListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyMarkersListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyMarkersListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyMarkersListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyMarkersListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyMarkersListResponseSuccess =
+  tracerWhyMarkersListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyMarkersListResponseError = (
+  | tracerWhyMarkersListResponse400
+  | tracerWhyMarkersListResponse402
+  | tracerWhyMarkersListResponse403
+  | tracerWhyMarkersListResponse404
+  | tracerWhyMarkersListResponse503
+  | tracerWhyMarkersListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyMarkersListResponse =
+  | tracerWhyMarkersListResponseSuccess
+  | tracerWhyMarkersListResponseError;
+
+export const getTracerWhyMarkersListUrl = (
+  params: TracerWhyMarkersListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/why/markers/?${stringifiedParams}`
+    : `/tracer/why/markers/`;
+};
+
+/**
+ * A project's newest release markers, latest first. With
+``recent``, only the 10 newest of the last 30 days, and a release
+timed later than now is left out until its time comes. With ``start``
+or ``end``, only those from ``start`` and before ``end``. Signed-in
+sessions only.
+ */
+export const tracerWhyMarkersList = async (
+  params: TracerWhyMarkersListParams,
+  options?: RequestInit,
+): Promise<tracerWhyMarkersListResponse> => {
+  return apiMutator<tracerWhyMarkersListResponse>(
+    getTracerWhyMarkersListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerWhyMarkersCreateResponse200 = {
+  data: WhyMarkerResponseApi;
+  status: 200;
+};
+
+export type tracerWhyMarkersCreateResponse201 = {
+  data: WhyMarkerResponseApi;
+  status: 201;
+};
+
+export type tracerWhyMarkersCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyMarkersCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyMarkersCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyMarkersCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyMarkersCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerWhyMarkersCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyMarkersCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 402 | 403 | 404 | 429 | 503
+  >;
+};
+
+export type tracerWhyMarkersCreateResponseSuccess = (
+  | tracerWhyMarkersCreateResponse200
+  | tracerWhyMarkersCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type tracerWhyMarkersCreateResponseError = (
+  | tracerWhyMarkersCreateResponse400
+  | tracerWhyMarkersCreateResponse402
+  | tracerWhyMarkersCreateResponse403
+  | tracerWhyMarkersCreateResponse404
+  | tracerWhyMarkersCreateResponse429
+  | tracerWhyMarkersCreateResponse503
+  | tracerWhyMarkersCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyMarkersCreateResponse =
+  | tracerWhyMarkersCreateResponseSuccess
+  | tracerWhyMarkersCreateResponseError;
+
+export const getTracerWhyMarkersCreateUrl = () => {
+  return `/tracer/why/markers/`;
+};
+
+/**
+ * Record a release of the project's agent, signed in or with an API
+key. The same name and time again returns the marker already
+recorded, with 200.
+ */
+export const tracerWhyMarkersCreate = async (
+  whyMarkerRequestApi: WhyMarkerRequestApi,
+  options?: RequestInit,
+): Promise<tracerWhyMarkersCreateResponse> => {
+  return apiMutator<tracerWhyMarkersCreateResponse>(
+    getTracerWhyMarkersCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(whyMarkerRequestApi),
+    },
+  );
+};
+
+export type tracerWhyMarkersDeleteResponse200 = {
+  data: WhyMarkerDeletedResponseApi;
+  status: 200;
+};
+
+export type tracerWhyMarkersDeleteResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyMarkersDeleteResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyMarkersDeleteResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyMarkersDeleteResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyMarkersDeleteResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyMarkersDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyMarkersDeleteResponseSuccess =
+  tracerWhyMarkersDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyMarkersDeleteResponseError = (
+  | tracerWhyMarkersDeleteResponse400
+  | tracerWhyMarkersDeleteResponse402
+  | tracerWhyMarkersDeleteResponse403
+  | tracerWhyMarkersDeleteResponse404
+  | tracerWhyMarkersDeleteResponse503
+  | tracerWhyMarkersDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyMarkersDeleteResponse =
+  | tracerWhyMarkersDeleteResponseSuccess
+  | tracerWhyMarkersDeleteResponseError;
+
+export const getTracerWhyMarkersDeleteUrl = (markerId: string) => {
+  return `/tracer/why/markers/${markerId}/`;
+};
+
+/**
+ * Remove a marker. Signed-in sessions only; the same name and time
+can be recorded again afterwards.
+ */
+export const tracerWhyMarkersDelete = async (
+  markerId: string,
+  options?: RequestInit,
+): Promise<tracerWhyMarkersDeleteResponse> => {
+  return apiMutator<tracerWhyMarkersDeleteResponse>(
+    getTracerWhyMarkersDeleteUrl(markerId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

@@ -136,12 +136,26 @@ def _resolve(module, kind, target, workflow_classes):
     return None
 
 
-def _loop_literals(function, variable):
-    """The strings `variable` takes in a `for` over a literal tuple or list in `function`, or None."""
+def _loop_literals(module, function, variable):
+    """(name, line) for each name `variable` takes in a `for` in `function`, or None.
+
+    The `for` runs over a literal tuple or list, or over a tuple or list of strings
+    the module defines (`for stage in STAGES`): the names are fixed either way."""
     for node in ast.walk(function) if function else ():
-        if not (
-            isinstance(node, ast.For) and isinstance(node.iter, (ast.Tuple, ast.List))
-        ):
+        if not isinstance(node, ast.For):
+            continue
+        if isinstance(node.iter, ast.Name):
+            names = getattr(module, node.iter.id, None)
+            if (
+                isinstance(node.target, ast.Name)
+                and node.target.id == variable
+                and isinstance(names, (tuple, list))
+                and names
+                and all(isinstance(name, str) for name in names)
+            ):
+                return [(name, node.lineno) for name in names]
+            continue
+        if not isinstance(node.iter, (ast.Tuple, ast.List)):
             continue
         if isinstance(node.target, ast.Name) and node.target.id == variable:
             items = node.iter.elts
@@ -162,7 +176,7 @@ def _loop_literals(function, variable):
         if items and all(
             isinstance(i, ast.Constant) and isinstance(i.value, str) for i in items
         ):
-            return [(i.value, i) for i in items]
+            return [(i.value, i.lineno) for i in items]
     return None
 
 
@@ -188,6 +202,13 @@ def _named_calls(module, workflow_classes):
             named.append((kind, name, call.lineno))
             continue
         function = enclosing.get(call)
+        # A name a `for` takes from fixed names: the call is made with each of them.
+        literals = isinstance(target, ast.Name) and _loop_literals(
+            module, function, target.id
+        )
+        if literals:
+            named.extend((kind, value, line) for value, line in literals)
+            continue
         parameters = (
             {
                 a.arg
@@ -209,12 +230,12 @@ def _named_calls(module, workflow_classes):
                     found.append((kind, resolved, node.lineno))
                     continue
                 literals = isinstance(node, ast.Name) and _loop_literals(
-                    enclosing.get(helper_call), node.id
+                    module, enclosing.get(helper_call), node.id
                 )
                 if not literals:
                     complete = False
                     break
-                found.extend((kind, value, item.lineno) for value, item in literals)
+                found.extend((kind, value, line) for value, line in literals)
             if found and complete:
                 named.extend(found)
                 continue

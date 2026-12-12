@@ -495,6 +495,19 @@ const InsightsHubPage = lazyWithRetry(
 const InsightsHubPickProject = lazyWithRetry(
   () => import("src/sections/insights-hub/PickProject"),
 );
+const TopicsOverview = lazyWithRetry(
+  () => import("src/sections/insights-hub/topics/TopicsOverview"),
+);
+const TopicPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/topics/TopicPage"),
+);
+// The change explainer under the hub's Reports (behind the whyExplainer flag).
+const WhyPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/why/WhyPage"),
+);
+const WhyListPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/why/WhyListPage"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -647,10 +660,14 @@ const DashboardRoutes = () => {
   );
 };
 
+// `whyExplainer`: whether the change explainer routes (the list and one
+// explanation) are registered. The Router passes useWhyExplainerRoute();
+// with it false (the default) their URLs reach the 404, as before the pages
+// existed.
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false } = {},
+  { isCloud = false, whyExplainer = false } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -1607,6 +1624,11 @@ export const dashboardRoutes = (
       element: <InsightsHubGate />,
       children: [
         { index: true, element: <InsightsHubLanding /> },
+        // Topics needs the topicsTab flag too (PickProject, InsightsHubPage).
+        {
+          path: HUB_TABS.TOPICS,
+          element: <InsightsHubPickProject tab={HUB_TABS.TOPICS} />,
+        },
         {
           path: HUB_TABS.ASK,
           element: <InsightsHubPickProject tab={HUB_TABS.ASK} />,
@@ -1619,6 +1641,22 @@ export const dashboardRoutes = (
           path: ":observeId",
           element: <InsightsHubPage />,
           children: [
+            {
+              path: HUB_TABS.TOPICS,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicsOverview />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: `${HUB_TABS.TOPICS}/:lens/:topicId`,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicPage />
+                </CapabilityGate>
+              ),
+            },
             {
               path: HUB_TABS.ASK,
               element: (
@@ -1635,6 +1673,28 @@ export const dashboardRoutes = (
                 </CapabilityGate>
               ),
             },
+            // The saved change explanations and each one, pages of Reports
+            // in the same Insights gate.
+            ...(whyExplainer
+              ? [
+                  {
+                    path: `${HUB_TABS.REPORTS}/why`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyListPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                  {
+                    path: `${HUB_TABS.REPORTS}/why/:explanationId`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                ]
+              : []),
           ],
         },
       ],

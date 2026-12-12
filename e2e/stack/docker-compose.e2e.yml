@@ -112,6 +112,8 @@ services:
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
+      # The Why explainer's write APIs answer 404 unless this is on.
+      WHY_EXPLAINER: "on"
       # Metrics (/dashboard/metrics, /tracer/derived-metrics/) is a deployment
       # rollout flag, off by default (tracer/services/derived_metrics/feature_flag.py).
       # Off, MetricsGate routes to /404 and the API 404s. The API and both workers
@@ -158,6 +160,8 @@ services:
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       # Metric activities re-check the rollout flag at execution (see backend).
       METRICS_ENABLED: "1"
+      # The Why explainer's write APIs answer 404 unless this is on.
+      WHY_EXPLAINER: "on"
       # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
       FALCON_AI_LLM_URL: http://agentcc-gateway:8080
       FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
@@ -465,6 +469,9 @@ services:
     # ordinary, Skills and Error Feed E2E legs share one frontend image.
     environment:
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_TOPICS_TAB: ${VITE_TOPICS_TAB:-}
+      VITE_TOPICS_EXPLORE: ${VITE_TOPICS_EXPLORE:-}
+      VITE_WHY_EXPLAINER: ${VITE_WHY_EXPLAINER:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
 
 networks:

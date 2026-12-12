@@ -1180,6 +1180,163 @@ def summary(view: RunView) -> dict:
     }
 
 
+# ─── Split ───────────────────────────────────────────────────────────────────
+# A run's answers in two: its rows of one model, of one prompt version, or
+# from one time on, against the rest. A run seeded from a change explanation
+# asks for it; every other run never does.
+SPLIT_BY = ("model", "prompt_version", "window")
+
+
+@dataclass(frozen=True)
+class Split:
+    by: str
+    value: str | None = None
+    at: datetime | None = None
+
+
+def parse_split(raw) -> Split | None:
+    """The summary's ``split`` parameter, JSON ``{"by", "value"?, "at"?}``:
+    ``value`` names the model or prompt version, ``at`` the time a window
+    split starts. None without one; BadFilter when it can't be read."""
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise BadFilter("Unreadable split") from None
+    if not isinstance(raw, dict):
+        raise BadFilter("Unreadable split")
+    by = raw.get("by")
+    if by not in SPLIT_BY:
+        raise BadFilter("A split is by model, prompt_version or window")
+    if by == "window":
+        try:
+            at = parse_time(raw.get("at"))
+        except BadFilter:
+            raise
+        except (ValueError, OverflowError, OSError):
+            # A time past what a date holds.
+            raise BadFilter("Unreadable split time") from None
+        if at is None:
+            raise BadFilter("A split by window needs the time it starts at")
+        return Split(by=by, at=at)
+    value = raw.get("value")
+    if not isinstance(value, str) or not value.strip() or len(value) > 255:
+        raise BadFilter(f"A split by {by} needs the {by.replace('_', ' ')} to split by")
+    return Split(by=by, value=value.strip())
+
+
+def _split_condition(split: Split, params: dict) -> str:
+    """Whether a row (or a user question's user) is on the split's ``with``
+    side; every other row is on its ``without`` side."""
+    if split.by == "window":
+        params["split_at"] = split.at
+        return "COALESCE(r.time >= %(split_at)s, false)"
+    params["split_value"] = split.value
+    if split.by == "model":
+        # A row keeps the model as its spans name it.
+        return "COALESCE(r.model = %(split_value)s, false)"
+    # A row ran the version its first versioned LLM span ran.
+    return "COALESCE(r.prompt_version = %(split_value)s, false)"
+
+
+def _bare_model_rows(view: RunView, split: Split) -> bool:
+    """Whether a model split names a "provider/model" while the run holds
+    rows kept under the bare model, whose provider no row records."""
+    value = split.value or ""
+    bare = value.split("/", 1)[1] if "/" in value else ""
+    if split.by != "model" or not bare:
+        return False
+    return bool(
+        _rows(
+            "SELECT EXISTS (SELECT 1 FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s AND model = %(bare)s)",
+            {"task": view.task_id, "bare": bare},
+        )[0][0]
+    )
+
+
+def _has_versions(view: RunView) -> bool:
+    """Whether the run holds rows and every one was stored with its prompt
+    version (a run read partly before the split by version was on has no
+    prompt version split)."""
+    return bool(
+        _rows(
+            "SELECT EXISTS (SELECT 1 FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s) AND NOT EXISTS (SELECT 1 "
+            "FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s AND prompt_version IS NULL)",
+            {"task": view.task_id},
+        )[0][0]
+    )
+
+
+def split_summary(view: RunView, split: Split, *, versions: bool) -> dict:
+    """The run's rows on each side of ``split``: ``with`` and ``without``,
+    each ``{n, answers}`` with ``answers`` counted per question and label as
+    the summary's ``counts`` are. The two sides add up to the run.
+
+    A split is unavailable (``available`` false, no sides) for a run that
+    holds no rows yet. A prompt version split is also unavailable while the
+    split by version is off (``versions``), for a run with any row stored
+    without its version, and for a user question, whose users keep no
+    version; a model split naming "provider/model" is unavailable for a run
+    that holds rows under the bare model. Only versions linked to a span
+    (``prompt_version_id``) count, so a version named only in span
+    attributes gives an empty ``with`` side: a ``with.n`` of 0 means nothing
+    to compare, not a measured change."""
+    out = {
+        "by": split.by,
+        "value": split.value,
+        "at": split.at.isoformat() if split.at else None,
+    }
+    unavailable = {**out, "available": False, "with": None, "without": None}
+    if split.by == "prompt_version" and (
+        not versions or view.by_user or not _has_versions(view)
+    ):
+        return unavailable
+    if _bare_model_rows(view, split):
+        return unavailable
+    k = len(view.config_ids)
+    params = _user_params(view, {"task": view.task_id})
+    side = _split_condition(split, params)
+    group = ", ".join(str(i) for i in range(1, k + 2))
+    if view.by_user:
+        labels = "".join(f", r.l{i}" for i in range(k))
+        sql = f"""WITH {_user_rollup(view)} SELECT {side}{labels}, count(*)
+            FROM ur r GROUP BY {group}
+        """  # noqa: S608 - fragments built in code; values are bound
+    else:
+        joins = " ".join(
+            f"LEFT JOIN tracer_instant_eval_answer a{i} ON a{i}.task_id = %(task)s "
+            f"AND a{i}.config_id = %(cfg{i})s::uuid AND a{i}.row_id = r.id"
+            for i in range(k)
+        )
+        labels = "".join(f", COALESCE(a{i}.label, '{PENDING}')" for i in range(k))
+        sql = f"""SELECT {side}{labels}, count(*) FROM tracer_instant_eval_row r
+            {joins} WHERE r.task_id = %(task)s GROUP BY {group}
+        """  # noqa: S608 - fragments built in code; values are bound
+    counts = {True: 0, False: 0}
+    answers: dict[bool, dict] = {True: {}, False: {}}
+    for rec in _rows(sql, params):
+        on = bool(rec[0])
+        n = int(rec[1 + k])
+        counts[on] += n
+        for cfg, label in zip(view.config_ids, rec[1 : 1 + k], strict=True):
+            if label != PENDING:
+                _sparse_add(answers[on], cfg, label, n)
+    if not counts[True] + counts[False]:
+        # Nothing picked yet (or nothing to pick): no side to compare.
+        return unavailable
+    return {
+        **out,
+        "available": True,
+        "with": {"n": counts[True], "answers": answers[True]},
+        "without": {"n": counts[False], "answers": answers[False]},
+    }
+
+
 # ─── Rows ────────────────────────────────────────────────────────────────────
 @dataclass
 class RowFilter:

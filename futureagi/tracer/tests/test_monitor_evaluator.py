@@ -70,14 +70,17 @@ def test_missing_eval_config_raises_config_error_at_builder(
         build_monitor_ch_builder(user_alert_monitor)
 
 
-def test_unknown_eval_output_type_raises_config_error(user_alert_monitor) -> None:
+@pytest.mark.parametrize("output", ["float", "bogus"])
+def test_unsupported_eval_output_raises_config_error(
+    user_alert_monitor, output
+) -> None:
     user_alert_monitor.metric_type = "evaluation_metrics"
     user_alert_monitor.metric = "22222222-2222-2222-2222-222222222222"
     user_alert_monitor.save()
     with mock.patch.object(
         monitor_mod.CustomEvalConfig.objects,
         "get",
-        return_value=_fake_eval_config("bogus"),
+        return_value=_fake_eval_config(output),
     ):
         with pytest.raises(MonitorConfigError):
             _get_metric_value(

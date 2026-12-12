@@ -1,15 +1,29 @@
-"""Read-only hourly ramps for the prompt and model lanes of a change explanation.
+"""Read-only hourly ramps and reads for the prompt, model, eval and tool lanes
+of a change explanation, and the sample of eval rows a re-score reads.
 
-Every read is bounded by project, time window and ``observation_type = 'llm'``.
-The application read policy clears client-side read caps, so each statement
-carries its own byte and result caps.
+Every span read is bounded by project, time window and one observation type
+(``'llm'``, or ``'tool'`` for the tool lane); the eval reads by the
+project's own eval configs and the time window. The application read policy
+clears client-side read caps, so each statement carries its own byte and
+result caps.
 """
 
 from datetime import UTC
 
+from tracer.services.clickhouse.eval_logger_table import (
+    EVAL_COMPLETED_PREDICATE,
+    eval_completed_predicate,
+    eval_logger_source,
+    eval_logger_version_column,
+)
+from tracer.services.clickhouse.v2.id_remap_sql import NIL_UUID
+
 # Ceilings for one ramp read.
 MAX_READ_BYTES = 1024**3
 MAX_RESULT_ROWS = 50_000
+# The eval logger columns the hash read needs beyond those every eval logger
+# table has: the definition hash, and the status that tells a scored row.
+EVAL_HASH_COLUMNS = ("config_hash", "status")
 
 STATEMENT_BOUNDS = """
     SETTINGS max_bytes_to_read = %(read_bytes)s, read_overflow_mode = 'throw',
@@ -95,3 +109,164 @@ def model_ramp_query(project_id, start, end) -> tuple[str, dict]:
     GROUP BY hour, model, provider
     ORDER BY hour{STATEMENT_BOUNDS}"""
     return sql, bounded_params(project_id, start, end)
+
+
+def eval_hash_column_query(table) -> tuple[str, dict]:
+    """How many of ``EVAL_HASH_COLUMNS`` the eval logger ``table`` has: one
+    lookup in ``system.columns``. The hash read needs all of them."""
+    sql = f"""
+    SELECT count() AS n
+    FROM system.columns
+    WHERE database = currentDatabase() AND table = %(table)s
+      AND name IN %(columns)s{STATEMENT_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
+    params = {
+        "table": table,
+        "columns": EVAL_HASH_COLUMNS,
+        "read_bytes": MAX_READ_BYTES,
+        "result_rows": MAX_RESULT_ROWS,
+    }
+    return sql, params
+
+
+def eval_hash_query(config_ids, start, end, table=None) -> tuple[str, dict]:
+    """Scored eval rows per hour per eval config and ``config_hash``, the hash
+    of the eval definition each row was scored with, and when the first of
+    them was scored; rows with no hash count toward the hour as ``''``. A row
+    is made when its run is queued and gets its hash when it is scored, so
+    the hour is when a row was queued, and ``first_at`` the earliest last
+    write of one of them (its scoring), never before that row was made.
+
+    The eval logger table has no project column, so the read is bounded by
+    the eval configs, which the caller takes from the project's own, and the
+    window. Like the eval series read it keeps the newest version of each row
+    without ``FINAL`` and applies the live and completed predicates to that
+    newest one, so pending, skipped and errored rows do not count. The table
+    must have every column of ``EVAL_HASH_COLUMNS``.
+    """
+    if not config_ids:
+        raise ValueError("an eval hash read needs at least one eval config")
+    table, live = eval_logger_source(include_cdc_tombstone_guard=True, table=table)
+    version = eval_logger_version_column(table)
+    sql = f"""
+    SELECT toStartOfHour(created_at, 'UTC') AS hour,
+        toString(custom_eval_config_id) AS config_id,
+        ifNull(config_hash, '') AS definition_hash, count() AS n,
+        toTimeZone(min(greatest(updated_at, created_at)), 'UTC') AS first_at
+    FROM (
+        SELECT id, created_at, updated_at, custom_eval_config_id, config_hash,
+            ({live}) AS row_live,
+            ({EVAL_COMPLETED_PREDICATE}) AS row_scored
+        FROM {table}
+        PREWHERE custom_eval_config_id IN %(config_ids)s
+          AND created_at >= %(start)s AND created_at < %(end)s
+        ORDER BY {version} DESC
+        LIMIT 1 BY id
+    )
+    WHERE row_live AND row_scored
+    GROUP BY hour, config_id, definition_hash
+    ORDER BY hour{STATEMENT_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
+    params = bounded_params("", start, end)
+    params.pop("project_id")
+    params["config_ids"] = tuple(sorted(str(config_id) for config_id in config_ids))
+    return sql, params
+
+
+# The eval logger column naming each unit a re-score reads.
+RESCORE_ROW_COLUMNS = {
+    "traces": "trace_id",
+    "spans": "observation_span_id",
+    "sessions": "trace_session_id",
+}
+
+
+def _scored_rows(config_id, start, end, output, table=None, column=None):
+    table, live = eval_logger_source(include_cdc_tombstone_guard=True, table=table)
+    scored = {
+        "PASS_FAIL": f"output_bool IS NOT NULL AND ({eval_completed_predicate(table)})",
+        "SCORE": "output_float IS NOT NULL AND isFinite(output_float)",
+    }[output]
+    key = f", {column} AS row_key" if column else ""
+    source = f"""(
+        SELECT id, target_type{key}, ({live}) AS row_live, ({scored}) AS row_scored
+        FROM {table}
+        PREWHERE custom_eval_config_id = toUUID(%(config_id)s)
+          AND created_at >= %(start)s AND created_at < %(end)s
+        ORDER BY {eval_logger_version_column(table)} DESC
+        LIMIT 1 BY id
+    )"""  # noqa: S608 - fragments built in code; values are bound
+    params = bounded_params(config_id, start, end)
+    params["config_id"] = params.pop("project_id")
+    return source, params
+
+
+def rescore_targets_query(config_id, start, end, output):
+    source, params = _scored_rows(config_id, start, end, output)
+    sql = f"""
+    SELECT DISTINCT target_type FROM {source} WHERE row_live AND row_scored
+    LIMIT 2{STATEMENT_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
+    return sql, params
+
+
+def rescore_sample_query(
+    config_id, unit, start, end, limit, output, table=None, *, after_row=None
+):
+    """Distinct targets with scores for this metric, in stable sample order."""
+    source, params = _scored_rows(
+        config_id, start, end, output, table, RESCORE_ROW_COLUMNS[unit]
+    )
+    cursor = ""
+    if after_row is not None:
+        cursor = (
+            "AND (cityHash64(row_id), row_id) > "
+            "(cityHash64(%(after_row)s), %(after_row)s)"
+        )
+        params["after_row"] = after_row
+    sql = f"""
+    SELECT toString(row_key) AS row_id FROM {source}
+    WHERE row_live AND row_scored AND target_type = %(target)s AND row_key IS NOT NULL
+      AND toString(row_key) NOT IN ('', '{NIL_UUID}') {cursor}
+    GROUP BY row_key
+    ORDER BY cityHash64(row_id), row_id
+    LIMIT %(limit)s{STATEMENT_BOUNDS}
+    """  # noqa: S608 - fragments built in code; values are bound
+    params.update(target=unit.removesuffix("s"), limit=int(limit))
+    return sql, params
+
+
+def tool_shift_query(project_id, start, end) -> tuple[str, dict]:
+    """Tool spans per hour per span name: how many ran, how many failed, and
+    the latency of the slowest 1 in 20.
+
+    It reads a few columns of the project's tool spans in the window and never
+    the attribute maps. FINAL keeps only each span's latest version, and only
+    the immutable key bounds (project, type and whole hours) reach it. The
+    deleted and unnamed checks see the winner through the ARRAY JOIN, so a
+    deleted span's older live version is never counted. It returns one row per
+    tool per hour, so over 31 days plus the lookback (912 hours) about 55
+    tools that run every hour pass ``MAX_RESULT_ROWS`` and the read is
+    refused; the same cap bounds the groups the aggregation may build.
+    """
+    sql = f"""
+    SELECT toStartOfHour(tupleElement(latest, 1)) AS hour,
+        tupleElement(latest, 2) AS tool, count() AS n,
+        countIf(tupleElement(latest, 3) = 'ERROR') AS errors,
+        quantile(0.95)(tupleElement(latest, 4)) AS p95_ms
+    FROM (
+        SELECT tuple(start_time, name, status, latency_ms, is_deleted) AS winner
+        FROM spans FINAL
+        PREWHERE project_id = %(project_id)s AND observation_type = 'tool'
+          AND toStartOfHour(start_time) >= %(start)s
+          AND toStartOfHour(start_time) < %(end)s
+    )
+    ARRAY JOIN [winner] AS latest
+    WHERE tupleElement(latest, 5) = 0 AND tupleElement(latest, 2) != ''
+    GROUP BY hour, tool
+    ORDER BY hour{STATEMENT_BOUNDS},
+        max_rows_to_group_by = %(group_rows)s, group_by_overflow_mode = 'throw'
+    """  # noqa: S608 - fragments built in code; values are bound
+    params = bounded_params(project_id, start, end)
+    params["group_rows"] = MAX_RESULT_ROWS
+    return sql, params

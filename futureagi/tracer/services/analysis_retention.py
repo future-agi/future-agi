@@ -444,8 +444,13 @@ def end_instant_runs(task_ids) -> list[str]:
 
 @primary_required
 def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[str, int]:
-    """Use the same source cutoff as trace retention; None preserves unlimited."""
-    counts = {"instant_eval_runs": 0, "insight_runs": 0}
+    """Use the same source cutoff as trace retention; None preserves unlimited.
+
+    A change explanation whose example pair quotes runs that arrived before
+    the cutoff, or runs of unknown arrival, is retired as on deletion: it is
+    soft-deleted and its pair's quoted turns are emptied.
+    """
+    counts = {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
     if cutoff is None:
         return counts
     cutoff = source_time(cutoff)
@@ -557,7 +562,136 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
         counts["insight_runs"] += retire_insight_runs(
             ids, organization_id=organization_id
         )
+    counts["why_explanations"] = _expire_why_explanations(organization_id, cutoff)
     return counts
+
+
+# Where a saved change explanation keeps its example pair; of each of the
+# pair's two runs, its trace id and its quoted turns; and when the earliest
+# span of the two runs arrived.
+_WHY_PAIR = "result__behaviour__summary__example_pair"
+_WHY_SIDES = ("before", "after")
+_WHY_PAIR_TRACES = tuple(f"{_WHY_PAIR}__{side}__trace_id" for side in _WHY_SIDES)
+_WHY_PAIR_TURNS = tuple(f"{_WHY_PAIR}__{side}__turns" for side in _WHY_SIDES)
+_WHY_PAIR_ARRIVAL = f"{_WHY_PAIR}__source_created_at"
+
+
+def _spellings(value) -> set[str]:
+    """An id as stored, and as a UUID with and without dashes when it is
+    one."""
+    text = str(value)
+    found = {text}
+    for valid in _uuids([text]):
+        found.update((valid, UUID(valid).hex))
+    return found
+
+
+def _without_turns(result: object) -> dict:
+    """A saved explanation's ``result`` with its example pair's quoted turns
+    emptied. Each side's label and trace id, and every other part, stay."""
+    result = result if isinstance(result, dict) else {}
+    behaviour = result.get("behaviour")
+    summary = behaviour.get("summary") if isinstance(behaviour, dict) else None
+    pair = summary.get("example_pair") if isinstance(summary, dict) else None
+    if not (
+        isinstance(behaviour, dict)
+        and isinstance(summary, dict)
+        and isinstance(pair, dict)
+    ):
+        return result
+    emptied = {
+        side: {**run, "turns": []} if isinstance(run, dict) else run
+        for side, run in pair.items()
+    }
+    return {
+        **result,
+        "behaviour": {**behaviour, "summary": {**summary, "example_pair": emptied}},
+    }
+
+
+def _retire_why_rows(ids) -> int:
+    """Soft-delete these change explanations and empty their example pairs'
+    quoted turns, as a retired report's own copied payload is cleared; a
+    row already deleted keeps its deletion time. The model's managers
+    refuse any write to a completed explanation's result, so this writes
+    through the plain base manager, under each row's lock. Returns how many
+    rows were written."""
+    from tracer.models.why import WhyExplanation
+
+    rows = WhyExplanation._base_manager.using("default")
+    written = 0
+    for start in range(0, len(ids), BATCH_SIZE):
+        with transaction.atomic(using="default"):
+            batch = list(
+                rows.select_for_update()
+                .filter(id__in=ids[start : start + BATCH_SIZE])
+                .order_by("pk")
+                .values_list("id", "deleted_at", "result")
+            )
+            now = timezone.now()
+            for explanation_id, deleted_at, result in batch:
+                written += rows.filter(id=explanation_id).update(
+                    deleted=True,
+                    deleted_at=deleted_at or now,
+                    updated_at=now,
+                    result=_without_turns(result),
+                )
+    return written
+
+
+def _retire_why_explanations(project_id, trace_ids, *, every_pair: bool) -> int:
+    """Retire (``_retire_why_rows``) the project's change explanations whose
+    saved example pair quotes one of ``trace_ids``, in either spelling, or
+    with ``every_pair`` each one that holds an example pair, whatever its
+    status. Returns how many were retired."""
+    from tracer.models.why import WhyExplanation
+
+    gone = set(trace_ids)
+    rows = WhyExplanation.no_workspace_objects.filter(project_id=project_id)
+    pairs = rows.values_list("id", *_WHY_PAIR_TRACES)
+    quoting = []
+    for explanation_id, *quoted in pairs.iterator(chunk_size=BATCH_SIZE):
+        found = [value for value in quoted if value]
+        if not found:
+            continue
+        if every_pair or any(_spellings(value) & gone for value in found):
+            quoting.append(explanation_id)
+    return _retire_why_rows(quoting)
+
+
+def _expire_why_explanations(organization_id, cutoff: datetime) -> int:
+    """Retire (``_retire_why_rows``) the organization's change explanations
+    whose example pair quotes runs that arrived before ``cutoff``, or runs
+    whose arrival the pair does not record, as Instant eval rows and
+    Insights reports of unknown arrival are retired. A live explanation is
+    taken while it holds a pair; a deleted one only while its pair still
+    holds quoted turns, so an emptied one is not written again. Returns how
+    many were retired."""
+    from tracer.models.why import WhyExplanation
+
+    rows = WhyExplanation._base_manager.using("default").filter(
+        organization_id=organization_id, **{f"{_WHY_PAIR}__isnull": False}
+    )
+    columns = ("pk", "deleted", _WHY_PAIR_ARRIVAL, *_WHY_PAIR_TRACES, *_WHY_PAIR_TURNS)
+    retired = 0
+    cursor = None
+    while True:
+        page = rows if cursor is None else rows.filter(pk__gt=cursor)
+        found = list(page.order_by("pk").values_list(*columns)[:BATCH_SIZE])
+        if not found:
+            break
+        cursor = found[-1][0]
+        expired = []
+        for explanation_id, deleted, arrived, before, after, *turns in found:
+            if not (before or after):
+                continue
+            stamp = source_time(arrived)
+            if stamp is not None and stamp >= cutoff:
+                continue
+            if not deleted or any(turns):
+                expired.append(explanation_id)
+        retired += _retire_why_rows(expired)
+    return retired
 
 
 @primary_required
@@ -605,6 +739,19 @@ def retire_analysis_sources(
     New Insights units carry source identities. Legacy user units cannot prove
     which source contributed, so deleting source data in that project retires
     those unproven user reports rather than retaining possible quotations.
+
+    A saved change explanation's example pair records only its two traces,
+    not their sessions:
+    - a trace deleted while its session stays retires only the explanations
+      whose pair quotes that trace;
+    - a session deleted (in Postgres, or as a ClickHouse-only session) retires
+      every explanation in the project that shows an example pair, and keeps
+      those with none;
+    - sessions whose identities cannot be checked retire every explanation in
+      the project that shows an example pair, as a deleted session does.
+    A retired explanation is soft-deleted and its pair's quoted turns are
+    emptied; the pair's trace ids and labels and the explanation's status
+    stay.
     """
     from tracer.models.project import Project
 
@@ -637,7 +784,7 @@ def retire_analysis_sources(
         )
     )
     if not trace_ids and not session_ids:
-        return {"instant_eval_runs": 0, "insight_runs": 0}
+        return {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
     unproven_sessions = False
     if session_ids:
         try:
@@ -716,4 +863,20 @@ def retire_analysis_sources(
         if not run_ids:
             break
         retired += retire_insight_runs(run_ids, organization_id=project.organization_id)
-    return {"instant_eval_runs": instant_count, "insight_runs": retired}
+    # A pair records only its traces. A trace deleted alone leaves its session
+    # live, so only pairs quoting the trace go; once a session is deleted, or
+    # cannot be checked, every explanation showing a pair goes.
+    every_pair = unproven_sessions
+    if session_ids and not unproven_sessions:
+        _, gone_sessions = deleted_source_ids(
+            project_id, session_ids=session_ids, sessions_resolved=True
+        )
+        every_pair = bool(gone_sessions)
+    explanations = _retire_why_explanations(
+        project_id, trace_ids, every_pair=every_pair
+    )
+    return {
+        "instant_eval_runs": instant_count,
+        "insight_runs": retired,
+        "why_explanations": explanations,
+    }

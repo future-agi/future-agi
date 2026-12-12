@@ -688,12 +688,15 @@ function focusOf(focus, questions) {
 /**
  * Patterns for the question in focus.
  *   {question, answer, labels, answered, matches, rate, tested, counted,
- *    patterns, isSample}
+ *    groupsChecked, unclear, patterns, isSample}
  * `answer` is the label tested, or null when every label of a category
  * question was (`labels`). `tested` is how many distinct comparisons were made
- * and `counted` how many the correction counted. Each pattern:
+ * and `counted` how many the correction counted. `groupsChecked` is how many
+ * groups were compared, and `unclear` how many of them have a big enough gap
+ * that could still be chance. Each pattern:
  * {key, label, dimension, text, where, when, filter, n, k, rate, restRate,
- *  delta, p, q}; `filter` selects the group's rows on the rows endpoint.
+ *  overallRate, delta, p, q}; `filter` selects the group's rows on the rows
+ *  endpoint, and `overallRate` is the label's share across the run.
  * Pass the server's `summary`, or `records` to build one.
  */
 export function findPatterns({
@@ -720,6 +723,8 @@ export function findPatterns({
     rate: null,
     tested: 0,
     counted: 0,
+    groupsChecked: 0,
+    unclear: 0,
     patterns: [],
     more: [],
     isSample,
@@ -866,6 +871,29 @@ export function findPatterns({
     t.q = qs[i];
   });
   let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t));
+  // The groups compared, whatever the answers (a run where every row gave
+  // the same answer still has them; a partition split in two is one
+  // comparison), and those with a gap as big as a callout's that could
+  // still be chance: too few rows to tell, where a larger run would.
+  const halves = new Map();
+  groups.forEach((g) => {
+    if (PARTITIONS.has(g.dimension))
+      halves.set(g.partition, [...(halves.get(g.partition) || []), g]);
+  });
+  const splitInTwo = [...halves.values()].filter(
+    (list) =>
+      list.length === 2 && list[0].answered + list[1].answered === total,
+  ).length;
+  const groupsChecked = groups.length - splitInTwo;
+  const significant = new Set(passing.map((t) => t.group.key));
+  const unclear = new Set(
+    tests
+      .filter(
+        (t) =>
+          t.q >= Q_MAX && passesEffect(t) && !significant.has(t.group.key),
+      )
+      .map((t) => t.group.key),
+  ).size;
 
   const sameLabel = (a, b) => a.label === b.label;
   // Within a partition, groups where the answer is more common imply the
@@ -1120,6 +1148,8 @@ export function findPatterns({
       k: t.k,
       rate: t.rate,
       restRate: t.restRate,
+      // The answer's share across the whole run.
+      overallRate: (run.byLabel.get(t.label) || 0) / total,
       delta: t.delta,
       p: t.p,
       q: t.q,
@@ -1128,7 +1158,28 @@ export function findPatterns({
   const patterns = shown.map(toPattern);
   // Everything else that passed, strongest first.
   const more = rest.map(toPattern);
-  return { ...base, tested: tests.length, counted, patterns, more };
+  return {
+    ...base,
+    tested: tests.length,
+    counted,
+    groupsChecked,
+    unclear,
+    patterns,
+    more,
+  };
+}
+
+/**
+ * The 95% margin of error of a group's share by chance alone, for a group of
+ * `n` rows and the answer's share across the run (`overall`):
+ * 1.96 × √(p(1 − p) / n), with p the overall share held within 1–99%. The
+ * group's own share is not used, so a group at 0% or 100% does not look
+ * surer than it is. A share (0.07 is ±7 points), or null for no rows.
+ */
+export function marginOfError(n, overall) {
+  if (!n || overall == null) return null;
+  const p = Math.min(0.99, Math.max(0.01, overall));
+  return 1.96 * Math.sqrt((p * (1 - p)) / n);
 }
 
 /**
@@ -1314,6 +1365,74 @@ export function findConsistency({ summary, question, answer = null }) {
         (a.label < b.label ? -1 : 1),
     )
     .slice(0, MAX_CONSISTENCY);
+}
+
+// A step in an answer's share inside the run: the share after a day against
+// before it moved at least STEP_MIN_GAP (8 points) and STEP_MIN_SE standard
+// errors, with at least STEP_MIN_SIDE answered rows on each side so a quiet
+// day cannot make one.
+export const STEP_MIN_GAP = 0.08;
+export const STEP_MIN_SE = 3;
+export const STEP_MIN_SIDE = 30;
+
+/**
+ * The day inside the run on which `answer`'s share stepped, from the
+ * summary's per-day counts: every day after the first is tried as the split
+ * (its rows and later against the rows before it), and the one that stands
+ * out most, by standard errors, wins. Null when no day passes.
+ *   {day, at, up, before, after, z}: `day` is the summary's day key, `at`
+ *   its local midnight in ms, `before`/`after` the two shares.
+ */
+export function stepDay(summary, question, answer) {
+  if (!question || !answer) return null;
+  const labels = questionLabels(question);
+  if (!labels.includes(answer)) return null;
+  const days = groupEntries(summary, "day")
+    .map((entry) => {
+      const t = tally(entry, question.configId, labels);
+      return {
+        key: entry.key,
+        n: t.answered,
+        k: t.byLabel.get(answer) || 0,
+      };
+    })
+    .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(String(day.key)) && day.n > 0)
+    .sort((a, b) => (a.key < b.key ? -1 : 1));
+  const total = days.reduce((sum, day) => sum + day.n, 0);
+  const hits = days.reduce((sum, day) => sum + day.k, 0);
+  let best = null;
+  let nb = 0;
+  let kb = 0;
+  for (let i = 1; i < days.length; i += 1) {
+    nb += days[i - 1].n;
+    kb += days[i - 1].k;
+    const na = total - nb;
+    const ka = hits - kb;
+    if (nb < STEP_MIN_SIDE || na < STEP_MIN_SIDE) continue;
+    const before = kb / nb;
+    const after = ka / na;
+    const pooled = hits / total;
+    const se = Math.sqrt(
+      Math.max(1e-12, pooled * (1 - pooled) * (1 / nb + 1 / na)),
+    );
+    const z = Math.abs(after - before) / se;
+    // The gap is compared on whole counts, so a gap of exactly 8 points is
+    // not lost to floating-point rounding: |ka/na - kb/nb| >= 8/100.
+    const gapHolds =
+      100 * Math.abs(ka * nb - kb * na) >=
+      Math.round(STEP_MIN_GAP * 100) * na * nb;
+    if (gapHolds && z >= STEP_MIN_SE && (!best || z > best.z)) {
+      best = {
+        day: days[i].key,
+        at: parseDayKey(days[i].key).getTime(),
+        up: after > before,
+        before,
+        after,
+        z,
+      };
+    }
+  }
+  return best;
 }
 
 export { WEEKDAYS };

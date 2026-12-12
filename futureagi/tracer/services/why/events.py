@@ -1,14 +1,28 @@
 """Change events of one project in a window, from every lane with a collector."""
 
+from collections.abc import Callable
 from datetime import timedelta
 
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.why import lanes
-from tracer.services.why.collectors import model, prompt
+from tracer.services.why.collectors import agent, model, prompt, tool
+from tracer.services.why.collectors import eval as eval_lane
 
-COLLECTORS = {"prompt": prompt.collect, "model": model.collect}
+COLLECTORS: dict[str, Callable[..., tuple[str, list[dict]]]] = {
+    "prompt": prompt.collect,
+    "model": model.collect,
+    "agent": agent.collect,
+    "eval": eval_lane.collect,
+    "tool": tool.collect,
+}
+# Lanes that answer from Postgres: the agent lane reads only Postgres, and the
+# eval lane reads its versions there and ClickHouse only for the definition
+# hash. They answer when ClickHouse cannot, so they do not decide whether a
+# budget error of the other lanes propagates, and their own budget error only
+# marks them unavailable.
+POSTGRES_LANES = frozenset({"agent", "eval"})
 # Wall-time cap for one read, enforced by ClickHouse.
 READ_CAP_MS = 20_000
 HOUR = timedelta(hours=1)
@@ -56,30 +70,43 @@ def whole_hours(start, end):
     return start, end.replace(minute=0, second=0, microsecond=0) + HOUR
 
 
-def collect(project, start, end, kinds=None, run=None) -> dict:
+def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -> dict:
     """Events and source states. A lane whose read runs out of budget is
-    reported unavailable and the others still answer; when every lane that
-    ran did, the budget error propagates."""
+    reported unavailable and the others still answer; when at least one
+    ClickHouse lane ran and none of them answered, the budget error
+    propagates. A Postgres lane's budget error never does. A lane switched
+    off read nothing, so it neither answers nor fails."""
     run = run or clickhouse_rows
     start, end = whole_hours(start, end)
     claimed, unavailable, events = {}, set(), []
-    error, answered = None, False
+    error, ran, answered = None, False, False
     for lane, collector in COLLECTORS.items():
         if kinds and lane not in kinds:
             continue
+        clickhouse = lane not in POSTGRES_LANES
+        ran = ran or clickhouse
         try:
-            origin, lane_events = collector(project, start, end, run)
+            if lane == "eval" and settings_since is not None:
+                origin, lane_events = collector(
+                    project, start, end, run, settings_since=settings_since
+                )
+            else:
+                origin, lane_events = collector(project, start, end, run)
+        except lanes.SwitchedOff:
+            continue
         except Exception as exc:
             if not is_clickhouse_api_read_unavailable_error(exc):
                 raise
             unavailable.add(lane)
-            error = exc
+            if clickhouse:
+                error = exc
             continue
-        answered = True
+        if clickhouse:
+            answered = True
         if origin:
             claimed[lane] = origin
         events.extend(lane_events)
-    if error is not None and not answered:
+    if ran and not answered and error is not None:
         raise error
     events.sort(key=lambda event: event["at"])
     return {

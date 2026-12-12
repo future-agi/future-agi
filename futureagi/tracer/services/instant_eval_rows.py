@@ -31,6 +31,7 @@ from typing import Any
 
 import structlog
 from django.db import transaction
+from django.db.models.constants import OnConflict
 
 logger = structlog.get_logger(__name__)
 
@@ -150,11 +151,14 @@ def window_problem(filters: list[dict]) -> str | None:
 _USER_OPS = {"in", "equals", "not_in", "not_equals", "is_null", "is_not_null"}
 
 
-def _session_user_filters(project_id: str, filters: list[dict]) -> list[dict]:
+def _session_user_filters(
+    project_id: str, filters: list[dict], *, lookup=None
+) -> list[dict]:
     """A User ID filter as the Sessions grid reads it: its view resolves each
     label to the users' ids first (the session builder can't read the label),
     a positive set of no one matching nothing and a negative one restricting
-    nothing."""
+    nothing. ``lookup`` maps a label to its user ids; by default each label
+    is read on its own."""
     from tracer.services.clickhouse.query_builders.base import NIL_UUID
     from tracer.services.clickhouse.v2.end_user_dict_reader import (
         resolve_end_user_ids_by_user_id,
@@ -184,8 +188,12 @@ def _session_user_filters(project_id: str, filters: list[dict]) -> list[dict]:
             ids: list[str] = []
             for value in dict.fromkeys(values):
                 if value not in resolved:
-                    resolved[value] = resolve_end_user_ids_by_user_id(
-                        value, project_id=str(project_id)
+                    resolved[value] = (
+                        lookup(value)
+                        if lookup is not None
+                        else resolve_end_user_ids_by_user_id(
+                            value, project_id=str(project_id)
+                        )
                     )
                 ids.extend(resolved[value])
             negated = op in ("not_in", "not_equals")
@@ -875,13 +883,56 @@ _FACET_SQL = {
     ),
 }
 
-
 # The column a row's spans are found by, as each facet read matches it.
 _FACET_KEY = {
     "sessions": "toString(trace_session_id)",
     "traces": "trace_id",
     "spans": "id",
 }
+# Read only while Ask's split by version is on, after the facet read and over
+# the same spans: the prompt version of a row's first LLM span linked to one,
+# first by start and then by span id. Each LLM span counts at its latest
+# revision, so a version since cleared, a start since corrected or a span
+# since deleted counts as it is now. A span's revisions share the hour of its
+# start, not always the start itself, so the read takes whole hours and the
+# facet read's own bounds apply to each span's latest start after. One state
+# per LLM span read, then one per row, whatever the number of versions.
+_VERSION_SQL = (
+    "SELECT rid, argMin(v, (t, sid)) AS pv, min(t) AS pv_at, "
+    "argMin(sid, (t, sid)) AS pv_sid FROM ("
+    "SELECT rid, sid, tupleElement(cur, 1) AS t, "
+    "toString(assumeNotNull(tupleElement(cur, 2))) AS v FROM ("
+    "SELECT {key} AS rid, id AS sid, "
+    "argMax(tuple(start_time, prompt_version_id, is_deleted), _version) AS cur "
+    "FROM spans WHERE project_id = %(pid)s AND observation_type = 'llm' "
+    "AND {key} IN %(ids)s {hours}"
+    "GROUP BY rid, sid, toStartOfHour(start_time)"
+    ") WHERE tupleElement(cur, 3) = 0 AND isNotNull(tupleElement(cur, 2)) "
+    "{after}) GROUP BY rid"
+)
+
+
+def _version_sql(row_type: str, edges: tuple[tuple[str, str], ...] = ()) -> str:
+    """The version read of ``row_type``'s rows inside ``edges``, each
+    ``(op, param)`` on a span's start: as whole hours (``_whole_hours``)
+    before a span's revisions are collapsed, as given after."""
+    hours = after = ""
+    for op, name in edges:
+        hours += f"AND start_time {'>=' if op[0] == '>' else '<'} %(h_{name})s "
+        after += f"AND tupleElement(cur, 1) {op} %({name})s "
+    return _VERSION_SQL.format(key=_FACET_KEY[row_type], hours=hours, after=after)
+
+
+def _whole_hours(edges: tuple[tuple[str, str], ...], values: dict[str, Any]) -> dict:
+    """The ``h_`` parameters of ``_version_sql``: a lower edge moved back to
+    the start of its hour, an upper one on to the start of the next."""
+    out: dict[str, datetime] = {}
+    for op, name in edges:
+        hour = _naive_utc(values[name]).replace(minute=0, second=0, microsecond=0)
+        out[f"h_{name}"] = hour if op[0] == ">" else hour + timedelta(hours=1)
+    return out
+
+
 # A batch reads a minute either side of its rows' spans: bound parameters
 # keep whole seconds.
 _EDGE = timedelta(minutes=1)
@@ -1019,9 +1070,13 @@ def read_facets(
     start: datetime | None = None,
     end: datetime | None = None,
     extents: dict[str, Extent | None] | None = None,
+    versions: bool = False,
 ) -> dict[str, dict]:
     """What the Ask page shows and groups each row by. Rows with no spans in
     the project are left out, which is also how hand-over ids are checked.
+    With ``versions`` (Ask's split by version is on), each row also carries
+    its ``prompt_version`` from a second read of the same spans; without,
+    the read is the same as it always was.
 
     A session reads through the id remap: a straddler's or a consolidated
     group's spans make one row, under every session id asked for that
@@ -1081,6 +1136,31 @@ def read_facets(
         )
         for row in rows:
             parts[aliases[str(row["rid"])]].append(row)
+    # A session read under several ids takes its earliest versioned span.
+    first: dict[str, tuple[tuple, str]] = {}
+    if versions:
+        # The bounds the facet read puts on a span's start.
+        edges: tuple[tuple[str, str], ...] = (
+            ((">=", "w_start"), ("<", "w_end")) if window else ()
+        )
+        if len(raw_ids) > _FACET_BATCH:
+            edges += ((">=", "b_start"), ("<=", "b_end"))
+        version_sql = _version_sql(row_type, edges)
+        for chunk, bounds in batches:
+            given = {**params_window, **bounds}
+            for row in _ch(
+                version_sql,
+                {
+                    "pid": str(project_id),
+                    "ids": tuple(chunk),
+                    **given,
+                    **_whole_hours(edges, given),
+                },
+            ):
+                survivor = aliases[str(row["rid"])]
+                key = (_naive_utc(row["pv_at"]), str(row["pv_sid"]))
+                if survivor not in first or key < first[survivor][0]:
+                    first[survivor] = (key, str(row["pv"]))
     out = FacetRows(source_generation=generation)
     raw_trace_ids = (
         [str(row.get("tid") or rid) for rid, values in parts.items() for row in values]
@@ -1161,6 +1241,8 @@ def read_facets(
             "excerpt": text,
             "trace_id": str(row.get("tid") or "") or None,
         }
+        if versions:
+            facets["prompt_version"] = first[survivor][1] if survivor in first else ""
         for asker in askers[survivor]:
             out[asker] = dict(facets)
     survivors = _user_survivors(
@@ -1181,10 +1263,17 @@ def read_facets(
 
 
 def write_rows(
-    task_id, unit: str, ranked: list[tuple[str, int]], facets: dict[str, dict]
+    task_id,
+    unit: str,
+    ranked: list[tuple[str, int]],
+    facets: dict[str, dict],
+    *,
+    versions: bool = False,
 ) -> int:
     """Store the rows a run reads with their facets, in sample order. A row
-    already stored keeps its place (the unique index ignores it)."""
+    already stored keeps its place (the unique index ignores it). Only with
+    ``versions`` (Ask's split by version is on) is a row's prompt version
+    stored; otherwise it stays NULL."""
     from tfc.ee_gates import trace_retention_cutoff
     from tracer.models.eval_task import EvalTask
     from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
@@ -1220,6 +1309,11 @@ def write_rows(
             error=f["error"],
             excerpt=f["excerpt"],
             trace_id=f["trace_id"] if row_type == "spans" else None,
+            **(
+                {"prompt_version": f.get("prompt_version")}
+                if versions and f.get("prompt_version") is not None
+                else {}
+            ),
         )
         for row_id, rank in ranked
         if (f := facets.get(row_id)) is not None
@@ -1245,8 +1339,21 @@ def write_rows(
             run is not None and run.cancelled_at is not None
         ) or EvalTask._base_manager.filter(pk=task_id, deleted=True).exists():
             return 0
+        # Off, the INSERT names only the columns it named before the prompt
+        # version: ``bulk_create`` names every column the model has.
+        base = [
+            f
+            for f in InstantEvalRow._meta.concrete_fields
+            if not f.primary_key and f.name != "prompt_version"
+        ]
         for chunk in _chunks(objs, _WRITE_BATCH):
-            InstantEvalRow.objects.bulk_create(chunk, ignore_conflicts=True)
+            if versions:
+                InstantEvalRow.objects.bulk_create(chunk, ignore_conflicts=True)
+            else:
+                # Django's private bulk INSERT; the stubs do not declare it.
+                InstantEvalRow.objects._insert(  # type: ignore[attr-defined]
+                    chunk, fields=base, on_conflict=OnConflict.IGNORE
+                )
     if len(objs) >= ANALYZE_AFTER:
         analyze("tracer_instant_eval_row")
     return len(objs)
@@ -1257,6 +1364,7 @@ def extend_run(run) -> int:
     the view runs out). Returns how many rows were added."""
     from tracer.models.instant_eval import InstantEvalRow
     from tracer.services import instant_eval_users
+    from tracer.services import instant_eval_version_split as version_split
 
     task = run.eval_task
     stored = InstantEvalRow.objects.filter(task_id=task.id)
@@ -1314,12 +1422,20 @@ def extend_run(run) -> int:
         ranked_ids = sorted(session_ids, key=lambda s: (hashes.get(s, 0), s))
     else:
         ranked_ids = [rid for rid, _ in picked]
+    # Once a run holds a row read without its versions, later rows are read
+    # without them too: one run never mixes the two.
+    versions = version_split.enabled_for_id(
+        run.organization_id, run.created_by_id or None
+    )
+    if versions and rank_base:
+        versions = not stored.filter(prompt_version__isnull=True).exists()
+    read = {"versions": True} if versions else {}
     facets = read_facets(
-        project_id, row_type, ranked_ids, start=start, end=end, extents=extents
+        project_id, row_type, ranked_ids, start=start, end=end, extents=extents, **read
     )
     ranked = [(rid, rank_base + i) for i, rid in enumerate(ranked_ids)]
     with transaction.atomic():
-        added = write_rows(task.id, run.unit, ranked, facets)
+        added = write_rows(task.id, run.unit, ranked, facets, **read)
         type(run).objects.filter(id=run.id, cancelled_at__isnull=True).update(
             hash_cursor=str(cursor)
         )

@@ -8,9 +8,24 @@ import {
 // report in the shape of GET /tracer/topics/overview/, labelled a sample.
 
 export const TOPIC_LENSES = [
-  { id: "want", name: "What users want", insightsLens: "usage" },
-  { id: "short", name: "Where it falls short", insightsLens: "failures" },
-  { id: "feel", name: "How it feels", insightsLens: "experience" },
+  {
+    id: "want",
+    name: "What users want",
+    insightsLens: "usage",
+    description: "Groups sessions by what the user came to do",
+  },
+  {
+    id: "short",
+    name: "Where it falls short",
+    insightsLens: "failures",
+    description: "Groups sessions by the way the AI fell short",
+  },
+  {
+    id: "feel",
+    name: "How it feels",
+    insightsLens: "experience",
+    description: "Groups sessions by how the user felt at the end",
+  },
 ];
 
 export const topicLens = (id) => TOPIC_LENSES.find((l) => l.id === id) ?? null;
@@ -58,6 +73,22 @@ export function pickSources(configs = []) {
   );
 }
 
+/**
+ * How many topics a lens's newest finished report lists, as the overview
+ * would (no "Other" or unmatched); null with no finished report.
+ */
+export function lensTopicCount(source) {
+  const run = source?.run;
+  if (!run) return null;
+  if (run.distribution) {
+    return run.distribution.filter((d) => !isMutedCategory(d)).length;
+  }
+  const categories = run.result?.categories;
+  if (!categories) return null;
+  const tops = categories.filter((c) => c.level === 1);
+  return tops.filter((c) => !isMutedCategory(c)).length;
+}
+
 function outcomesOf(stats) {
   if (!Object.keys(stats?.outcomes ?? {}).length) return null;
   const out = { resolved: 0, partial: 0, escalated: 0, unresolved: 0 };
@@ -69,6 +100,10 @@ function outcomesOf(stats) {
 
 const resolution = (outcomes, sessions) =>
   outcomes && sessions ? outcomes.resolved / sessions : null;
+
+/** A report category's resolution rate (0–1), or null without outcomes. */
+export const categoryResolution = (category) =>
+  resolution(outcomesOf(category?.stats), category?.stats?.count ?? 0);
 
 // N is the sessions sampled; a lens may leave some out of its topics, so the
 // topics' sessions can add up to less than N.
@@ -98,7 +133,53 @@ const newIds = (run) =>
       .map((c) => c.category_id),
   );
 
-function toTopic(category, isNew) {
+// The UTC day ("2026-10-15") of a time, as the report keys its daily counts.
+const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+// The first and last day of the [from, to) the run read; an end at midnight
+// closes the day before. Null when the run kept no usable window.
+const windowDays = (scope) => {
+  const [from, to] = Array.isArray(scope?.window) ? scope.window : [];
+  const start = Date.parse(from ?? "");
+  const end = Date.parse(to ?? "");
+  return start < end ? [utcDay(start), utcDay(end - 1)] : null;
+};
+
+// The window's last day, or the day the run drew its sample if that came
+// first: a report run today has no counts for tomorrow.
+const lastShownDay = (first, last, drawnAt) => {
+  const drawn = Date.parse(drawnAt ?? "");
+  if (!Number.isFinite(drawn)) return last;
+  const day = utcDay(drawn);
+  if (day < first) return first;
+  return day < last ? day : last;
+};
+
+// Every day the trend can show, oldest first, so all topics share one time
+// range and a quiet day reads as 0. A run with a window shows the window's
+// days up to the day it drew its sample, so a topic that went quiet still runs
+// to the report's last day, and a session dated before the window (by an
+// earlier first turn) stays out. Without a window, the days with counts.
+export const reportDays = (totals, categories, scope, drawnAt) => {
+  const observed = [totals, ...categories.map((c) => c.stats)].flatMap(
+    (stats) => Object.keys(stats?.daily ?? {}),
+  );
+  const bounds = windowDays(scope);
+  if (!bounds) return [...new Set(observed)].sort();
+  const [first, last] = bounds;
+  const inside = observed.filter((day) => day >= first && day <= last);
+  return [
+    ...new Set([...inside, first, lastShownDay(first, last, drawnAt)]),
+  ].sort();
+};
+
+// A topic with no daily counts keeps an empty series.
+const sparklineOf = (daily, days) =>
+  Object.keys(daily ?? {}).length
+    ? days.map((date) => ({ date, value: daily[date] ?? 0 }))
+    : [];
+
+function toTopic(category, isNew, days) {
   const stats = category.stats ?? {};
   const outcomes = outcomesOf(stats);
   return {
@@ -117,9 +198,7 @@ function toTopic(category, isNew) {
       delta: null,
       q: null,
     },
-    sparkline: Object.entries(stats.daily ?? {})
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, value]) => ({ date, value })),
+    sparkline: sparklineOf(stats.daily, days),
     chips: isNew ? ["new"] : [],
     has_children: Boolean(category.has_children),
   };
@@ -134,6 +213,9 @@ export function topicsOverview(lensId, config, run) {
   const totals = run.result?.totals ?? {};
   const sessions = totals.count ?? run.analysed_count ?? 0;
   const fresh = newIds(run);
+  const listed = tops.filter((c) => !isMutedCategory(c));
+  // The sample is drawn just before the run is created.
+  const days = reportDays(totals, listed, run.scope, run.created_at);
   return {
     lens: lensId,
     taxonomy_version: null,
@@ -145,9 +227,8 @@ export function topicsOverview(lensId, config, run) {
       unit: "pct",
       higher_is_better: true,
     },
-    topics: tops
-      .filter((c) => !isMutedCategory(c))
-      .map((c) => toTopic(c, fresh.has(c.id)))
+    topics: listed
+      .map((c) => toTopic(c, fresh.has(c.id), days))
       .sort((a, b) => b.sessions - a.sessions),
     other: {
       sessions: tops

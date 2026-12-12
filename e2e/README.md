@@ -237,6 +237,20 @@ flags on as build-time defaults; `bin/install --from-source` and production buil
 Dockerfile default, `off`. With the flag on, hand-off links still open the Observe Insights and
 Ask pages, so the existing Observe flows keep their URLs.
 
+**The Topics UI flags.** The same ordinary legs also pass `VITE_TOPICS_TAB=on` and
+`VITE_TOPICS_EXPLORE=on` into the container at runtime, the same way, so the Topics specs run in
+the ordinary suite on the same image. The explore views need the Topics tab, so the two are set
+together. Local `bin/e2e build frontend` and `bin/e2e build standalone` also bake both on as
+build-time defaults; `bin/install --from-source` and production builds keep the Dockerfile
+defaults, `off`.
+
+**The change explainer UI flag.** The same ordinary legs also pass `VITE_WHY_EXPLAINER=on` into
+the container at runtime, the same way, so the change explainer page is on for the E2E stack and
+its flows, once they land, run in the ordinary suite on the same image. Local
+`bin/e2e build frontend` and `bin/e2e build standalone` also bake it on as a build-time default;
+the Skills cohorts, `bin/install --from-source` and production builds keep the Dockerfile
+default, `off`.
+
 **Which one to use when.**
 
 - _Frontend iteration_: author and debug specs in **attach mode** against your dev stack — hot

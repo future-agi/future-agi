@@ -24,6 +24,8 @@ import hashlib
 import json
 import math
 import time
+import uuid
+from typing import TypedDict
 
 import structlog
 from django.conf import settings
@@ -60,14 +62,17 @@ from tracer.models.eval_task import (
 from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.models.project import Project
+from tracer.selectors.eval_tasks.scope import public_eval_config_scope
 from tracer.serializers.filters import SessionFilterListField
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_summary as summary_service
 from tracer.services import instant_eval_users as users_service
+from tracer.services import instant_eval_version_split as version_split
 from tracer.services.instant_eval_rows import is_instant_task as _is_instant_task
 from tracer.services.instant_eval_run import (
     ACTIVE,
     DEFAULT_SAMPLE,
+    FINISHED_SUMMARY_TTL,
     MAX_QUESTIONS,
     STALL_CHECK_TTL,
     STALLED,
@@ -86,9 +91,11 @@ from tracer.services.instant_eval_run import (
     _view,
     _workflow_gone,
     check_credits,
+    compute_split,
     compute_summary,
     credits_per_answer,
     max_rows,
+    summary_finished,
     with_primary_evals,
 )
 from tracer.services.user_filter_capabilities import (
@@ -115,6 +122,14 @@ MAX_COMPACT_PAGE = 1500
 
 def confirm_rows() -> int:
     return int(getattr(settings, "INSTANT_EVAL_CONFIRM_ROWS", 5_000))
+
+
+def row_count_allowed(rows: int) -> bool:
+    return 0 < rows <= max_rows()
+
+
+def row_count_needs_confirm(rows: int) -> bool:
+    return rows > confirm_rows()
 
 
 def max_active() -> int:
@@ -367,6 +382,19 @@ class InstantEvalRunQuerySerializer(serializers.Serializer):
     tz = serializers.CharField(max_length=64, required=False, default="UTC")
 
 
+class InstantEvalSummaryQuerySerializer(InstantEvalRunQuerySerializer):
+    # {"by": "model" | "prompt_version" | "window", "value"?, "at"?} as JSON:
+    # the run's answers split in two as well (a run seeded from a change
+    # explanation asks for it).
+    split = serializers.CharField(max_length=1000, required=False, allow_blank=True)
+
+    def validate_split(self, value):
+        try:
+            return summary_service.parse_split(value)
+        except summary_service.BadFilter as exc:
+            raise serializers.ValidationError(str(exc)) from None
+
+
 class InstantEvalGroupListField(serializers.ListField):
     def get_value(self, dictionary):
         # Read POST preserves JSON values inside a QueryDict. Its getlist()
@@ -486,6 +514,9 @@ class InstantEvalSummarySerializer(serializers.Serializer):
     cross = serializers.JSONField()
     # A user question's sessions read, behind its users; null otherwise.
     sessions_read = serializers.IntegerField(allow_null=True, required=False)
+    # Only when asked for: {"by", "value", "at", "available", "with",
+    # "without"}, each side {"n", "answers"}; the sides add up to the run.
+    split = serializers.JSONField(required=False)
 
 
 class InstantEvalSummaryResponseSerializer(serializers.Serializer):
@@ -689,8 +720,8 @@ def _choice(
         "rows_to_read": rows,
         "credits_estimate": credits,
         "seconds_estimate": _seconds(rows, questions),
-        "needs_confirm": rows > confirm_rows(),
-        "allowed": 0 < rows <= max_rows() and not limited,
+        "needs_confirm": row_count_needs_confirm(rows),
+        "allowed": row_count_allowed(rows) and not limited,
         "credit_limited": limited,
     }
 
@@ -1032,7 +1063,12 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
         configs = {
             str(c.id): c
             for c in CustomEvalConfig.objects.using("default")
-            .filter(id__in=wanted, project=project, deleted=False)
+            .filter(
+                public_eval_config_scope(request),
+                id__in=wanted,
+                project=project,
+                deleted=False,
+            )
             .select_related("eval_template")
         }
         if len(configs) != len(set(wanted)) or not all(
@@ -1074,7 +1110,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 400, refused["message"], code=SAMPLE_TOO_LARGE.lower()
             )
-        if rows > max_rows():
+        if not row_count_allowed(rows):
             return self._gm.custom_error_response(
                 400,
                 f"A run reads at most {max_rows():,} rows and this one would read {rows:,}. "
@@ -1092,7 +1128,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
                 self._gm, refused, credits, unit, questions, count, rate
             )
         confirmed = data.get("confirmed_rows")
-        if rows > confirm_rows() and (
+        if row_count_needs_confirm(rows) and (
             not data.get("confirm") or (confirmed is not None and rows > confirmed)
         ):
             return _confirm_response(self._gm, f"Reading {rows:,} rows", rows, credits)
@@ -1182,8 +1218,15 @@ def _load(request, params, gm):
     return task, None
 
 
+# The read options a first read repeats in its write: ``versions`` only where
+# Ask's split by version is on, else none.
+class _FirstReadOptions(TypedDict, total=False):
+    versions: bool
+
+
 def _first_read_rows(task, unit: str):
-    """Fetch legacy facets before taking the project's deletion lock."""
+    """Fetch legacy facets before taking the project's deletion lock: the
+    ranked rows, their facets and the read options the write must repeat."""
     if InstantEvalRow.objects.using("default").filter(task_id=task.id).exists():
         return None
     row_type = rows_service.ROW_TYPE.get(unit, "traces")
@@ -1205,8 +1248,14 @@ def _first_read_rows(task, unit: str):
         ]
     if not ids:
         return None
-    facets = rows_service.read_facets(str(task.project_id), row_type, ids)
-    return [(rid, i) for i, rid in enumerate(ids)], facets
+    # One decision for both the read and the write, as a run's own read makes.
+    read: _FirstReadOptions = (
+        {"versions": True}
+        if version_split.enabled_for_id(task.project.organization_id)
+        else {}
+    )
+    facets = rows_service.read_facets(str(task.project_id), row_type, ids, **read)
+    return [(rid, i) for i, rid in enumerate(ids)], facets, read
 
 
 # A rate the caller hasn't read: read only if it's needed.
@@ -1243,7 +1292,8 @@ def _prepared_run(task, params, rate=_UNREAD) -> InstantEvalRun | None:
         if run is not None:
             return run
         if rows is not None:
-            rows_service.write_rows(task.id, unit, *rows)
+            ranked, facets, read = rows
+            rows_service.write_rows(task.id, unit, ranked, facets, **read)
             # Retention can retire the task if its source changed or expired.
             if not live.exists():
                 return None
@@ -1304,6 +1354,124 @@ def _rows_left(task, run) -> int:
     return _unanswered_rows(run)
 
 
+# The splits of one run kept at a time (per answers version); more are
+# counted but not kept.
+SPLITS_KEPT_MAX = 32
+# How long one split count may hold its run's count slot.
+SPLIT_COUNT_LOCK_S = 30
+# New split counts of one run a minute, of every kind together.
+SPLIT_COUNTS_PER_MINUTE = 12
+
+
+def _split_key(task, run, view, split, versions: bool) -> str:
+    at = split.at.isoformat() if split.at else ""
+    raw = (
+        f"{task.id}:{run.answers_version}:{view.unit}:{','.join(view.config_ids)}:"
+        f"{view.tz.key}:{split.by}:{split.value or ''}:{at}:{int(versions)}"
+    )
+    return "ie-split:v3:" + hashlib.sha1(raw.encode()).hexdigest()
+
+
+def _kept_split(run, key: str, *, fresh: bool) -> dict | None:
+    """The summary and split counted together and kept under ``key`` (with
+    ``fresh``, only while a live run's count is still fresh)."""
+    entry = cache.get(key)
+    if not isinstance(entry, dict) or "payload" not in entry:
+        return None
+    status = entry["payload"]["status"]
+    if fresh and not summary_finished(status):
+        age = time.time() - entry["at"]
+        limit = (
+            STALL_CHECK_TTL
+            if status == STALLED
+            else _live_summary_age(run.rows_requested)
+        )
+        if age >= limit:
+            return None
+    return {**entry["payload"], "split": entry["split"]}
+
+
+def _keep_split(task, run, key: str, entry: dict) -> None:
+    """Keep a split with the summary it was counted with, up to
+    ``SPLITS_KEPT_MAX`` of them per run; a split no longer kept frees its
+    place. Called while holding the run's count slot."""
+    index = f"ie-split-keys:{task.id}:{run.answers_version}"
+    keys = cache.get(index) or []
+    if key not in keys:
+        if len(keys) >= SPLITS_KEPT_MAX:
+            keys = [k for k in keys if cache.has_key(k)]
+        if len(keys) >= SPLITS_KEPT_MAX:
+            return
+        keys = [*keys, key]
+        cache.set(index, keys, FINISHED_SUMMARY_TTL)
+    finished = summary_finished(entry["payload"]["status"])
+    cache.set(key, entry, FINISHED_SUMMARY_TTL if finished else 60)
+
+
+def _split_count_allowed(task) -> bool:
+    """Whether the run may count one more new split this minute."""
+    budget = f"ie-split-budget:{task.id}"
+    cache.add(budget, 0, 60)
+    try:
+        return cache.incr(budget) <= SPLIT_COUNTS_PER_MINUTE
+    except ValueError:
+        # The minute ended in between.
+        return True
+
+
+def _split_payload(task, run, view, questions, price, split):
+    """The summary with the run's answers split by ``split``, both from one
+    count, or None when the split can't be counted now and none is kept to
+    show: one split of a run is counted at a time, and at most
+    ``SPLIT_COUNTS_PER_MINUTE`` a minute. Only a prompt version split asks
+    whether the split by version is on."""
+    versions = split.by == "prompt_version" and version_split.enabled_for_id(
+        run.organization_id, run.created_by_id or None
+    )
+    key = _split_key(task, run, view, split, versions)
+    kept = _kept_split(run, key, fresh=True)
+    if kept is not None:
+        return kept
+    lock = f"ie-split-lock:{task.id}"
+    token = uuid.uuid4().hex
+    if not cache.add(lock, token, SPLIT_COUNT_LOCK_S):
+        return _kept_split(run, key, fresh=False)
+    try:
+        if not _split_count_allowed(task):
+            return _kept_split(run, key, fresh=False)
+        payload, found, at = compute_split(
+            task, run, view, questions, price, split, versions=versions
+        )
+        # Kept under the answers version it was counted at: copying the
+        # answers over first moves it on.
+        key = _split_key(task, run, view, split, versions)
+        _keep_split(task, run, key, {"payload": payload, "split": found, "at": at})
+    finally:
+        # Only this count's own slot: past its time it may be another's.
+        if cache.get(lock) == token:
+            cache.delete(lock)
+    return {**payload, "split": found}
+
+
+def _can_read_workspace(user, project) -> bool:
+    """Whether ``user`` may read the project's workspace (else its
+    organization's default one); with neither, only a user who reads every
+    workspace of the organization may."""
+    from accounts.models.workspace import Workspace
+
+    workspace = project.workspace
+    if workspace is None:
+        workspace = Workspace.objects.filter(
+            organization_id=project.organization_id, is_default=True, is_active=True
+        ).first()
+    # Both checks return a bool (``accounts.models.user``); the locals say so.
+    if workspace is None:
+        global_access: bool = user.has_global_workspace_access(project.organization)
+        return global_access
+    can_access: bool = user.can_access_workspace(workspace)
+    return can_access
+
+
 # Hundreds of KB of counts every 2 s compress about tenfold.
 @method_decorator(gzip_page, name="dispatch")
 class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
@@ -1311,17 +1479,23 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
     _gm = GeneralMethods()
 
     @validated_request(
-        query_serializer=InstantEvalRunQuerySerializer,
+        query_serializer=InstantEvalSummaryQuerySerializer,
         responses={200: InstantEvalSummaryResponseSerializer, **ERRORS},
     )
     def get(self, request):
         """Everything the Ask page's charts draw for one run, as counts:
         progress, answer totals, a timeline in the viewer's time zone, and the
-        counts per day, hour, user, model, turns and error."""
+        counts per day, hour, user, model, turns and error. With ``split``,
+        also the answers of the run's rows of a model, a prompt version or a
+        window against the rest."""
         params = request.validated_query_data
         task, error = _load(request, params, self._gm)
         if error:
             return error
+        # The run is read only by someone who may read its project's
+        # workspace, before anything is prepared or read from the cache.
+        if not _can_read_workspace(request.user, task.project):
+            return self._gm.not_found("Project not found")
         # Read once per poll: the run's credits and what it has used so far.
         price = shown_credits_per_answer()
         try:
@@ -1342,6 +1516,9 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
             InstantEvalRun.objects.filter(id=run.id).update(last_tz=view.tz.key)
         status = _status(task, run)
         live = status in ACTIVE
+        split = params.get("split")
+        if split is not None:
+            return self._split(request, task, run, view, questions, price, split)
         # A finished run's summary never changes. A live run is counted again
         # at most every few seconds, shared by everyone watching it, so
         # polling costs one count per window, not one per poll.
@@ -1377,6 +1554,21 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
         finally:
             if counting:
                 cache.delete(lock)
+        return self._etagged(request, payload)
+
+    def _split(self, request, task, run, view, questions, price, split):
+        """The summary and its answers split in two, counted together."""
+        try:
+            payload = _split_payload(task, run, view, questions, price, split)
+        except summary_service.BadFilter as exc:
+            return self._gm.bad_request(str(exc))
+        except Exception:
+            logger.exception("instant_eval_split_failed", task_id=str(task.id))
+            payload = None
+        if payload is None:
+            return self._gm.custom_error_response(
+                503, "The run's answers can't be read right now. Please retry."
+            )
         return self._etagged(request, payload)
 
     def _etagged(self, request, payload):

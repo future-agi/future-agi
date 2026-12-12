@@ -49582,6 +49582,7 @@ export interface CustomEvalConfigApi {
   /** @maxLength 255 */
   model?: string;
   readonly eval_group?: string;
+  readonly pinned_version?: string;
 }
 
 export type UserApiOrganizationRole =
@@ -52917,10 +52918,28 @@ export interface EvalTaskApi {
   evals: string[];
   failed_spans?: EvalTaskApiFailedSpans;
   readonly progress?: string;
+  reuse_existing?: boolean;
 }
+
+/**
+ * Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.
+ */
+export type EvalTaskCreateResultApiMatchedStatus =
+  (typeof EvalTaskCreateResultApiMatchedStatus)[keyof typeof EvalTaskCreateResultApiMatchedStatus];
+
+export const EvalTaskCreateResultApiMatchedStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  paused: "paused",
+  deleted: "deleted",
+} as const;
 
 export interface EvalTaskCreateResultApi {
   id: string;
+  /** Set only when reuse_existing handed back a matching live task instead of saving one: that task's status. */
+  matched_status?: EvalTaskCreateResultApiMatchedStatus;
 }
 
 export interface EvalTaskCreateResponseApi {
@@ -55196,6 +55215,72 @@ export interface InsightAskResponseApi {
   result: InsightAskResultApi;
 }
 
+export interface InsightRunEvalsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 5
+   */
+  config_ids: string[];
+}
+
+export type InsightRunEvalApiOutput =
+  (typeof InsightRunEvalApiOutput)[keyof typeof InsightRunEvalApiOutput];
+
+export const InsightRunEvalApiOutput = {
+  PASS_FAIL: "PASS_FAIL",
+  SCORE: "SCORE",
+} as const;
+
+export interface InsightRunEvalSessionApi {
+  /** @minLength 1 */
+  unit_id: string;
+  value: number;
+  units: number;
+}
+
+export interface InsightRunEvalDayApi {
+  day: string;
+  value: number;
+  units: number;
+}
+
+export interface InsightRunEvalApi {
+  config_id: string;
+  name: string;
+  output: InsightRunEvalApiOutput;
+  value: number;
+  units: number;
+  sessions: InsightRunEvalSessionApi[];
+  days: InsightRunEvalDayApi[];
+}
+
+export interface InsightRunEvalsResultApi {
+  evals: InsightRunEvalApi[];
+  total: number;
+}
+
+export interface InsightRunEvalsResponseApi {
+  status?: boolean;
+  result: InsightRunEvalsResultApi;
+}
+
+export type InsightRunSliceRequestApiFiltersItem = { [key: string]: unknown };
+
+export interface InsightRunSliceRequestApi {
+  filters?: InsightRunSliceRequestApiFiltersItem[];
+}
+
+export interface InsightRunSliceResultApi {
+  unit_ids: string[];
+  matched: number;
+  total: number;
+}
+
+export interface InsightRunSliceResponseApi {
+  status?: boolean;
+  result: InsightRunSliceResultApi;
+}
+
 export interface InsightRunStopResultApi {
   id: string;
   /** @minLength 1 */
@@ -55574,6 +55659,118 @@ export interface InstantEvalExportQueryApi {
   sessions?: boolean;
 }
 
+export type InstantEvalRecentRunApiAnswerType =
+  (typeof InstantEvalRecentRunApiAnswerType)[keyof typeof InstantEvalRecentRunApiAnswerType];
+
+export const InstantEvalRecentRunApiAnswerType = {
+  yes_no: "yes_no",
+  category: "category",
+} as const;
+
+export type InstantEvalRecentRunApiCounts = {
+  [key: string]: { [key: string]: number };
+};
+
+export type InstantEvalRecentRunApiWindow = { [key: string]: unknown };
+
+export interface InstantEvalRecentRunApi {
+  /** @minLength 1 */
+  task_id: string;
+  name: string;
+  /** @minLength 1 */
+  created_at: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  run_type: string;
+  /** @minLength 1 */
+  unit: string;
+  reads: string;
+  rows: number;
+  config_ids: string[];
+  questions: string[];
+  counts: InstantEvalRecentRunApiCounts;
+  answered: number;
+  pending: number;
+  /** @minLength 1 */
+  finished_at?: string;
+  /** @minLength 1 */
+  last_activity_at?: string;
+  /** @minLength 1 */
+  created_by?: string;
+  credits_estimate?: number;
+  population?: number;
+  is_sample?: boolean;
+  /** @minLength 1 */
+  date_preset?: string;
+  label?: string;
+  window?: InstantEvalRecentRunApiWindow;
+  sessions?: number;
+  /** @minLength 1 */
+  project_id: string;
+  project_name: string;
+  answer_type: InstantEvalRecentRunApiAnswerType;
+  labels: string[];
+}
+
+export interface InstantEvalRecentResultApi {
+  runs: InstantEvalRecentRunApi[];
+}
+
+export interface InstantEvalRecentResponseApi {
+  status?: boolean;
+  result: InstantEvalRecentResultApi;
+}
+
+export type InstantEvalRecentDenialApiType =
+  (typeof InstantEvalRecentDenialApiType)[keyof typeof InstantEvalRecentDenialApiType];
+
+export const InstantEvalRecentDenialApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type InstantEvalRecentDenialApiDetails = { [key: string]: string[] };
+
+export type InstantEvalRecentDenialApiUpgradeCta = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type ApiErrorObjectApiDetail = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface ApiErrorObjectApi {
+  code?: string;
+  message?: string;
+  detail?: ApiErrorObjectApiDetail;
+}
+
+export interface InstantEvalRecentDenialApi {
+  status?: boolean;
+  type?: InstantEvalRecentDenialApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error: ApiErrorObjectApi;
+  attr?: string;
+  details?: InstantEvalRecentDenialApiDetails;
+  upgrade_required: boolean;
+  upgrade_cta?: InstantEvalRecentDenialApiUpgradeCta;
+}
+
 export type InstantEvalRowsResultApiRowsItem = { [key: string]: unknown };
 
 export interface InstantEvalRowsResultApi {
@@ -55873,6 +56070,8 @@ export type InstantEvalSummaryApiGroups = { [key: string]: unknown };
 
 export type InstantEvalSummaryApiCross = { [key: string]: unknown };
 
+export type InstantEvalSummaryApiSplit = { [key: string]: unknown };
+
 export interface InstantEvalSummaryApi {
   /** @minLength 1 */
   status: string;
@@ -55908,6 +56107,7 @@ export interface InstantEvalSummaryApi {
   groups: InstantEvalSummaryApiGroups;
   cross: InstantEvalSummaryApiCross;
   sessions_read?: number;
+  split?: InstantEvalSummaryApiSplit;
 }
 
 export interface InstantEvalSummaryResponseApi {
@@ -60326,6 +60526,32 @@ export interface TraceAgentGraphQueryApi {
   refresh?: boolean;
 }
 
+export type TraceEvalOptionApiOutputType =
+  (typeof TraceEvalOptionApiOutputType)[keyof typeof TraceEvalOptionApiOutputType];
+
+export const TraceEvalOptionApiOutputType = {
+  "Pass/Fail": "Pass/Fail",
+  score: "score",
+  choices: "choices",
+} as const;
+
+/**
+ * Any valid JSON value.
+ */
+export type TraceEvalOptionApiChoicesItem = { [key: string]: unknown };
+
+export interface TraceEvalOptionApi {
+  id: string;
+  name: string;
+  output_type: TraceEvalOptionApiOutputType;
+  choices: TraceEvalOptionApiChoicesItem[];
+}
+
+export interface TraceEvalNamesResponseApi {
+  status: boolean;
+  result: TraceEvalOptionApi[];
+}
+
 export type TraceGraphDataRequestApiFiltersItemFilterConfigAttributeValueTypesItem =
   (typeof TraceGraphDataRequestApiFiltersItemFilterConfigAttributeValueTypesItem)[keyof typeof TraceGraphDataRequestApiFiltersItemFilterConfigAttributeValueTypesItem];
 
@@ -61303,16 +61529,6 @@ export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
   [key: string]: unknown;
 };
 
-export type ApiErrorObjectApiDetail = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface ApiErrorObjectApi {
-  code?: string;
-  message?: string;
-  detail?: ApiErrorObjectApiDetail;
-}
-
 export interface UserAlertMonitorEntitlementResponseApi {
   status?: boolean;
   type?: UserAlertMonitorEntitlementResponseApiType;
@@ -61727,6 +61943,178 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhyBehaviourCandidateApiKind =
+  (typeof WhyBehaviourCandidateApiKind)[keyof typeof WhyBehaviourCandidateApiKind];
+
+export const WhyBehaviourCandidateApiKind = {
+  prompt: "prompt",
+  model: "model",
+} as const;
+
+export interface WhyBehaviourCandidateApi {
+  kind: WhyBehaviourCandidateApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  value: string;
+}
+
+export type WhyMetricApiType =
+  (typeof WhyMetricApiType)[keyof typeof WhyMetricApiType];
+
+export const WhyMetricApiType = {
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+  ask_answer: "ask_answer",
+} as const;
+
+export interface WhyMetricApi {
+  type: WhyMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id?: string;
+  task_id?: string;
+  config_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  label?: string;
+}
+
+export interface WhyBehaviourRequestApi {
+  project_id: string;
+  start: string;
+  end: string;
+  candidate: WhyBehaviourCandidateApi;
+  metric?: WhyMetricApi;
+}
+
+export interface WhyBehaviourSideApi {
+  /** @minLength 1 */
+  label: string;
+}
+
+export interface WhyBehaviourRowApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  a: number;
+  b: number;
+  /** @minLength 1 */
+  unit: string;
+  change: number;
+}
+
+export interface WhyPathStepApi {
+  /** @minLength 1 */
+  name: string;
+  ghost: boolean;
+  /** @minimum 0 */
+  ms?: number;
+}
+
+export interface WhyPathSideApi {
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  share: number;
+  truncated: boolean;
+  steps: WhyPathStepApi[];
+}
+
+export interface WhyPathApi {
+  a: WhyPathSideApi;
+  b: WhyPathSideApi;
+}
+
+export interface WhyBehaviourTracesApi {
+  /** @minimum 0 */
+  a: number;
+  /** @minimum 0 */
+  b: number;
+}
+
+export type WhyBehaviourResultApiReason =
+  (typeof WhyBehaviourResultApiReason)[keyof typeof WhyBehaviourResultApiReason];
+
+export const WhyBehaviourResultApiReason = {
+  no_same_days: "no_same_days",
+  too_few_traces: "too_few_traces",
+  path_budget_exceeded: "path_budget_exceeded",
+} as const;
+
+export interface WhyFlipsApi {
+  /** @minimum 0 */
+  worse: number;
+  /** @minimum 0 */
+  better: number;
+  /** @minimum 0 */
+  same: number;
+  /** @minLength 1 */
+  matched_on: string;
+}
+
+export type WhyTurnApiRole =
+  (typeof WhyTurnApiRole)[keyof typeof WhyTurnApiRole];
+
+export const WhyTurnApiRole = {
+  user: "user",
+  assistant: "assistant",
+  tool: "tool",
+} as const;
+
+export interface WhyTurnApi {
+  role: WhyTurnApiRole;
+  /** @minLength 1 */
+  text: string;
+  differs: boolean;
+}
+
+export interface WhyExampleSideApi {
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  trace_id: string;
+  turns: WhyTurnApi[];
+}
+
+export interface WhyExamplePairApi {
+  before: WhyExampleSideApi;
+  after: WhyExampleSideApi;
+}
+
+export type WhyBehaviourResultApiPairsReason =
+  (typeof WhyBehaviourResultApiPairsReason)[keyof typeof WhyBehaviourResultApiPairsReason];
+
+export const WhyBehaviourResultApiPairsReason = {
+  too_few_pairs: "too_few_pairs",
+  not_pass_fail: "not_pass_fail",
+  pairs_unreadable: "pairs_unreadable",
+} as const;
+
+export interface WhyBehaviourResultApi {
+  a: WhyBehaviourSideApi;
+  b: WhyBehaviourSideApi;
+  rows: WhyBehaviourRowApi[];
+  path: WhyPathApi;
+  traces: WhyBehaviourTracesApi;
+  reason: WhyBehaviourResultApiReason;
+  flips: WhyFlipsApi;
+  example_pair: WhyExamplePairApi;
+  pairs_reason: WhyBehaviourResultApiPairsReason;
+}
+
+export interface WhyBehaviourResponseApi {
+  status?: boolean;
+  result: WhyBehaviourResultApi;
+}
+
 export type WhyChangePointsRequestApiBaseline =
   (typeof WhyChangePointsRequestApiBaseline)[keyof typeof WhyChangePointsRequestApiBaseline];
 
@@ -61823,23 +62211,6 @@ export const WhyCompareRequestApiBalanceOnItem = {
   prompt: "prompt",
 } as const;
 
-export type WhyMetricApiType =
-  (typeof WhyMetricApiType)[keyof typeof WhyMetricApiType];
-
-export const WhyMetricApiType = {
-  system_metric: "system_metric",
-  eval_metric: "eval_metric",
-} as const;
-
-export interface WhyMetricApi {
-  type: WhyMetricApiType;
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  id: string;
-}
-
 export type WhyCandidateApiKind =
   (typeof WhyCandidateApiKind)[keyof typeof WhyCandidateApiKind];
 
@@ -61907,20 +62278,68 @@ export interface WhyAlsoMovedApi {
   metric: string;
   /** @minLength 1 */
   label: string;
-  without: number;
+  without: number | null;
   /** @minLength 1 */
   unit: string;
-  with: number;
+  with: number | null;
+}
+
+export type WhyInteractionGridApiBy =
+  (typeof WhyInteractionGridApiBy)[keyof typeof WhyInteractionGridApiBy];
+
+export const WhyInteractionGridApiBy = {
+  prompt: "prompt",
+  model: "model",
+} as const;
+
+export interface WhyGridCellApi {
+  value: number;
+  /** @minimum 0 */
+  n: number;
+  /** @minimum 0 */
+  items: number;
+  ci: number;
+}
+
+export interface WhyGridColumnApi {
+  /** @minLength 1 */
+  level: string;
+  without: WhyGridCellApi | null;
+  with: WhyGridCellApi | null;
+}
+
+export interface WhyInteractionGridApi {
+  by: WhyInteractionGridApiBy;
+  columns: WhyGridColumnApi[];
+}
+
+export type WhySidesApiBy = (typeof WhySidesApiBy)[keyof typeof WhySidesApiBy];
+
+export const WhySidesApiBy = {
+  prompt: "prompt",
+  model: "model",
+} as const;
+
+export type WhySidesApiWithDist = { [key: string]: number };
+
+export type WhySidesApiWithoutDist = { [key: string]: number };
+
+export interface WhySidesApi {
+  by: WhySidesApiBy;
+  with_dist: WhySidesApiWithDist;
+  without_dist: WhySidesApiWithoutDist;
 }
 
 export interface WhyCompareResultApi {
   without: WhyCompareSideApi;
-  effect: number;
-  p: number;
-  share: number;
+  effect: number | null;
+  p: number | null;
+  share: number | null;
   balance: WhyBalanceApi;
-  reweighted_effect: number;
+  reweighted_effect: number | null;
   also_moved: WhyAlsoMovedApi[];
+  interaction_grid: WhyInteractionGridApi | null;
+  sides: WhySidesApi | null;
   /** @minimum 0 */
   days: number;
   /** @minLength 1 */
@@ -61933,6 +62352,124 @@ export interface WhyCompareResultApi {
 export interface WhyCompareResponseApi {
   status?: boolean;
   result: WhyCompareResultApi;
+}
+
+export interface WhyWindowApi {
+  start: string;
+  end: string;
+}
+
+export type WhyDecomposeCandidateApiKind =
+  (typeof WhyDecomposeCandidateApiKind)[keyof typeof WhyDecomposeCandidateApiKind];
+
+export const WhyDecomposeCandidateApiKind = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
+export interface WhyDecomposeCandidateApi {
+  kind: WhyDecomposeCandidateApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 4101
+   */
+  key?: string;
+  /** @maxLength 4096 */
+  value?: string;
+}
+
+export interface WhyDecomposeRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  before: WhyWindowApi;
+  after: WhyWindowApi;
+  /**
+   * @minLength 1
+   * @maxLength 4101
+   */
+  segment_key?: string;
+  candidate?: WhyDecomposeCandidateApi;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  top?: number;
+}
+
+export type WhyDecomposeSegmentApiKind =
+  (typeof WhyDecomposeSegmentApiKind)[keyof typeof WhyDecomposeSegmentApiKind];
+
+export const WhyDecomposeSegmentApiKind = {
+  value: "value",
+  not_set: "not_set",
+  other: "other",
+} as const;
+
+export interface WhyDecomposeSegmentApi {
+  /** @maxLength 256 */
+  key: string;
+  kind: WhyDecomposeSegmentApiKind;
+  n0: number;
+  n1: number;
+  w0: number;
+  w1: number;
+  r0: number;
+  r1: number;
+  change: number;
+  range: number;
+  mix: number;
+  behaviour: number;
+  contribution: number;
+  contribution_display: number;
+  worst: boolean;
+}
+
+export interface WhyCostFactorApi {
+  before: number;
+  after: number;
+  change: number;
+}
+
+export interface WhyCostFactorsApi {
+  tokens_per_trace: WhyCostFactorApi;
+  cost_per_token: WhyCostFactorApi;
+}
+
+export interface WhyDecomposeTracesApi {
+  before: number;
+  after: number;
+}
+
+export interface WhyDecomposeResultApi {
+  /** @minLength 1 */
+  unit: string;
+  before: number;
+  after: number;
+  delta: number;
+  delta_display: number;
+  digits: number;
+  mix_part: number;
+  behaviour_part: number;
+  counterfactual_value: number;
+  even: boolean;
+  /** @maxLength 256 */
+  worst: string;
+  score: number;
+  folded: boolean;
+  segments: WhyDecomposeSegmentApi[];
+  factors: WhyCostFactorsApi;
+  traces: WhyDecomposeTracesApi;
+}
+
+export interface WhyDecomposeResponseApi {
+  status?: boolean;
+  result: WhyDecomposeResultApi;
 }
 
 export type WhySourceApiSource =
@@ -62007,6 +62544,334 @@ export interface WhyEventsResultApi {
 export interface WhyEventsResponseApi {
   status?: boolean;
   result: WhyEventsResultApi;
+}
+
+export type WhyExplanationSummaryApiStatus =
+  (typeof WhyExplanationSummaryApiStatus)[keyof typeof WhyExplanationSummaryApiStatus];
+
+export const WhyExplanationSummaryApiStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export type WhyExplanationSummaryApiTruthStatus =
+  (typeof WhyExplanationSummaryApiTruthStatus)[keyof typeof WhyExplanationSummaryApiTruthStatus];
+
+export const WhyExplanationSummaryApiTruthStatus = {
+  still_true: "still_true",
+  recovered: "recovered",
+  unknown: "unknown",
+} as const;
+
+export type WhyExplanationSummaryApiMetric = { [key: string]: unknown };
+
+export type WhyExplanationSummaryApiWindow = { [key: string]: unknown };
+
+export interface WhyExplanationSummaryApi {
+  id: string;
+  project_id: string;
+  status: WhyExplanationSummaryApiStatus;
+  stage: string;
+  metric: WhyExplanationSummaryApiMetric;
+  label: string;
+  window: WhyExplanationSummaryApiWindow;
+  /** @minLength 1 */
+  headline: string;
+  /** @minLength 1 */
+  family: string;
+  /** @minLength 1 */
+  confidence: string;
+  truth_status: WhyExplanationSummaryApiTruthStatus;
+  truth_checked_at: string;
+  recovered_at: string;
+  snapshot_at: string;
+  created_at: string;
+}
+
+export interface WhyExplanationListResultApi {
+  explanations: WhyExplanationSummaryApi[];
+}
+
+export interface WhyExplanationListResponseApi {
+  status?: boolean;
+  result: WhyExplanationListResultApi;
+}
+
+export type WhyExplanationRequestApiBucket =
+  (typeof WhyExplanationRequestApiBucket)[keyof typeof WhyExplanationRequestApiBucket];
+
+export const WhyExplanationRequestApiBucket = {
+  hour: "hour",
+  day: "day",
+} as const;
+
+export type WhyExplanationRequestApiCompare =
+  (typeof WhyExplanationRequestApiCompare)[keyof typeof WhyExplanationRequestApiCompare];
+
+export const WhyExplanationRequestApiCompare = {
+  auto: "auto",
+  before_marker: "before_marker",
+} as const;
+
+export type WhyScopeFilterApiOp =
+  (typeof WhyScopeFilterApiOp)[keyof typeof WhyScopeFilterApiOp];
+
+export const WhyScopeFilterApiOp = {
+  eq: "eq",
+} as const;
+
+export interface WhyScopeFilterApi {
+  /** @minLength 1 */
+  key: string;
+  op: WhyScopeFilterApiOp;
+  /**
+   * @minLength 1
+   * @maxLength 1000
+   */
+  value: string;
+}
+
+export interface WhyScopeApi {
+  filters?: WhyScopeFilterApi[];
+}
+
+export interface WhyExplanationRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  start: string;
+  end: string;
+  bucket?: WhyExplanationRequestApiBucket;
+  compare?: WhyExplanationRequestApiCompare;
+  marker_id?: string;
+  scope?: WhyScopeApi;
+  split_at?: string;
+}
+
+export type WhyExplanationCreatedApiStatus =
+  (typeof WhyExplanationCreatedApiStatus)[keyof typeof WhyExplanationCreatedApiStatus];
+
+export const WhyExplanationCreatedApiStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export interface WhyExplanationCreatedApi {
+  id: string;
+  status: WhyExplanationCreatedApiStatus;
+}
+
+export interface WhyExplanationCreatedResponseApi {
+  status?: boolean;
+  result: WhyExplanationCreatedApi;
+}
+
+export type WhyExplanationLicenseResponseApiType =
+  (typeof WhyExplanationLicenseResponseApiType)[keyof typeof WhyExplanationLicenseResponseApiType];
+
+export const WhyExplanationLicenseResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type WhyExplanationLicenseResponseApiDetails = {
+  [key: string]: string[];
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type WhyExplanationLicenseResponseApiUpgradeCta = {
+  [key: string]: unknown;
+};
+
+export interface WhyExplanationLicenseResponseApi {
+  status?: boolean;
+  type?: WhyExplanationLicenseResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error: ApiErrorObjectApi;
+  attr?: string;
+  details?: WhyExplanationLicenseResponseApiDetails;
+  upgrade_required: boolean;
+  /** Any valid JSON value. */
+  upgrade_cta?: WhyExplanationLicenseResponseApiUpgradeCta;
+}
+
+export type WhyExplanationDetailApiStatus =
+  (typeof WhyExplanationDetailApiStatus)[keyof typeof WhyExplanationDetailApiStatus];
+
+export const WhyExplanationDetailApiStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export type WhyExplanationDetailApiTruthStatus =
+  (typeof WhyExplanationDetailApiTruthStatus)[keyof typeof WhyExplanationDetailApiTruthStatus];
+
+export const WhyExplanationDetailApiTruthStatus = {
+  still_true: "still_true",
+  recovered: "recovered",
+  unknown: "unknown",
+} as const;
+
+export type WhyExplanationDetailApiMetric = { [key: string]: unknown };
+
+export type WhyExplanationDetailApiWindow = { [key: string]: unknown };
+
+export type WhyExplanationDetailApiProgress = { [key: string]: unknown };
+
+export type WhyExplanationDetailApiRequest = { [key: string]: unknown };
+
+export type WhyExplanationDetailApiResult = { [key: string]: unknown };
+
+export interface WhyExplanationDetailApi {
+  id: string;
+  project_id: string;
+  status: WhyExplanationDetailApiStatus;
+  stage: string;
+  metric: WhyExplanationDetailApiMetric;
+  label: string;
+  window: WhyExplanationDetailApiWindow;
+  /** @minLength 1 */
+  headline: string;
+  /** @minLength 1 */
+  family: string;
+  /** @minLength 1 */
+  confidence: string;
+  truth_status: WhyExplanationDetailApiTruthStatus;
+  truth_checked_at: string;
+  recovered_at: string;
+  snapshot_at: string;
+  created_at: string;
+  progress: WhyExplanationDetailApiProgress;
+  request: WhyExplanationDetailApiRequest;
+  result: WhyExplanationDetailApiResult;
+  error: string;
+  error_code: string;
+  marked_expected?: boolean;
+}
+
+export interface WhyExplanationDetailResponseApi {
+  status?: boolean;
+  result: WhyExplanationDetailApi;
+}
+
+export type WhyExpectedMarkerApiKind =
+  (typeof WhyExpectedMarkerApiKind)[keyof typeof WhyExpectedMarkerApiKind];
+
+export const WhyExpectedMarkerApiKind = {
+  expected: "expected",
+} as const;
+
+export type WhyExpectedMarkerApiSource =
+  (typeof WhyExpectedMarkerApiSource)[keyof typeof WhyExpectedMarkerApiSource];
+
+export const WhyExpectedMarkerApiSource = {
+  api: "api",
+  ui: "ui",
+} as const;
+
+export type WhyExpectedMarkerApiMetadata = { [key: string]: unknown };
+
+export interface WhyExpectedMarkerApi {
+  id: string;
+  project_id: string;
+  kind: WhyExpectedMarkerApiKind;
+  /** @minLength 1 */
+  name: string;
+  at: string;
+  source: WhyExpectedMarkerApiSource;
+  metadata: WhyExpectedMarkerApiMetadata;
+  created_at: string;
+}
+
+export interface WhyExpectedMarkerResponseApi {
+  status?: boolean;
+  result: WhyExpectedMarkerApi;
+}
+
+export type WhyMarkerApiKind =
+  (typeof WhyMarkerApiKind)[keyof typeof WhyMarkerApiKind];
+
+export const WhyMarkerApiKind = {
+  release: "release",
+} as const;
+
+export type WhyMarkerApiSource =
+  (typeof WhyMarkerApiSource)[keyof typeof WhyMarkerApiSource];
+
+export const WhyMarkerApiSource = {
+  api: "api",
+  ui: "ui",
+} as const;
+
+export type WhyMarkerApiMetadata = { [key: string]: unknown };
+
+export interface WhyMarkerApi {
+  id: string;
+  project_id: string;
+  kind: WhyMarkerApiKind;
+  /** @minLength 1 */
+  name: string;
+  at: string;
+  source: WhyMarkerApiSource;
+  metadata: WhyMarkerApiMetadata;
+  created_at: string;
+}
+
+export interface WhyMarkerListResultApi {
+  markers: WhyMarkerApi[];
+}
+
+export interface WhyMarkerListResponseApi {
+  status?: boolean;
+  result: WhyMarkerListResultApi;
+}
+
+export type WhyMarkerRequestApiMetadata = { [key: string]: unknown };
+
+export interface WhyMarkerRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  name: string;
+  at: string;
+  metadata?: WhyMarkerRequestApiMetadata;
+}
+
+export interface WhyMarkerResponseApi {
+  status?: boolean;
+  result: WhyMarkerApi;
+}
+
+export interface WhyMarkerDeletedApi {
+  id: string;
+}
+
+export interface WhyMarkerDeletedResponseApi {
+  status?: boolean;
+  result: WhyMarkerDeletedApi;
 }
 
 export type WhySeriesRequestApiBucket =
@@ -69803,6 +70668,19 @@ export const TracerInstantEvalExportListSort = {
   confidence: "confidence",
 } as const;
 
+export type TracerInstantEvalRecentListParams = {
+  /**
+   * @minimum 1
+   * @maximum 5
+   */
+  per_project?: number;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  projects?: number;
+};
+
 export type TracerInstantEvalRowsListParams = {
   project_id: string;
   eval_task_id: string;
@@ -69931,6 +70809,10 @@ export type TracerInstantEvalSummaryListParams = {
    * @maxLength 64
    */
   tz?: string;
+  /**
+   * @maxLength 1000
+   */
+  split?: string;
 };
 
 export type TracerInstantEvalSummaryListUnit =
@@ -70801,21 +71683,9 @@ export type TracerTraceAgentGraphParams = {
 };
 
 export type TracerTraceGetEvalNamesParams = {
-  /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
-};
-
-export type TracerTraceGetEvalNames200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: TraceApi[];
+  project_id: string;
+  eval_id?: string;
+  name?: string;
 };
 
 export type TracerTraceGetGraphMethodsParams = {
@@ -71217,6 +72087,17 @@ export type TracerWhyEventsListParams = {
    * @maxLength 200
    */
   kinds?: string;
+};
+
+export type TracerWhyExplanationsListParams = {
+  project_id: string;
+};
+
+export type TracerWhyMarkersListParams = {
+  project_id: string;
+  recent?: boolean;
+  start?: string;
+  end?: string;
 };
 
 export type UsageAdminCustomPlanListParams = {

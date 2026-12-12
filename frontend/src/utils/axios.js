@@ -169,6 +169,7 @@ axiosInstance.interceptors.response.use(
     // endpoint gets consistent UX without each caller having to handle it.
     if (
       status === RESPONSE_CODES.PAYMENT_REQUIRED &&
+      !error?.config?.upgradeRefusalHandled &&
       error?.response?.data?.upgrade_required
     ) {
       const upgradeError = error.response.data.error;
@@ -1500,11 +1501,16 @@ export const endpoints = {
       apiPath("/tracer/insights/runs/{run_id}/stop/", { run_id: runId }),
     insightsRunUnits: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/units/", { run_id: runId }),
+    insightsRunSlice: (runId) =>
+      apiPath("/tracer/insights/runs/{run_id}/slice/", { run_id: runId }),
+    insightsRunEvals: (runId) =>
+      apiPath("/tracer/insights/runs/{run_id}/evals/", { run_id: runId }),
     insightsRunMedia: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/media/", { run_id: runId }),
     insightsRunAsk: (runId) =>
       apiPath("/tracer/insights/runs/{run_id}/ask/", { run_id: runId }),
     instantEvalRuns: () => apiPath("/tracer/instant-eval/runs/"),
+    instantEvalRecent: () => apiPath("/tracer/instant-eval/recent/"),
     instantEvalEstimate: () => apiPath("/tracer/instant-eval/estimate/"),
     instantEvalStart: () => apiPath("/tracer/instant-eval/start/"),
     instantEvalSummary: () => apiPath("/tracer/instant-eval/summary/"),

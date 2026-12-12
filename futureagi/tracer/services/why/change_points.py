@@ -108,10 +108,11 @@ def _segment(points, values, lo, hi) -> dict:
     }
 
 
-def _band(points, before) -> dict:
+def _band(points, before, same_weekday=True) -> dict:
     """Mean ± 2 sd of the points at the last point's weekday and hour in the
     four weeks before it, using only points before ``before`` (the onset).
-    With fewer than two of those, every point before the onset."""
+    With fewer than two of those, or without ``same_weekday``, every point
+    before the onset."""
     if not points:
         return NO_BAND
     last = points[-1]["t"]
@@ -119,7 +120,8 @@ def _band(points, before) -> dict:
     same = [
         p["value"]
         for p in history
-        if timedelta(0) < last - p["t"] <= timedelta(weeks=BAND_WEEKS)
+        if same_weekday
+        and timedelta(0) < last - p["t"] <= timedelta(weeks=BAND_WEEKS)
         and (last - p["t"]) % timedelta(weeks=1) == timedelta(0)
     ]
     method = "same_weekday_4w"
@@ -131,10 +133,11 @@ def _band(points, before) -> dict:
     return {"lo": mean - 2 * sd, "hi": mean + 2 * sd, "method": method}
 
 
-def detect(points, min_effect=0.0, max_breaks=3) -> dict:
+def detect(points, min_effect=0.0, max_breaks=3, same_weekday=True) -> dict:
     """``{onset, segments, normal_band, is_noise}``. The onset is the earliest
     break, compared with the segment before it and the one after it, which is
-    the test every kept break passes."""
+    the test every kept break passes. Without ``same_weekday`` the normal
+    band is read from every point before the onset."""
     if not points:
         return {"onset": None, "segments": [], "normal_band": NO_BAND, "is_noise": True}
     values = np.array([float(p["value"]) for p in points])
@@ -155,6 +158,105 @@ def detect(points, min_effect=0.0, max_breaks=3) -> dict:
     return {
         "onset": onset,
         "segments": segments,
-        "normal_band": _band(points, before),
+        "normal_band": _band(points, before, same_weekday),
         "is_noise": not breaks,
+    }
+
+
+def split_at(points, at, min_effect=0.0, same_weekday=True) -> dict:
+    """``detect``'s result for a break the caller names: the points before
+    ``at`` against the points from ``at`` on, with no search for a stronger
+    break elsewhere. The onset is ``at`` itself, kept only when each side has
+    at least MIN_SEGMENT points and the two pass the test every kept break
+    passes; the first segment is then the before side. The normal band reads
+    the points before ``at``."""
+    k = sum(1 for p in points if p["t"] < at)
+    values = np.array([float(p["value"]) for p in points])
+    segments = [
+        _segment(points, values, lo, hi)
+        for lo, hi in pairwise([0, k, len(points)])
+        if hi > lo
+    ]
+    onset = None
+    if k >= MIN_SEGMENT and len(points) - k >= MIN_SEGMENT:
+        delta, p, passes = _test(values, 0, k, len(points), min_effect)
+        if passes:
+            onset = {
+                "t": at,
+                "direction": "up" if delta > 0 else "down",
+                "delta": delta,
+                "p": p,
+            }
+    return {
+        "onset": onset,
+        "segments": segments,
+        "normal_band": _band(points, at, same_weekday),
+        "is_noise": onset is None,
+    }
+
+
+# A step in an answer's share, by the rule the Ask page offers "Why?" on: the
+# two sides' shares at least SHARE_MIN_GAP percentage points and SHARE_MIN_SE
+# pooled standard errors apart, with SHARE_MIN_SIDE answered rows a side.
+SHARE_MIN_GAP = 8
+SHARE_MIN_SE = 3
+SHARE_MIN_SIDE = 30
+
+
+def _share_segment(side: list[dict], hits: int, rows: int) -> dict:
+    share = hits / rows if rows else 0.0
+    half = 1.96 * math.sqrt(share * (1 - share) / rows) if rows else 0.0
+    return {
+        "start": side[0]["t"],
+        "end": side[-1]["t"],
+        "mean": 100 * share,
+        "ci_lo": 100 * (share - half),
+        "ci_hi": 100 * (share + half),
+    }
+
+
+def share_split(points, at, same_weekday=True) -> dict:
+    """``split_at``'s result for a share in percent, read from the rows each
+    point counts rather than from the points' own values, so hours with few
+    rows weigh as little as their rows: each side's share is its rows with
+    the answer over its answered rows, ``round(value * n / 100)`` over ``n``.
+    The onset is ``at`` when the two shares pass the SHARE_ rule, which is
+    checked on whole counts; its ``p`` is the two-sided normal tail of the
+    standard errors between them. Each segment's mean is its side's share."""
+    sides = [
+        [p for p in points if p["t"] < at],
+        [p for p in points if p["t"] >= at],
+    ]
+    counts = [
+        (
+            sum(round(float(p["value"]) * int(p["n"]) / 100) for p in side),
+            sum(int(p["n"]) for p in side),
+        )
+        for side in sides
+    ]
+    segments = [
+        _share_segment(side, hits, rows)
+        for side, (hits, rows) in zip(sides, counts, strict=True)
+        if side
+    ]
+    (kb, nb), (ka, na) = counts
+    onset = None
+    if nb >= SHARE_MIN_SIDE and na >= SHARE_MIN_SIDE:
+        pooled = (kb + ka) / (nb + na)
+        se = math.sqrt(max(1e-12, pooled * (1 - pooled) * (1 / nb + 1 / na)))
+        z = abs(ka / na - kb / nb) / se
+        wide = 100 * abs(ka * nb - kb * na) >= SHARE_MIN_GAP * na * nb
+        if wide and z >= SHARE_MIN_SE:
+            delta = 100 * (ka / na - kb / nb)
+            onset = {
+                "t": at,
+                "direction": "up" if delta > 0 else "down",
+                "delta": delta,
+                "p": math.erfc(z / math.sqrt(2)),
+            }
+    return {
+        "onset": onset,
+        "segments": segments,
+        "normal_band": _band(points, at, same_weekday),
+        "is_noise": onset is None,
     }

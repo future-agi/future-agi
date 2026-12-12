@@ -99823,6 +99823,91 @@
                 }
             ]
         },
+        "/tracer/insights/runs/{run_id}/evals/": {
+            "post": {
+                "operationId": "tracer_insights_runs_evals_create",
+                "description": "Eval results for the sessions a report run kept, inside the\nwindow it read: per eval, the pass rate (pass/fail evals) or the mean\nscore (score evals) in percent, over all of them, per session and\nper UTC day. A kept session's evals count when written up to\nrun_session_evals.EVAL_LATE_DAYS days after the window's end, so a\nday can fall after the window.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunEvalsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/insights/runs/{run_id}/media/": {
             "get": {
                 "operationId": "tracer_insights_runs_media_list",
@@ -99850,6 +99935,97 @@
                         "description": "The image, downscaled and without metadata.",
                         "schema": {
                             "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/insights/runs/{run_id}/slice/": {
+            "post": {
+                "operationId": "tracer_insights_runs_slice_create",
+                "description": "The sessions a report run kept that also match Observe filters,\nin the run's order. The run's own window decides time. No filters\ngive every session the run kept.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunSliceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunSliceResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
                     "400": {
@@ -100580,6 +100756,88 @@
             },
             "parameters": []
         },
+        "/tracer/instant-eval/recent/": {
+            "get": {
+                "operationId": "tracer_instant-eval_recent_list",
+                "description": "The latest Instant eval questions of each Observe project the caller\ncan open, one run each, as History lists them, with their project.",
+                "parameters": [
+                    {
+                        "name": "per_project",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2,
+                        "maximum": 5,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "projects",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 20,
+                        "maximum": 20,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InstantEvalRecentResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InstantEvalRecentDenial"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/instant-eval/rows/": {
             "get": {
                 "operationId": "tracer_instant-eval_rows_list",
@@ -101068,7 +101326,7 @@
         "/tracer/instant-eval/summary/": {
             "get": {
                 "operationId": "tracer_instant-eval_summary_list",
-                "description": "Everything the Ask page's charts draw for one run, as counts:\nprogress, answer totals, a timeline in the viewer's time zone, and the\ncounts per day, hour, user, model, turns and error.",
+                "description": "Everything the Ask page's charts draw for one run, as counts:\nprogress, answer totals, a timeline in the viewer's time zone, and the\ncounts per day, hour, user, model, turns and error. With ``split``,\nalso the answers of the run's rows of a model, a prompt version or a\nwindow against the rest.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -101111,6 +101369,13 @@
                         "default": "UTC",
                         "maxLength": 64,
                         "minLength": 1
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 1000
                     }
                 ],
                 "responses": {
@@ -108884,53 +109149,34 @@
         "/tracer/trace/get_eval_names/": {
             "get": {
                 "operationId": "tracer_trace_get_eval_names",
-                "description": "Fetch all evaluation template names.",
+                "description": "List matching evaluation options for an observe project.",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "project_id",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
-                        "required": false,
-                        "type": "integer"
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
                     },
                     {
-                        "name": "limit",
+                        "name": "eval_id",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/Trace"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/TraceEvalNamesResponse"
                         }
                     },
                     "400": {
@@ -108961,6 +109207,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -111623,6 +111870,72 @@
             },
             "parameters": []
         },
+        "/tracer/why/behaviour/": {
+            "post": {
+                "operationId": "tracer_why_behaviour_create",
+                "description": "What runs that had a prompt version or model do differently from\nruns on the same days that did not.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyBehaviourRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyBehaviourResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/why/change-points/": {
             "post": {
                 "operationId": "tracer_why_change-points_create",
@@ -111755,6 +112068,72 @@
             },
             "parameters": []
         },
+        "/tracer/why/decompose/": {
+            "post": {
+                "operationId": "tracer_why_decompose_create",
+                "description": "How much of a metric change each segment carries, and whether the\nchange is even across them; for cost, its split into tokens per trace\nand cost per token.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyDecomposeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyDecomposeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/why/events/": {
             "get": {
                 "operationId": "tracer_why_events_list",
@@ -111840,6 +112219,512 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/tracer/why/explanations/": {
+            "get": {
+                "operationId": "tracer_why_explanations_list",
+                "description": "A project's explanations, newest first. Without Instant eval an\nAsk answer's explanation is still listed, by its id and run, but\nwithout the answer, its label or its headline.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyExplanationListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "tracer_why_explanations_create",
+                "description": "Start building an explanation of a metric's change in a window, or\nin the days either side of a recorded release. The same question\nwhile one is still running returns that one.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyExplanationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyExplanationLicenseResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyExplanationCreatedResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/why/explanations/{explanation_id}/": {
+            "get": {
+                "operationId": "tracer_why_explanations_read",
+                "description": "An explanation's progress while it runs, and its snapshot once\ncompleted. An Ask answer's explanation needs Instant eval as well, as\nasking it did.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyExplanationDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "explanation_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/why/explanations/{explanation_id}/expected/": {
+            "post": {
+                "operationId": "tracer_why_explanations_expected_create",
+                "description": "Mark the change a completed explanation found as expected: a\nmarker named after it, at its time. Marking the same change again,\nfrom this explanation or another, returns the marker already\nrecorded, with 200. An Ask answer's explanation needs Instant eval\nas well, as reading it does. Signed-in sessions only.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyExpectedMarkerResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyExpectedMarkerResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "explanation_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/why/markers/": {
+            "get": {
+                "operationId": "tracer_why_markers_list",
+                "description": "A project's newest release markers, latest first. With\n``recent``, only the 10 newest of the last 30 days, and a release\ntimed later than now is left out until its time comes. With ``start``\nor ``end``, only those from ``start`` and before ``end``. Signed-in\nsessions only.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "recent",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyMarkerListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "tracer_why_markers_create",
+                "description": "Record a release of the project's agent, signed in or with an API\nkey. The same name and time again returns the marker already\nrecorded, with 200.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WhyMarkerRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyMarkerResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyMarkerResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/tracer/why/markers/{marker_id}/": {
+            "delete": {
+                "operationId": "tracer_why_markers_delete",
+                "description": "Remove a marker. Signed-in sessions only; the same name and time\ncan be recorded again afterwards.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyMarkerDeletedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "marker_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/tracer/why/series/": {
             "post": {
@@ -248537,6 +249422,13 @@
                     "title": "Eval group",
                     "type": "string",
                     "readOnly": true
+                },
+                "pinned_version": {
+                    "title": "Pinned version",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -254863,6 +255755,10 @@
                     "title": "Progress",
                     "type": "string",
                     "readOnly": true
+                },
+                "reuse_existing": {
+                    "title": "Reuse existing",
+                    "type": "boolean"
                 }
             }
         },
@@ -254876,6 +255772,20 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "matched_status": {
+                    "title": "Matched status",
+                    "description": "Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "completed",
+                        "failed",
+                        "paused",
+                        "deleted"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -260813,6 +261723,211 @@
                 }
             }
         },
+        "InsightRunEvalsRequest": {
+            "required": [
+                "config_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "config_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 5,
+                    "minItems": 1
+                }
+            }
+        },
+        "InsightRunEvalSession": {
+            "required": [
+                "unit_id",
+                "value",
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightRunEvalDay": {
+            "required": [
+                "day",
+                "value",
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "day": {
+                    "title": "Day",
+                    "type": "string",
+                    "format": "date"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightRunEval": {
+            "required": [
+                "config_id",
+                "name",
+                "output",
+                "value",
+                "units",
+                "sessions",
+                "days"
+            ],
+            "type": "object",
+            "properties": {
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "string",
+                    "enum": [
+                        "PASS_FAIL",
+                        "SCORE"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
+                },
+                "sessions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightRunEvalSession"
+                    }
+                },
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightRunEvalDay"
+                    }
+                }
+            }
+        },
+        "InsightRunEvalsResult": {
+            "required": [
+                "evals",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "evals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightRunEval"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightRunEvalsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightRunEvalsResult"
+                }
+            }
+        },
+        "InsightRunSliceRequest": {
+            "type": "object",
+            "properties": {
+                "filters": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "InsightRunSliceResult": {
+            "required": [
+                "unit_ids",
+                "matched",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "matched": {
+                    "title": "Matched",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightRunSliceResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightRunSliceResult"
+                }
+            }
+        },
         "InsightRunStopResult": {
             "required": [
                 "id",
@@ -261777,6 +262892,318 @@
                 }
             }
         },
+        "InstantEvalRecentRun": {
+            "required": [
+                "task_id",
+                "name",
+                "created_at",
+                "status",
+                "run_type",
+                "unit",
+                "reads",
+                "rows",
+                "config_ids",
+                "questions",
+                "counts",
+                "answered",
+                "pending",
+                "project_id",
+                "project_name",
+                "answer_type",
+                "labels"
+            ],
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_type": {
+                    "title": "Run type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reads": {
+                    "title": "Reads",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer"
+                },
+                "config_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "questions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "counts": {
+                    "title": "Counts",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "answered": {
+                    "title": "Answered",
+                    "type": "integer"
+                },
+                "pending": {
+                    "title": "Pending",
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_activity_at": {
+                    "title": "Last activity at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credits_estimate": {
+                    "title": "Credits estimate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "population": {
+                    "title": "Population",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "is_sample": {
+                    "title": "Is sample",
+                    "type": "boolean"
+                },
+                "date_preset": {
+                    "title": "Date preset",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_name": {
+                    "title": "Project name",
+                    "type": "string"
+                },
+                "answer_type": {
+                    "title": "Answer type",
+                    "type": "string",
+                    "enum": [
+                        "yes_no",
+                        "category"
+                    ]
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "InstantEvalRecentResult": {
+            "required": [
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InstantEvalRecentRun"
+                    }
+                }
+            }
+        },
+        "InstantEvalRecentResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InstantEvalRecentResult"
+                }
+            }
+        },
+        "ApiErrorObject": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                }
+            }
+        },
+        "InstantEvalRecentDenial": {
+            "required": [
+                "error",
+                "upgrade_required"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/ApiErrorObject"
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "upgrade_required": {
+                    "title": "Upgrade required",
+                    "type": "boolean"
+                },
+                "upgrade_cta": {
+                    "title": "Upgrade cta",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                }
+            }
+        },
         "InstantEvalRowsResult": {
             "required": [
                 "rows",
@@ -262651,6 +264078,10 @@
                     "title": "Sessions read",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "object"
                 }
             }
         },
@@ -272203,6 +273634,64 @@
                 }
             }
         },
+        "TraceEvalOption": {
+            "required": [
+                "id",
+                "name",
+                "output_type",
+                "choices"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "enum": [
+                        "Pass/Fail",
+                        "score",
+                        "choices"
+                    ]
+                },
+                "choices": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
+        "TraceEvalNamesResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TraceEvalOption"
+                    }
+                }
+            }
+        },
         "TraceGraphDataRequest": {
             "required": [
                 "project_id",
@@ -274448,30 +275937,6 @@
                 }
             }
         },
-        "ApiErrorObject": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "detail": {
-                    "title": "Detail",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    }
-                }
-            }
-        },
         "UserAlertMonitorEntitlementResponse": {
             "required": [
                 "error",
@@ -275609,6 +277074,422 @@
                 }
             }
         },
+        "WhyBehaviourCandidate": {
+            "required": [
+                "kind",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyMetric": {
+            "required": [
+                "type"
+            ],
+            "type": "object",
+            "properties": {
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "system_metric",
+                        "eval_metric",
+                        "ask_answer"
+                    ]
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyBehaviourRequest": {
+            "required": [
+                "project_id",
+                "start",
+                "end",
+                "candidate"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "candidate": {
+                    "$ref": "#/definitions/WhyBehaviourCandidate"
+                },
+                "metric": {
+                    "$ref": "#/definitions/WhyMetric"
+                }
+            }
+        },
+        "WhyBehaviourSide": {
+            "required": [
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyBehaviourRow": {
+            "required": [
+                "key",
+                "label",
+                "a",
+                "b",
+                "unit",
+                "change"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "a": {
+                    "title": "A",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "b": {
+                    "title": "B",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "change": {
+                    "title": "Change",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyPathStep": {
+            "required": [
+                "name",
+                "ghost"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ghost": {
+                    "title": "Ghost",
+                    "type": "boolean"
+                },
+                "ms": {
+                    "title": "Ms",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyPathSide": {
+            "required": [
+                "share",
+                "truncated",
+                "steps"
+            ],
+            "type": "object",
+            "properties": {
+                "share": {
+                    "title": "Share",
+                    "type": "number",
+                    "maximum": 1,
+                    "minimum": 0
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "type": "boolean"
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyPathStep"
+                    }
+                }
+            }
+        },
+        "WhyPath": {
+            "required": [
+                "a",
+                "b"
+            ],
+            "type": "object",
+            "properties": {
+                "a": {
+                    "$ref": "#/definitions/WhyPathSide"
+                },
+                "b": {
+                    "$ref": "#/definitions/WhyPathSide"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyBehaviourTraces": {
+            "required": [
+                "a",
+                "b"
+            ],
+            "type": "object",
+            "properties": {
+                "a": {
+                    "title": "A",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "b": {
+                    "title": "B",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "WhyFlips": {
+            "required": [
+                "worse",
+                "better",
+                "same",
+                "matched_on"
+            ],
+            "type": "object",
+            "properties": {
+                "worse": {
+                    "title": "Worse",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "better": {
+                    "title": "Better",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "same": {
+                    "title": "Same",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "matched_on": {
+                    "title": "Matched on",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyTurn": {
+            "required": [
+                "role",
+                "text",
+                "differs"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "assistant",
+                        "tool"
+                    ]
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "differs": {
+                    "title": "Differs",
+                    "type": "boolean"
+                }
+            }
+        },
+        "WhyExampleSide": {
+            "required": [
+                "label",
+                "trace_id",
+                "turns"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "turns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyTurn"
+                    }
+                }
+            }
+        },
+        "WhyExamplePair": {
+            "required": [
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "$ref": "#/definitions/WhyExampleSide"
+                },
+                "after": {
+                    "$ref": "#/definitions/WhyExampleSide"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyBehaviourResult": {
+            "required": [
+                "a",
+                "b",
+                "rows",
+                "path",
+                "traces",
+                "reason",
+                "flips",
+                "example_pair",
+                "pairs_reason"
+            ],
+            "type": "object",
+            "properties": {
+                "a": {
+                    "$ref": "#/definitions/WhyBehaviourSide"
+                },
+                "b": {
+                    "$ref": "#/definitions/WhyBehaviourSide"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyBehaviourRow"
+                    },
+                    "x-nullable": true
+                },
+                "path": {
+                    "$ref": "#/definitions/WhyPath"
+                },
+                "traces": {
+                    "$ref": "#/definitions/WhyBehaviourTraces"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "no_same_days",
+                        "too_few_traces",
+                        "path_budget_exceeded"
+                    ],
+                    "x-nullable": true
+                },
+                "flips": {
+                    "$ref": "#/definitions/WhyFlips"
+                },
+                "example_pair": {
+                    "$ref": "#/definitions/WhyExamplePair"
+                },
+                "pairs_reason": {
+                    "title": "Pairs reason",
+                    "type": "string",
+                    "enum": [
+                        "too_few_pairs",
+                        "not_pass_fail",
+                        "pairs_unreadable"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyBehaviourResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyBehaviourResult"
+                }
+            }
+        },
         "WhyPoint": {
             "required": [
                 "t",
@@ -275806,29 +277687,6 @@
                 },
                 "result": {
                     "$ref": "#/definitions/WhyChangePointsResult"
-                }
-            }
-        },
-        "WhyMetric": {
-            "required": [
-                "type",
-                "id"
-            ],
-            "type": "object",
-            "properties": {
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "system_metric",
-                        "eval_metric"
-                    ]
-                },
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "maxLength": 64,
-                    "minLength": 1
                 }
             }
         },
@@ -276034,6 +277892,114 @@
                 }
             }
         },
+        "WhyGridCell": {
+            "required": [
+                "value",
+                "n",
+                "items",
+                "ci"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "number"
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "items": {
+                    "title": "Items",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "ci": {
+                    "title": "Ci",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyGridColumn": {
+            "required": [
+                "level",
+                "without",
+                "with"
+            ],
+            "type": "object",
+            "properties": {
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "without": {
+                    "$ref": "#/definitions/WhyGridCell"
+                },
+                "with": {
+                    "$ref": "#/definitions/WhyGridCell"
+                }
+            }
+        },
+        "WhyInteractionGrid": {
+            "required": [
+                "by",
+                "columns"
+            ],
+            "type": "object",
+            "properties": {
+                "by": {
+                    "title": "By",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model"
+                    ]
+                },
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyGridColumn"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "WhySides": {
+            "required": [
+                "by",
+                "with_dist",
+                "without_dist"
+            ],
+            "type": "object",
+            "properties": {
+                "by": {
+                    "title": "By",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model"
+                    ]
+                },
+                "with_dist": {
+                    "title": "With dist",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "without_dist": {
+                    "title": "Without dist",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "WhyCompareResult": {
             "required": [
                 "without",
@@ -276043,6 +278009,8 @@
                 "balance",
                 "reweighted_effect",
                 "also_moved",
+                "interaction_grid",
+                "sides",
                 "days",
                 "unit",
                 "skipped_session_rows",
@@ -276082,6 +278050,12 @@
                         "$ref": "#/definitions/WhyAlsoMoved"
                     }
                 },
+                "interaction_grid": {
+                    "$ref": "#/definitions/WhyInteractionGrid"
+                },
+                "sides": {
+                    "$ref": "#/definitions/WhySides"
+                },
                 "days": {
                     "title": "Days",
                     "type": "integer",
@@ -276115,6 +278089,363 @@
                 },
                 "result": {
                     "$ref": "#/definitions/WhyCompareResult"
+                }
+            }
+        },
+        "WhyWindow": {
+            "required": [
+                "start",
+                "end"
+            ],
+            "type": "object",
+            "properties": {
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "WhyDecomposeCandidate": {
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model",
+                        "agent",
+                        "tool",
+                        "kb",
+                        "gateway",
+                        "eval",
+                        "traffic"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 4101,
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 4096
+                }
+            }
+        },
+        "WhyDecomposeRequest": {
+            "required": [
+                "project_id",
+                "metric",
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "metric": {
+                    "$ref": "#/definitions/WhyMetric"
+                },
+                "before": {
+                    "$ref": "#/definitions/WhyWindow"
+                },
+                "after": {
+                    "$ref": "#/definitions/WhyWindow"
+                },
+                "segment_key": {
+                    "title": "Segment key",
+                    "type": "string",
+                    "maxLength": 4101,
+                    "minLength": 1
+                },
+                "candidate": {
+                    "$ref": "#/definitions/WhyDecomposeCandidate"
+                },
+                "top": {
+                    "title": "Top",
+                    "type": "integer",
+                    "default": 4,
+                    "maximum": 10,
+                    "minimum": 1
+                }
+            }
+        },
+        "WhyDecomposeSegment": {
+            "required": [
+                "key",
+                "kind",
+                "n0",
+                "n1",
+                "w0",
+                "w1",
+                "r0",
+                "r1",
+                "change",
+                "range",
+                "mix",
+                "behaviour",
+                "contribution",
+                "contribution_display",
+                "worst"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 256,
+                    "x-nullable": true
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "value",
+                        "not_set",
+                        "other"
+                    ]
+                },
+                "n0": {
+                    "title": "N0",
+                    "type": "integer"
+                },
+                "n1": {
+                    "title": "N1",
+                    "type": "integer"
+                },
+                "w0": {
+                    "title": "W0",
+                    "type": "number"
+                },
+                "w1": {
+                    "title": "W1",
+                    "type": "number"
+                },
+                "r0": {
+                    "title": "R0",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "r1": {
+                    "title": "R1",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "change": {
+                    "title": "Change",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "range": {
+                    "title": "Range",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "mix": {
+                    "title": "Mix",
+                    "type": "number"
+                },
+                "behaviour": {
+                    "title": "Behaviour",
+                    "type": "number"
+                },
+                "contribution": {
+                    "title": "Contribution",
+                    "type": "number"
+                },
+                "contribution_display": {
+                    "title": "Contribution display",
+                    "type": "number"
+                },
+                "worst": {
+                    "title": "Worst",
+                    "type": "boolean"
+                }
+            }
+        },
+        "WhyCostFactor": {
+            "required": [
+                "before",
+                "after",
+                "change"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "title": "Before",
+                    "type": "number"
+                },
+                "after": {
+                    "title": "After",
+                    "type": "number"
+                },
+                "change": {
+                    "title": "Change",
+                    "type": "number"
+                }
+            }
+        },
+        "WhyCostFactors": {
+            "required": [
+                "tokens_per_trace",
+                "cost_per_token"
+            ],
+            "type": "object",
+            "properties": {
+                "tokens_per_trace": {
+                    "$ref": "#/definitions/WhyCostFactor"
+                },
+                "cost_per_token": {
+                    "$ref": "#/definitions/WhyCostFactor"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyDecomposeTraces": {
+            "required": [
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "before": {
+                    "title": "Before",
+                    "type": "integer"
+                },
+                "after": {
+                    "title": "After",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyDecomposeResult": {
+            "required": [
+                "unit",
+                "before",
+                "after",
+                "delta",
+                "delta_display",
+                "digits",
+                "mix_part",
+                "behaviour_part",
+                "counterfactual_value",
+                "even",
+                "worst",
+                "score",
+                "folded",
+                "segments",
+                "factors",
+                "traces"
+            ],
+            "type": "object",
+            "properties": {
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "after": {
+                    "title": "After",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta": {
+                    "title": "Delta",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "delta_display": {
+                    "title": "Delta display",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "digits": {
+                    "title": "Digits",
+                    "type": "integer"
+                },
+                "mix_part": {
+                    "title": "Mix part",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "behaviour_part": {
+                    "title": "Behaviour part",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "counterfactual_value": {
+                    "title": "Counterfactual value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "even": {
+                    "title": "Even",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "worst": {
+                    "title": "Worst",
+                    "type": "string",
+                    "maxLength": 256,
+                    "x-nullable": true
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "folded": {
+                    "title": "Folded",
+                    "type": "boolean"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyDecomposeSegment"
+                    }
+                },
+                "factors": {
+                    "$ref": "#/definitions/WhyCostFactors"
+                },
+                "traces": {
+                    "$ref": "#/definitions/WhyDecomposeTraces"
+                }
+            }
+        },
+        "WhyDecomposeResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyDecomposeResult"
                 }
             }
         },
@@ -276273,6 +278604,758 @@
                 },
                 "result": {
                     "$ref": "#/definitions/WhyEventsResult"
+                }
+            }
+        },
+        "WhyExplanationSummary": {
+            "required": [
+                "id",
+                "project_id",
+                "status",
+                "stage",
+                "metric",
+                "label",
+                "window",
+                "headline",
+                "family",
+                "confidence",
+                "truth_status",
+                "truth_checked_at",
+                "recovered_at",
+                "snapshot_at",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "completed",
+                        "failed"
+                    ]
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string"
+                },
+                "metric": {
+                    "title": "Metric",
+                    "type": "object"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "object"
+                },
+                "headline": {
+                    "title": "Headline",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "family": {
+                    "title": "Family",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "confidence": {
+                    "title": "Confidence",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "truth_status": {
+                    "title": "Truth status",
+                    "type": "string",
+                    "enum": [
+                        "still_true",
+                        "recovered",
+                        "unknown"
+                    ]
+                },
+                "truth_checked_at": {
+                    "title": "Truth checked at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "recovered_at": {
+                    "title": "Recovered at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "snapshot_at": {
+                    "title": "Snapshot at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "WhyExplanationListResult": {
+            "required": [
+                "explanations"
+            ],
+            "type": "object",
+            "properties": {
+                "explanations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyExplanationSummary"
+                    }
+                }
+            }
+        },
+        "WhyExplanationListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyExplanationListResult"
+                }
+            }
+        },
+        "WhyScopeFilter": {
+            "required": [
+                "key",
+                "op",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "eq"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 1000,
+                    "minLength": 1
+                }
+            }
+        },
+        "WhyScope": {
+            "type": "object",
+            "properties": {
+                "filters": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyScopeFilter"
+                    }
+                }
+            }
+        },
+        "WhyExplanationRequest": {
+            "required": [
+                "project_id",
+                "metric",
+                "start",
+                "end"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "metric": {
+                    "$ref": "#/definitions/WhyMetric"
+                },
+                "start": {
+                    "title": "Start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end": {
+                    "title": "End",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "enum": [
+                        "hour",
+                        "day"
+                    ],
+                    "default": "hour"
+                },
+                "compare": {
+                    "title": "Compare",
+                    "type": "string",
+                    "enum": [
+                        "auto",
+                        "before_marker"
+                    ],
+                    "default": "auto"
+                },
+                "marker_id": {
+                    "title": "Marker id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scope": {
+                    "$ref": "#/definitions/WhyScope"
+                },
+                "split_at": {
+                    "title": "Split at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "WhyExplanationLicenseResponse": {
+            "required": [
+                "error",
+                "upgrade_required"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/ApiErrorObject"
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "upgrade_required": {
+                    "title": "Upgrade required",
+                    "type": "boolean"
+                },
+                "upgrade_cta": {
+                    "title": "Upgrade cta",
+                    "type": "object",
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            }
+        },
+        "WhyExplanationCreated": {
+            "required": [
+                "id",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "completed",
+                        "failed"
+                    ]
+                }
+            }
+        },
+        "WhyExplanationCreatedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyExplanationCreated"
+                }
+            }
+        },
+        "WhyExplanationDetail": {
+            "required": [
+                "id",
+                "project_id",
+                "status",
+                "stage",
+                "metric",
+                "label",
+                "window",
+                "headline",
+                "family",
+                "confidence",
+                "truth_status",
+                "truth_checked_at",
+                "recovered_at",
+                "snapshot_at",
+                "created_at",
+                "progress",
+                "request",
+                "result",
+                "error",
+                "error_code"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "completed",
+                        "failed"
+                    ]
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string"
+                },
+                "metric": {
+                    "title": "Metric",
+                    "type": "object"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "object"
+                },
+                "headline": {
+                    "title": "Headline",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "family": {
+                    "title": "Family",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "confidence": {
+                    "title": "Confidence",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "truth_status": {
+                    "title": "Truth status",
+                    "type": "string",
+                    "enum": [
+                        "still_true",
+                        "recovered",
+                        "unknown"
+                    ]
+                },
+                "truth_checked_at": {
+                    "title": "Truth checked at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "recovered_at": {
+                    "title": "Recovered at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "snapshot_at": {
+                    "title": "Snapshot at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "progress": {
+                    "title": "Progress",
+                    "type": "object"
+                },
+                "request": {
+                    "title": "Request",
+                    "type": "object"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "object"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string"
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string"
+                },
+                "marked_expected": {
+                    "title": "Marked expected",
+                    "type": "boolean"
+                }
+            }
+        },
+        "WhyExplanationDetailResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyExplanationDetail"
+                }
+            }
+        },
+        "WhyExpectedMarker": {
+            "required": [
+                "id",
+                "project_id",
+                "kind",
+                "name",
+                "at",
+                "source",
+                "metadata",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "expected"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "api",
+                        "ui"
+                    ]
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "WhyExpectedMarkerResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyExpectedMarker"
+                }
+            }
+        },
+        "WhyMarker": {
+            "required": [
+                "id",
+                "project_id",
+                "kind",
+                "name",
+                "at",
+                "source",
+                "metadata",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "release"
+                    ]
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "api",
+                        "ui"
+                    ]
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "WhyMarkerListResult": {
+            "required": [
+                "markers"
+            ],
+            "type": "object",
+            "properties": {
+                "markers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyMarker"
+                    }
+                }
+            }
+        },
+        "WhyMarkerListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyMarkerListResult"
+                }
+            }
+        },
+        "WhyMarkerRequest": {
+            "required": [
+                "project_id",
+                "name",
+                "at"
+            ],
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                }
+            }
+        },
+        "WhyMarkerResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyMarker"
+                }
+            }
+        },
+        "WhyMarkerDeleted": {
+            "required": [
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "WhyMarkerDeletedResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyMarkerDeleted"
                 }
             }
         },

@@ -64,6 +64,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",
+    # The change explanation sweeps' activities, next to Insights
+    "tfc.temporal.why.activities",
     "tracer.tasks.outbox_cdc",
     "tracer.sql_workbench.tasks",
     "tracer.utils.span",
@@ -344,6 +346,40 @@ def _ensure_workflows_registered() -> None:
         from tfc.logging.temporal import get_logger
 
         get_logger(__name__).warning("could_not_load_insight_workflows", error=str(e))
+
+    # Register change explanation workflows on the queue Insights reports use
+    try:
+        from tfc.temporal.why.activities import (
+            why_behaviour,
+            why_compare,
+            why_decompose,
+            why_events,
+            why_explain,
+            why_fail,
+            why_save,
+            why_series,
+        )
+        from tfc.temporal.why.types import QUEUE as WHY_QUEUE
+        from tfc.temporal.why.workflows import WhyExplanationWorkflow
+
+        register_for_queues(
+            queues=[WHY_QUEUE],
+            workflows=[WhyExplanationWorkflow],
+            activities=[
+                why_series,
+                why_events,
+                why_compare,
+                why_decompose,
+                why_explain,
+                why_behaviour,
+                why_save,
+                why_fail,
+            ],
+        )
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning("could_not_load_why_workflows", error=str(e))
 
     # Register drop-in TaskRunnerWorkflow for all queues
     try:

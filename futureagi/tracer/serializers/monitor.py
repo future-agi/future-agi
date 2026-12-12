@@ -26,7 +26,7 @@ from tracer.serializers.filters import (
     filter_list_field,
     filter_list_query_param_field,
 )
-from tracer.utils.monitor import uses_choice_threshold
+from tracer.utils.monitor import monitor_eval_output, uses_choice_threshold
 
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
 
@@ -246,6 +246,10 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
 
             eval_template = custom_eval_config.eval_template
+            if monitor_eval_output(eval_template) is None:
+                raise serializers.ValidationError(
+                    {"metric": "This evaluation output is not supported for alerts."}
+                )
             choices = (
                 eval_template.choices if uses_choice_threshold(eval_template) else None
             )

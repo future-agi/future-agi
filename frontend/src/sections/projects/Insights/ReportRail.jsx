@@ -22,6 +22,10 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import {
+  WhyRailSection,
+  WhyTemplateRow,
+} from "src/sections/insights-hub/why/WhyReportsEntry";
 import { unitWord } from "src/sections/projects/observePopulation";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import {
@@ -522,6 +526,24 @@ ReportCard.propTypes = {
   onDelete: PropTypes.func.isRequired,
 };
 
+const TEMPLATE_ROW_SX = {
+  px: 1,
+  py: 0.75,
+  mx: -1,
+  border: 0,
+  borderRadius: 1,
+  bgcolor: "transparent",
+  font: "inherit",
+  color: "text.primary",
+  textAlign: "left",
+  cursor: "pointer",
+  "&:hover": { bgcolor: "action.hover" },
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "border.focus",
+  },
+};
+
 function RailTemplates({ onNew }) {
   return (
     <Stack spacing={0.5}>
@@ -534,23 +556,7 @@ function RailTemplates({ onNew }) {
           component="button"
           type="button"
           onClick={() => onNew(template.lens)}
-          sx={{
-            px: 1,
-            py: 0.75,
-            mx: -1,
-            border: 0,
-            borderRadius: 1,
-            bgcolor: "transparent",
-            font: "inherit",
-            color: "text.primary",
-            textAlign: "left",
-            cursor: "pointer",
-            "&:hover": { bgcolor: "action.hover" },
-            "&:focus-visible": {
-              outline: "2px solid",
-              outlineColor: "border.focus",
-            },
-          }}
+          sx={TEMPLATE_ROW_SX}
         >
           <Iconify
             icon={template.icon}
@@ -560,6 +566,8 @@ function RailTemplates({ onNew }) {
           <Typography variant="body2">{template.title}</Typography>
         </Stack>
       ))}
+      {/* In the Insights hub, with the whyExplainer flag on. */}
+      <WhyTemplateRow sx={TEMPLATE_ROW_SX} />
     </Stack>
   );
 }
@@ -581,6 +589,7 @@ export default function ReportRail({
   onDeleted,
 }) {
   const queryClient = useQueryClient();
+  const { inHub } = useInsightsHub();
   const configs = configsQuery.data || [];
   // The page says the project is gone; the list adds no second error.
   const projectGone =
@@ -654,7 +663,8 @@ export default function ReportRail({
             fontWeight={600}
             sx={{ flex: 1 }}
           >
-            Insights
+            {/* The hub's tab is Reports; on Observe the page is Insights. */}
+            {inHub ? "Reports" : "Insights"}
           </Typography>
           <Button
             size="small"
@@ -714,6 +724,8 @@ export default function ReportRail({
                 onDelete={setToDelete}
               />
             ))}
+            {/* In the Insights hub, with the whyExplainer flag on. */}
+            <WhyRailSection />
             <Box sx={{ pt: configs.length ? 1.5 : 0 }}>
               <Typography
                 variant="caption"
