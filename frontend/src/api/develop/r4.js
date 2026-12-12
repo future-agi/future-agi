@@ -9,10 +9,19 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import {
-  experimentRunRead,
-  experimentRunItemsList,
-} from "src/generated/api-contracts/api";
+import * as generatedApi from "src/generated/api-contracts/api";
+const experimentRunRead = (...args) => {
+  if (typeof generatedApi.experimentRunRead !== "function") {
+    throw new Error("Endpoint experimentRunRead is not available in this backend contract.");
+  }
+  return generatedApi.experimentRunRead(...args);
+};
+const experimentRunItemsList = (...args) => {
+  if (typeof generatedApi.experimentRunItemsList !== "function") {
+    throw new Error("Endpoint experimentRunItemsList is not available in this backend contract.");
+  }
+  return generatedApi.experimentRunItemsList(...args);
+};
 import { absentTemplateOf } from "src/launch/absentPathGuard";
 import {
   isLaunchBuild,

@@ -1,6 +1,6 @@
 // Which row sets (`show=`) the results read answers in this build. The page
 // asks this before it sends a show and before it offers one in the toolbar.
-import { DatasetResultsReadQueryParams } from "src/generated/api-contracts/api.zod";
+import * as generatedApiZod from "src/generated/api-contracts/api.zod";
 import { isLaunchBuild } from "src/launch/launchSwitch";
 
 /**
@@ -13,7 +13,7 @@ import { isLaunchBuild } from "src/launch/launchSwitch";
 export function resultsShowOffered(value) {
   if (!value || value === "all") return true;
   const served =
-    DatasetResultsReadQueryParams.shape.show.removeDefault().options;
+    (generatedApiZod.DatasetResultsReadQueryParams?.shape?.show?.removeDefault?.()?.options ?? []);
   return served.includes(value) || !isLaunchBuild();
 }
 
@@ -30,7 +30,7 @@ export function resultsShowOffered(value) {
 export function resultsAggOffered(value) {
   if (!value || ["avg", "run", "pass"].includes(value)) return true;
   const served =
-    DatasetResultsReadQueryParams.shape.agg.removeDefault().options;
+    (generatedApiZod.DatasetResultsReadQueryParams?.shape?.agg?.removeDefault?.()?.options ?? []);
   return served.includes(value) || !isLaunchBuild();
 }
 
@@ -90,7 +90,8 @@ const namesItsParts = (value) => {
  */
 export function resultsSortOffered(value) {
   if (!value || value === "order") return true;
-  const field = DatasetResultsReadQueryParams.shape.sort;
+  const field = generatedApiZod.DatasetResultsReadQueryParams?.shape?.sort;
+  if (!field) return !isLaunchBuild();
   const choices = (field.removeDefault?.() ?? field).options;
   const served = Array.isArray(choices)
     ? choices.includes(value)
