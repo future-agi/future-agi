@@ -16,8 +16,9 @@ never trace content or raw unit ids (``<safe key>`` is a hash).
 Units are ``KIND:PROJECT_ID:KEY`` (``--unit``, repeatable) or JSON lines of
 ``{"kind", "project_id", "key"}`` (``--units-file``); kinds are trace, session
 and user. ``--media`` fetches media bytes under the evidence media policy:
-data URIs decode in process, own-storage objects are read with the storage
-client, and external URLs are fetched (through the SSRF guard) only with
+data URIs decode in process, own-storage objects of the unit's project and
+organization (``own_storage_in_scope``) are read with the storage client, and
+external URLs are fetched (through the SSRF guard) only with
 ``--fetch-external-media``.
 
 ``ee.agenthub.insights`` is not an installed app, so ``manage.py`` does not
@@ -34,7 +35,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -368,7 +369,14 @@ class Command(BaseCommand):
         )
         fetched = []
         if policy is not None:
-            snapshot, fetched = fetch_snapshot_media(snapshot, policy)
+            # Platform storage only for objects of this unit's project and
+            # organization (``own_storage_in_scope``).
+            scoped: MediaFetchPolicy = replace(
+                policy,
+                own_storage_project=unit.project_id,
+                own_storage_organization=organization,
+            )
+            snapshot, fetched = fetch_snapshot_media(snapshot, scoped)
         media_dir = root / "units" / f"{safe_key}.media"
         if media_dir.is_dir():
             for stale in media_dir.iterdir():

@@ -338,7 +338,9 @@ def elevenlabs_transcription_response(run_prompt_instance, start_time, api_key):
     raw_input = run_prompt_instance._get_input_audio_from_messages()
 
     # Normalize audio input using shared utility
-    audio_bytes = audio_bytes_from_url_or_base64(raw_input)
+    audio_bytes = audio_bytes_from_url_or_base64(
+        raw_input, organization_id=run_prompt_instance.organization_id
+    )
 
     client = ElevenLabs(api_key=api_key)
 

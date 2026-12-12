@@ -480,9 +480,25 @@ def _base64_size(payload: str) -> int:
     return max(0, len(payload) * 3 // 4 - padding)
 
 
+def _on_own_storage_host(url: str) -> bool:
+    """Whether ``url`` names the platform's own upload bucket on one of our
+    storage hosts, on any port, also once its path is percent-decoded and
+    collapsed as an HTTP client or proxy may send it
+    (``tfc.utils.storage_client.on_own_storage_host``, the reading the audio
+    readers route by). Such a URL is read only with the storage client,
+    never fetched as external."""
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.storage_client import on_own_storage_host
+
+    return on_own_storage_host(url, UPLOAD_BUCKET_NAME)
+
+
 def default_own_storage_predicate() -> Callable[[str], bool]:
     """True for a URL of the platform's own upload bucket whose object key
-    parses (``tfc.utils.storage``)."""
+    parses (``tfc.utils.storage``). A URL on that bucket whose key does not
+    parse is False here and refused by ``_MediaRegistry`` and
+    ``_fetch_media`` (``own_storage_out_of_scope``): it is never treated as an
+    external URL."""
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
     from tfc.utils.storage import is_own_storage_url
     from tfc.utils.storage_client import extract_object_key
@@ -588,7 +604,12 @@ class _MediaRegistry:
         if scheme in ("http", "https"):
             if not hostname:
                 return "external", text, mime, None, "invalid_url"
-            source = "own_storage" if self._own_storage(text) else "external"
+            owned: bool = bool(self._own_storage(text))
+            if not owned and _on_own_storage_host(text):
+                # The platform's own bucket with a key that does not parse:
+                # refused, never fetched as an external URL.
+                return "own_storage", text, mime, None, "own_storage_out_of_scope"
+            source: str = "own_storage" if owned else "external"
             if truncated:
                 return source, text, mime, None, "source_truncated"
             if source == "own_storage" or scheme == "https":
@@ -3304,41 +3325,39 @@ def _finite(value: Any) -> float | None:
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class MediaFetchPolicy:
-    """``own_storage_project`` holds platform-storage reads to trace media of
-    that project (``own_storage_in_scope``); None reads any object key."""
+    """``own_storage_project`` and ``own_storage_organization`` hold
+    platform-storage reads to objects of that project and organization
+    (``own_storage_in_scope``); unless both are set nothing is read from
+    platform storage. A URL on the platform's bucket whose key does not parse
+    is never read."""
 
     max_item_bytes: int = 25 * 1024 * 1024
     max_unit_bytes: int = 100 * 1024 * 1024
     fetch_external: bool = False
     timeout_s: float = 20.0
     own_storage_project: str | None = None
+    own_storage_organization: str | None = None
 
 
-# Object keys the platform writes for trace media: the collector's uploads of
-# inline images, audio and video (``tempcust/<uuid>``), evaluation audio, and
-# voice-call recordings. Any other key of the bucket is another feature's file
-# (a knowledge base, a dataset, an export), never a trace's media.
-_TRACE_MEDIA_PREFIXES = (
-    "tempcust/",
-    "tempaudio/",
-    "call-recordings/",
-    "alk-sim/recordings/",
-)
-# A rehosted call recording names its project:
-# call-recordings/<project>/<provider>/<call>/<kind>.<ext>.
-_REHOSTED_RECORDING_PARTS = 5
+def own_storage_in_scope(
+    object_key: str, *, project_id: str, organization_id: str
+) -> bool:
+    """Whether a platform-storage object may be read for a trace of
+    ``project_id`` in ``organization_id``: an upload or audio under that
+    organization, or a call recording under that project. A key that names no
+    owner is refused: an upload without an organization
+    (``tempcust/<uuid>.<ext>``), evaluation audio as its writers name it today
+    (``tempaudio/<uuid>``), a recording kept under its call
+    (``call-recordings/<call>/...``, ``alk-sim/recordings/<call>/...``), and
+    every other feature's file. Both ids are required; the key rules are
+    ``tfc.utils.storage.own_storage_key_in_scope``."""
+    from tfc.utils.storage import own_storage_key_in_scope
 
-
-def own_storage_in_scope(object_key: str, project_id: str) -> bool:
-    """Whether a platform-storage object may be read for ``project_id``'s
-    trace: a trace-media key, and a rehosted recording of that project."""
-    key = str(object_key or "")
-    if not key.startswith(_TRACE_MEDIA_PREFIXES) or ".." in key or "%" in key:
+    if _uuid_text(project_id) is None:
         return False
-    parts = key.split("/")
-    if parts[0] == "call-recordings" and len(parts) == _REHOSTED_RECORDING_PARTS:
-        return parts[1] == str(project_id)
-    return True
+    return own_storage_key_in_scope(
+        object_key, organization_id=organization_id, project_id=project_id
+    )
 
 
 @dataclass(frozen=True)
@@ -3369,7 +3388,7 @@ def fetch_snapshot_media(
 
     Data URIs decode in process; own-storage objects are read with the
     storage client; external URLs only when the policy allows it, through the
-    SSRF guard, without leaving the original host. Every refusal is recorded
+    SSRF guard, without following redirects. Every refusal is recorded
     on the entry as a typed reason; the digest is recomputed."""
     policy = policy or MediaFetchPolicy()
     manifest = copy.deepcopy(snapshot.manifest)
@@ -3450,9 +3469,15 @@ def _fetch_media(
         except (binascii.Error, ValueError):
             raise MediaRefused("invalid_base64") from None
     if source.source == "own_storage":
-        project = policy.own_storage_project
-        if project is not None and not own_storage_in_scope(
-            _own_storage_key(source.value), project
+        key: str = _own_storage_key(source.value)
+        if not key and _on_own_storage_host(source.value):
+            # The platform's own bucket with a key that does not parse.
+            raise MediaRefused("own_storage_out_of_scope")
+        project: str | None = policy.own_storage_project
+        organization: str | None = policy.own_storage_organization
+        # Without both ids nothing is read from platform storage.
+        if not own_storage_in_scope(
+            key, project_id=project or "", organization_id=organization or ""
         ):
             raise MediaRefused("own_storage_out_of_scope")
         reader = own_storage_reader or _default_own_storage_reader(
@@ -3469,6 +3494,10 @@ def _fetch_media(
         check_size(len(content))
         return content, source.mime
     if source.source == "external":
+        if _on_own_storage_host(source.value):
+            # Never fetched anonymously: the platform's bucket is read only
+            # with the storage client, and only for a key that parses.
+            raise MediaRefused("own_storage_out_of_scope")
         if not policy.fetch_external:
             raise MediaRefused("external_fetch_disabled")
         return _fetch_external(entry, source, policy, remaining, external_getter)
@@ -3493,11 +3522,17 @@ def _fetch_external(
     except Exception as exc:
         reason = "too_large" if "byte limit" in str(exc) else "fetch_failed"
         raise MediaRefused(reason) from None
+    if 300 <= response.status_code < 400:
+        # Redirects are not followed: the scope checks above read the URL
+        # given, not wherever it points.
+        raise MediaRefused("redirect_not_followed")
     if response.status_code != 200:
         raise MediaRefused(f"http_{response.status_code}")
-    final_host = urlparse(getattr(response, "final_url", None) or source.value).hostname
-    if final_host != urlparse(source.value).hostname:
+    final_url: str = getattr(response, "final_url", None) or source.value
+    if urlparse(final_url).hostname != urlparse(source.value).hostname:
         raise MediaRefused("redirected_off_host")
+    if final_url != source.value:
+        raise MediaRefused("redirect_not_followed")
     content_type = str(response.headers.get("Content-Type") or "")
     mime = content_type.split(";", 1)[0].strip().lower() or None
     allowed = {
@@ -3516,10 +3551,7 @@ def _own_storage_key(url: str) -> str:
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
     from tfc.utils.storage_client import extract_object_key
 
-    try:
-        return extract_object_key(url, UPLOAD_BUCKET_NAME)
-    except (IndexError, ValueError):
-        return ""
+    return extract_object_key(url, UPLOAD_BUCKET_NAME) or ""
 
 
 def _default_own_storage_reader(max_bytes: int) -> Callable[[str], bytes]:
@@ -3553,10 +3585,18 @@ def _default_own_storage_reader(max_bytes: int) -> Callable[[str], bytes]:
 
 
 def _default_external_getter() -> Callable[..., Any]:
+    """The SSRF-guarded GET, not following redirects: a 3xx comes back as it
+    is and is refused (``redirect_not_followed``). It never connects to an
+    address and port a storage endpoint listens on (``refuse_storage``): such
+    a fetch is refused as ``blocked_by_ssrf_guard``."""
     from tfc.utils.storage import _ssrf_safe_get
 
     return lambda url, *, max_bytes, timeout: _ssrf_safe_get(
-        url, timeout=timeout, max_bytes=max_bytes
+        url,
+        timeout=timeout,
+        max_bytes=max_bytes,
+        follow_redirects=False,
+        refuse_storage=True,
     )
 
 

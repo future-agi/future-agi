@@ -110,6 +110,7 @@ _MEDIA_CODES = {
     "blocked_by_ssrf_guard": "forbidden_host",
     "not_https": "forbidden_host",
     "redirected_off_host": "redirect_refused",
+    "redirect_not_followed": "redirect_refused",
     "provider_file_reference": "not_exported",
     "unsupported_scheme": "not_exported",
     "unsupported_reference": "not_exported",
@@ -813,10 +814,11 @@ class Media:
     original: tuple[int, int] | None = None
 
 
-def media(cached: Cached, alias, *, project_id: str) -> Media:
+def media(cached: Cached, alias, *, project_id: str, organization_id: str) -> Media:
     """One media item's bytes, fetched by this host under the D6 policy (the
-    platform's storage only for trace media of ``project_id``); an image
-    downscaled and re-encoded, a few at a time. Never its URL."""
+    platform's storage only for objects of ``project_id`` and
+    ``organization_id``, the run's); an image downscaled and re-encoded, a few
+    at a time. Never its URL."""
     from ee.agenthub.insights import evidence
 
     entry = next(
@@ -842,6 +844,7 @@ def media(cached: Cached, alias, *, project_id: str) -> Media:
         max_unit_bytes=MAX_MEDIA_FETCH_BYTES,
         fetch_external=bool(_setting("INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA", False)),
         own_storage_project=str(project_id),
+        own_storage_organization=str(organization_id),
     )
     source = evidence.MediaSource(source=stored[0], value=stored[1], mime=stored[2])
     try:
@@ -891,7 +894,12 @@ def cited_image(run, row, alias) -> Media:
     )
     if entry is not None and entry["kind"] != "image":
         raise _refused("unexpected_content_type")
-    return media(cached, alias, project_id=str(run.project_id))
+    return media(
+        cached,
+        alias,
+        project_id=str(run.project_id),
+        organization_id=str(run.organization_id),
+    )
 
 
 def downscale(content: bytes) -> Media:

@@ -286,7 +286,9 @@ def _stt_handler(monkeypatch, model, provider, api_key):
     # execute_sync builds the adapter; the transcription step only reads audio.
     handler._adapter = SimpleNamespace(_get_input_audio_from_messages=lambda: "x")
     monkeypatch.setattr(
-        AudioProcessor, "normalize_audio_for_stt", lambda _audio: (b"audio", "mp3")
+        AudioProcessor,
+        "normalize_audio_for_stt",
+        lambda _audio, **_kwargs: (b"audio", "mp3"),
     )
     monkeypatch.setattr(
         AudioProcessor,

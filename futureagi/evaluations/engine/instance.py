@@ -380,15 +380,19 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool resolution
-        config["organization_id"] = (
-            str(eval_template.organization.id) if eval_template.organization else None
-        )
-        config["workspace_id"] = (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
-        )
+        # Org and workspace context for tool resolution and for reading media in
+        # the platform's own bucket: the request's when it has one, else the
+        # template's. A system template has neither.
+        template_org = eval_template.organization
+        template_ws = getattr(eval_template, "workspace", None)
+        template_org_id = template_org.id if template_org else None
+        org_scope = organization_id or template_org_id
+        ws_scope = workspace_id
+        if ws_scope is None and str(org_scope) == str(template_org_id):
+            # The template's own organization: keep its workspace.
+            ws_scope = template_ws.id if template_ws else None
+        config["organization_id"] = str(org_scope) if org_scope else None
+        config["workspace_id"] = str(ws_scope) if ws_scope else None
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
@@ -848,6 +852,10 @@ def create_eval_instance(
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
         config.pop("user_id", None)
+        if eval_type_id == "DeterministicEvaluator" and organization_id:
+            # Protect reads audio in the platform's own bucket for the
+            # request's organization only.
+            config["organization_id"] = str(organization_id)
 
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):

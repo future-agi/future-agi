@@ -4,13 +4,10 @@ Exercise real PostgreSQL/ClickHouse reads, run_entry's result fence and localiza
 writes. Only the external evaluator, billing and clustering dispatch are stubbed.
 """
 
-import io
 import uuid
 from datetime import timedelta
-from urllib.parse import urlparse
 
 import pytest
-import requests
 from django.db import OperationalError, connection
 from django.utils import timezone
 from psycopg import pq
@@ -27,6 +24,7 @@ from model_hub.models.error_localizer_model import (
 )
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_span
 from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.utils.ssrf_guard import SsrfBlocked, SsrfResponse
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.observation_span import (
@@ -660,18 +658,15 @@ def test_authenticated_sibling_config_patch_preserves_localization(
 
 
 class _MediaHost:
-    """A synthetic media host behind ``requests.get``.
-
-    Input-type detection sniffs every URL-shaped mapping value with a streamed
-    GET. Each fetch records whether the trigger's database connection was
-    inside a transaction at that moment, then runs ``during_fetch`` if set.
-    """
+    """Record transaction state while serving the input type reader's media."""
 
     def __init__(self):
         self.fetches = []
         self.during_fetch = None
 
-    def get(self, url, *args, **kwargs):
+    def fetch(self, url, **kwargs):
+        if url != RECORDING_URL:
+            raise SsrfBlocked("Not the recording URL")
         pg = connection.connection
         status = None if pg is None else pg.info.transaction_status
         self.fetches.append(
@@ -683,26 +678,13 @@ class _MediaHost:
         )
         if self.during_fetch:
             self.during_fetch()
-        response = requests.Response()
-        response.status_code = 200
-        response.headers["Content-Type"] = "audio/wav"
-        response.raw = io.BytesIO(WAV_HEADER)
-        response.url = url
-        return response
+        return SsrfResponse(200, {"Content-Type": "audio/wav"}, WAV_HEADER, url)
 
 
 @pytest.fixture
 def media_host(monkeypatch):
     host = _MediaHost()
-    real_get = requests.get
-
-    def get(url, *args, **kwargs):
-        if urlparse(str(url)).hostname == MEDIA_HOST:
-            return host.get(url, *args, **kwargs)
-        # Plain text values also pass through requests.get and fail fast.
-        return real_get(url, *args, **kwargs)
-
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr("agentic_eval.core.utils.functions.safe_fetch", host.fetch)
     return host
 
 

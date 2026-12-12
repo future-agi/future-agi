@@ -45,11 +45,21 @@ from tfc.settings.settings import (
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.lazy_extras import av
-from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
+from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage import (
+    MAX_AUDIO_FILE_SIZE,
+    download_audio_from_url,
+    names_own_storage,
+    read_own_storage_media,
+    upload_audio_to_s3,
+)
+from tfc.utils.storage_client import storage_endpoint_address
 from tracer.models.project import ProjectSourceChoices
 
 logger = structlog.get_logger(__name__)
 User = get_user_model()
+# Per-operation timeout for fetching a caller's audio URL in process_audio.
+_AUDIO_URL_TIMEOUT_SECONDS = 100
 
 DATASET_LIMIT_REACHED_MESSAGE = "Dataset limit reached. \
       Please delete existing datasets or upgrade to a higher tier to \
@@ -1428,7 +1438,7 @@ def log_and_deduct_cost_for_api_request(
         source_id = str(source_id)
 
     try:
-        has_audio, audio_second = check_audio_in_mappings(config)
+        has_audio, audio_second = check_audio_in_mappings(config, organization)
         api_call_type_instance = APICallType.objects.get(name=api_call_type)
 
         if has_audio:
@@ -2609,16 +2619,44 @@ def check_if_kb_creation_is_allowed(organization):
         return False, detail
 
 
-def process_audio(value):
+def _fetch_audio_url(url: str) -> bytes:
+    """The body at a caller's audio ``url``, fetched through the URL guard
+    (``safe_fetch``): the connection goes to the address that was checked,
+    every redirect hop is checked again, no hop connects to a private,
+    link-local or metadata address or to a storage endpoint's address, and
+    the body is bounded by ``MAX_AUDIO_FILE_SIZE``."""
+    response = safe_fetch(
+        url,
+        method="GET",
+        timeout=_AUDIO_URL_TIMEOUT_SECONDS,
+        max_bytes=MAX_AUDIO_FILE_SIZE,
+        refuse_address=storage_endpoint_address,
+    )
+    if response.status_code != 200:
+        raise ValueError(f"Audio URL answered HTTP {response.status_code}")
+    return bytes(response.content)
+
+
+def process_audio(value, organization_id=None):
     if isinstance(value, str) and value.startswith(("http://", "https://")):
-        container_source = value
-    else:
-        if isinstance(value, (bytes, bytearray)):
-            audio_bytes = bytes(value)
+        # PyAV gets the bytes, never the URL: given a URL, FFmpeg would
+        # resolve and follow it itself, outside the guard. A URL into our
+        # own bucket is read by key for this organization, never over HTTP.
+        if names_own_storage(value):
+            audio_bytes = read_own_storage_media(value, organization_id)
         else:
-            audio_url = upload_audio_to_s3(value)
-            audio_bytes = download_audio_from_url(audio_url)
-        container_source = BytesIO(audio_bytes)
+            audio_bytes = _fetch_audio_url(value)
+    elif isinstance(value, (bytes, bytearray)):
+        audio_bytes = bytes(value)
+    else:
+        audio_url = upload_audio_to_s3(value)
+        # audio_url is the return value of our own upload just above, so
+        # it may be on the storage endpoint's address. A value the upload
+        # returns unchanged is the caller's own URL and gets no opt-out.
+        audio_bytes = download_audio_from_url(
+            audio_url, allow_storage_address=audio_url != value
+        )
+    container_source = BytesIO(audio_bytes)
 
     # Get audio duration using PyAV
     with av.open(container_source) as container:
@@ -2638,12 +2676,14 @@ def process_audio(value):
     return duration_seconds
 
 
-def check_audio_in_mappings(config):
+def check_audio_in_mappings(config, organization=None):
     """
     Check config mappings for audio content and calculate total audio length.
 
     Args:
         config (dict): Configuration dictionary containing mappings
+        organization: the request's organization; audio in our own bucket is
+            read only for it
 
     Returns:
         tuple: (bool, float) - (has_audio, total_audio_length_in_seconds)
@@ -2672,7 +2712,7 @@ def check_audio_in_mappings(config):
                     has_audio = True
                     # Download and process audio to get length
                     try:
-                        total_audio_length += process_audio(value)
+                        total_audio_length += process_audio(value, organization)
 
                     except Exception as e:
                         logger.exception(
@@ -2691,7 +2731,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(item)
+                                    total_audio_length += process_audio(
+                                        item, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in list: {str(e)}"
@@ -2706,7 +2748,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(sub_value)
+                                    total_audio_length += process_audio(
+                                        sub_value, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in dict: {str(e)}"
