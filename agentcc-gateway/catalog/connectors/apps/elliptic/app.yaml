@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "elliptic"
+version: "1.0.0"
+name: "Elliptic"
+description: "Cross-chain cryptoasset compliance and VASP risk intelligence supporting holistic bridge tracing."
+vendor:
+  name: "Elliptic"
+  domains:
+    - "elliptic.co"
+eeCategory: "research"
+group: "other"
+categories:
+  - "crypto-compliance"
+  - "aml"
+  - "regtech"
+tags:
+  - "elliptic"
+  - "holistic-screening"
+  - "cross-chain"
+  - "vasp"
+docsUrl: "https://developers.elliptic.co/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.elliptic.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

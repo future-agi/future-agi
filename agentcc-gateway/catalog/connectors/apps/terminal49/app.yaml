@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "terminal49"
+version: "1.0.0"
+name: "Terminal49"
+description: "Monitor US port container availability, Last Free Day (LFD), and customs holds via Terminal49."
+vendor:
+  name: "Terminal49"
+  domains:
+    - "terminal49.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "ocean-shipping"
+  - "ports"
+  - "drayage"
+tags:
+  - "terminal49"
+  - "lfd"
+  - "terminals"
+  - "containers"
+docsUrl: "https://terminal49.com/docs/api-docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://terminal49.com/docs/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

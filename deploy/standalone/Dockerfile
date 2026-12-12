@@ -87,6 +87,7 @@ RUN apt-get update \
         --home-dir /nonexistent --shell /usr/sbin/nologin sandbox \
     && useradd --system --uid 18061 --user-group --no-create-home \
         --home-dir /nonexistent --shell /usr/sbin/nologin objects \
+    && (id -u appuser >/dev/null 2>&1 && usermod -aG objects appuser || true) \
     && install -d -m 0700 -o root -g root /etc/futureagi/secrets
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "testiny"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/testiny/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Api-Key"
+      secret: true
+      label: "Testiny API key"
+      help: "API credential from your Testiny developer settings."
+      helpUrl: "https://www.testiny.io/docs/api/"
+  verify:
+    tool: "list_tiny_testcases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.testiny.io/docs/api/"
+    format: "openapi-3"
+    sha256: "57becbafdcc49b947317587cb9d941208897103982e1b053eacbad492a309455"
+    licence: "Vendor API specification at testiny.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.testiny.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

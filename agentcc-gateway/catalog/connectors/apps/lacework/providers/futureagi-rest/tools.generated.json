@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.lacework.net/api/v2/docs/",
+    "sha256": "261e0ab03a2a10d0b361634fcef80c3574bc7374fe8eccd018a3c6f2bb877fcc"
+  },
+  "tools": [
+    {
+      "name": "list_lw_alerts",
+      "title": "List Lacework FortiCNAPP lw alerts",
+      "description": "Retrieve a paginated list of lw alerts from Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Critical/High/Medium/Low"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lw alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lw_alert",
+      "title": "Get Lacework FortiCNAPP lw alert",
+      "description": "Fetch full details for one Lacework FortiCNAPP lw alert by lw_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Alerts/{lw_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Critical/High/Medium/Low"
+          },
+          "lw_alert_id": {
+            "type": "string",
+            "description": "Lacework FortiCNAPP lw alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "lw_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lw_alert",
+      "title": "Create Lacework FortiCNAPP lw alert",
+      "description": "Create a new lw alert record in Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/Alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Critical/High/Medium/Low"
+          },
+          "status": {
+            "type": "string",
+            "description": "Open/InProgress/Closed"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Close reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lw_alert",
+      "title": "Update Lacework FortiCNAPP lw alert",
+      "description": "Update fields on an existing Lacework FortiCNAPP lw alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/Alerts/{lw_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Critical/High/Medium/Low"
+          },
+          "lw_alert_id": {
+            "type": "string",
+            "description": "Lacework FortiCNAPP lw alert identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Open/InProgress/Closed"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Close reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "lw_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lw_policies",
+      "title": "List Lacework FortiCNAPP lw policies",
+      "description": "Retrieve a paginated list of lw policies from Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lw policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lw_policy",
+      "title": "Get Lacework FortiCNAPP lw policy",
+      "description": "Fetch full details for one Lacework FortiCNAPP lw policy by lw_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Policies/{lw_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "lw_policy_id": {
+            "type": "string",
+            "description": "Lacework FortiCNAPP lw policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "lw_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lw_policy",
+      "title": "Create Lacework FortiCNAPP lw policy",
+      "description": "Create a new lw policy record in Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/Policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "title": {
+            "type": "string",
+            "description": "LQL policy title"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "LQL query ID"
+          },
+          "severity": {
+            "type": "string",
+            "description": "Policy severity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "title",
+          "query_id",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lw_policy",
+      "title": "Delete Lacework FortiCNAPP lw policy",
+      "description": "Permanently delete a lw policy from Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/Policies/{lw_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active policies"
+          },
+          "lw_policy_id": {
+            "type": "string",
+            "description": "Lacework FortiCNAPP lw policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "lw_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lw_alert_channels",
+      "title": "List Lacework FortiCNAPP lw alert channels",
+      "description": "Retrieve a paginated list of lw alert channels from Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/AlertChannels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled channels"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lw alert channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lw_alert_channel",
+      "title": "Get Lacework FortiCNAPP lw alert channel",
+      "description": "Fetch full details for one Lacework FortiCNAPP lw alert channel by lw_alert_channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/AlertChannels/{lw_alert_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled channels"
+          },
+          "lw_alert_channel_id": {
+            "type": "string",
+            "description": "Lacework FortiCNAPP lw alert channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "lw_alert_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lw_alert_channel",
+      "title": "Create Lacework FortiCNAPP lw alert channel",
+      "description": "Create a new lw alert channel record in Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/AlertChannels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled channels"
+          },
+          "name": {
+            "type": "string",
+            "description": "Notification channel name"
+          },
+          "channel_type": {
+            "type": "string",
+            "description": "Slack/Webhook/PagerDuty"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "name",
+          "channel_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lw_alert_channel",
+      "title": "Delete Lacework FortiCNAPP lw alert channel",
+      "description": "Permanently delete a lw alert channel from Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/AlertChannels/{lw_alert_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled channels"
+          },
+          "lw_alert_channel_id": {
+            "type": "string",
+            "description": "Lacework FortiCNAPP lw alert channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "lw_alert_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lw_container_vulns",
+      "title": "List Lacework FortiCNAPP lw container vulns",
+      "description": "Retrieve a paginated list of lw container vulns from Lacework FortiCNAPP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Vulnerabilities/Containers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lw container vulns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lw_container_vuln",
+      "title": "Get Lacework FortiCNAPP lw container vuln",
+      "description": "Fetch full details for one Lacework FortiCNAPP lw container vuln by lw_container_vuln_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Vulnerabilities/Containers/{lw_container_vuln_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "lw_container_vuln_id": {
+            "type": "string",
+            "description": "Lacework FortiCNAPP lw container vuln identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "lw_container_vuln_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lw_container_vulns",
+      "title": "Search Lacework FortiCNAPP lw container vulns",
+      "description": "Search and filter Lacework FortiCNAPP lw container vulns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Vulnerabilities/Containers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lw container vulns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_lw_lql_query",
+      "title": "Execute Lacework LQL Query",
+      "description": "Run an ad-hoc Lacework Query Language query over cloud telemetry.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/Queries/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query_text": {
+            "type": "string",
+            "description": "LQL query definition"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Start ISO time"
+          },
+          "end_time": {
+            "type": "string",
+            "description": "End ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "query_text",
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suppress_lw_policy",
+      "title": "Suppress Lacework Policy Alert",
+      "description": "Create a scoped exception for a Lacework security policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/PolicyExceptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Policy ID"
+          },
+          "constraints": {
+            "type": "array",
+            "description": "Resource scope constraints",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lacework.net",
+        "required": [
+          "policy_id",
+          "constraints"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

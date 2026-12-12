@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "surveymonkey"
+version: "1.0.0"
+name: "SurveyMonkey"
+description: "Enterprise online surveys, collector links, response analytics, and contacts."
+vendor:
+  name: "SurveyMonkey"
+  domains:
+    - "surveymonkey.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "surveys"
+  - "forms"
+  - "research"
+tags:
+  - "surveymonkey"
+  - "surveys"
+  - "collectors"
+  - "responses"
+docsUrl: "https://api.surveymonkey.com/v3/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.surveymonkey.com/v3/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

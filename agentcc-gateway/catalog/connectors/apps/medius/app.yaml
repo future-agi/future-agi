@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "medius"
+version: "1.0.0"
+name: "Medius"
+description: "Autonomous AP automation, supplier onboarding, and procurement platform with AI anomaly detection."
+vendor:
+  name: "Medius"
+  domains:
+    - "medius.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ap-automation"
+  - "procurement"
+  - "enterprise"
+tags:
+  - "medius"
+  - "autonomous-ap"
+  - "sourcing"
+  - "fraud"
+docsUrl: "https://docs.medius.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.medius.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

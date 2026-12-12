@@ -1189,12 +1189,16 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 		}
 		mappedStatus := mapProviderStatus(status)
 		errType := privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		syntheticType := false
 		if errType == "" {
 			errType = defaultErrorTypeForStatus(mappedStatus)
+			syntheticType = true
 		}
 		errCode := privacy.RedactCredentials(codeStr, common.ProviderRedacted)
+		syntheticCode := false
 		if errCode == "" {
 			errCode = defaultErrorCodeForStatus(mappedStatus, status)
+			syntheticCode = true
 		}
 		// Status is what the client gets (an upstream 5xx is a 502);
 		// UpstreamStatus keeps the provider's own for the status lists.
@@ -1205,6 +1209,8 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
 			UpstreamStatus: status,
 			ProviderStatus: status,
+			SyntheticType:  syntheticType,
+			SyntheticCode:  syntheticCode,
 		}
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)
@@ -1218,20 +1224,9 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	mappedStatus := mapProviderStatus(status)
 	fallbackMsg := fmt.Sprintf("provider error (HTTP %d): %s", status, msg)
 	if msg == "" {
 		fallbackMsg = fmt.Sprintf("provider error (HTTP %d)", status)
-	}
-	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity || status == http.StatusTooManyRequests {
-		return &models.APIError{
-			Status:         mappedStatus,
-			Type:           defaultErrorTypeForStatus(mappedStatus),
-			Code:           defaultErrorCodeForStatus(mappedStatus, status),
-			Message:        fallbackMsg,
-			UpstreamStatus: status,
-			ProviderStatus: status,
-		}
 	}
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.

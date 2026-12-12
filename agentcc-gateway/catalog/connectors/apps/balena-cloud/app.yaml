@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "balena-cloud"
+version: "1.0.0"
+name: "balenaCloud"
+description: "Deploy containerized Linux edge fleets, pin OS releases, and manage device env vars on balenaCloud."
+vendor:
+  name: "balena"
+  domains:
+    - "balena.io"
+    - "balena-cloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "edge-containers"
+  - "fleet"
+tags:
+  - "balena"
+  - "docker-edge"
+  - "ota"
+  - "raspberry-pi"
+docsUrl: "https://docs.balena.io/reference/api/overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.balena.io/reference/api/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

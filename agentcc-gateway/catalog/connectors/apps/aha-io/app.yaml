@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aha-io"
+version: "1.0.0"
+name: "Aha!"
+description: "Product strategy suite for initiatives, release roadmaps, features, and ideas."
+vendor:
+  name: "Aha! Labs"
+  domains:
+    - "aha.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "product-management"
+  - "roadmaps"
+  - "ideas-portal"
+tags:
+  - "aha"
+  - "roadmaps"
+  - "ideas"
+  - "releases"
+docsUrl: "https://www.aha.io/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.aha.io/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

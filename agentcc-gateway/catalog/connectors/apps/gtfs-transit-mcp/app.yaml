@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gtfs-transit-mcp"
+version: "1.0.0"
+name: "GTFS Transit Local MCP"
+description: "Query local GTFS public transit feeds, stop timetables, and route shapes over stdio MCP."
+vendor:
+  name: "MobilityData GTFS"
+  domains:
+    - "gtfs.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "transit"
+  - "travel"
+  - "mcp-local"
+tags:
+  - "gtfs"
+  - "rail"
+  - "timetables"
+  - "stdio"
+docsUrl: "https://gtfs.org/documentation/overview/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://gtfs.org/documentation/overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

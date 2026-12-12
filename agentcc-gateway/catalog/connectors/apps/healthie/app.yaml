@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "healthie"
+version: "1.0.0"
+name: "Healthie"
+description: "Power virtual care practices, telehealth visits, charting forms, and patient billing in Healthie."
+vendor:
+  name: "Healthie"
+  domains:
+    - "gethealthie.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "telehealth"
+  - "virtual-care"
+tags:
+  - "healthie"
+  - "coaching"
+  - "charting"
+  - "superbills"
+docsUrl: "https://docs.gethealthie.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gethealthie.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

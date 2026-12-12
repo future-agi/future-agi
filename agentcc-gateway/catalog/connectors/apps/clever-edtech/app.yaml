@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clever-edtech"
+version: "1.0.0"
+name: "Clever"
+description: "Sync K-12 district SIS rosters, schools, class sections, and roster delta events via Clever."
+vendor:
+  name: "Kahoot Clever"
+  domains:
+    - "clever.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "edtech"
+  - "k12"
+  - "sis-rostering"
+tags:
+  - "clever"
+  - "rostering"
+  - "districts"
+  - "sso"
+docsUrl: "https://dev.clever.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.clever.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

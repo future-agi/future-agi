@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import ast
 import base64
+import bisect
 import copy
 import gzip
 import hashlib
 import io
 import ipaddress
+import itertools
 import json
 import logging
 import os
@@ -23,6 +25,7 @@ import time
 import tokenize
 import uuid
 import zlib
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, nullcontext
@@ -1786,7 +1789,51 @@ ALK_GUEST_SETTINGS = (
 )
 
 
-def _platform_simulator_material() -> dict[str, str]:
+def _with_ephemeral_sandbox_key(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str | None = None,
+    ttl_seconds: int | None = None,
+    extra_models: Iterable[str] = (),
+) -> dict[str, str]:
+    """Replace the shared harness gateway key with a per-run short-lived scoped key."""
+    if not run_id:
+        return simulator_env
+    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+
+    fallback_models = [
+        one.strip()
+        for one in str(simulator_env.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(
+            ","
+        )
+        if one.strip()
+    ]
+    models = [
+        str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip(),
+        str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip(),
+        str(os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "").strip(),
+        *fallback_models,
+        *extra_models,
+    ]
+    ephemeral = issue_ephemeral_sandbox_key(
+        run_id=str(run_id),
+        models=models,
+        ttl_seconds=ttl_seconds,
+    )
+    if ephemeral is None:
+        return simulator_env
+    updated = dict(simulator_env)
+    updated["AGENTCC_API_KEY"] = ephemeral.api_key
+    updated["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+    return updated
+
+
+def _platform_simulator_material(
+    *,
+    run_id: str | None = None,
+    ttl_seconds: int | None = None,
+    extra_models: Iterable[str] = (),
+) -> dict[str, str]:
     """Return control-process-only simulator config.
 
     These values come from platform deployment configuration, never the customer request.  The
@@ -1833,6 +1880,31 @@ def _platform_simulator_material() -> dict[str, str]:
     authoring_model = str(
         os.environ.get("ALK_HARNESS_MODEL") or default_authoring_model
     ).strip()
+    if run_id:
+        from simulate.services.sandbox_ephemeral_key import (
+            issue_ephemeral_sandbox_key,
+        )
+
+        fallback_models = [
+            one.strip()
+            for one in str(settings.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(
+                ","
+            )
+            if one.strip()
+        ]
+        ephemeral = issue_ephemeral_sandbox_key(
+            run_id=str(run_id),
+            models=[
+                model,
+                authoring_model,
+                agentcc_model,
+                *fallback_models,
+                *extra_models,
+            ],
+            ttl_seconds=ttl_seconds,
+        )
+        if ephemeral is not None:
+            agentcc_key = ephemeral.api_key
     values = {
         "ALK_HARNESS": backend,
         "ALK_HARNESS_MODEL": authoring_model,
@@ -2068,7 +2140,20 @@ _SOURCE_SCAN_SUFFIXES = (
     ".env.example",
 )
 _SOURCE_SCAN_NAMES = {"dockerfile", "pipfile", "package.json", "pyproject.toml"}
-_SOURCE_SCAN_SKIP_DIRS = ("/node_modules/", "/.git/", "/.venv/", "/venv/", "/dist/")
+_SOURCE_SCAN_SKIP_DIRS = (
+    "/node_modules/",
+    "/.git/",
+    "/.venv/",
+    "/venv/",
+    "/dist/",
+    "/build/",
+    "/.next/",
+    "/__pycache__/",
+    "/tests/",
+    "/test/",
+    "/__tests__/",
+    "/vendor/",
+)
 _SOURCE_SCAN_MAX_FILE_BYTES = 512 * 1024
 _SOURCE_SCAN_MAX_FILES = 4000
 
@@ -2133,14 +2218,12 @@ _VAPI_ASSISTANT_KEYS = (
     re.compile(r'"firstMessage"\s*:'),
     re.compile(r'"(?:voice|transcriber)"\s*:'),
 )
-_MANIFEST_NAMES = {"package.json", "pyproject.toml", "pipfile", "pnpm-lock.yaml"}
+_MANIFEST_NAMES = {"package.json", "pyproject.toml", "pipfile"}
 
 
 def _is_manifest(name: str) -> bool:
-    return (
-        name in _MANIFEST_NAMES
-        or name.endswith((".lock", "-lock.json"))
-        or (name.startswith("requirements") and name.endswith(".txt"))
+    return name in _MANIFEST_NAMES or (
+        name.startswith("requirements") and name.endswith(".txt")
     )
 
 
@@ -2160,8 +2243,8 @@ def _python_imports(text: str) -> set[str]:
 
 
 def _connectors_in(name: str, text: str) -> set[str]:
-    """Connectors one file shows. Packages count in manifests and lock files, imports
-    in code, the host and env names in code and config, and in any other .json only a
+    """Connectors one file shows. Packages count in manifests, imports in code,
+    the host and env names in code and config, and in any other .json only a
     Vapi assistant config. Other .txt files are data and never count."""
     signatures = _CONNECTOR_SIGNATURES.items()
     if _is_manifest(name):
@@ -2201,9 +2284,16 @@ def _strict_env_reads(name_pattern: str) -> tuple[re.Pattern[str], ...]:
 
     Matches Python ``os.environ["X"]`` (not nullable ``environ.get``/``getenv``) and
     JS/TS ``process.env.X`` / ``process.env["X"]`` (deliberately treated as required
-    even though JS ``process.env`` returns ``undefined``, matching ``_API_KEY_READS``).
+    even though JS ``process.env`` returns ``undefined``).
     """
     return (*_hard_env_reads(name_pattern), *_nullable_js_env_reads(name_pattern))
+
+
+_VERTEX_FLAG_RE = re.compile(
+    r"""\bGOOGLE_GENAI_USE_(?:VERTEXAI|ENTERPRISE)["']?\s*[=:]\s*["']?(?:1|true|yes)\b"""
+    r"""|\bvertexai\s*[=:]\s*true\b""",
+    re.IGNORECASE,
+)
 
 
 # Strong signals that the submitted agent expects Google Application Default
@@ -2222,6 +2312,7 @@ _VERTEX_ADC_SIGNATURES = (
     # Any constructor switched to Vertex: genai.Client(vertexai=True), LiveKit's
     # google.LLM(vertexai=True), langchain's ChatGoogleGenerativeAI(vertexai=True).
     re.compile(r"\bvertexai\s*=\s*True\b"),
+    _VERTEX_FLAG_RE,
 )
 
 # Config-file declarations (.env.example, YAML, Dockerfile, JSON/TOML/cfg) — never
@@ -2277,6 +2368,7 @@ def _source_texts(
     member_observer: Callable[[str, int], None] | None = None,
     max_elapsed_seconds: float | None = None,
     truncated_out: list[bool] | None = None,
+    skip_name: Callable[[str], bool] | None = None,
 ) -> Iterator[tuple[str, str]]:
     suffixes = (
         (*_SOURCE_SCAN_SUFFIXES, *extra_suffixes)
@@ -2289,6 +2381,7 @@ def _source_texts(
         if max_elapsed_seconds is not None
         else None
     )
+    folder = (subfolder or "").strip("/")
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         scanned = 0
         for member in tar:
@@ -2298,9 +2391,15 @@ def _source_texts(
                 return
             if not member.isfile():
                 continue
-            path = "/" + member.name.lower()
-            if any(skip in path for skip in _SOURCE_SCAN_SKIP_DIRS):
+            rel = member.name.removeprefix("./").removeprefix("source/")
+            if folder:
+                if rel.startswith(f"{folder}/"):
+                    below = "/" + rel[len(folder) + 1 :].lower()
+                    if any(skip in below for skip in _SOURCE_SCAN_SKIP_DIRS):
+                        continue
+            elif any(skip in ("/" + rel.lower()) for skip in _SOURCE_SCAN_SKIP_DIRS):
                 continue
+            path = "/" + member.name.lower()
             rel_path = _relative_source_path(member.name)
             if not rel_path:
                 continue
@@ -2312,6 +2411,8 @@ def _source_texts(
                 continue
             name = path.rsplit("/", 1)[-1]
             if name not in names and not name.endswith(suffixes):
+                continue
+            if skip_name is not None and skip_name(name):
                 continue
             if scanned >= _SOURCE_SCAN_MAX_FILES:
                 if truncated_out is not None:
@@ -2343,7 +2444,7 @@ def detect_source_credentials(
                 and _ADC_DECLARATION.search(code)
             ):
                 required_files.add(TARGET_GOOGLE_ADC_ALIAS)
-    except (tarfile.TarError, OSError, EOFError):
+    except (tarfile.TarError, OSError, EOFError, zlib.error):
         return [], [], scanned
     return sorted(found), sorted(required_files), scanned
 
@@ -2352,7 +2453,7 @@ _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
 # A read that raises when unset (``os.environ["X"]``), or a nullable read with no default
 # passed straight to a key argument (``api_key=os.getenv("X")``): always strictly required.
 _HARD_API_KEY_READS = (
-    *_hard_env_reads(_API_KEY),
+    re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']\s*\](?!\s*=(?!=))"""),
     re.compile(
         r"""[(,]\s*(?:api_key|api_secret|secret|token)\s*=\s*(?:os\.)?"""
         r"""(?:environ\.get|getenv)\s*\(\s*["']"""
@@ -2360,11 +2461,6 @@ _HARD_API_KEY_READS = (
         + r"""["']\s*\)(?=\s*[,)])"""
     ),
 )
-# A JS/TS ``process.env`` read is nullable (returns ``undefined`` when unset). It is
-# required when alone or for a dedicated service, while multiple model-provider keys
-# read only this way form an OR choice in preflight.
-_NULLABLE_API_KEY_READS = _nullable_js_env_reads(_API_KEY)
-_API_KEY_READS = (*_HARD_API_KEY_READS, *_NULLABLE_API_KEY_READS)
 # Any other nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so
 # its key is listed as optional: asked for, never required.
 _OPTIONAL_API_KEY_READS = (
@@ -2462,6 +2558,16 @@ def _script_code_only(text: str) -> str:
     return "".join(kept)
 
 
+def _is_test_file_name(name: str) -> bool:
+    return (
+        name.startswith("test_")
+        or name.endswith("_test.py")
+        or ".test." in name
+        or ".spec." in name
+        or name == "conftest.py"
+    )
+
+
 def detect_source_api_keys(
     archive: bytes, *, subfolder: str | None = None
 ) -> list[str]:
@@ -2469,26 +2575,576 @@ def detect_source_api_keys(
     return detect_source_api_key_reads(archive, subfolder=subfolder)[0]
 
 
+_JS_PROCESS_ENV = r"""(?:(?:globalThis|global)\.)?process\.env"""
+_JS_ENV_OBJECT = rf"""(?:{_JS_PROCESS_ENV}|import\.meta\.env|Bun\.env)"""
+_JS_ENV_DIRECT_KEY = re.compile(
+    rf"""(?<![\w$.]){_JS_ENV_OBJECT}(?:\.([A-Z][A-Z0-9_]*_API_KEY)\b"""
+    r"""|\[\s*["'`]([A-Z][A-Z0-9_]*_API_KEY)["'`]\s*\])"""
+    r"""|(?<![\w$.])Deno\.env\.get\(\s*["'`]([A-Z][A-Z0-9_]*_API_KEY)["'`]\s*\)"""
+)
+_JS_ENV_ALIAS_BIND = re.compile(
+    rf"""(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*{_JS_ENV_OBJECT}(?![\w$.\[?])"""
+)
+_JS_ENV_DESTRUCT = re.compile(
+    r"""(?<![\w$])(?:const|let|var)\s*\{([^{}]{1,4000})\}\s*=\s*"""
+    + _JS_PROCESS_ENV
+    + r"""(?![\w$.\[?])"""
+)
+_JS_ENV_DESTRUCT_ITEM = re.compile(
+    r"""\s*([A-Z][A-Z0-9_]*_API_KEY)\s*(?::\s*[A-Za-z_$][\w$]*\s*)?(=)?"""
+)
+_JS_ENV_ALIAS_KEY = re.compile(
+    r"""(?<![\w$.])([A-Za-z_$][\w$]*)(?:\?\.|\.)([A-Z][A-Z0-9_]*_API_KEY)(?![\w$])"""
+    r"""|(?<![\w$.])([A-Za-z_$][\w$]*)(?:\?\.)?\[\s*["'`]([A-Z][A-Z0-9_]*_API_KEY)["'`]\s*\]"""
+)
+_JS_FALLBACK_AFTER = re.compile(r"""\s*(?:\?\?|\|\||\?(?!\?|\.))""")
+_JS_ASSERT_AFTER = re.compile(r"""!(?!=)""")
+_JS_NEGATED_BEFORE = re.compile(r"""!\s*\Z""")
+_JS_GUARD_EXITS = r"""\)\s*(?:\{[^{}]{0,400}?)?(?:throw\b|process\.exit\s*\()"""
+_JS_GUARD_SPAN = 1000
+_JS_THROWS_AFTER = re.compile(r"""[^;{}&|]{0,400}?""" + _JS_GUARD_EXITS)
+_JS_IF_PRESENCE_BEFORE = re.compile(r"""(?:^|[;\n{])\s*(?:else\s+)?if\s*\(\s*!?\s*\Z""")
+_JS_IF_NEGATED_BEFORE = re.compile(r"""(?:^|[;\n{])\s*(?:else\s+)?if\s*\(\s*!\s*\Z""")
+_JS_COMPOUND_AFTER = re.compile(r"""\s*(?:&&|\|\|)""")
+_JS_TERNARY_BEFORE = re.compile(r"""(?<!\?)\?\s*\Z""")
+_JS_VAR_BIND_BEFORE = re.compile(
+    r"""(?<![\w$])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\Z"""
+)
+_JS_VAR_GUARD = re.compile(
+    r"""\bif\s*\(\s*!\s*([A-Za-z_$][\w$]*)(?![\w$])[^;{}&|]{0,120}?""" + _JS_GUARD_EXITS
+)
+_JS_IF_PRESENCE_BLOCK = re.compile(
+    rf"""\bif\s*\(\s*{_JS_ENV_OBJECT}(?:\.([A-Z][A-Z0-9_]*_API_KEY)\b"""
+    r"""|\[\s*["'`]([A-Z][A-Z0-9_]*_API_KEY)["'`]\s*\])\s*\)\s*\{"""
+)
+_JS_PRESENCE_BLOCKS_MAX = 64
+_JS_PRESENCE_BLOCK_CHARS = 4000
+_JS_ZOD_FIELD = re.compile(
+    r"""(?m)^[ \t]*([A-Z][A-Z0-9_]*_API_KEY)[ \t]*:[ \t]*z\.[A-Za-z]+\([^\n]{0,160}"""
+    r"""(?:\n[ \t]*\.[^\n]{0,160}){0,8}"""
+)
+_JS_ZOD_OPTIONAL = re.compile(r"""\.(?:optional|default|nullish)\s*\(""")
+_JS_ENV_SCHEMA = re.compile(
+    r"""\bcreateEnv\s*\(|\.(?:safeParse|parse)\s*\(\s*"""
+    + _JS_PROCESS_ENV
+    + r"""(?![\w$.\[])"""
+)
+_STRING_LITERAL = re.compile(
+    r'''"""(?:[^"\\]|\\.|"(?!""))*"""|\'\'\'(?:[^'\\]|\\.|'(?!''))*\'\'\''''
+    r"""|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`""",
+    re.DOTALL,
+)
+
+_PY_SDK_IMPLIED_KEY_PATTERNS: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
+    (
+        re.compile(
+            r"""\b(?:AsyncOpenAI|OpenAI|ChatOpenAI|OpenAIChat|OpenAIServerModel)\s*\("""
+        ),
+        ("OPENAI_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:AsyncAnthropic|Anthropic|ChatAnthropic)\s*\("""),
+        ("ANTHROPIC_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:ChatGoogleGenerativeAI|GoogleGenerativeAI)\s*\("""),
+        ("GOOGLE_API_KEY",),
+    ),
+    (
+        re.compile(r"""\bgenai\.Client\s*\("""),
+        ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    ),
+    (
+        re.compile(r"""\b(?:ChatGroq|Groq)\s*\("""),
+        ("GROQ_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:ChatMistralAI|Mistral)\s*\("""),
+        ("MISTRAL_API_KEY",),
+    ),
+    (
+        re.compile(r"""\bChatCohere\s*\("""),
+        ("CO_API_KEY",),
+    ),
+    (
+        re.compile(r"""\bAzureChatOpenAI\s*\("""),
+        ("AZURE_OPENAI_API_KEY",),
+    ),
+)
+_JS_SDK_IMPLIED_KEY_PATTERNS: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
+    (
+        re.compile(r"""\b(?:new\s+OpenAI|new\s+ChatOpenAI|createOpenAI)\s*\("""),
+        ("OPENAI_API_KEY",),
+    ),
+    (
+        re.compile(
+            r"""\b(?:new\s+Anthropic|new\s+ChatAnthropic|createAnthropic)\s*\("""
+        ),
+        ("ANTHROPIC_API_KEY",),
+    ),
+    (
+        re.compile(r"""\bnew\s+GoogleGenAI\s*\("""),
+        ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    ),
+    (
+        re.compile(r"""\bcreateGoogleGenerativeAI\s*\("""),
+        ("GOOGLE_GENERATIVE_AI_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:new\s+Groq|createGroq|new\s+ChatGroq)\s*\("""),
+        ("GROQ_API_KEY",),
+    ),
+    (
+        re.compile(r"""\b(?:new\s+Mistral|createMistral|new\s+ChatMistralAI)\s*\("""),
+        ("MISTRAL_API_KEY",),
+    ),
+)
+_CALL_KEY_ARG = (
+    r"""\b(?:(?:\w+_)?api_key|apiKey)\s*[=:](?!=)(?!\s*(?:None|null|undefined)\b)"""
+    r"""|\bvertexai\s*[=:](?!=)(?!\s*(?:False|false)\b)"""
+)
+_PY_CALL_KEY_ARG_PASSED = re.compile(_CALL_KEY_ARG + r"""|(?:\A|,)\s*\*\*""")
+_JS_CALL_KEY_ARG_PASSED = re.compile(_CALL_KEY_ARG + r"""|(?:\A|[,{])\s*\.\.\.""")
+_CALL_ARGS_MAX_CHARS = 1000
+_SDK_CALLS_MAX = 50
+_SDK_DEFINITION_BEFORE = re.compile(r"""\b(?:class|def|function)\s+\Z""")
+_CALL_BRACKETS = re.compile(r"""[()\[\]{}]""")
+_GOOGLE_SDK_KEYS = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY"})
+_PY_BASE_SETTINGS_KEY = re.compile(r"""^[A-Z][A-Z0-9_]*_API_KEY$""")
+_SETTINGS_ENV_NAME_MAX = 128
+
+
+def _blank_strings(code: str) -> str:
+    return _STRING_LITERAL.sub(
+        lambda m: m.group()[0] + " " * (len(m.group()) - 2) + m.group()[-1], code
+    )
+
+
+def _matching_close(code: str, start: int, limit: int) -> int | None:
+    depth = 0
+    for bracket in _CALL_BRACKETS.finditer(code, start, limit):
+        if bracket.group() in "([{":
+            depth += 1
+        elif depth:
+            depth -= 1
+        else:
+            return bracket.start()
+    return None
+
+
+def _js_presence_blocks(code: str) -> list[tuple[int, int, str]]:
+    matches = list(
+        itertools.islice(_JS_IF_PRESENCE_BLOCK.finditer(code), _JS_PRESENCE_BLOCKS_MAX)
+    )
+    if not matches:
+        return []
+    blanked = _blank_strings(code)
+    blocks: list[tuple[int, int, str]] = []
+    for match in matches:
+        start = match.end()
+        close = _matching_close(
+            blanked, start, min(len(code), start + _JS_PRESENCE_BLOCK_CHARS)
+        )
+        if close is not None:
+            blocks.append((start, close, match.group(1) or match.group(2)))
+    return blocks
+
+
+def _js_api_key_reads_in(code: str) -> tuple[set[str], set[str], set[str]]:
+    """Classify JS/TS ``*_API_KEY`` env reads into (hard, nullable, optional)."""
+    hard: set[str] = set()
+    nullable: set[str] = set()
+    optional: set[str] = set()
+    guards: dict[str, list[int]] = {}
+    for guard in _JS_VAR_GUARD.finditer(code):
+        guards.setdefault(guard.group(1), []).append(guard.start())
+    blocks = _js_presence_blocks(code)
+
+    def _guarded(name: str, end: int) -> bool:
+        positions = guards.get(name)
+        if not positions:
+            return False
+        index = bisect.bisect_left(positions, end)
+        return index < len(positions) and positions[index] < end + _JS_GUARD_SPAN
+
+    def _classify(name: str, start: int, end: int) -> None:
+        before = code[max(0, start - 60) : start]
+        if _JS_NEGATED_BEFORE.search(code, max(0, start - 8), start):
+            sole = _JS_IF_NEGATED_BEFORE.search(before) is not None
+            if sole and _JS_THROWS_AFTER.match(code, end, end + _JS_GUARD_SPAN):
+                hard.add(name)
+            elif sole and not _JS_COMPOUND_AFTER.match(code, end, end + 64):
+                optional.add(name)
+            else:
+                nullable.add(name)
+        elif _JS_FALLBACK_AFTER.match(code, end, end + 64):
+            optional.add(name)
+        elif _JS_ASSERT_AFTER.match(code, end, end + 2):
+            hard.add(name)
+        elif (
+            _JS_IF_PRESENCE_BEFORE.search(before)
+            or _JS_TERNARY_BEFORE.search(before)
+            or any(key == name and low <= start < high for low, high, key in blocks)
+        ):
+            optional.add(name)
+        else:
+            var_m = _JS_VAR_BIND_BEFORE.search(before)
+            if var_m is not None and _guarded(var_m.group(1), end):
+                hard.add(name)
+            else:
+                nullable.add(name)
+
+    for match in _JS_ENV_DIRECT_KEY.finditer(code):
+        name = next((g for g in match.groups() if g is not None), None)
+        if name:
+            _classify(name, match.start(), match.end())
+    aliases = {m.group(1) for m in _JS_ENV_ALIAS_BIND.finditer(code)} - {"process"}
+    if aliases:
+        for match in _JS_ENV_ALIAS_KEY.finditer(code):
+            alias = match.group(1) or match.group(3)
+            if alias in aliases:
+                _classify(match.group(2) or match.group(4), match.start(), match.end())
+    for match in _JS_ENV_DESTRUCT.finditer(code):
+        for item in match.group(1).split(","):
+            found = _JS_ENV_DESTRUCT_ITEM.match(item)
+            if found is not None:
+                if found.group(2):
+                    optional.add(found.group(1))
+                else:
+                    nullable.add(found.group(1))
+    if _JS_ENV_SCHEMA.search(code):
+        for match in _JS_ZOD_FIELD.finditer(code):
+            z_name = match.group(1)
+            if _JS_ZOD_OPTIONAL.search(match.group(0)):
+                optional.add(z_name)
+            else:
+                hard.add(z_name)
+    return hard, nullable, optional
+
+
+def _sdk_implied_keys(
+    code: str,
+    patterns: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...],
+    key_passed: re.Pattern[str],
+) -> tuple[set[str], set[str]]:
+    """Keys an SDK constructor reads for itself when one of its calls passes no key:
+    (required, optional). A pattern's first key is required, the rest optional."""
+    required: set[str] = set()
+    optional: set[str] = set()
+    if not any(pat.search(code) for pat, _keys in patterns):
+        return required, optional
+    blanked = _blank_strings(code)
+    for pat, keys in patterns:
+        for match in itertools.islice(pat.finditer(blanked), _SDK_CALLS_MAX):
+            if _SDK_DEFINITION_BEFORE.search(
+                blanked, max(0, match.start() - 12), match.start()
+            ):
+                continue
+            start = match.end()
+            limit = min(len(blanked), start + _CALL_ARGS_MAX_CHARS)
+            close = _matching_close(blanked, start, limit)
+            if not key_passed.search(
+                blanked[start : limit if close is None else close]
+            ):
+                required.add(keys[0])
+                optional.update(keys[1:])
+                break
+    return required, optional
+
+
+def _ast_node_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _resolve_settings_env_prefix(
+    cls: ast.ClassDef, parent_prefixes: Mapping[str, str | None]
+) -> str | None:
+    """Resolve a BaseSettings subclass's ``env_prefix``, or ``None`` if unresolvable."""
+    found = ""
+    has_explicit = False
+    for stmt in cls.body:
+        if isinstance(stmt, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "model_config" for t in stmt.targets
+        ):
+            value = stmt.value
+        elif (
+            isinstance(stmt, ast.AnnAssign)
+            and isinstance(stmt.target, ast.Name)
+            and stmt.target.id == "model_config"
+            and stmt.value is not None
+        ):
+            value = stmt.value
+        else:
+            value = None
+        if value is not None:
+            if isinstance(value, ast.Call):
+                if _ast_node_name(value.func) not in ("SettingsConfigDict", "dict"):
+                    return None
+                if value.args or any(kw.arg is None for kw in value.keywords):
+                    return None
+                for kw in value.keywords:
+                    if kw.arg == "env_prefix":
+                        if isinstance(kw.value, ast.Constant) and isinstance(
+                            kw.value.value, str
+                        ):
+                            found = kw.value.value
+                            has_explicit = True
+                        else:
+                            return None
+            elif isinstance(value, ast.Dict):
+                if any(k is None for k in value.keys):
+                    return None
+                for k, v in zip(value.keys, value.values, strict=True):
+                    if isinstance(k, ast.Constant) and k.value == "env_prefix":
+                        if isinstance(v, ast.Constant) and isinstance(v.value, str):
+                            found = v.value
+                            has_explicit = True
+                        else:
+                            return None
+            else:
+                return None
+        elif isinstance(stmt, ast.ClassDef) and stmt.name == "Config":
+            for cstmt in stmt.body:
+                cval: ast.AST | None = None
+                if isinstance(cstmt, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "env_prefix"
+                    for t in cstmt.targets
+                ):
+                    cval = cstmt.value
+                elif (
+                    isinstance(cstmt, ast.AnnAssign)
+                    and isinstance(cstmt.target, ast.Name)
+                    and cstmt.target.id == "env_prefix"
+                    and cstmt.value is not None
+                ):
+                    cval = cstmt.value
+                if cval is not None:
+                    if isinstance(cval, ast.Constant) and isinstance(cval.value, str):
+                        found = cval.value
+                        has_explicit = True
+                    else:
+                        return None
+    if not has_explicit:
+        for base in cls.bases:
+            bname = _ast_node_name(base)
+            if bname in parent_prefixes:
+                parent_prefix = parent_prefixes[bname]
+                if parent_prefix is None:
+                    return None
+                if parent_prefix:
+                    return parent_prefix
+    return found if len(found) <= _SETTINGS_ENV_NAME_MAX else None
+
+
+def _field_call_from_ann_assign(stmt: ast.AnnAssign) -> ast.Call | None:
+    if isinstance(stmt.value, ast.Call) and _ast_node_name(stmt.value.func) == "Field":
+        return stmt.value
+    if (
+        isinstance(stmt.annotation, ast.Subscript)
+        and _ast_node_name(stmt.annotation.value) == "Annotated"
+        and isinstance(stmt.annotation.slice, ast.Tuple)
+    ):
+        for elt in stmt.annotation.slice.elts[1:]:
+            if isinstance(elt, ast.Call) and _ast_node_name(elt.func) == "Field":
+                return elt
+    return None
+
+
+def _resolve_alias_expr(expr: ast.AST) -> list[str] | None:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        if len(expr.value) > _SETTINGS_ENV_NAME_MAX:
+            return []
+        return [expr.value.upper()]
+    if isinstance(expr, ast.Call) and _ast_node_name(expr.func) == "AliasChoices":
+        return []
+    return None
+
+
+def _resolve_field_env_names(
+    field_call: ast.Call | None, env_prefix: str, field_name: str
+) -> list[str] | None:
+    if field_call is not None:
+        alias_kw = {
+            kw.arg: kw.value
+            for kw in field_call.keywords
+            if kw.arg in ("env", "validation_alias", "alias")
+            and not (isinstance(kw.value, ast.Constant) and kw.value.value is None)
+        }
+        if "env" in alias_kw:
+            env = alias_kw["env"]
+            if isinstance(env, (ast.List, ast.Tuple)):
+                return []
+            return _resolve_alias_expr(env)
+        if "validation_alias" in alias_kw:
+            return _resolve_alias_expr(alias_kw["validation_alias"])
+        if "alias" in alias_kw:
+            return _resolve_alias_expr(alias_kw["alias"])
+    if len(env_prefix) + len(field_name) > _SETTINGS_ENV_NAME_MAX:
+        return []
+    return [(env_prefix + field_name).upper()]
+
+
+def _python_extra_api_key_reads_in(text: str) -> tuple[set[str], set[str]]:
+    """Extract Python BaseSettings ``*_API_KEY`` reads into (hard, optional)."""
+    hard: set[str] = set()
+    optional: set[str] = set()
+    if "BaseSettings" in text:
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError):
+            tree = None
+        if tree is not None:
+            base_settings_names = {"BaseSettings"}
+            all_classes: list[ast.ClassDef] = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module in (
+                    "pydantic_settings",
+                    "pydantic",
+                    "pydantic.v1",
+                ):
+                    for alias in node.names:
+                        if alias.name == "BaseSettings":
+                            base_settings_names.add(alias.asname or alias.name)
+                elif isinstance(node, ast.ClassDef):
+                    all_classes.append(node)
+            subclasses: dict[str, list[ast.ClassDef]] = {}
+            for cls in all_classes:
+                for base in cls.bases:
+                    subclasses.setdefault(_ast_node_name(base), []).append(cls)
+            settings_classes: list[ast.ClassDef] = []
+            seen_ids: set[int] = set()
+            known_bases = set(base_settings_names)
+            pending = deque(base_settings_names)
+            while pending:
+                for cls in subclasses.get(pending.popleft(), ()):
+                    if id(cls) in seen_ids:
+                        continue
+                    seen_ids.add(id(cls))
+                    settings_classes.append(cls)
+                    if cls.name not in known_bases:
+                        known_bases.add(cls.name)
+                        pending.append(cls.name)
+            resolved_prefixes: dict[str, str | None] = {}
+            for cls in settings_classes:
+                env_prefix = _resolve_settings_env_prefix(cls, resolved_prefixes)
+                resolved_prefixes[cls.name] = env_prefix
+                if env_prefix is None:
+                    continue
+                for stmt in cls.body:
+                    if not isinstance(stmt, ast.AnnAssign) or not isinstance(
+                        stmt.target, ast.Name
+                    ):
+                        continue
+                    field_name = stmt.target.id
+                    if field_name.startswith("_") or field_name == "model_config":
+                        continue
+                    if any(
+                        isinstance(p, ast.Name) and p.id == "ClassVar"
+                        for p in ast.walk(stmt.annotation)
+                    ):
+                        continue
+                    field_call = _field_call_from_ann_assign(stmt)
+                    env_names = _resolve_field_env_names(
+                        field_call, env_prefix, field_name
+                    )
+                    if env_names is None:
+                        continue
+                    matching = [
+                        n for n in env_names if _PY_BASE_SETTINGS_KEY.fullmatch(n)
+                    ]
+                    if not matching:
+                        continue
+                    allows_none = any(
+                        (isinstance(p, ast.Constant) and p.value is None)
+                        or (isinstance(p, ast.Name) and p.id in ("Optional", "None"))
+                        for p in ast.walk(stmt.annotation)
+                    )
+                    is_req = stmt.value is None or (
+                        isinstance(stmt.value, ast.Constant)
+                        and stmt.value.value is Ellipsis
+                    )
+                    if field_call is not None and (
+                        stmt.value is None or stmt.value is field_call
+                    ):
+                        if field_call.args:
+                            is_req = (
+                                isinstance(field_call.args[0], ast.Constant)
+                                and field_call.args[0].value is Ellipsis
+                            )
+                        else:
+                            is_req = True
+                            for kw in field_call.keywords:
+                                if kw.arg in ("default", "default_factory"):
+                                    is_req = (
+                                        kw.arg == "default"
+                                        and isinstance(kw.value, ast.Constant)
+                                        and kw.value.value is Ellipsis
+                                    )
+                                    break
+                    if len(env_names) == 1 and is_req and not allows_none:
+                        hard.add(matching[0])
+                    else:
+                        optional.update(matching)
+    return hard, optional
+
+
 def detect_source_api_key_reads(
     archive: bytes, *, subfolder: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """The API keys the code reads: required ones, optional ones read only via
-    Python nullable lookups, and required ones read only via nullable JS/TS
-    ``process.env`` lookups (eligible for a multi-model OR choice)."""
+    Python nullable lookups or JS fallback reads, and required ones read only via
+    nullable JS/TS ``process.env`` lookups (eligible for a multi-model OR choice)."""
     hard: set[str] = set()
     nullable: set[str] = set()
     optional: set[str] = set()
+    implied: set[str] = set()
+    implied_optional: set[str] = set()
+    vertex_mode = False
     try:
-        for name, text in _source_texts(archive, subfolder):
+        for name, text in _source_texts(
+            archive, subfolder, skip_name=_is_test_file_name
+        ):
             code = _code_only(name, text)
-            for read in _HARD_API_KEY_READS:
-                hard.update(read.findall(code))
-            for read in _NULLABLE_API_KEY_READS:
-                nullable.update(read.findall(code))
-            for read in _OPTIONAL_API_KEY_READS:
-                optional.update(read.findall(code))
-    except (tarfile.TarError, OSError, EOFError):
+            if _VERTEX_FLAG_RE.search(code):
+                vertex_mode = True
+            if name.endswith(_SCRIPT_SUFFIXES):
+                js_hard, js_null, js_opt = _js_api_key_reads_in(code)
+                hard.update(js_hard)
+                nullable.update(js_null)
+                optional.update(js_opt)
+                sdk_required, sdk_optional = _sdk_implied_keys(
+                    code, _JS_SDK_IMPLIED_KEY_PATTERNS, _JS_CALL_KEY_ARG_PASSED
+                )
+                implied |= sdk_required
+                implied_optional |= sdk_optional
+            elif name.endswith(".py"):
+                for read in _HARD_API_KEY_READS:
+                    hard.update(read.findall(code))
+                for read in _OPTIONAL_API_KEY_READS:
+                    optional.update(read.findall(code))
+                py_hard, py_opt = _python_extra_api_key_reads_in(text)
+                hard.update(py_hard)
+                optional.update(py_opt)
+                sdk_required, sdk_optional = _sdk_implied_keys(
+                    code, _PY_SDK_IMPLIED_KEY_PATTERNS, _PY_CALL_KEY_ARG_PASSED
+                )
+                implied |= sdk_required
+                implied_optional |= sdk_optional
+            else:
+                for read in _HARD_API_KEY_READS:
+                    hard.update(read.findall(code))
+    except (tarfile.TarError, OSError, EOFError, zlib.error):
         return [], [], []
+    if vertex_mode:
+        optional -= _GOOGLE_SDK_KEYS
+        implied -= _GOOGLE_SDK_KEYS
+        implied_optional -= _GOOGLE_SDK_KEYS
+    hard |= implied
+    optional |= implied_optional
     required = hard | nullable
     return sorted(required), sorted(optional - required), sorted(nullable - hard)
 
@@ -4901,26 +5557,38 @@ class HostedHarnessGateway:
     _provider_error: HostedHarnessError | None = None
 
     def __init__(self, *, require_provider: bool = True) -> None:
+        from simulate.services.hosted_harness_ingress import (
+            _PUBLIC_BASE_URL_DOCS_PATH,
+            _SANDBOX_NOT_CONFIGURED_MESSAGE,
+            _SANDBOX_SDK_MISSING_MESSAGE,
+        )
+
         try:
             self.client = get_sandbox_provider()
         except SandboxProviderUnavailableError as exc:
             # The provider SDK is the optional `sandbox` extra. Retrying cannot
             # install it, so this is neither a 503 nor retryable.
+            logger.warning("hosted_harness_sandbox_sdk_missing detail=%s", exc)
             error = HostedHarnessError(
                 "sandbox_sdk_missing",
-                str(exc),
+                _SANDBOX_SDK_MISSING_MESSAGE,
                 status_code=501,
                 retryable=False,
+                details={"docs_path": _PUBLIC_BASE_URL_DOCS_PATH},
             )
             if require_provider:
                 raise error from exc
             self._provider_error = error
         except SandboxProviderConfigurationError as exc:
+            logger.warning(
+                "hosted_harness_sandbox_provider_not_configured detail=%s", exc
+            )
             error = HostedHarnessError(
                 "sandbox_provider_not_configured",
-                str(exc),
+                _SANDBOX_NOT_CONFIGURED_MESSAGE,
                 status_code=503,
                 retryable=True,
+                details={"docs_path": _PUBLIC_BASE_URL_DOCS_PATH},
             )
             if require_provider:
                 raise error from exc
@@ -4969,7 +5637,13 @@ class HostedHarnessGateway:
 
         # Authoring reaches only the model provider and the source host - never the target
         # (LiveKit/Deepgram) media secrets, which belong to the execution sandbox alone.
-        simulator_env = _platform_simulator_material()
+        authoring_key_run_id = f"author-{job.id}"
+        ttl_seconds = _authoring_ttl_seconds(self.client.name)
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
+            run_id=authoring_key_run_id,
+            ttl_seconds=ttl_seconds,
+        )
 
         allowed_domains = _authoring_egress_domains(
             simulator_env,
@@ -4994,7 +5668,6 @@ class HostedHarnessGateway:
             if name not in {*PLATFORM_LIVEKIT_NAMES, *PLATFORM_DIALER_NAMES}
         }
 
-        ttl_seconds = _authoring_ttl_seconds(self.client.name)
         cpu_units, memory_mb, disk_gb = (
             harness_capacity.resolve_fixed_runtime_resources(payload["runtime"])
         )
@@ -5189,6 +5862,11 @@ class HostedHarnessGateway:
                     sandbox.delete()
                 except Exception:  # noqa: BLE001 - best-effort cleanup of throwaway sandbox
                     pass
+            from simulate.services.sandbox_ephemeral_key import (
+                revoke_ephemeral_sandbox_key,
+            )
+
+            revoke_ephemeral_sandbox_key(authoring_key_run_id)
 
     def launch(
         self,
@@ -5380,7 +6058,17 @@ class HostedHarnessGateway:
             payload = resolve_authored_connector(payload, authoring_archive)
         elif build_checkpoint_archive is not None:
             payload = resolve_authored_connector(payload, build_checkpoint_archive)
-        simulator_env = _platform_simulator_material()
+        hosted_agent_model = (
+            str(((payload.get("agent") or {}).get("config") or {}).get("model") or "")
+            if (payload.get("agent") or {}).get("connector") == "hosted_agent"
+            else ""
+        )
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
+            run_id=f"job-{job.id}",
+            ttl_seconds=_execution_ttl_seconds(payload["runtime"], self.client.name),
+            extra_models=(hosted_agent_model,) if hosted_agent_model else (),
+        )
         if release is not None:
             # The manifest froze these at submission; a run never uses later settings.
             apply_frozen_simulator(simulator_env, release.simulator)
@@ -6599,6 +7287,11 @@ class HostedHarnessGateway:
                 and self._should_retry(attempt, "infrastructure")
             )
             if sandbox is None:
+                from simulate.services.sandbox_ephemeral_key import (
+                    revoke_ephemeral_sandbox_key,
+                )
+
+                revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}")
                 job = record_cleanup(
                     attempt.id,
                     provider_ref="",
@@ -6710,7 +7403,13 @@ class HostedHarnessGateway:
         """Start the conversation process beside the job's existing harness process."""
         from simulate.services.harness_designs import design_of
 
-        simulator_env = _platform_simulator_material()
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
+            run_id=f"chat-{conversation.id}",
+            ttl_seconds=_execution_ttl_seconds(
+                job.payload["runtime"], self.client.name
+            ),
+        )
         capability = issue_conversation_capability(
             conversation,
             endpoint_base_url=endpoint_base_url,
@@ -7074,6 +7773,11 @@ class HostedHarnessGateway:
 
     def _delete_chat_sandbox(self, provider_ref: str, conversation_id: Any) -> bool:
         """True if the provider confirmed deletion or the sandbox was already gone."""
+        from simulate.services.sandbox_ephemeral_key import (
+            revoke_ephemeral_sandbox_key,
+        )
+
+        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}")
         try:
             return self.client.delete(
                 self.client.get(
@@ -7093,6 +7797,11 @@ class HostedHarnessGateway:
 
     def _discard_failed_chat_sandbox(self, sandbox: Any, conversation_id: Any) -> None:
         """Dispose of a sandbox that failed setup after taking the start claim."""
+        from simulate.services.sandbox_ephemeral_key import (
+            revoke_ephemeral_sandbox_key,
+        )
+
+        revoke_ephemeral_sandbox_key(f"chat-{conversation_id}")
         ref = str(sandbox.id)
         try:
             if self.client.delete(sandbox, timeout=120, wait=True):
@@ -7180,7 +7889,11 @@ class HostedHarnessGateway:
             if url_gym.is_website_job(job)
             else HostedSourceAcquirer().acquire(job)
         )
-        simulator_env = _platform_simulator_material()
+        simulator_env = _with_ephemeral_sandbox_key(
+            _platform_simulator_material(),
+            run_id=f"chat-{conversation.id}",
+            ttl_seconds=_chat_idle_seconds(),
+        )
         platform_host = _hostname_from_url(endpoint_base_url)
         browser_sites = browser_sites_at_pin(job.payload)
         allowed_domains = _resolved_egress_domains(
@@ -10587,6 +11300,11 @@ class HostedHarnessGateway:
                     absent = True
         if after_provider_cleanup is not None:
             after_provider_cleanup()
+        from simulate.services.sandbox_ephemeral_key import (
+            revoke_ephemeral_sandbox_key,
+        )
+
+        revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}")
         job = record_cleanup(
             attempt.id,
             provider_ref=str(attempt.provider_ref),

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "referralcandy"
+version: "1.0.0"
+name: "ReferralCandy"
+description: "Ecommerce referral marketing platform automating customer advocate links and purchase rewards."
+vendor:
+  name: "ReferralCandy"
+  domains:
+    - "referralcandy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "referral-marketing"
+  - "ecommerce-marketing"
+  - "word-of-mouth"
+tags:
+  - "referrals"
+  - "advocates"
+  - "coupons"
+  - "ecommerce"
+docsUrl: "https://www.referralcandy.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.referralcandy.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

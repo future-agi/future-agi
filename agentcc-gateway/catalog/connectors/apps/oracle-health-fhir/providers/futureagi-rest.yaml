@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "oracle-health-fhir"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/oracle-health-fhir/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Oracle Health FHIR API key"
+      help: "API credential from your Oracle Health FHIR developer settings."
+      helpUrl: "https://docs.oracle.com/en/industries/health/millennium-platform-apis/"
+  verify:
+    tool: "list_allergy_records"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.oracle.com/en/industries/health/millennium-platform-apis/"
+    format: "openapi-3"
+    sha256: "1c0168abeaebf3e2abe63e35e2f99a01f48dfba540f83c4dc965081581730ed2"
+    licence: "Vendor API specification at oracle.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.oracle.com/en/industries/health/millennium-platform-apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

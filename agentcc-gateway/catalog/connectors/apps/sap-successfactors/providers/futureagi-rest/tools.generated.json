@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.sap.com",
+    "sha256": "5daa3f8c690dfe9b156c5ec406b881f50760406ca3ef7b416b29eb559e0f9e4d"
+  },
+  "tools": [
+    {
+      "name": "list_sf_employments",
+      "title": "List SAP SuccessFactors sf employments",
+      "description": "Retrieve a paginated list of sf employments from SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/EmpEmployment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sf employments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sf_employment",
+      "title": "Get SAP SuccessFactors sf employment",
+      "description": "Fetch full details for one SAP SuccessFactors sf employment by sf_employment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/EmpEmployment/{sf_employment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_employment_id": {
+            "type": "string",
+            "description": "SAP SuccessFactors sf employment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "sf_employment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sf_employment",
+      "title": "Create SAP SuccessFactors sf employment",
+      "description": "Create a new sf employment record in SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/odata/v2/EmpEmployment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id_external": {
+            "type": "string",
+            "description": "Person external ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "person_id_external",
+          "user_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sf_employment",
+      "title": "Update SAP SuccessFactors sf employment",
+      "description": "Update fields on an existing SAP SuccessFactors sf employment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/odata/v2/EmpEmployment/{sf_employment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_employment_id": {
+            "type": "string",
+            "description": "SAP SuccessFactors sf employment identifier"
+          },
+          "person_id_external": {
+            "type": "string",
+            "description": "Person external ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "sf_employment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sf_requisitions",
+      "title": "List SAP SuccessFactors sf requisitions",
+      "description": "Retrieve a paginated list of sf requisitions from SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/JobRequisition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sf requisitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sf_requisition",
+      "title": "Get SAP SuccessFactors sf requisition",
+      "description": "Fetch full details for one SAP SuccessFactors sf requisition by sf_requisition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/JobRequisition/{sf_requisition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_requisition_id": {
+            "type": "string",
+            "description": "SAP SuccessFactors sf requisition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "sf_requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sf_requisition",
+      "title": "Create SAP SuccessFactors sf requisition",
+      "description": "Create a new sf requisition record in SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/odata/v2/JobRequisition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_req_locale": {
+            "type": "string",
+            "description": "Locale code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Requisition title"
+          },
+          "department": {
+            "type": "string",
+            "description": "Department code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "job_req_locale",
+          "title",
+          "department"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sf_requisition",
+      "title": "Update SAP SuccessFactors sf requisition",
+      "description": "Update fields on an existing SAP SuccessFactors sf requisition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/odata/v2/JobRequisition/{sf_requisition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_requisition_id": {
+            "type": "string",
+            "description": "SAP SuccessFactors sf requisition identifier"
+          },
+          "job_req_locale": {
+            "type": "string",
+            "description": "Locale code"
+          },
+          "title": {
+            "type": "string",
+            "description": "Requisition title"
+          },
+          "department": {
+            "type": "string",
+            "description": "Department code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "sf_requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sf_requisition",
+      "title": "Delete SAP SuccessFactors sf requisition",
+      "description": "Permanently delete a sf requisition from SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/odata/v2/JobRequisition/{sf_requisition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_requisition_id": {
+            "type": "string",
+            "description": "SAP SuccessFactors sf requisition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "sf_requisition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sf_candidates",
+      "title": "List SAP SuccessFactors sf candidates",
+      "description": "Retrieve a paginated list of sf candidates from SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/Candidate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sf candidates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sf_candidate",
+      "title": "Get SAP SuccessFactors sf candidate",
+      "description": "Fetch full details for one SAP SuccessFactors sf candidate by sf_candidate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/Candidate/{sf_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_candidate_id": {
+            "type": "string",
+            "description": "SAP SuccessFactors sf candidate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "sf_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sf_candidate",
+      "title": "Create SAP SuccessFactors sf candidate",
+      "description": "Create a new sf candidate record in SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/odata/v2/Candidate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Candidate first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Candidate last name"
+          },
+          "primary_email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "primary_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sf_candidate",
+      "title": "Update SAP SuccessFactors sf candidate",
+      "description": "Update fields on an existing SAP SuccessFactors sf candidate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/odata/v2/Candidate/{sf_candidate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sf_candidate_id": {
+            "type": "string",
+            "description": "SAP SuccessFactors sf candidate identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Candidate first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Candidate last name"
+          },
+          "primary_email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "sf_candidate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_employee_time_entries",
+      "title": "List SAP SuccessFactors employee time entries",
+      "description": "Retrieve a paginated list of employee time entries from SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/EmployeeTime"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum employee time entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_employee_time_entry",
+      "title": "Get SAP SuccessFactors employee time entry",
+      "description": "Fetch full details for one SAP SuccessFactors employee time entry by employee_time_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/EmployeeTime/{employee_time_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_time_entry_id": {
+            "type": "string",
+            "description": "SAP SuccessFactors employee time entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "employee_time_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_employee_time_entry",
+      "title": "Create SAP SuccessFactors employee time entry",
+      "description": "Create a new employee time entry record in SAP SuccessFactors.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/odata/v2/EmployeeTime"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "time_type": {
+            "type": "string",
+            "description": "Absence time type code"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "user_id",
+          "time_type",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sf_org_chart",
+      "title": "Fetch SuccessFactors org positions",
+      "description": "Query active headcount positions and reporting hierarchy via OData.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/odata/v2/Position"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Department filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_sf_goal_update",
+      "title": "Update SuccessFactors goal progress",
+      "description": "Update completion percentage on an employee's performance goal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/odata/v2/Goal_1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "goal_id": {
+            "type": "integer",
+            "description": "Goal ID"
+          },
+          "done_percent": {
+            "type": "number",
+            "description": "Percent complete 0-100"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.successfactors.com",
+        "required": [
+          "goal_id",
+          "done_percent"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

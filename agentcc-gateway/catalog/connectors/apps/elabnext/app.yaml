@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "elabnext"
+version: "1.0.0"
+name: "eLabNext"
+description: "Manage biobanking sample barcodes, storage compartments, SOPs, and lab workflows in eLabNext."
+vendor:
+  name: "Eppendorf eLabNext"
+  domains:
+    - "elabnext.com"
+    - "elabjournal.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "biotech"
+  - "lims"
+  - "sample-tracking"
+tags:
+  - "elabnext"
+  - "eppendorf"
+  - "barcodes"
+  - "samples"
+docsUrl: "https://www.elabnext.com/api-documentation/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.elabnext.com/api-documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

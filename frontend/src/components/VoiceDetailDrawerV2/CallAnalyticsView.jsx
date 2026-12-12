@@ -725,14 +725,20 @@ const CallAnalyticsView = ({
 }) => {
   const metrics = useMemo(() => {
     const turns = enrichTurns(transcript);
-    return computeCallMetrics(turns);
-  }, [transcript]);
+    return computeCallMetrics(turns, {
+      ttfwMs: apiMetrics?.ttfwMs,
+      mediaConnectedOffsetMs: apiMetrics?.mediaConnectedOffsetMs,
+    });
+  }, [transcript, apiMetrics?.ttfwMs, apiMetrics?.mediaConnectedOffsetMs]);
 
-  // A length alone isn't analytics: it only fills the strip's Duration.
+  // A length or media offset alone isn't analytics: length only fills the strip's Duration.
   const hasApiMetrics =
     apiMetrics &&
     Object.entries(apiMetrics).some(
-      ([key, v]) => key !== "durationSeconds" && v != null,
+      ([key, v]) =>
+        key !== "durationSeconds" &&
+        key !== "mediaConnectedOffsetMs" &&
+        v != null,
     );
 
   const hasAny =
@@ -827,6 +833,8 @@ CallAnalyticsView.propTypes = {
     aiInterruptionCount: PropTypes.number,
     avgStopTimeAfterInterruptionMs: PropTypes.number,
     durationSeconds: PropTypes.number,
+    ttfwMs: PropTypes.number,
+    mediaConnectedOffsetMs: PropTypes.number,
   }),
 };
 

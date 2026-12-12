@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tettra"
+version: "1.0.0"
+name: "Tettra"
+description: "Internal knowledge management wiki with Slack Q&A, categories, and page experts."
+vendor:
+  name: "Tettra"
+  domains:
+    - "tettra.com"
+    - "tettra.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "knowledge-base"
+  - "internal-qa"
+  - "wiki"
+tags:
+  - "tettra"
+  - "wiki"
+  - "categories"
+  - "qa"
+docsUrl: "https://help.tettra.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.tettra.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

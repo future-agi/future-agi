@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "rebuy-engine"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rebuy-engine/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Rebuy-Api-Key"
+      secret: true
+      label: "Rebuy API key"
+      help: "API credential from your Rebuy developer settings."
+      helpUrl: "https://docs.rebuyengine.com/reference"
+  verify:
+    tool: "list_rebuy_widgets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.rebuyengine.com/reference"
+    format: "openapi-3"
+    sha256: "0a93c19639b1035645c3c0ae262c3c2e0c8852a414b4f982452fef1eab3a02c0"
+    licence: "Vendor API specification at rebuyengine.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.rebuyengine.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cleanlab-studio"
+version: "1.0.0"
+name: "Cleanlab Studio"
+description: "Automated label error detection, outlier curation, and trust scoring for AI data."
+vendor:
+  name: "Cleanlab"
+  domains:
+    - "cleanlab.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-quality"
+  - "training-data"
+  - "data-curation"
+tags:
+  - "cleanlab"
+  - "label-errors"
+  - "trust-score"
+  - "data-centric"
+docsUrl: "https://help.cleanlab.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.cleanlab.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

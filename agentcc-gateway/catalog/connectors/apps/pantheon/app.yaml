@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pantheon"
+version: "1.0.0"
+name: "Pantheon"
+description: "WebOps CMS hosting platform powering WordPress and Drupal sites, Multidev branches, and CDN."
+vendor:
+  name: "Pantheon Systems"
+  domains:
+    - "pantheon.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cms-hosting"
+  - "webops"
+  - "wordpress-drupal"
+tags:
+  - "webops"
+  - "drupal"
+  - "wordpress"
+  - "multidev"
+docsUrl: "https://docs.pantheon.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pantheon.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

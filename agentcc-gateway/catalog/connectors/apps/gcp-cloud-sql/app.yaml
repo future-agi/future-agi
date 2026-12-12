@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "gcp-cloud-sql"
+version: "1.0.0"
+name: "Google Cloud SQL"
+description: "Administer Google Cloud SQL PostgreSQL, MySQL, and SQL Server instances, databases, and backups."
+vendor:
+  name: "Google Cloud"
+  domains:
+    - "cloud.google.com"
+    - "googleapis.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "relational-db"
+  - "gcp"
+  - "databases"
+tags:
+  - "gcp"
+  - "cloud-sql"
+  - "postgres"
+  - "mysql"
+docsUrl: "https://cloud.google.com/sql/docs/postgres/admin-api/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/sql/docs/postgres/admin-api/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

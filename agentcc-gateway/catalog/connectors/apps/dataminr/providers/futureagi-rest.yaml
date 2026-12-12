@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dataminr"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dataminr/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dataminr Pulse API key"
+      help: "API credential from your Dataminr Pulse developer settings."
+      helpUrl: "https://developer.dataminr.com/"
+  verify:
+    tool: "list_pulse_lists"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.dataminr.com/"
+    format: "openapi-3"
+    sha256: "3e4032440d8c9dbc449e2497f134e4fc5b60c65118629815b60d7a1e9b54461c"
+    licence: "Vendor API specification at dataminr.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.dataminr.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

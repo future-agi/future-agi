@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "codecov"
+version: "1.0.0"
+name: "Codecov"
+description: "Inspect Codecov repository line coverage, branch trends, PR diffs, flags, and component coverage."
+vendor:
+  name: "Sentry"
+  domains:
+    - "codecov.io"
+    - "codecov.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-coverage"
+  - "qa-testing"
+  - "ci-cd"
+tags:
+  - "codecov"
+  - "coverage"
+  - "flags"
+  - "pull-requests"
+docsUrl: "https://docs.codecov.com/reference/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.codecov.com/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

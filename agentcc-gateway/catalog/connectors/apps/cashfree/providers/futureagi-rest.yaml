@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "cashfree"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cashfree/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-client-secret"
+      secret: true
+      label: "Cashfree Payments API key"
+      help: "API credential from your Cashfree Payments developer settings."
+      helpUrl: "https://www.cashfree.com/docs/api-reference/pg/latest"
+  verify:
+    tool: "list_cf_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.cashfree.com/docs/api-reference/pg/latest"
+    format: "openapi-3"
+    sha256: "553e40cd5286b1350afcb465799cc1482146379b8410a82e5fd90fc26fdf836e"
+    licence: "Vendor API specification at cashfree.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.cashfree.com/docs/api-reference/pg/latest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

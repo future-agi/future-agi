@@ -231,12 +231,15 @@ def test_prompt_run_boolean_is_run_and_failed_status_reporting(
     fake_ws = MagicMock()
     cache.clear()
 
-    # 1. Provider failure with boolean is_run=True must execute run_prompt and report status="failed"
+    # 1. Provider failure with boolean is_run=True must execute run_prompt and report
+    # status="failed" using safe backend-authored error copy (never raw internal str(e)).
     with (
         patch("model_hub.views.prompt_template.close_old_connections"),
         patch(
             "model_hub.views.prompt_template.RunPrompt.litellm_response",
-            side_effect=RuntimeError("Upstream 401: Invalid API key provided"),
+            side_effect=RuntimeError(
+                "internal secret traceback https://internal.svc/key=123"
+            ),
         ) as mock_llm,
     ):
         view.run(
@@ -263,7 +266,9 @@ def test_prompt_run_boolean_is_run_and_failed_status_reporting(
     assert status_resp.status_code == 200, status_resp.content
     result = status_resp.json()["result"]
     assert result["status"] == "failed"
-    assert "Invalid API key provided" in (result["error_message"] or "")
+    assert "unexpected error" in (result["error_message"] or "").lower()
+    assert "internal.svc" not in (result["error_message"] or "")
+    assert "key=123" not in (result["error_message"] or "")
 
     # 2. Subsequent successful run with boolean is_run=True clears prior error and completes
     with (

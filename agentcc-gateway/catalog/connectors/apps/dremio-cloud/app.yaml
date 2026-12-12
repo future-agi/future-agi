@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "dremio-cloud"
+version: "1.0.0"
+name: "Dremio Cloud"
+description: "Unified Apache Iceberg lakehouse engine with autonomous reflections and SQL."
+vendor:
+  name: "Dremio"
+  domains:
+    - "dremio.com"
+    - "dremio.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "lakehouse"
+  - "apache-iceberg"
+  - "sql-engine"
+tags:
+  - "dremio"
+  - "iceberg"
+  - "reflections"
+  - "lakehouse"
+docsUrl: "https://docs.dremio.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dremio.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

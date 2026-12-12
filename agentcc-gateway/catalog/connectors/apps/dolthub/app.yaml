@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dolthub"
+version: "1.0.0"
+name: "DoltHub"
+description: "Query and manage DoltHub version-controlled SQL databases, branches, pull requests, and merges."
+vendor:
+  name: "DoltHub"
+  domains:
+    - "dolthub.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "versioned-sql"
+  - "databases"
+  - "mysql-compatible"
+tags:
+  - "dolt"
+  - "git-for-data"
+  - "branches"
+  - "sql"
+docsUrl: "https://docs.dolthub.com/interfaces/dolthub-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dolthub.com/interfaces/dolthub-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
