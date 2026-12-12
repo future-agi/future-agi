@@ -308,3 +308,92 @@ describe("ConnectCodeForm values to fix", () => {
     );
   });
 });
+
+describe("ConnectCodeForm entry file", () => {
+  const OFFERED = {
+    ...UPLOAD_PICKED,
+    entry: "src/main.ts",
+    entryOptions: [
+      { path: "src/main.ts", reason: "picked" },
+      { path: "src/server.ts", reason: "start_command" },
+    ],
+  };
+  const entryInput = () =>
+    within(screen.getByTestId("entry-picker")).getByRole("combobox");
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    preflightHarnessJob.mockReset();
+    createHarnessJob.mockReset();
+    preflightHarnessJob.mockResolvedValue(PASS_PREFLIGHT);
+  });
+
+  it("shows the folder with its entry and lists the entries the scan offered", () => {
+    renderForm("upload", OFFERED);
+
+    expect(screen.getByTestId("form-source-line")).toHaveTextContent(
+      "support-agent · src/main.ts · Change",
+    );
+    fireEvent.mouseDown(entryInput());
+    expect(
+      screen.getByRole("option", { name: /src\/server\.ts/ }),
+    ).toHaveTextContent("Dockerfile start command");
+  });
+
+  it("builds from the entry picked", async () => {
+    createHarnessJob.mockResolvedValueOnce({ job: { job_id: "job-1" } });
+    renderForm("upload", OFFERED);
+    fireEvent.mouseDown(entryInput());
+    fireEvent.click(screen.getByRole("option", { name: /src\/server\.ts/ }));
+
+    await preflightThenBuild();
+
+    expect(preflightHarnessJob.mock.calls[0][0].metadata.agent_entry).toBe(
+      "src/server.ts",
+    );
+    expect(createHarnessJob.mock.calls[0][0].metadata.agent_entry).toBe(
+      "src/server.ts",
+    );
+  });
+
+  it("builds from a typed entry file", async () => {
+    createHarnessJob.mockResolvedValueOnce({ job: { job_id: "job-1" } });
+    renderForm("upload", OFFERED);
+    fireEvent.change(entryInput(), { target: { value: "bin/run.ts" } });
+
+    await preflightThenBuild();
+
+    expect(createHarnessJob.mock.calls[0][0].metadata.agent_entry).toBe(
+      "bin/run.ts",
+    );
+  });
+
+  it("keeps preflight off for a typed path that is not a relative file path", () => {
+    renderForm("upload", OFFERED);
+    fireEvent.change(entryInput(), { target: { value: "../server.ts" } });
+
+    expect(entryInput()).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
+  });
+
+  it("builds a new agent, not the connected one, once another entry is picked", () => {
+    renderForm("github", {
+      ...CONNECTED_PICKED,
+      entryOptions: [
+        { path: "agent.py", reason: "picked" },
+        { path: "server.py", reason: "serves" },
+      ],
+    });
+    expect(screen.getByTestId("connected-agent-keys")).toBeInTheDocument();
+
+    fireEvent.mouseDown(entryInput());
+    fireEvent.click(screen.getByRole("option", { name: /server\.py/ }));
+
+    expect(screen.queryByTestId("connected-agent-keys")).toBeNull();
+    expect(screen.getByTestId("form-source-line")).toHaveTextContent(
+      "acme/support · server.py · Change",
+    );
+  });
+});

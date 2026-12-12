@@ -27411,6 +27411,22 @@ export const AgentScanResponseApiStatus = {
   failed: "failed",
 } as const;
 
+export type FoundAgentEntryOptionApiReason =
+  (typeof FoundAgentEntryOptionApiReason)[keyof typeof FoundAgentEntryOptionApiReason];
+
+export const FoundAgentEntryOptionApiReason = {
+  start_command: "start_command",
+  serves: "serves",
+  picked: "picked",
+  runnable: "runnable",
+} as const;
+
+export interface FoundAgentEntryOptionApi {
+  /** @minLength 1 */
+  readonly path?: string;
+  readonly reason?: FoundAgentEntryOptionApiReason;
+}
+
 export interface FoundAgentFrameworkApi {
   /** @minLength 1 */
   readonly name?: string;
@@ -27440,6 +27456,7 @@ export interface FoundAgentApi {
   readonly subfolder?: string;
   /** @minLength 1 */
   readonly entry?: string;
+  readonly entry_options?: readonly FoundAgentEntryOptionApi[];
   framework?: FoundAgentFrameworkApi;
   readonly confidence?: FoundAgentApiConfidence;
   readonly evidence?: readonly string[];
@@ -40648,6 +40665,11 @@ export interface HarnessSourceApi {
    * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
    */
   subfolder?: string;
+  /**
+   * @maxLength 512
+   * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
+   */
+  entry?: string;
   archive_artifact_id?: string;
   bundle_artifact_id?: string;
   /** @minLength 1 */

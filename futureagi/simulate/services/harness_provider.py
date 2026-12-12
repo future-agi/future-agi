@@ -51,6 +51,8 @@ from simulate.models import (
 from simulate.selectors.agent_environments import in_scope, listed_environment_jobs
 from simulate.selectors.run_cost import run_cost_detail
 from simulate.selectors.runs import user_runs
+from simulate.serializers.agent_reading import clean_entry_options
+from simulate.serializers.harness_job import source_entry
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
@@ -649,7 +651,13 @@ def _connected_build_source(runtime: Any, payload: dict[str, Any]) -> dict[str, 
                 runtime.agent_version, agent["connector"], agent.get("config") or {}
             )
         return dict(payload.get("source") or {})
-    return {**(payload.get("source") or {}), **version_source(runtime)}
+    source = {**(payload.get("source") or {}), **version_source(runtime)}
+    entry = source_entry((runtime.agent_payload or {}).get("entry")) or source_entry(
+        (payload.get("metadata") or {}).get("agent_entry")
+    )
+    if entry:
+        source["entry"] = entry
+    return source
 
 
 def _with_reused_agent_names(runtime: Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -2382,6 +2390,13 @@ def _scan_required_env_names(
                 item
                 for item in agents
                 if _normalize_scan_subfolder(item.get("entry")) == wanted_entry
+            ] or [
+                item
+                for item in agents
+                if any(
+                    option["path"] == wanted_entry
+                    for option in clean_entry_options(item.get("entry_options"))
+                )
             ]
             matched = next(
                 (item for item in named if item in in_folder),
@@ -3910,6 +3925,14 @@ class HostedHarnessProvider:
             admitted = None
         connected_build = connected_runtime is not None
         source = payload.get("source") or {}
+        named_entry = source_entry((payload.get("metadata") or {}).get("agent_entry"))
+        if (
+            source.get("kind") in {"github", "archive"}
+            and named_entry
+            and not source.get("entry")
+        ):
+            source = {**source, "entry": named_entry}
+            payload["source"] = source
         if (
             not connected_build
             and source.get("kind") == "github"

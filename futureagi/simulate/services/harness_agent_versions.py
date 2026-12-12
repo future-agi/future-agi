@@ -45,6 +45,7 @@ from simulate.serializers.harness_job import (
     CONNECTOR_ALIASES,
     SETTLED_PROVIDER_CONNECTORS,
     present_provider_aliases,
+    source_entry,
 )
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
@@ -692,6 +693,9 @@ def apply_agent_version(
     }
     if access.get("installation_id"):
         source["installation_id"] = access["installation_id"]
+    entry = source_entry(stored.get("entry"))
+    if entry:
+        source["entry"] = entry
     if current.get("environment_values"):
         # Plain settings the environment was built with; not part of the agent.
         source["environment_values"] = copy.deepcopy(current["environment_values"])
@@ -5639,6 +5643,9 @@ def ensure_environment_agent(
             agent_type=_connector_agent_type(connector),
             **_definition_columns(payload),
         )
+    entry = source_entry((payload.get("source") or {}).get("entry")) or source_entry(
+        metadata.get("agent_entry")
+    )
     version = create_agent_version(
         definition,
         parent=None,
@@ -5650,6 +5657,7 @@ def ensure_environment_agent(
         agent_payload={
             **legacy_agent_payload(payload),
             "definition_owner": "environment",
+            **({"entry": entry} if entry else {}),
         },
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),

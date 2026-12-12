@@ -59,6 +59,13 @@ import {
 } from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
+import EntryPicker from "./EntryPicker";
+import {
+  REPO_ENTRY_HELP,
+  entryError,
+  entryOptionsOf,
+  pickedEntry,
+} from "./entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { githubSource } from "./githubSource";
 import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
@@ -612,6 +619,7 @@ export default function GitHubConnectFlow({
   const [picked, setPicked] = useState(draft.picked || null);
   const [manual, setManual] = useState(!!draft.manual);
   const [subfolder, setSubfolder] = useState(draft.subfolder || "");
+  const [entryPick, setEntryPick] = useState(draft.entryPick || null);
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
@@ -643,6 +651,7 @@ export default function GitHubConnectFlow({
       picked,
       manual,
       subfolder,
+      entryPick,
       name,
       named,
       tracingProject,
@@ -667,6 +676,7 @@ export default function GitHubConnectFlow({
     picked,
     manual,
     subfolder,
+    entryPick,
     name,
     named,
     tracingProject,
@@ -775,7 +785,22 @@ export default function GitHubConnectFlow({
   const chosenFolder = normalizeSubfolder(
     manual ? subfolder : picked?.subfolder,
   );
-  const chosenEntry = manual ? "" : picked?.entry || "";
+  const scanEntry = manual ? "" : picked?.entry || "";
+  const entryOptions = manual ? [] : entryOptionsOf(picked);
+  const entryKey = JSON.stringify([
+    scanId,
+    manual,
+    manual ? "" : picked?.name,
+    manual ? "" : picked?.subfolder,
+    scanEntry,
+  ]);
+  const typedEntry = entryPick?.key === entryKey ? entryPick.path : scanEntry;
+  const chosenEntry = pickedEntry(typedEntry, scanEntry);
+  const entryProblem = entryError(typedEntry, {
+    folder: chosenFolder,
+    options: entryOptions,
+  });
+  const pickEntry = (path) => setEntryPick({ key: entryKey, path });
   const scannedAgents = scan.data?.agents;
   const folderEnvNames = useMemo(
     () => (manual ? scannedEnvNames(scannedAgents, chosenFolder) : []),
@@ -790,7 +815,7 @@ export default function GitHubConnectFlow({
     scanSource,
     scanId,
     chosenFolder,
-    chosenEntry,
+    scanEntry,
     manual,
   );
   let envNames = picked?.envNames || [];
@@ -879,6 +904,7 @@ export default function GitHubConnectFlow({
     missingFileNames.length > 0 && credentials.secretFiles.length === 0;
   const checkedInputs = JSON.stringify([
     selection,
+    chosenEntry,
     name,
     credentials.values,
     credentials.extra,
@@ -914,6 +940,7 @@ export default function GitHubConnectFlow({
           ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
         },
         entry: chosenEntry,
+        entryOptions,
         envNames,
         requiredEnvNames: scanRequiredEnvNames,
         requiredEnvChoices: scanRequiredEnvChoices,
@@ -1075,6 +1102,9 @@ export default function GitHubConnectFlow({
           onSubfolder={setSubfolder}
           onBack={() => setManual(false)}
           error={subfolderError}
+          entry={typedEntry}
+          onEntry={pickEntry}
+          entryError={subfolderError ? null : entryProblem}
         />
       );
     } else if (scanCurrent || (scanKey && startScan.isPending)) {
@@ -1152,7 +1182,8 @@ export default function GitHubConnectFlow({
         {found}
       </>
     );
-    const ready = scanCurrent && (manual ? !subfolderError : !!picked);
+    const ready =
+      scanCurrent && (manual ? !subfolderError && !entryProblem : !!picked);
     actionDisabled = !ready || !canConnect;
     if (!canConnect) {
       hint = "You don't have permission to connect agents";
@@ -1161,6 +1192,8 @@ export default function GitHubConnectFlow({
         mode === "app" ? "Choose a repository" : "Paste the repository link";
     } else if (subfolderError) {
       hint = subfolderError;
+    } else if (manual && scanCurrent && entryProblem) {
+      hint = entryProblem;
     } else if (!ready) {
       hint = "Pick the agent to connect";
     } else {
@@ -1185,8 +1218,17 @@ export default function GitHubConnectFlow({
     body = (
       <>
         <SourceLine
-          where={`${scanSource?.repository || ""}${scanSource?.ref ? ` at ${scanSource.ref}` : ""}${chosenFolder ? ` · ${chosenFolder}/` : ""}`}
+          where={`${scanSource?.repository || ""}${scanSource?.ref ? ` at ${scanSource.ref}` : ""}${chosenFolder ? ` · ${chosenFolder}/` : ""}${chosenEntry ? ` · ${chosenEntry}` : ""}`}
           onChange={backToPick}
+        />
+        <EntryPicker
+          value={typedEntry}
+          onChange={pickEntry}
+          options={entryOptions}
+          error={entryProblem}
+          placeholder={chosenFolder ? `${chosenFolder}/main.py` : "main.py"}
+          helper={REPO_ENTRY_HELP}
+          disabled={connect.isPending}
         />
         <AgentDetails
           name={name}
@@ -1253,8 +1295,10 @@ export default function GitHubConnectFlow({
               error: check.error,
               readyToSubmit: check.ready,
             }}
-            canRun={!!name.trim() && canConnect}
-            blockedReason={name.trim() ? null : NAME_FIRST_REASON}
+            canRun={!!name.trim() && !entryProblem && canConnect}
+            blockedReason={
+              entryProblem || (name.trim() ? null : NAME_FIRST_REASON)
+            }
             onRun={() => check.run(checkSource())}
             readyTitle="Ready to connect"
           />
@@ -1266,18 +1310,21 @@ export default function GitHubConnectFlow({
         </Stack>
       </>
     );
-    hint = !name.trim()
-      ? "Name the agent"
-      : projectMissing
-        ? "Pick a tracing project"
-        : !connectable
-          ? check.keys?.blocked
-            ? check.keys.reason
-            : check.status === "done" || check.status === "error"
-              ? "Fix what preflight found, then run it again"
-              : "Run preflight first"
-          : "We read the agent once it's connected";
-    const connectBlocked = !name.trim() || projectMissing || !connectable;
+    hint = entryProblem
+      ? entryProblem
+      : !name.trim()
+        ? "Name the agent"
+        : projectMissing
+          ? "Pick a tracing project"
+          : !connectable
+            ? check.keys?.blocked
+              ? check.keys.reason
+              : check.status === "done" || check.status === "error"
+                ? "Fix what preflight found, then run it again"
+                : "Run preflight first"
+            : "We read the agent once it's connected";
+    const connectBlocked =
+      !!entryProblem || !name.trim() || projectMissing || !connectable;
     const connectDisabled =
       connectBlocked ||
       !canConnect ||

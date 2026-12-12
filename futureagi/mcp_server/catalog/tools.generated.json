@@ -11141,6 +11141,19 @@
                   }
                 ]
               },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "archive_artifact_id": {
                 "anyOf": [
                   {
@@ -11946,6 +11959,19 @@
                 "anyOf": [
                   {
                     "title": "Subfolder",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
                     "type": "string",
                     "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512

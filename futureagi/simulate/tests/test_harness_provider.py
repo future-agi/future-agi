@@ -3117,6 +3117,37 @@ def test_scan_required_names_match_nothing_when_the_named_entry_is_not_listed(
 
 
 @pytest.mark.django_db
+def test_scan_required_names_follow_an_entry_the_scan_offered(organization):
+    AgentScan.no_workspace_objects.create(
+        organization=organization,
+        status=AgentScan.Status.FOUND,
+        source=_ARCHIVE_SOURCE,
+        report={
+            "agents": [
+                {
+                    "subfolder": "",
+                    "entry": "src/main.ts",
+                    "entry_options": [
+                        {"path": "src/main.ts", "reason": "picked"},
+                        {"path": "src/server.ts", "reason": "start_command"},
+                    ],
+                    "required_env_names": ["SERVER_KEY"],
+                }
+            ]
+        },
+    )
+    payload = {
+        "source": _ARCHIVE_SOURCE,
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "metadata": {"agent_entry": "src/server.ts"},
+    }
+
+    assert harness_provider._scan_required_env_names(organization, payload) == [
+        "SERVER_KEY"
+    ]
+
+
+@pytest.mark.django_db
 def test_scan_required_names_prefer_the_entry_in_the_picked_folder(organization):
     AgentScan.no_workspace_objects.create(
         organization=organization,
