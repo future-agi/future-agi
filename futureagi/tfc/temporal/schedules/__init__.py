@@ -13,6 +13,7 @@ Pattern:
 # Config (no temporalio)
 import importlib.util
 
+from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES, get_ee_cloud_schedules
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
@@ -40,6 +41,7 @@ ALL_SCHEDULES = [
     *TRACER_SCHEDULES,
     *SIMULATE_SCHEDULES,
     *INTEGRATION_SCHEDULES,
+    *AGENTCC_MANAGED_SCHEDULES,
     *BILLING_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *RETENTION_SCHEDULES,
@@ -112,6 +114,7 @@ __all__ = [
     "TRACER_SCHEDULES",
     "SIMULATE_SCHEDULES",
     "INTEGRATION_SCHEDULES",
+    "AGENTCC_MANAGED_SCHEDULES",
     "BILLING_SCHEDULES",
     "get_ee_cloud_schedules",
     "get_all_schedules",
