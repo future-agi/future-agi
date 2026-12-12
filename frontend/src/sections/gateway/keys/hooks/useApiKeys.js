@@ -14,7 +14,9 @@ export function normalizeApiKey(key) {
   const expiresAt = key.expiresAt ?? key.expires_at ?? null;
   const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
   const status =
-    key.status === "active" && !Number.isNaN(expiresMs) && expiresMs <= Date.now()
+    key.status === "active" &&
+    !Number.isNaN(expiresMs) &&
+    expiresMs <= Date.now()
       ? "expired"
       : key.status;
 

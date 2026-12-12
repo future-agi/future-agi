@@ -475,33 +475,31 @@ export default function WorldFitReport({
             each world tool with yours.
           </Typography>
 
-      {!counting &&
-        fit.rows
-          .filter((row) => row.agent && row.missing_fields?.length)
-          .map((row) => (
-            <Typography
-              key={row.world}
-              sx={{ ...T12, color: "status.warning.fg" }}
-            >
-              {`${row.agent} is missing fields needed by some cases for ${row.world}: ${row.missing_fields.join(", ")}. Adapt to review how these inputs are supplied, or change the pairing or agent. Failed cases cannot be excluded from a run.`}
-            </Typography>
-          ))}
+          {!counting &&
+            fit.rows
+              .filter((row) => row.agent && row.missing_fields?.length)
+              .map((row) => (
+                <Typography
+                  key={row.world}
+                  sx={{ ...T12, color: "status.warning.fg" }}
+                >
+                  {`${row.agent} is missing fields needed by some cases for ${row.world}: ${row.missing_fields.join(", ")}. Adapt to review how these inputs are supplied, or change the pairing or agent. Failed cases cannot be excluded from a run.`}
+                </Typography>
+              ))}
 
-
-      <Stack spacing={1.5}>
-        {GROUPS.map((group) => (
-          <ToolGroup
-            key={group}
-            group={group}
-            rows={rowsOf[group]}
-            open={open[group]}
-            columns={group === columnsIn}
-            onToggle={() => toggle(group)}
-            {...groupProps}
-          />
-        ))}
-      </Stack>
-
+          <Stack spacing={1.5}>
+            {GROUPS.map((group) => (
+              <ToolGroup
+                key={group}
+                group={group}
+                rows={rowsOf[group]}
+                open={open[group]}
+                columns={group === columnsIn}
+                onToggle={() => toggle(group)}
+                {...groupProps}
+              />
+            ))}
+          </Stack>
         </>
       )}
 

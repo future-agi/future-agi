@@ -697,10 +697,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     : requiresMappingReview
       ? "Required tool inputs are missing. Adapt to review the mapping, or change the pairing or agent before running."
       : none
-      ? "Nothing can be measured yet. Pair a world tool, or choose another world."
-      : fewMeasurable
-        ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
-        : "";
+        ? "Nothing can be measured yet. Pair a world tool, or choose another world."
+        : fewMeasurable
+          ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
+          : "";
 
   return (
     <>
@@ -887,12 +887,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               />
             )}
           </Stack>
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1.5}
-            sx={footSx}
-          >
+          <Stack direction="row" alignItems="center" spacing={1.5} sx={footSx}>
             <Typography sx={{ ...T12, color: "text.secondary" }}>
               <Box
                 component="span"
