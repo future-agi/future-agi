@@ -3,8 +3,8 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from ee.agenthub.traceerroragent.prompts import ERROR_TAXONOMY
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+from ee.agenthub.traceerroragent.prompts import ERROR_TAXONOMY
 from tracer.queries.error_analysis import TraceErrorAnalysisDB
 
 

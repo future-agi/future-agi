@@ -336,11 +336,16 @@ def ingest_event_batch(
         )
         _assert_current_attempt(attempt)
         was_terminal = attempt.terminal_event_received
+        attribution_verdict = None
+        attr_fields: list[str] = []
         for event in events:
             rejection = _validate_event(attempt, event)
             if rejection:
                 rejected.append(rejection)
-            _store_event(attempt, event, rejection)
+            stored_verdict, stored_attr_fields = _store_event(attempt, event, rejection)
+            if stored_verdict is not None:
+                attribution_verdict = stored_verdict
+                attr_fields = stored_attr_fields
         _advance_event_watermark(attempt)
         attempt.heartbeat_at = timezone.now()
         attempt.save(
@@ -355,6 +360,7 @@ def ingest_event_batch(
                 "terminal_event_received",
                 "state",
                 "updated_at",
+                *attr_fields,
             ]
         )
         if not was_terminal and attempt.terminal_event_received:
@@ -366,6 +372,12 @@ def ingest_event_batch(
                 ),
                 robust=True,
             )
+        if attribution_verdict is not None:
+            from simulate.services.hosted_harness_gateway import (
+                _emit_attribution_side_effects,
+            )
+
+            _emit_attribution_side_effects(attempt, attribution_verdict, exit_code=None)
         return {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
@@ -896,11 +908,11 @@ def _store_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
     rejection: dict[str, Any] | None,
-) -> None:
+) -> tuple[Any, list[str]]:
     if HostedHarnessEvent.no_workspace_objects.filter(
         event_id=event["event_id"]
     ).exists():
-        return
+        return None, []
     if rejection is None:
         # The digest was checked against the payload as sent. Store, and act on
         # (a terminal failure included), a copy JSONB can hold: NUL dropped.
@@ -1010,11 +1022,56 @@ def _store_event(
         from simulate.services.hosted_harness import platform_set_failure
 
         kept = platform_set_failure(attempt)
+        guest_failure_raw = payload.get("failure")
+        if isinstance(guest_failure_raw, dict):
+            from simulate.services.harness_failure_attribution import (
+                strip_untrusted_public_keys,
+            )
+
+            guest_failure_raw = strip_untrusted_public_keys(guest_failure_raw)
         attempt.terminal_stage = "failed" if kept else payload["stage"]
         attempt.terminal_reason = payload.get("reason")
-        attempt.terminal_failure = kept or payload.get("failure")
+        attempt.terminal_failure = kept or guest_failure_raw
         attempt.terminal_event_received = True
         attempt.state = HostedHarnessAttempt.State.FINALIZING
+        if attempt.terminal_stage == "failed" and isinstance(
+            attempt.terminal_failure, dict
+        ):
+            from simulate.services.harness_failure_attribution import (
+                REASON_ATTRIBUTION,
+                GuestFailureRecord,
+            )
+            from simulate.services.hosted_harness_gateway import (
+                _apply_failure_attribution,
+            )
+
+            guest_payload = payload.get("failure")
+            guest_record = None
+            if kept is None:
+                raw_code = (
+                    str(guest_payload.get("code") or "unknown")
+                    if isinstance(guest_payload, dict)
+                    else "unknown"
+                )
+                raw_cause = (
+                    str(guest_payload.get("cause") or raw_code)
+                    if isinstance(guest_payload, dict)
+                    else "unknown"
+                )
+                guest_record = GuestFailureRecord(
+                    cause=raw_cause,
+                    reason_code=raw_code if raw_code in REASON_ATTRIBUTION else None,
+                )
+            verdict, fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=(
+                    str(kept.get("code") or "") or None if kept is not None else None
+                ),
+                guest=guest_record,
+            )
+            return verdict, list(fields)
+    return None, []
 
 
 def _advance_event_watermark(attempt: HostedHarnessAttempt) -> None:
@@ -1404,6 +1461,18 @@ def _apply_receipt_to_call(
             call.simulation_call_type = CallExecution.SimulationCallType.VOICE
             call.recording_available = True
             update_fields.append("recording_available")
+            from simulate.services.alk_simulate_ingestion import (
+                _emit_sim_recording_bytes,
+            )
+
+            for rec_kind, rec_art in (("combined", combined), ("stereo", stereo)):
+                if rec_art is not None and rec_art.size:
+                    _emit_sim_recording_bytes(
+                        call_execution=call,
+                        size_bytes=int(rec_art.size),
+                        kind=rec_kind,
+                        object_key=rec_art.object_key,
+                    )
 
         transcript = next(
             (item for item in artifacts if item.kind == "transcript"), None
@@ -1510,7 +1579,15 @@ def _apply_receipt_to_call(
     # to a later completed call.
     call.error_message = ""
     if body.get("failure"):
-        call.error_message = body["failure"]["message"]
+        from simulate.services.harness_failure_attribution import (
+            attribution_enabled,
+            public_sentence_for_receipt_failure,
+        )
+
+        if attribution_enabled():
+            call.error_message = public_sentence_for_receipt_failure(body["failure"])
+        else:
+            call.error_message = body["failure"]["message"]
     # A sealed voice call stores its transcript, but the hosted path never
     # derived the conversation analytics the non-hosted voice flow computes
     # (turn/message counts, talk ratio, WPM, interruptions, agent latency,

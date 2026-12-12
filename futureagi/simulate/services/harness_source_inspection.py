@@ -1,0 +1,995 @@
+"""Pure, zero-network static source inspection for hosted harness preflight and scans.
+
+Runs on an acquired or cached gzipped source tarball under a strict time budget
+(<1.5 s), honoring the gateway's archive limits and skip directories. Blockers are
+limited to platform-owned checks and contract-pinned checks (D7, D8):
+
+- ``source.subfolder`` -> ``source_folder_unusable`` (``user_actionable``)
+- ``source.language`` -> ``language_unsupported`` (``outside_scope``), pinned to ALK
+- ``source.secret_in_repo`` -> ``secret_in_repo`` (``user_actionable``), D7 patterns
+  copied byte-for-byte from ALK ``public_material.py``; evidence is ``path:line`` only
+  and secret bytes are NEVER stored, returned, or logged.
+- ``source.env_reads`` -> warn (generalizes env-var reads across Python, Node, Deno)
+- ``source.entrypoints`` -> warn when more than one candidate is found
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tarfile
+import time
+import tomllib
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from simulate.services.hosted_harness_gateway import (
+    _SCRIPT_SUFFIXES,
+    _code_only,
+    _source_texts,
+)
+
+# Copied byte-for-byte from ALK src/fi/alk/harness/public_material.py:23-31 (D7).
+# A complete ellipsis-only example contains no key; malformed key bodies still fail closed.
+SECRET_CONTENT_PATTERNS: tuple[re.Pattern[bytes], ...] = (
+    re.compile(
+        rb"-----BEGIN (?P<kind>(?:RSA |EC |OPENSSH )?PRIVATE KEY)-----"
+        rb"(?!(?:[ \t\r\n]|\\n)*\.\.\.(?:[ \t\r\n]|\\n)*-----END (?P=kind)-----)"
+    ),
+    re.compile(rb"\b(?:ghp|github_pat)_[A-Za-z0-9_]{20,}\b"),
+    re.compile(rb"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(rb"\bsk-[A-Za-z0-9_-]{20,}\b"),
+)
+
+# Mathematically guaranteed literal substrings present in every match of
+# SECRET_CONTENT_PATTERNS; used as a fast C-level pre-check before regex matching.
+SECRET_CONTENT_STR_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(pattern.pattern.decode("ascii")) for pattern in SECRET_CONTENT_PATTERNS
+)
+_SECRET_FAST_MARKERS: tuple[bytes, ...] = (
+    b"PRIVATE KEY-----",
+    b"ghp_",
+    b"github_pat_",
+    b"AKIA",
+    b"sk-",
+)
+
+# Pinned to ALK src/fi/alk/harness/bundle_author_v2.py:1841,5918-5925 (D8).
+ALK_SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
+    {"python", "py", "node", "nodejs", "bun"}
+)
+
+# Pinned to ALK src/fi/alk/harness/generated_runtime.py:59-68,1894-1903 (D7/D8).
+# ALK omits these sensitive files from packaging rather than refusing the repo,
+# so static preflight skips them instead of blocking repos ALK can build.
+ALK_SENSITIVE_FILENAMES: frozenset[str] = frozenset(
+    {
+        ".env",
+        ".npmrc",
+        ".pypirc",
+        "credentials",
+        "credentials.json",
+        "id_rsa",
+        "id_ed25519",
+    }
+)
+ALK_SENSITIVE_SUFFIXES: frozenset[str] = frozenset({".key", ".p12", ".pem", ".pfx"})
+
+# Env-var identifier format matching C3 (^[A-Z][A-Z0-9_]{1,63}$).
+_ENV_VAR_NAME = r"([A-Z][A-Z0-9_]{1,63})"
+
+# General env-var read patterns across Python, Node/JS/TS, and Deno.
+PYTHON_ENV_READ_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"""\b(?:os\.)?environ\s*\[\s*["']""" + _ENV_VAR_NAME + r"""["']\s*\]"""
+    ),
+    re.compile(r"""\b(?:os\.)?getenv\s*\(\s*["']""" + _ENV_VAR_NAME + r"""["']"""),
+    re.compile(
+        r"""\b(?:os\.)?environ\.get\s*\(\s*["']""" + _ENV_VAR_NAME + r"""["']"""
+    ),
+)
+
+SCRIPT_ENV_READ_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"""\bprocess\.env\.""" + _ENV_VAR_NAME + r"\b"),
+    re.compile(r"""\bprocess\.env\s*\[\s*["'`]""" + _ENV_VAR_NAME + r"""["'`]\s*\]"""),
+    re.compile(
+        r"""\bDeno\.env\.get\s*\(\s*["'`]""" + _ENV_VAR_NAME + r"""["'`]\s*\)"""
+    ),
+)
+
+ENV_READ_PATTERNS: tuple[re.Pattern[str], ...] = (
+    *PYTHON_ENV_READ_PATTERNS,
+    *SCRIPT_ENV_READ_PATTERNS,
+)
+
+# Standard runtime/OS env vars that should not trigger noisy warnings in preflight.
+_IGNORED_WARNING_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "CI",
+        "DEBUG",
+        "ENV",
+        "ENVIRONMENT",
+        "HOME",
+        "HOST",
+        "LANG",
+        "LOG_LEVEL",
+        "NODE_ENV",
+        "PATH",
+        "PORT",
+        "PWD",
+        "PYTHONPATH",
+        "PYTHONUNBUFFERED",
+        "SHELL",
+        "TERM",
+        "TZ",
+        "USER",
+    }
+)
+
+# Extra non-sensitive text file types inspected for committed secrets (in addition
+# to _SOURCE_SCAN_*). Sensitive filenames/suffixes omitted by ALK's _sensitive_file
+# (.env, .env.*, .pem, .key, etc.) are deliberately excluded (D7/D8).
+_INSPECTION_EXTRA_SUFFIXES: tuple[str, ...] = (
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".ini",
+    ".conf",
+    ".properties",
+    ".md",
+)
+_INSPECTION_EXTRA_NAMES: frozenset[str] = frozenset()
+
+# Lockfiles are auto-generated dependency graphs; skipping them for secret scanning
+# preserves the <1.5 s budget and avoids noise on integrity hashes.
+_LOCKFILE_NAMES: frozenset[str] = frozenset(
+    {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock"}
+)
+
+_PYTHON_MANIFESTS: frozenset[str] = frozenset(
+    {"pyproject.toml", "setup.py", "setup.cfg", "pipfile", "poetry.lock", "uv.lock"}
+)
+_NODE_MANIFESTS: frozenset[str] = frozenset(
+    {"package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
+)
+_BUN_MANIFESTS: frozenset[str] = frozenset({"bun.lock", "bun.lockb"})
+_COMPOSE_MANIFESTS: frozenset[str] = frozenset(
+    {
+        "docker-compose.yml",
+        "docker-compose.yaml",
+        "compose.yml",
+        "compose.yaml",
+    }
+)
+_CONTAINER_MANIFESTS: frozenset[str] = frozenset({"dockerfile", *_COMPOSE_MANIFESTS})
+
+# Unsupported language manifests / extensions -> (canonical_key, display_name).
+_UNSUPPORTED_MANIFESTS: dict[str, tuple[str, str]] = {
+    "go.mod": ("go", "Go"),
+    "go.sum": ("go", "Go"),
+    "cargo.toml": ("rust", "Rust"),
+    "pom.xml": ("java", "Java"),
+    "build.gradle": ("java", "Java"),
+    "build.gradle.kts": ("kotlin", "Kotlin"),
+    "gemfile": ("ruby", "Ruby"),
+    "composer.json": ("php", "PHP"),
+    "package.swift": ("swift", "Swift"),
+    "mix.exs": ("elixir", "Elixir"),
+    "pubspec.yaml": ("dart", "Dart"),
+    "cmakelists.txt": ("cpp", "C/C++"),
+}
+_UNSUPPORTED_SUFFIXES: dict[str, tuple[str, str]] = {
+    ".go": ("go", "Go"),
+    ".rs": ("rust", "Rust"),
+    ".java": ("java", "Java"),
+    ".kt": ("kotlin", "Kotlin"),
+    ".rb": ("ruby", "Ruby"),
+    ".php": ("php", "PHP"),
+    ".cs": ("csharp", "C#"),
+    ".csproj": ("csharp", "C#"),
+    ".sln": ("csharp", "C#"),
+    ".swift": ("swift", "Swift"),
+    ".ex": ("elixir", "Elixir"),
+    ".exs": ("elixir", "Elixir"),
+    ".dart": ("dart", "Dart"),
+    ".cpp": ("cpp", "C/C++"),
+    ".cc": ("cpp", "C/C++"),
+}
+
+_SUBFOLDER_CANDIDATE_SKIP_DIRS: frozenset[str] = frozenset(
+    {
+        "node_modules",
+        "vendor",
+        "dist",
+        "build",
+        "target",
+        "__pycache__",
+        "venv",
+        "test",
+        "tests",
+        "__tests__",
+        "spec",
+        "specs",
+        "docs",
+        "doc",
+    }
+)
+_SUBFOLDER_CANDIDATE_MAX_DEPTH = 2
+
+_ENTRYPOINT_SKIP_DIRS: frozenset[str] = frozenset(
+    {
+        "test",
+        "tests",
+        "__tests__",
+        "spec",
+        "specs",
+        "docs",
+        "doc",
+        "examples",
+        "example",
+    }
+)
+_PYTHON_ENTRYPOINT_NAME = re.compile(
+    r"^(?:main|main_[a-z0-9_]+|[a-z0-9_]+_main|app|server|agent|run|cli|bot|worker|index|entrypoint)\.py$",
+    re.IGNORECASE,
+)
+_SCRIPT_ENTRYPOINT_NAME = re.compile(
+    r"^(?:index|main|main_[a-z0-9_]+|server|app|agent)\.(?:js|mjs|cjs|ts)$",
+    re.IGNORECASE,
+)
+_PYTHON_MAIN_GUARD = re.compile(r"""if\s+__name__\s*==\s*["']__main__["']\s*:""")
+
+MAX_EVIDENCE_ITEMS = 8
+MAX_CANDIDATES = 12
+DEFAULT_TIME_BUDGET_SECONDS = 1.2
+
+
+@dataclass(frozen=True)
+class SourceFinding:
+    id: str
+    status: Literal["pass", "warn", "block"]
+    reason_code: str | None
+    attribution: str | None
+    evidence: tuple[tuple[str, int], ...] = ()
+    fields: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SourceInspection:
+    findings: tuple[SourceFinding, ...]
+    languages: frozenset[str]
+    env_reads: dict[str, tuple[tuple[str, int], ...]]
+    entrypoint_candidates: tuple[str, ...]
+    python_extras: tuple[str, ...]
+    elapsed_ms: int
+    subfolder_candidates: tuple[str, ...] = ()
+
+    @property
+    def has_blocker(self) -> bool:
+        return any(f.status == "block" for f in self.findings)
+
+    @property
+    def first_blocker(self) -> SourceFinding | None:
+        return next((f for f in self.findings if f.status == "block"), None)
+
+
+def _normalize_subfolder(subfolder: str | None) -> tuple[str | None, bool]:
+    """Return ``(normalized_folder, valid)``. ``normalized_folder`` is ``None`` for root."""
+    if subfolder is None:
+        return None, True
+    raw = str(subfolder).strip()
+    if not raw or raw == ".":
+        return None, True
+    if raw.startswith("/") or "\\" in raw:
+        return raw, False
+    cleaned = raw.removeprefix("./").strip("/")
+    if not cleaned or cleaned == ".":
+        return None, True
+    parts = cleaned.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return cleaned, False
+    return cleaned, True
+
+
+def _safe_evidence_path(path: str) -> str:
+    raw = path.replace("\\", "/")
+    if raw.startswith("/work/"):
+        raw = raw[len("/work/") :]
+    elif raw.startswith("/run/futureagi/"):
+        raw = raw[len("/run/futureagi/") :]
+    cleaned = raw.lstrip("/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    parts = [part for part in cleaned.split("/") if part and part not in (".", "..")]
+    return "/".join(parts)[:200]
+
+
+def _is_alk_sensitive_file(basename_lower: str) -> bool:
+    """Files ALK's ``_sensitive_file`` skips during packaging (never refused)."""
+    return (
+        basename_lower in ALK_SENSITIVE_FILENAMES
+        or basename_lower.startswith(".env.")
+        or any(basename_lower.endswith(suffix) for suffix in ALK_SENSITIVE_SUFFIXES)
+    )
+
+
+def _in_folder(rel_path: str, folder: str | None) -> bool:
+    if not folder:
+        return True
+    return rel_path.startswith(f"{folder}/")
+
+
+def _is_lockfile(basename_lower: str) -> bool:
+    return basename_lower in _LOCKFILE_NAMES or basename_lower.endswith(".lock")
+
+
+def _is_supported_manifest(basename_lower: str) -> bool:
+    return (
+        basename_lower in _PYTHON_MANIFESTS
+        or (
+            basename_lower.startswith("requirements")
+            and basename_lower.endswith(".txt")
+        )
+        or basename_lower in _NODE_MANIFESTS
+        or basename_lower in _BUN_MANIFESTS
+    )
+
+
+def _subfolder_candidate_dir(rel_path: str, basename_lower: str) -> str | None:
+    """Return the relative subdirectory path (depth 1..2) when ``rel_path`` is a
+    supported manifest inside a non-vendor, non-dot subdirectory; else ``None``."""
+    if not _is_supported_manifest(basename_lower) or "/" not in rel_path:
+        return None
+    dir_path = rel_path.rsplit("/", 1)[0]
+    parts = dir_path.split("/")
+    if not (1 <= len(parts) <= _SUBFOLDER_CANDIDATE_MAX_DEPTH):
+        return None
+    for part in parts:
+        lower = part.lower()
+        if not part or part.startswith(".") or lower in _SUBFOLDER_CANDIDATE_SKIP_DIRS:
+            return None
+    return _safe_evidence_path(dir_path)
+
+
+def _is_test_or_doc_path(rel_path: str) -> bool:
+    parts = rel_path.lower().split("/")
+    if any(part in _ENTRYPOINT_SKIP_DIRS for part in parts[:-1]):
+        return True
+    name = parts[-1]
+    return (
+        name.startswith("test_")
+        or name.endswith(
+            ("_test.py", ".test.js", ".test.ts", ".spec.js", ".spec.ts", ".d.ts")
+        )
+        or name in {"conftest.py", "setup.py", "__init__.py"}
+    )
+
+
+def _line_number_at(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
+def _scan_secrets_in_text(rel_path: str, text: str) -> list[tuple[str, int]]:
+    """Return ``(rel_path, line)`` locations for D7 matches. Never returns secret text."""
+    if "\x00" in text[:1024]:
+        return []
+    raw_bytes = text.encode("utf-8", "ignore")
+    if not any(marker in raw_bytes for marker in _SECRET_FAST_MARKERS):
+        return []
+    hits: list[tuple[str, int]] = []
+    seen_lines: set[int] = set()
+    safe_path = _safe_evidence_path(rel_path)
+    for pattern in SECRET_CONTENT_PATTERNS:
+        for match in pattern.finditer(raw_bytes):
+            line_no = raw_bytes.count(b"\n", 0, match.start()) + 1
+            if line_no not in seen_lines:
+                seen_lines.add(line_no)
+                hits.append((safe_path, line_no))
+                if len(hits) >= MAX_EVIDENCE_ITEMS:
+                    return hits
+    return hits
+
+
+def _scan_env_reads_in_text(
+    rel_path: str, basename_lower: str, text: str
+) -> list[tuple[str, str, int]]:
+    """Return ``(var_name, rel_path, line)`` tuples for code env reads."""
+    if basename_lower.endswith(".py"):
+        if "environ" not in text and "getenv" not in text:
+            return []
+        code = _code_only(basename_lower, text)
+        patterns = PYTHON_ENV_READ_PATTERNS
+    elif basename_lower.endswith(_SCRIPT_SUFFIXES):
+        if "process.env" not in text and "Deno.env" not in text:
+            return []
+        code = _code_only(basename_lower, text)
+        patterns = SCRIPT_ENV_READ_PATTERNS
+    else:
+        return []
+
+    safe_path = _safe_evidence_path(rel_path)
+    results: list[tuple[str, str, int]] = []
+    for pattern in patterns:
+        for match in pattern.finditer(code):
+            name = match.group(1)
+            line_no = _line_number_at(code, match.start())
+            results.append((name, safe_path, line_no))
+    return results
+
+
+def _parse_pyproject(
+    rel_path: str, text: str
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """Extract ``(extras, script_entries)`` from ``pyproject.toml``."""
+    try:
+        data = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, ValueError):
+        return [], []
+    project = data.get("project")
+    extras: set[str] = set()
+    scripts: list[tuple[str, str]] = []
+    if isinstance(project, dict):
+        opt_deps = project.get("optional-dependencies")
+        if isinstance(opt_deps, dict):
+            extras.update(str(k) for k in opt_deps if isinstance(k, str) and k.strip())
+        proj_scripts = project.get("scripts")
+        if isinstance(proj_scripts, dict):
+            for name in sorted(proj_scripts):
+                if isinstance(name, str) and name.strip():
+                    scripts.append((name.strip(), rel_path))
+    tool = data.get("tool")
+    if isinstance(tool, dict):
+        poetry = tool.get("poetry")
+        if isinstance(poetry, dict):
+            poetry_extras = poetry.get("extras")
+            if isinstance(poetry_extras, dict):
+                extras.update(
+                    str(k) for k in poetry_extras if isinstance(k, str) and k.strip()
+                )
+    return sorted(extras), scripts
+
+
+def _parse_package_json_entrypoints(rel_path: str, text: str) -> list[str]:
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    parent = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+    found: list[str] = []
+
+    def _resolve(entry: Any) -> None:
+        if not isinstance(entry, str):
+            return
+        cleaned = entry.strip().removeprefix("./").lstrip("/")
+        if not cleaned or ".." in cleaned.split("/"):
+            return
+        joined = f"{parent}/{cleaned}" if parent else cleaned
+        found.append(_safe_evidence_path(joined))
+
+    _resolve(data.get("main"))
+    bin_val = data.get("bin")
+    if isinstance(bin_val, str):
+        _resolve(bin_val)
+    elif isinstance(bin_val, dict):
+        for val in bin_val.values():
+            _resolve(val)
+    return found
+
+
+def inspect_source(archive: bytes, *, subfolder: str | None = None) -> SourceInspection:
+    """Inspect a gzipped source archive statically with zero network calls."""
+    started = time.monotonic()
+
+    folder, folder_valid = _normalize_subfolder(subfolder)
+    if not folder_valid:
+        elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+        return SourceInspection(
+            findings=(
+                SourceFinding(
+                    id="source.subfolder",
+                    status="block",
+                    reason_code="source_folder_unusable",
+                    attribution="user_actionable",
+                    evidence=(),
+                    fields={"path": str(subfolder or "")[:200]},
+                ),
+            ),
+            languages=frozenset(),
+            env_reads={},
+            entrypoint_candidates=(),
+            python_extras=(),
+            elapsed_ms=elapsed_ms,
+        )
+
+    total_files = 0
+    folder_files = 0
+    detected_languages: set[str] = set()
+    ancestor_supported_languages: set[str] = set()
+    unsupported_labels: dict[str, str] = {}
+    unsupported_evidence: list[tuple[str, int]] = []
+    has_container_manifest = False
+    has_compose_manifest = False
+    has_root_manifest = False
+    subdir_manifest_dirs: set[str] = set()
+    truncated_flags: list[bool] = []
+
+    secret_evidence: list[tuple[str, int]] = []
+    env_reads_map: dict[str, list[tuple[str, int]]] = {}
+    file_entrypoints: set[str] = set()
+    script_entrypoints: dict[str, str] = {}
+    package_json_entrypoints: set[str] = set()
+    archive_files_in_scope: set[str] = set()
+
+    folder_extras: set[str] = set()
+    ancestor_extras: set[str] = set()
+    archive_corrupt = False
+
+    def observe_member(rel_path: str, _size: int) -> None:
+        nonlocal total_files, folder_files, has_container_manifest, has_compose_manifest
+        nonlocal has_root_manifest
+        total_files += 1
+        basename_lower = rel_path.rsplit("/", 1)[-1].lower()
+        if folder is None:
+            if "/" not in rel_path and _is_supported_manifest(basename_lower):
+                has_root_manifest = True
+            elif not has_root_manifest:
+                candidate_dir = _subfolder_candidate_dir(rel_path, basename_lower)
+                if candidate_dir:
+                    subdir_manifest_dirs.add(candidate_dir)
+        if not _in_folder(rel_path, folder):
+            # Track root/ancestor supported manifests for monorepo subfolders that
+            # hold config/code relying on a parent pyproject.toml or package.json.
+            if basename_lower in _PYTHON_MANIFESTS or (
+                basename_lower.startswith("requirements")
+                and basename_lower.endswith(".txt")
+            ):
+                ancestor_supported_languages.add("python")
+            elif basename_lower in _BUN_MANIFESTS:
+                ancestor_supported_languages.add("bun")
+            elif basename_lower in _NODE_MANIFESTS:
+                ancestor_supported_languages.add("node")
+            return
+        folder_files += 1
+        archive_files_in_scope.add(rel_path)
+
+        if basename_lower in _CONTAINER_MANIFESTS:
+            has_container_manifest = True
+        if basename_lower in _COMPOSE_MANIFESTS:
+            has_compose_manifest = True
+
+        # Supported language detection (pinned to ALK_SUPPORTED_LANGUAGES).
+        if (
+            basename_lower in _PYTHON_MANIFESTS
+            or (
+                basename_lower.startswith("requirements")
+                and basename_lower.endswith(".txt")
+            )
+            or basename_lower.endswith(".py")
+        ):
+            detected_languages.add("python")
+        elif basename_lower in _BUN_MANIFESTS:
+            detected_languages.add("bun")
+        elif basename_lower in _NODE_MANIFESTS or basename_lower.endswith(
+            _SCRIPT_SUFFIXES
+        ):
+            detected_languages.add("node")
+        else:
+            unsupported = _UNSUPPORTED_MANIFESTS.get(basename_lower)
+            if unsupported is None:
+                for suffix, info in _UNSUPPORTED_SUFFIXES.items():
+                    if basename_lower.endswith(suffix):
+                        unsupported = info
+                        break
+            if unsupported is not None:
+                lang_key, lang_label = unsupported
+                detected_languages.add(lang_key)
+                unsupported_labels.setdefault(lang_key, lang_label)
+                if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
+                    unsupported_evidence.append((_safe_evidence_path(rel_path), 1))
+
+        # Entrypoint filename candidates inside the agent folder.
+        if not _is_test_or_doc_path(rel_path):
+            if _PYTHON_ENTRYPOINT_NAME.match(basename_lower):
+                file_entrypoints.add(_safe_evidence_path(rel_path))
+            elif _SCRIPT_ENTRYPOINT_NAME.match(basename_lower):
+                depth = rel_path.count("/") - (folder.count("/") + 1 if folder else 0)
+                if depth <= 1:
+                    file_entrypoints.add(_safe_evidence_path(rel_path))
+
+    try:
+        for rel_path, text in _source_texts(
+            archive,
+            folder,
+            relative=True,
+            extra_suffixes=_INSPECTION_EXTRA_SUFFIXES,
+            extra_names=_INSPECTION_EXTRA_NAMES,
+            member_observer=observe_member,
+            max_elapsed_seconds=DEFAULT_TIME_BUDGET_SECONDS,
+            truncated_out=truncated_flags,
+        ):
+            basename_lower = rel_path.rsplit("/", 1)[-1].lower()
+            in_target_folder = _in_folder(rel_path, folder)
+
+            # 1. Committed secrets scan (D7) — scan files in reach, skipping
+            # lockfiles and files omitted by ALK's _sensitive_file.
+            if (
+                len(secret_evidence) < MAX_EVIDENCE_ITEMS
+                and not _is_lockfile(basename_lower)
+                and not _is_alk_sensitive_file(basename_lower)
+            ):
+                for hit in _scan_secrets_in_text(rel_path, text):
+                    if hit not in secret_evidence:
+                        secret_evidence.append(hit)
+                        if len(secret_evidence) >= MAX_EVIDENCE_ITEMS:
+                            break
+
+            # 2. General env-var reads scan.
+            for var_name, ev_path, line_no in _scan_env_reads_in_text(
+                rel_path, basename_lower, text
+            ):
+                locations = env_reads_map.setdefault(var_name, [])
+                loc = (ev_path, line_no)
+                if loc not in locations and len(locations) < MAX_EVIDENCE_ITEMS:
+                    locations.append(loc)
+
+            # 3. pyproject.toml extras & [project.scripts].
+            if basename_lower == "pyproject.toml":
+                extras, scripts = _parse_pyproject(rel_path, text)
+                if in_target_folder:
+                    folder_extras.update(extras)
+                    for script_name, src_path in scripts:
+                        script_entrypoints.setdefault(
+                            script_name, _safe_evidence_path(src_path)
+                        )
+                else:
+                    ancestor_extras.update(extras)
+
+            # 4. package.json entrypoints.
+            if basename_lower == "package.json" and in_target_folder:
+                for ep in _parse_package_json_entrypoints(rel_path, text):
+                    package_json_entrypoints.add(ep)
+
+            # 5. Python __main__ guard entrypoint detection.
+            if (
+                in_target_folder
+                and basename_lower.endswith(".py")
+                and not _is_test_or_doc_path(rel_path)
+                and "__main__" in text
+                and _PYTHON_MAIN_GUARD.search(text)
+            ):
+                file_entrypoints.add(_safe_evidence_path(rel_path))
+    except (tarfile.TarError, OSError, EOFError):
+        archive_corrupt = True
+
+    truncated = bool(truncated_flags)
+    findings: list[SourceFinding] = []
+
+    # Check 1: source.subfolder — never emit an absence blocker if the scan was truncated.
+    if archive_corrupt or (
+        not truncated and (total_files == 0 or (folder and folder_files == 0))
+    ):
+        findings.append(
+            SourceFinding(
+                id="source.subfolder",
+                status="block",
+                reason_code="source_folder_unusable",
+                attribution="user_actionable",
+                evidence=(),
+                fields={"path": folder or ""},
+            )
+        )
+        elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+        return SourceInspection(
+            findings=tuple(findings),
+            languages=frozenset(detected_languages),
+            env_reads={k: tuple(v) for k, v in sorted(env_reads_map.items())},
+            entrypoint_candidates=(),
+            python_extras=tuple(sorted(folder_extras or ancestor_extras)),
+            elapsed_ms=elapsed_ms,
+        )
+
+    findings.append(
+        SourceFinding(
+            id="source.subfolder",
+            status="pass",
+            reason_code=None,
+            attribution=None,
+            evidence=(),
+            fields={"path": folder or ""},
+        )
+    )
+
+    # Check 2: source.language (pinned to ALK_SUPPORTED_LANGUAGES).
+    # Never emit an absence blocker on a truncated scan, on compose repos (which
+    # ALK's compose lane may build), or on a subfolder backed by an ancestor manifest.
+    supported_found = detected_languages & ALK_SUPPORTED_LANGUAGES
+    if supported_found:
+        findings.append(
+            SourceFinding(
+                id="source.language",
+                status="pass",
+                reason_code=None,
+                attribution=None,
+                evidence=(),
+                fields={"languages": sorted(supported_found)},
+            )
+        )
+    elif truncated or has_compose_manifest:
+        findings.append(
+            SourceFinding(
+                id="source.language",
+                status="pass",
+                reason_code=None,
+                attribution=None,
+                evidence=(),
+                fields={"languages": sorted(supported_found)},
+            )
+        )
+    elif unsupported_labels:
+        primary_key = sorted(unsupported_labels)[0]
+        primary_label = unsupported_labels[primary_key]
+        findings.append(
+            SourceFinding(
+                id="source.language",
+                status="block",
+                reason_code="language_unsupported",
+                attribution="outside_scope",
+                evidence=tuple(unsupported_evidence[:MAX_EVIDENCE_ITEMS]),
+                fields={
+                    "language": primary_label,
+                    "languages": sorted(detected_languages),
+                },
+            )
+        )
+    elif has_container_manifest or (folder and ancestor_supported_languages):
+        findings.append(
+            SourceFinding(
+                id="source.language",
+                status="pass",
+                reason_code=None,
+                attribution=None,
+                evidence=(),
+                fields={"languages": sorted(ancestor_supported_languages)},
+            )
+        )
+    else:
+        findings.append(
+            SourceFinding(
+                id="source.subfolder",
+                status="block",
+                reason_code="source_folder_unusable",
+                attribution="user_actionable",
+                evidence=(),
+                fields={"path": folder or ""},
+            )
+        )
+        # Replace the earlier passing subfolder finding with the blocking one.
+        findings = [findings[-1]]
+
+    # Check 3: source.secret_in_repo (D7)
+    if secret_evidence:
+        first_path, first_line = secret_evidence[0]
+        findings.append(
+            SourceFinding(
+                id="source.secret_in_repo",
+                status="block",
+                reason_code="secret_in_repo",
+                attribution="user_actionable",
+                evidence=tuple(secret_evidence[:MAX_EVIDENCE_ITEMS]),
+                fields={"path": first_path, "line": first_line},
+            )
+        )
+    else:
+        findings.append(
+            SourceFinding(
+                id="source.secret_in_repo",
+                status="pass",
+                reason_code=None,
+                attribution=None,
+                evidence=(),
+                fields={},
+            )
+        )
+
+    # Check 4: source.env_reads (warn)
+    non_ignored_env = {
+        name: locs
+        for name, locs in sorted(env_reads_map.items())
+        if name not in _IGNORED_WARNING_ENV_VARS
+    }
+    if non_ignored_env:
+        env_evidence: list[tuple[str, int]] = []
+        for locs in non_ignored_env.values():
+            for loc in locs:
+                if loc not in env_evidence:
+                    env_evidence.append(loc)
+                    if len(env_evidence) >= MAX_EVIDENCE_ITEMS:
+                        break
+            if len(env_evidence) >= MAX_EVIDENCE_ITEMS:
+                break
+        findings.append(
+            SourceFinding(
+                id="source.env_reads",
+                status="warn",
+                reason_code="env_vars_detected",
+                attribution=None,
+                evidence=tuple(env_evidence),
+                fields={"names": sorted(non_ignored_env)},
+            )
+        )
+    else:
+        findings.append(
+            SourceFinding(
+                id="source.env_reads",
+                status="pass",
+                reason_code=None,
+                attribution=None,
+                evidence=(),
+                fields={},
+            )
+        )
+
+    # Check 5: source.entrypoints (warn when >1 candidate)
+    existing_pkg_entries = {
+        ep for ep in package_json_entrypoints if ep in archive_files_in_scope
+    }
+    all_candidates = sorted(
+        file_entrypoints | existing_pkg_entries | set(script_entrypoints)
+    )[:MAX_CANDIDATES]
+    if len(all_candidates) > 1:
+        ep_evidence: list[tuple[str, int]] = []
+        for candidate in all_candidates:
+            ev_path = script_entrypoints.get(candidate, candidate)
+            loc = (ev_path, 1)
+            if loc not in ep_evidence:
+                ep_evidence.append(loc)
+                if len(ep_evidence) >= MAX_EVIDENCE_ITEMS:
+                    break
+        findings.append(
+            SourceFinding(
+                id="source.entrypoints",
+                status="warn",
+                reason_code="entrypoint_ambiguous",
+                attribution="user_actionable",
+                evidence=tuple(ep_evidence),
+                fields={"options": all_candidates},
+            )
+        )
+    else:
+        findings.append(
+            SourceFinding(
+                id="source.entrypoints",
+                status="pass",
+                reason_code=None,
+                attribution=None,
+                evidence=(),
+                fields={"options": all_candidates},
+            )
+        )
+
+    python_extras = tuple(sorted(folder_extras or ancestor_extras))
+    subfolder_candidates = (
+        tuple(sorted(subdir_manifest_dirs)[:MAX_CANDIDATES])
+        if folder is None and not has_root_manifest and subdir_manifest_dirs
+        else ()
+    )
+    elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+    return SourceInspection(
+        findings=tuple(findings),
+        languages=frozenset(detected_languages),
+        env_reads={k: tuple(v) for k, v in sorted(env_reads_map.items())},
+        entrypoint_candidates=tuple(all_candidates),
+        python_extras=python_extras,
+        elapsed_ms=elapsed_ms,
+        subfolder_candidates=subfolder_candidates,
+    )
+
+
+def blocker_error_message(finding: SourceFinding) -> str:
+    """Platform-owned copy (C4) for a blocking ``SourceFinding``."""
+    code = finding.reason_code or ""
+    if code == "language_unsupported":
+        language = str(finding.fields.get("language") or "unsupported")
+        return (
+            f"We can build Python and Node.js agents; this repo is {language}. "
+            "Changing the repo won't fix this today."
+        )
+    if code == "secret_in_repo":
+        path = str(finding.fields.get("path") or "your repository")
+        line = finding.fields.get("line")
+        loc = f"{path}:{line}" if line else path
+        return (
+            f"A secret-looking value is committed at {loc}. "
+            "Remove it and rotate the key."
+        )
+    if code == "source_folder_unusable":
+        return "The folder you picked doesn't contain an agent we can build."
+    return "Your repository couldn't be prepared for building."
+
+
+def finding_to_preflight_check(finding: SourceFinding) -> dict[str, Any]:
+    """Convert a ``SourceFinding`` into a preflight ``checks[]`` entry."""
+    labels = {
+        "source.subfolder": "Source folder",
+        "source.language": "Supported language",
+        "source.secret_in_repo": "No committed secrets",
+        "source.env_reads": "Environment variables read by code",
+        "source.entrypoints": "Agent entrypoint",
+    }
+    label = labels.get(finding.id, finding.id)
+    fix: str | None = None
+    if finding.status == "block":
+        detail = blocker_error_message(finding)
+        if finding.reason_code == "secret_in_repo":
+            fix = "Remove the committed secret from the repository and rotate the key."
+        elif finding.reason_code == "source_folder_unusable":
+            fix = "Choose a folder containing a Python or Node.js agent, or use the repository root."
+    elif finding.status == "warn":
+        if finding.id == "source.env_reads":
+            names = [str(n) for n in (finding.fields.get("names") or [])]
+            shown = ", ".join(names[:8])
+            suffix = f" (+{len(names) - 8} more)" if len(names) > 8 else ""
+            detail = f"Code reads environment variables: {shown}{suffix}"
+        elif finding.id == "source.entrypoints":
+            options = [str(o) for o in (finding.fields.get("options") or [])]
+            detail = (
+                "We found more than one way to start your agent: "
+                + ", ".join(options)
+                + "."
+            )
+            fix = "Choose an entrypoint before starting the build."
+        else:
+            detail = "Static source warning"
+    else:
+        if finding.id == "source.language":
+            langs = [str(lang) for lang in (finding.fields.get("languages") or [])]
+            detail = (
+                f"Detected {', '.join(langs)}"
+                if langs
+                else "Supported language check passed"
+            )
+        elif finding.id == "source.secret_in_repo":
+            detail = "No committed secrets detected"
+        elif finding.id == "source.env_reads":
+            detail = "No extra environment variables detected"
+        elif finding.id == "source.entrypoints":
+            detail = "Entrypoint check passed"
+        else:
+            detail = "Source folder is usable"
+
+    item: dict[str, Any] = {
+        "id": finding.id,
+        "label": label,
+        "status": finding.status,
+        "detail": detail,
+        "missing": [],
+        "fix": fix,
+    }
+    if finding.reason_code:
+        item["reason_code"] = finding.reason_code
+    if finding.attribution is not None:
+        item["attribution"] = finding.attribution
+    if finding.evidence:
+        item["evidence"] = [
+            {"path": path, "line": line} for path, line in finding.evidence
+        ]
+    return item
+
+
+__all__ = [
+    "ALK_SENSITIVE_FILENAMES",
+    "ALK_SENSITIVE_SUFFIXES",
+    "ALK_SUPPORTED_LANGUAGES",
+    "ENV_READ_PATTERNS",
+    "PYTHON_ENV_READ_PATTERNS",
+    "SCRIPT_ENV_READ_PATTERNS",
+    "SECRET_CONTENT_PATTERNS",
+    "SECRET_CONTENT_STR_PATTERNS",
+    "SourceFinding",
+    "SourceInspection",
+    "blocker_error_message",
+    "finding_to_preflight_check",
+    "inspect_source",
+]
