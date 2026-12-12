@@ -13,13 +13,14 @@ import shlex
 from datetime import timedelta
 from uuid import UUID, uuid5
 
+import httpx
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
-from agentcc.services.gateway_client import get_gateway_client
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from simulate.models import HarnessAuthoringKey, HarnessAuthoringRequest
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -117,7 +118,7 @@ def bind_authoring_key(job, values, *, attempt=None, lease=None):
             or installed.get("status") != "active"
         ):
             raise ValueError("authoring key not installed")
-    except Exception as exc:
+    except (GatewayClientError, httpx.HTTPError, ValueError) as exc:
         # Admin errors may include request/response bodies. Never expose them.
         logger.error(
             "authoring_meter_install_failed key=%s error=%s", key.id, type(exc).__name__
@@ -319,7 +320,7 @@ def revoke_attempt_keys(attempt_id):
 def _revoke(key):
     try:
         get_gateway_client().revoke_key(key_id(key))
-    except Exception as exc:
+    except (GatewayClientError, httpx.HTTPError) as exc:
         if getattr(exc, "status_code", None) != 404:
             logger.error(
                 "authoring_meter_revoke_failed key=%s error=%s",

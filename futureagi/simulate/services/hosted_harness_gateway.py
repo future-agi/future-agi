@@ -5869,9 +5869,7 @@ class HostedHarnessGateway:
                 ):
                     steps.append(solvability)
             if preflight := authoring_preflight(simulator_env):
-                steps.insert(
-                    0, SandboxCommandStep(preflight.removesuffix(" && "))
-                )
+                steps.insert(0, SandboxCommandStep(preflight.removesuffix(" && ")))
             # Decided with the telephony above: a release run and a build that is not
             # reviewed end with the entrypoint.
             if runs_entrypoint:

@@ -367,7 +367,9 @@ def ingest_request_logs(logs):
     batches, unresolved = _group_by_org(logs)
     if unresolved:
         logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
-    return authoring_count + sum(_ingest_org_logs(org, entries) for org, entries in batches)
+    return authoring_count + sum(
+        _ingest_org_logs(org, entries) for org, entries in batches
+    )
 
 
 def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:

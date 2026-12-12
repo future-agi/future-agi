@@ -79,7 +79,9 @@ def test_key_is_persisted_encrypted_and_bound_only_to_execution(bound):
 
 def test_meter_unavailable_refuses_launch(bound):
     attempt, _, values, _, client = bound
-    client.import_keys.side_effect = RuntimeError("sensitive upstream response")
+    client.import_keys.side_effect = meter.GatewayClientError(
+        "sensitive upstream response"
+    )
     with pytest.raises(HostedHarnessError, match="usage meter is unavailable"):
         meter.bind_authoring_key(attempt.job, values, attempt=attempt)
 
