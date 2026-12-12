@@ -463,6 +463,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// Relay the stream one event at a time, each as it arrived, so a failure
 	// is reported after a whole event rather than inside one.
 	events := streaming.NewEventReader(stream)
+	finished := false
 	for {
 		ev, readErr := events.Next()
 		usage.Write(ev.Raw)
@@ -473,11 +474,19 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			reportError(readErr)
 			break
 		}
-		if apiErr := nativeStreamError(ev.Name, ev.Data()); apiErr != nil {
+		data := ev.Data()
+		if apiErr := nativeStreamError(ev.Name, data); apiErr != nil {
 			reportError(apiErr)
 			if readErr == nil {
 				collectRemainingUsage(ctx, events, usage.Write)
 			}
+			break
+		}
+		if genaiTerminalEvent(data) {
+			finished = true
+		}
+		if readErr == io.EOF && !finished {
+			reportError(incompleteStreamError())
 			break
 		}
 		out := ev.Raw

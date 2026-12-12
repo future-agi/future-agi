@@ -338,6 +338,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// Relay the stream one event at a time, each as it arrived. The terminal
 	// event carries the whole response, usage included, so it is held until
 	// that usage is priced.
+	var sawEvent, sawDone bool
 	for {
 		ev, readErr := events.Next()
 		if readErr != nil && readErr != io.EOF {
@@ -352,7 +353,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		}
 		namedFailure := responsesFailureType(ev.Name) || streamFailureName(ev.Name)
 		data := ev.Data()
-		if namedFailure || (data != nil && !bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))) {
+		isDone := data != nil && bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))
+		if namedFailure || (data != nil && !isDone) {
+			sawEvent = true
 			var payload *responsesPayload
 			if err := json.Unmarshal(data, &payload); err != nil || payload == nil {
 				if !namedFailure {
@@ -414,9 +417,27 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				payload.Response.value.applyUsage(rc)
 				endRelay(ctx, w, flusher, rc, ev, stream, finalize)
 				return
+			case readErr == io.EOF:
+				fail(models.UpstreamRejection(http.StatusOK))
+				return
 			case strings.HasSuffix(eventType, ".delta"):
 				streamed.addEvent(data)
 			}
+		} else if isDone && readErr == nil {
+			if sawEvent {
+				// A sentinel after response events without a terminal event
+				// is not forwarded; if no terminal event follows, EOF fails.
+				continue
+			}
+			sawDone = true
+		}
+		if readErr == io.EOF {
+			if sawDone && !sawEvent {
+				finalize(false)
+				return
+			}
+			fail(models.UpstreamRejection(http.StatusOK))
+			return
 		}
 		if len(ev.Raw) > 0 {
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
@@ -429,11 +450,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			}
 			flusher.Flush()
 		}
-		switch {
-		case readErr == io.EOF:
-			finalize(false)
-			return
-		case ctx.Err() != nil:
+		if ctx.Err() != nil {
 			fail(ctx.Err())
 			return
 		}

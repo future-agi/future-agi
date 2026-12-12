@@ -102,6 +102,7 @@ const (
 	upstreamTrickles                        // one chunk every few milliseconds, for ever
 	upstreamRejects                         // with a 429, before any chunk
 	upstreamStallsBeforeHeaders             // before its status line, until the gateway gives up on it
+	upstreamEndsEarly                       // closes cleanly (EOF) before its terminal event
 )
 
 // streamingUpstream serves the stream for whichever route the gateway calls,
@@ -181,6 +182,8 @@ func streamingUpstream(t *testing.T, end upstreamEnd) (*httptest.Server, *sync.M
 			drop(stream.inTerminal)
 		case upstreamSendsError:
 			io.WriteString(w, stream.errorEvent)
+		case upstreamEndsEarly:
+			// Clean EOF after the head, with no terminal event.
 		case upstreamTrickles:
 			for {
 				select {
@@ -547,6 +550,258 @@ func TestUpstreamErrorEventIsRecorded(t *testing.T) {
 				t.Errorf("request recorded as %d, want 502", got)
 			}
 		})
+	}
+}
+
+// A clean EOF before the terminal event ends every event stream with one
+// gateway error event and records a 502 failure, rather than finishing as 200.
+func TestStreamCleanEOFBeforeTerminalEventEndsWithAnErrorEvent(t *testing.T) {
+	for _, route := range eventRoutes {
+		t.Run(route.name, func(t *testing.T) {
+			capture := &capturePlugin{}
+			upstream, _ := streamingUpstream(t, upstreamEndsEarly)
+			gateway := streamingGateway(t, upstream.URL, capture)
+
+			resp, body := postStream(t, gateway, route, nil)
+
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200", resp.StatusCode)
+			}
+			wantCode := "upstream_error"
+			wantMessage := "upstream stream ended before completing"
+			switch route {
+			case responsesRoute:
+				wantCode = "provider_502"
+				wantMessage = models.UpstreamRejection(http.StatusBadGateway).Message
+			case genaiNativeRoute, genaiTranslatedRoute:
+				wantCode = "INTERNAL"
+			}
+			code, message := streamError(t, body)
+			if code != wantCode || message != wantMessage {
+				t.Errorf("error = %q %q, want %q %q\nbody:\n%s", code, message, wantCode, wantMessage, body)
+			}
+			assertNotFinished(t, body)
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins ran %d times with status %d, want once with 502", capture.runs.Load(), capture.status.Load())
+			}
+		})
+	}
+}
+
+func TestNativeRelayEarlyEOFDetails(t *testing.T) {
+	const truncated = "provider-truncated-tail"
+	const responsesCreated = "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\",\"model\":\"gpt-4o\"}}\n\n"
+	const anthropicDelta = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"
+	const genaiWithUsage = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":2,\"totalTokenCount\":6},\"modelVersion\":\"gemini-3.7-flash\"}\n\n"
+	const genaiUnspecified = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"}]},\"finishReason\":\"FINISH_REASON_UNSPECIFIED\"}],\"modelVersion\":\"gemini-3.7-flash\"}\n\n"
+	wantResponses := models.UpstreamRejection(http.StatusBadGateway)
+
+	for _, tc := range []struct {
+		name        string
+		route       streamRoute
+		stream      string
+		wantHead    string
+		headers     map[string]string
+		wantEvent   string
+		wantCode    string
+		wantMessage string
+		wantTokens  int // 0 requires nil usage
+	}{
+		{
+			name:        "responses created only",
+			route:       responsesRoute,
+			stream:      responsesCreated,
+			wantHead:    responsesCreated,
+			wantEvent:   "error",
+			wantCode:    wantResponses.Code,
+			wantMessage: wantResponses.Message,
+			wantTokens:  0,
+		},
+		{
+			name:        "responses sentinel without completion",
+			route:       responsesRoute,
+			stream:      responsesCreated + "data: [DONE]\n\n",
+			wantHead:    responsesCreated,
+			wantEvent:   "error",
+			wantCode:    wantResponses.Code,
+			wantMessage: wantResponses.Message,
+			wantTokens:  0,
+		},
+		{
+			name:        "responses unterminated delta at EOF",
+			route:       responsesRoute,
+			stream:      responsesCreated + "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"" + truncated + "\"}",
+			wantHead:    responsesCreated,
+			wantEvent:   "error",
+			wantCode:    wantResponses.Code,
+			wantMessage: wantResponses.Message,
+			wantTokens:  0,
+		},
+		{
+			name:        "anthropic reported usage without message_stop",
+			route:       nativeRoute,
+			stream:      upstreamStreams["/messages"].head + anthropicDelta,
+			wantHead:    upstreamStreams["/messages"].head + anthropicDelta,
+			wantEvent:   "error",
+			wantCode:    "upstream_error",
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  7,
+		},
+		{
+			name:        "anthropic comment only",
+			route:       nativeRoute,
+			stream:      ": keep-alive\n\n",
+			wantHead:    ": keep-alive\n\n",
+			wantEvent:   "error",
+			wantCode:    "upstream_error",
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  0,
+		},
+		{
+			name:        "anthropic unterminated delta at EOF",
+			route:       nativeRoute,
+			stream:      ": keep-alive\n\n" + "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"" + truncated + "\"}}",
+			wantHead:    ": keep-alive\n\n",
+			wantEvent:   "error",
+			wantCode:    "upstream_error",
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  0,
+		},
+		{
+			name:        "genai chunk without finishReason or usage",
+			route:       genaiNativeRoute,
+			stream:      upstreamStreams[":streamGenerateContent"].head,
+			wantHead:    upstreamStreams[":streamGenerateContent"].head,
+			wantEvent:   "",
+			wantCode:    "INTERNAL",
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  0,
+		},
+		{
+			name:        "genai held chunk with metadata header and usage",
+			route:       genaiNativeRoute,
+			stream:      genaiWithUsage,
+			wantHead:    genaiWithUsage,
+			headers:     map[string]string{"x-agentcc-include-metadata": "true"},
+			wantEvent:   "",
+			wantCode:    "INTERNAL",
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  6,
+		},
+		{
+			name:        "genai unspecified finishReason",
+			route:       genaiNativeRoute,
+			stream:      genaiUnspecified,
+			wantHead:    genaiUnspecified,
+			wantEvent:   "",
+			wantCode:    "INTERNAL",
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  0,
+		},
+		{
+			name:        "genai unterminated chunk at EOF",
+			route:       genaiNativeRoute,
+			stream:      genaiWithUsage + "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"" + truncated,
+			wantHead:    genaiWithUsage,
+			wantEvent:   "",
+			wantCode:    "INTERNAL",
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  6,
+		},
+		{
+			name:        "chat reported usage without DONE",
+			route:       chatRoute,
+			stream:      upstreamStreams["/chat/completions"].head + chatUsageChunk,
+			wantHead:    "",
+			wantEvent:   "",
+			wantCode:    "upstream_error",
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  7,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var received safeBuffer
+			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(&received, r.Body)
+			}))
+			t.Cleanup(hook.Close)
+			logs := logging.New(config.RequestLoggingConfig{Enabled: true}, nil)
+			logs.SetFlusher(logging.NewLogFlusher(hook.URL, "", time.Hour, 10))
+			capture := &capturePlugin{}
+			gateway := gatewayForEventStream(t, tc.stream, logs, capture)
+
+			resp, body := postStream(t, gateway, tc.route, tc.headers)
+			logs.Close()
+
+			if resp.StatusCode != http.StatusOK || strings.Contains(body, truncated) || strings.Contains(body, "agentcc_metadata") {
+				t.Fatalf("unexpected stream: status=%d body=%q", resp.StatusCode, body)
+			}
+			assertNotFinished(t, body)
+			if tc.wantHead != "" {
+				rest, ok := strings.CutPrefix(body, tc.wantHead)
+				if !ok {
+					t.Fatalf("relayed prefix mismatch:\n got %q\nwant prefix %q", body, tc.wantHead)
+				}
+				frames := sseFrames(rest)
+				if len(frames) != 1 || frames[0].event != tc.wantEvent || !strings.HasSuffix(rest, "\n\n") {
+					t.Fatalf("want one %q error frame after relayed events, got %q", tc.wantEvent, rest)
+				}
+				if code, message := streamError(t, rest); code != tc.wantCode || message != tc.wantMessage {
+					t.Errorf("error = %q %q, want %q %q", code, message, tc.wantCode, tc.wantMessage)
+				}
+			} else {
+				errorFrames := 0
+				for _, frame := range sseFrames(body) {
+					if strings.Contains(frame.data, `"error"`) {
+						errorFrames++
+					}
+				}
+				if errorFrames != 1 {
+					t.Fatalf("want one error frame, got %d in %q", errorFrames, body)
+				}
+				if code, message := streamError(t, body); code != tc.wantCode || message != tc.wantMessage {
+					t.Errorf("error = %q %q, want %q %q", code, message, tc.wantCode, tc.wantMessage)
+				}
+			}
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins ran %d times with status %d, want once with 502", capture.runs.Load(), capture.status.Load())
+			}
+			u := capture.usage.Load()
+			switch {
+			case tc.wantTokens == 0:
+				if u != nil || capture.estimated.Load() {
+					t.Errorf("usage = %+v estimated=%t, want nil", u, capture.estimated.Load())
+				}
+			case tc.wantTokens > 0:
+				if u == nil || u.TotalTokens != tc.wantTokens || capture.estimated.Load() {
+					t.Errorf("usage = %+v estimated=%t, want %d provider-reported tokens", u, capture.estimated.Load(), tc.wantTokens)
+				}
+			}
+			var batch struct {
+				Logs []logging.TraceRecord `json:"logs"`
+			}
+			if err := json.Unmarshal([]byte(received.String()), &batch); err != nil || len(batch.Logs) != 1 {
+				t.Fatalf("expected one request log row, got %q", received.String())
+			}
+			if row := batch.Logs[0]; row.StatusCode != http.StatusBadGateway || row.TotalTokens != tc.wantTokens {
+				t.Errorf("request log = status %d tokens %d, want status 502 tokens %d", row.StatusCode, row.TotalTokens, tc.wantTokens)
+			}
+		})
+	}
+}
+
+func TestGenAINativePromptBlockFinishesCleanly(t *testing.T) {
+	const blocked = `data: {"promptFeedback":{"blockReason":"SAFETY"}}` + "\n\n"
+	capture := &capturePlugin{}
+	gateway := gatewayForEventStream(t, blocked, capture)
+
+	resp, body := postStream(t, gateway, genaiNativeRoute, nil)
+
+	if resp.StatusCode != http.StatusOK || body != blocked {
+		t.Fatalf("unexpected stream: status=%d body=%q", resp.StatusCode, body)
+	}
+	if capture.runs.Load() != 1 || capture.status.Load() != http.StatusOK {
+		t.Errorf("post-plugins ran %d times with status %d, want once with 200", capture.runs.Load(), capture.status.Load())
 	}
 }
 
