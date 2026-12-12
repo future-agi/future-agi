@@ -134,7 +134,9 @@ const waterfallOf = (before, after, steps, rest) => [
 // the cause and its share; its points sit in the headline's ⓘ.
 async function headlinePointsLine() {
   fireEvent.mouseOver(screen.getByRole("button", { name: "How we know" }));
-  const tip = await screen.findByRole("tooltip");
+  // The first hover in this file can land while the page is still mounting,
+  // so the tooltip may take longer than the default one second to open.
+  const tip = await screen.findByRole("tooltip", {}, { timeout: 5000 });
   return within(tip).getByTestId("why-points").textContent;
 }
 const unsigned = (text) => text.replace(/^[−+]/, "");
