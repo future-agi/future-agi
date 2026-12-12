@@ -125,9 +125,6 @@ services:
       # Request logs reach Django over this shared secret; without it the
       # webhook rejects every batch the gateway sends.
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-e2e-agentcc-webhook-secret}
-      # Ephemeral local E2E stack uses the compose default admin token
-      # (pinned in e2e/flows/gateway/provider-path-prefix.spec.ts).
-      AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN: "true"
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
@@ -392,9 +389,6 @@ services:
     environment:
       AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
       AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
-      # Ephemeral local E2E stack uses the compose default admin token
-      # (pinned in e2e/flows/gateway/provider-path-prefix.spec.ts).
-      AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN: "true"
   peerdb-init:
     environment:
       # Root compose never passes the flag to peerdb-init, so the setup script

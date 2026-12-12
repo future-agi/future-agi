@@ -340,6 +340,7 @@ var reservedMetadataKeys = setOf(
 
 	// Telemetry.
 	"outcome_class",  // The gateway's outcome class
+	"stream_outcome", // Gateway-written cancelled stream marker
 	metadataErrorKey, // a malformed x-agentcc-metadata header's flag (parseMetadataHeader)
 	"endpoint_type", "endpoint_format", "translation_drops",
 	"decision_format", "decision_question_count", // the decision handler's format and question count

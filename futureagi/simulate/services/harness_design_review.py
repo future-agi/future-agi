@@ -391,6 +391,72 @@ def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) ->
     job.save(update_fields=["agent_version", "payload", "updated_at"])
 
 
+def carry_design_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> bool:
+    from simulate.services.agent_contracts import (
+        reading_digest,
+        stored_read_contract,
+        version_contract_key,
+    )
+
+    review = stored_review(job)
+    if review is None or review.get("status") != APPROVED:
+        return False
+    version_id = runtime.agent_version_id
+    if str(review.get("agent_version_id") or "") == str(version_id):
+        return False
+    contract = stored_read_contract(version_id)
+    _write(
+        job,
+        {
+            **review,
+            "agent_version_id": str(version_id),
+            "source_contract_key": version_contract_key(version_id),
+            "source_reading": (
+                reading_digest(contract)
+                if contract is not None
+                else review.get("source_reading")
+            ),
+            "carried_from_agent_version_id": review.get("agent_version_id"),
+        },
+    )
+    job.save(update_fields=["payload", "updated_at"])
+    return True
+
+
+def read_design_again(
+    job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime
+) -> None:
+    _build_as_read(job, runtime)
+    _write(
+        job,
+        {
+            "status": READING,
+            "agent_version_id": str(runtime.agent_version_id),
+            "created_at": timezone.now().isoformat(),
+        },
+    )
+    job.state = HostedHarnessJob.State.RECEIVED
+    job.current_stage = READING_STAGE
+    job.failure = None
+    job.terminal_at = None
+    job.cancel_requested_at = None
+    job.cancel_reason = None
+    job.save(
+        update_fields=[
+            "payload",
+            "state",
+            "current_stage",
+            "failure",
+            "terminal_at",
+            "cancel_requested_at",
+            "cancel_reason",
+            "updated_at",
+        ]
+    )
+    job_id = str(job.id)
+    transaction.on_commit(lambda: _start_reading(job_id))
+
+
 def _build_as_read(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
     from simulate.services.agent_reading_sandbox import hosted_reading_agent
 

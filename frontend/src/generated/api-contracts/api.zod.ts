@@ -60786,6 +60786,10 @@ export const SimulateAgentsScanReadParams = zod.object({
   scan_id: zod.string(),
 });
 
+export const simulateAgentsScanReadResponseAgentsItemEntryOptionsItemDefault =
+  {};
+export const simulateAgentsScanReadResponseAgentsItemEntryOptionsDefault = [];
+
 export const simulateAgentsScanReadResponseAgentsItemRequiredEnvNamesDefault =
   [];
 export const simulateAgentsScanReadResponseAgentsItemRequiredEnvChoicesDefault =
@@ -60806,6 +60810,20 @@ export const SimulateAgentsScanReadResponse = zod.object({
         name: zod.string().min(1).optional(),
         subfolder: zod.string().optional(),
         entry: zod.string().min(1).optional(),
+        entry_options: zod
+          .array(
+            zod
+              .object({
+                path: zod.string().min(1).optional(),
+                reason: zod
+                  .enum(["start_command", "serves", "picked", "runnable"])
+                  .optional(),
+              })
+              .default(
+                simulateAgentsScanReadResponseAgentsItemEntryOptionsItemDefault,
+              ),
+          )
+          .default(simulateAgentsScanReadResponseAgentsItemEntryOptionsDefault),
         framework: zod
           .object({
             name: zod.string().min(1).optional(),
@@ -92628,6 +92646,29 @@ export const SimulateApiHarnessEnvironmentsNudgesResponseItem = zod.object({
       .describe(
         "Whether the agent version is already this environment's default.",
       ),
+    first_build: zod
+      .boolean()
+      .optional()
+      .describe(
+        "An offer to try a stopped first build again on a newer version.",
+      ),
+    reuse: zod
+      .object({
+        status: zod.enum(["checking", "keep", "start_over"]),
+        runs_again_from: zod.enum([
+          "start",
+          "world",
+          "scenarios",
+          "validation",
+          "checks",
+        ]),
+        steps_again: zod.array(zod.string().min(1)),
+        reason: zod.string().min(1),
+      })
+      .optional()
+      .describe(
+        "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
+      ),
     environment_diff: zod.object({}).passthrough().nullable().optional(),
     environment_summary: zod.string().optional(),
     from_environment_version_id: zod.string().uuid().nullable().optional(),
@@ -92830,6 +92871,29 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
         .describe(
           "Whether the agent version is already this environment's default.",
         ),
+      first_build: zod
+        .boolean()
+        .optional()
+        .describe(
+          "An offer to try a stopped first build again on a newer version.",
+        ),
+      reuse: zod
+        .object({
+          status: zod.enum(["checking", "keep", "start_over"]),
+          runs_again_from: zod.enum([
+            "start",
+            "world",
+            "scenarios",
+            "validation",
+            "checks",
+          ]),
+          steps_again: zod.array(zod.string().min(1)),
+          reason: zod.string().min(1),
+        })
+        .optional()
+        .describe(
+          "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
+        ),
       environment_diff: zod.object({}).passthrough().nullable().optional(),
       environment_summary: zod.string().optional(),
       from_environment_version_id: zod.string().uuid().nullable().optional(),
@@ -93024,6 +93088,29 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
         .optional()
         .describe(
           "Whether the agent version is already this environment's default.",
+        ),
+      first_build: zod
+        .boolean()
+        .optional()
+        .describe(
+          "An offer to try a stopped first build again on a newer version.",
+        ),
+      reuse: zod
+        .object({
+          status: zod.enum(["checking", "keep", "start_over"]),
+          runs_again_from: zod.enum([
+            "start",
+            "world",
+            "scenarios",
+            "validation",
+            "checks",
+          ]),
+          steps_again: zod.array(zod.string().min(1)),
+          reason: zod.string().min(1),
+        })
+        .optional()
+        .describe(
+          "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
         ),
       environment_diff: zod.object({}).passthrough().nullable().optional(),
       environment_summary: zod.string().optional(),
@@ -98742,6 +98829,11 @@ export const simulateApiHarnessJobsCreateBodySourceSubfolderMax = 512;
 export const simulateApiHarnessJobsCreateBodySourceSubfolderRegExp = new RegExp(
   "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
+export const simulateApiHarnessJobsCreateBodySourceEntryMax = 512;
+
+export const simulateApiHarnessJobsCreateBodySourceEntryRegExp = new RegExp(
+  "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+);
 
 export const simulateApiHarnessJobsCreateBodySourceWebsiteUrlMax = 2048;
 
@@ -98962,6 +99054,11 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         .string()
         .max(simulateApiHarnessJobsCreateBodySourceSubfolderMax)
         .regex(simulateApiHarnessJobsCreateBodySourceSubfolderRegExp)
+        .optional(),
+      entry: zod
+        .string()
+        .max(simulateApiHarnessJobsCreateBodySourceEntryMax)
+        .regex(simulateApiHarnessJobsCreateBodySourceEntryRegExp)
         .optional(),
       archive_artifact_id: zod.string().uuid().optional(),
       bundle_artifact_id: zod.string().uuid().optional(),
@@ -99358,6 +99455,11 @@ export const simulateApiHarnessJobsPreflightBodySourceSubfolderRegExp =
   new RegExp(
     "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
   );
+export const simulateApiHarnessJobsPreflightBodySourceEntryMax = 512;
+
+export const simulateApiHarnessJobsPreflightBodySourceEntryRegExp = new RegExp(
+  "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+);
 
 export const simulateApiHarnessJobsPreflightBodySourceWebsiteUrlMax = 2048;
 
@@ -99572,6 +99674,11 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         .string()
         .max(simulateApiHarnessJobsPreflightBodySourceSubfolderMax)
         .regex(simulateApiHarnessJobsPreflightBodySourceSubfolderRegExp)
+        .optional(),
+      entry: zod
+        .string()
+        .max(simulateApiHarnessJobsPreflightBodySourceEntryMax)
+        .regex(simulateApiHarnessJobsPreflightBodySourceEntryRegExp)
         .optional(),
       archive_artifact_id: zod.string().uuid().optional(),
       bundle_artifact_id: zod.string().uuid().optional(),

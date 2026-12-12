@@ -219,7 +219,7 @@ func (p *outcomeSpyPlugin) ProcessRequest(context.Context, *models.RequestContex
 	return pipeline.ResultContinue()
 }
 func (p *outcomeSpyPlugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	p.outcomeCh <- rc.Metadata["outcome"]
+	p.outcomeCh <- rc.Metadata["stream_outcome"]
 	return pipeline.ResultContinue()
 }
 
