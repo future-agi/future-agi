@@ -31,7 +31,10 @@ from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
-from agent_playground.utils.reference_locks import reference_versions
+from agent_playground.utils.reference_locks import (
+    node_reference_unusable,
+    reference_versions,
+)
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.routers import primary_required
 
@@ -293,7 +296,18 @@ def update_node(
 ) -> Node:
     """
     Partially update a node (name, position, prompt_template).
+
+    While the node links to a graph its graph may not use, its link may not
+    be changed or removed: its ports carry that graph's names, and they
+    would be shown once the node no longer links there. The refusal answers
+    like a missing version. A request repeating the current link goes on as
+    before, and the node may still be deleted.
     """
+    if "ref_graph_version_id" in data:
+        link_changes = data["ref_graph_version_id"] != node.ref_graph_version_id
+        if link_changes and node_reference_unusable(node):
+            raise GraphVersion.DoesNotExist
+
     ptn = None
     # Only a name sync or prompt edit writes the linked template or the link.
     writes_prompt = "name" in data or data.get("prompt_template") is not None
@@ -315,6 +329,12 @@ def update_node(
             if prompt.get("prompt_template_id"):
                 template_ids.add(prompt["prompt_template_id"])
             lock_prompt_templates(template_ids, organization, workspace)
+
+    prompt_template_for_name_sync = None
+    if "name" in data and ptn is not None:
+        prompt_template_for_name_sync = _resolve_prompt_template(
+            ptn.prompt_template_id, organization, workspace
+        )
 
     if "name" in data:
         node.name = data["name"]
@@ -342,12 +362,9 @@ def update_node(
         _replace_output_ports(node, data["ports"], organization, workspace)
 
     # Sync name to linked PromptTemplate (if any)
-    if "name" in data and ptn is not None:
-        template = _resolve_prompt_template(
-            ptn.prompt_template_id, organization, workspace
-        )
-        template.name = data["name"]
-        template.save(update_fields=["name", "updated_at"])
+    if prompt_template_for_name_sync is not None:
+        prompt_template_for_name_sync.name = data["name"]
+        prompt_template_for_name_sync.save(update_fields=["name", "updated_at"])
 
     prompt_data = data.get("prompt_template")
     if prompt_data is not None:
@@ -985,7 +1002,10 @@ def _dedupe_name(name: str, seen: set[str]) -> str:
 
 def _create_subgraph_input_ports(node: Node, ref_graph_version: GraphVersion) -> None:
     """Auto-create input ports for a subgraph node from exposed input ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
+    # Ports the linked version mirrors from a graph it may not use are skipped.
+    exposed_map = get_exposed_ports_for_versions(
+        [ref_graph_version.id], usable_only=True
+    )
     exposed_ports = exposed_map.get(ref_graph_version.id, [])
 
     seen_names: set[str] = set()
@@ -1005,7 +1025,10 @@ def _create_subgraph_input_ports(node: Node, ref_graph_version: GraphVersion) ->
 
 def _create_subgraph_output_ports(node: Node, ref_graph_version: GraphVersion) -> None:
     """Fallback: auto-create output ports for a subgraph node from exposed output ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
+    # Ports the linked version mirrors from a graph it may not use are skipped.
+    exposed_map = get_exposed_ports_for_versions(
+        [ref_graph_version.id], usable_only=True
+    )
     exposed_ports = exposed_map.get(ref_graph_version.id, [])
 
     seen_names: set[str] = set()
@@ -1027,7 +1050,11 @@ def _validate_subgraph_fe_ports(
     ports_data: list[dict], ref_graph_version: GraphVersion
 ) -> None:
     """Validate that FE-sent ports have valid ref_port_ids matching exposed ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
+    # A port the linked version mirrors from a graph it may not use does not
+    # count as exposed.
+    exposed_map = get_exposed_ports_for_versions(
+        [ref_graph_version.id], usable_only=True
+    )
     exposed_ports = exposed_map.get(ref_graph_version.id, [])
     exposed_port_ids = {ep["id"] for ep in exposed_ports}
 

@@ -756,8 +756,11 @@ class GraphViewSet(ModelViewSet):
             for candidate in valid_candidates:
                 all_version_ids.extend([v.id for v in candidate.non_draft_versions])
 
-            # Batch-fetch exposed ports for all versions
-            exposed_ports_map = get_exposed_ports_for_versions(all_version_ids)
+            # Batch-fetch exposed ports for all versions. A port a candidate
+            # mirrors from a graph it may not use is left out.
+            exposed_ports_map = get_exposed_ports_for_versions(
+                all_version_ids, usable_only=True
+            )
 
             # Build response with all versions
             for candidate in valid_candidates:

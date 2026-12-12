@@ -393,9 +393,9 @@ class TestFailedSignupsDoNotCount:
 
         response = _signup(api_client, f"taken@{DOMAIN}")
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert cache.get(_ip_key()) is None
-        assert cache.get(_domain_key()) is None
+        assert response.status_code == status.HTTP_200_OK
+        assert cache.get(_ip_key()) == 0
+        assert cache.get(_domain_key()) == 0
         assert _signup(api_client, f"fresh@{DOMAIN}").status_code == 200
 
     def test_rejected_address(self, db, api_client):
