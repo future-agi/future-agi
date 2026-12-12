@@ -711,6 +711,19 @@ def main() -> None:
     FINGERPRINT.write_text(fingerprint + "\n")
     if adopting:
         ADOPTED.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()))
+    # Bootstrap runs as root and django.setup() may create tfc/logs/wsgi.log
+    # owned by root; hand ownership to appuser before READY wakes api/billing.
+    try:
+        import pwd
+
+        pw = pwd.getpwnam("appuser")
+        logs_dir = PROJECT_ROOT / "tfc" / "logs"
+        if logs_dir.exists():
+            os.chown(logs_dir, pw.pw_uid, pw.pw_gid)
+            for child in logs_dir.iterdir():
+                os.chown(child, pw.pw_uid, pw.pw_gid)
+    except (KeyError, OSError):
+        pass
     # The API binds the port the moment READY lets it start.
     stop_placeholder()
     set_phase("api")

@@ -306,7 +306,10 @@ def _reap_stale_prompt_run_if_needed(
             "finished_at": timezone.now().isoformat(),
             "reaped": True,
         }
-        execution.metadata = {**meta, _PROMPT_RUN_STATE_KEY: reaped_state}
+        execution.metadata = {
+            **(meta if isinstance(meta, dict) else {}),
+            _PROMPT_RUN_STATE_KEY: reaped_state,
+        }
         execution.updated_at = timezone.now()
         try:
             execution.save(update_fields=["metadata", "updated_at"])

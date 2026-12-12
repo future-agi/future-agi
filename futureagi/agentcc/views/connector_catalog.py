@@ -127,8 +127,6 @@ def _connected_app_ids(organization) -> set[str]:
     if config_row is None or not isinstance(config_row.mcp, dict):
         return set()
     mcp_cfg = config_row.mcp
-    if not isinstance(mcp_cfg, dict):
-        return set()
     servers = mcp_cfg.get("servers")
     if not isinstance(servers, dict):
         return set()

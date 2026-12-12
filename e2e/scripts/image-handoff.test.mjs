@@ -121,7 +121,10 @@ test("E2E CI builds each stack its five images from one bake file, loaded locall
     ).target;
   for (const stack of ["distributed", "standalone"]) {
     const targets = plan(stack);
-    assert.deepEqual(Object.keys(targets).sort(), [
+    const serviceTargets = Object.keys(targets)
+      .filter((name) => name !== "code-executor-base")
+      .sort();
+    assert.deepEqual(serviceTargets, [
       "backend",
       "code-executor",
       "fi-collector",
@@ -129,6 +132,10 @@ test("E2E CI builds each stack its five images from one bake file, loaded locall
       "gateway",
     ]);
     for (const [name, target] of Object.entries(targets)) {
+      if (name === "code-executor-base") {
+        assert.equal(target["cache-to"], undefined, name);
+        continue;
+      }
       assert.deepEqual(target.output, [{ type: "docker" }], name);
       assert.equal(target["cache-to"], undefined, name); // read only; e2e-cache.yml writes
       assert.equal(target.tags.length, 1, name);

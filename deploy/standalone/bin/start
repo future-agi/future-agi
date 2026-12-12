@@ -127,8 +127,8 @@ fi
 # object storage runs as its own unprivileged `objects` user: /data is 0710
 # root:objects (objects can traverse into /data/objects without listing /data,
 # and sandbox has no access at all).
-mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
-chown -R appuser:appuser /data/temporal /data/collector /data/telemetry 2>/dev/null || true
+mkdir -p /data/temporal /data/objects /data/collector /data/telemetry /app/backend/tfc/logs
+chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
 chmod 700 /data/temporal /data/collector /data/telemetry
 if id -u objects >/dev/null 2>&1; then
   chown appuser:objects /data 2>/dev/null || chown root:objects /data
