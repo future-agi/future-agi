@@ -100,8 +100,8 @@ config:
   corsAllowedOrigins: ""
   # -- [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated.
   extraCsrfOrigins: ""
-  # -- Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains).
-  telemetry: true
+  # -- Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content.
+  telemetry: false
   # -- [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail).
   recaptcha: false
   # -- [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`).

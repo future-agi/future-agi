@@ -78,6 +78,7 @@ import { dashboardRoutes } from "src/routes/sections/dashboard";
 import Router from "src/routes/sections/index";
 import SecurityConfigTab from "src/sections/gateway/settings/SecurityConfigTab";
 import GuardrailConfigTab from "src/sections/gateway/settings/GuardrailConfigTab";
+import AuditConfigTab from "src/sections/gateway/settings/AuditConfigTab";
 
 const OSS_LOCKED_IDS = [
   CAPABILITY.ERROR_FEED,
@@ -314,6 +315,36 @@ describe("Gateway Enterprise controls (Data Masking & Protect) in OSS vs Enterpr
     expect(screen.getByText("Future AGI Eval")).toBeInTheDocument();
     expect(screen.getByText("Enterprise")).toBeInTheDocument();
     expect(screen.getByText("Llama Guard")).toBeInTheDocument();
+  });
+
+  it("gates AuditConfigTab export controls in OSS and unlocks them when licensed", () => {
+    const oss = makeWrapper(makeCapabilities(false, "LICENSE_MISSING"));
+    render(
+      <oss.Wrapper>
+        <AuditConfigTab audit={{ enabled: false, sinks: [] }} onChange={() => {}} />
+      </oss.Wrapper>,
+    );
+
+    expect(screen.getByText("Audit Logging")).toBeInTheDocument();
+    expect(screen.getByText("Enterprise")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Audit log export sinks require Future AGI Enterprise/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+
+    cleanup();
+
+    const ee = makeWrapper(makeCapabilities(true));
+    render(
+      <ee.Wrapper>
+        <AuditConfigTab audit={{ enabled: false, sinks: [] }} onChange={() => {}} />
+      </ee.Wrapper>,
+    );
+
+    expect(screen.getByRole("checkbox")).not.toBeDisabled();
+    expect(
+      screen.queryByText(/Audit log export sinks require Future AGI Enterprise/i),
+    ).not.toBeInTheDocument();
   });
 });
 
