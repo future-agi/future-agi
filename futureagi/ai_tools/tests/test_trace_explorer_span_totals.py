@@ -1,0 +1,116 @@
+"""Session ``list_trace_spans`` reports trace-wide totals, not display-capped ones.
+
+The tool shows at most ``limit * 10`` spans. The span and error counts it gives
+the judge must still cover the whole trace, and a capped reply must say how
+many spans it left out. Runs on the real database; the span store is a stub.
+"""
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from ai_tools.tests.fixtures import make_project
+from ai_tools.tools.web.trace_explorer import (
+    TraceExploreInput,
+    TraceExplorerTool,
+    clear_context_data,
+    load_context_data,
+)
+
+SPAN_TOTAL = 51
+
+
+def _spans(project_id):
+    """51 root spans in start-time order; only the last one is an error."""
+    return [
+        SimpleNamespace(
+            id=f"span-{i:02d}",
+            project_id=project_id,
+            name=f"step-{i:02d}",
+            observation_type="llm",
+            status="ERROR" if i == SPAN_TOTAL - 1 else "OK",
+            status_message="boom" if i == SPAN_TOTAL - 1 else "",
+            latency_ms=1,
+            model="test-model",
+            total_tokens=1,
+            cost=0.0,
+            parent_span_id=None,
+        )
+        for i in range(SPAN_TOTAL)
+    ]
+
+
+@pytest.fixture
+def session_trace(tool_context, monkeypatch):
+    project = make_project(tool_context)
+    reader = MagicMock()
+    reader.list_by_trace.return_value = _spans(str(project.id))
+    cm = MagicMock()
+    cm.__enter__.return_value = reader
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
+    eval_id = str(uuid.uuid4())
+    load_context_data(eval_id, "session", {"traces": [{"id": "trace-1"}]})
+    yield eval_id, reader, project
+    clear_context_data(eval_id)
+
+
+def _list_spans(eval_id, tool_context, **extra):
+    params = TraceExploreInput(
+        eval_id=eval_id,
+        root="session",
+        action="list_trace_spans",
+        query="trace-1",
+        **extra,
+    )
+    return TraceExplorerTool().execute(params, tool_context)
+
+
+def test_default_limit_reports_whole_trace_counts_and_omitted_error(
+    tool_context, session_trace
+):
+    eval_id, reader, project = session_trace
+
+    result = _list_spans(eval_id, tool_context)  # default limit (5 -> 50 shown)
+
+    assert not result.is_error, result.content
+    heading = result.content.splitlines()[0]
+    assert "(51 spans, 1 errors in the whole trace)" in heading
+    assert "Showing the first 50 spans; 1 omitted." in result.content
+    assert "1 of the errors are in omitted spans (ids: `span-50`)" in result.content
+    assert "`span-50`" in result.content
+    assert "id=`span-50`" not in result.content  # not rendered, only named
+    assert result.data == {
+        "span_count": 51,
+        "error_count": 1,
+        "displayed_count": 50,
+        "omitted_count": 1,
+        "trace_id": "trace-1",
+    }
+    reader.list_by_trace.assert_called_once()
+    assert str(project.id) in reader.list_by_trace.call_args.kwargs["project_ids"]
+
+
+def test_larger_limit_agrees_on_trace_counts_and_omits_nothing(
+    tool_context, session_trace
+):
+    eval_id, _reader, _project = session_trace
+
+    capped = _list_spans(eval_id, tool_context, limit=5)
+    full = _list_spans(eval_id, tool_context, limit=6)
+
+    assert not capped.is_error, capped.content
+    assert not full.is_error, full.content
+    for result in (capped, full):
+        assert "(51 spans, 1 errors in the whole trace)" in (
+            result.content.splitlines()[0]
+        )
+        assert result.data["span_count"] == 51
+        assert result.data["error_count"] == 1
+    assert capped.data["omitted_count"] == 1
+    assert full.data["omitted_count"] == 0
+    assert full.data["displayed_count"] == 51
+    assert "omitted" not in full.content
+    assert "id=`span-50`" in full.content
+    assert "[ERR]" in full.content
