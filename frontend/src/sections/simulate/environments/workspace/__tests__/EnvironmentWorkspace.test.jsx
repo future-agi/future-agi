@@ -21,6 +21,11 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { BUILD_STOPPED_COPY } from "../workspace.constants";
 
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, enqueueSnackbar: vi.fn() };
+});
+
 // getHarnessJob resolves the harness-backed environment; listHarnessJobs is
 // exported for parity with the other consumers of this module.
 vi.mock("src/api/harness/harness", () => ({
@@ -35,6 +40,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   return { ...actual, default: { get: vi.fn(), post: vi.fn() } };
 });
 
+const { enqueueSnackbar } = await import("notistack");
 const { getHarnessJob } = await import("src/api/harness/harness");
 const axiosMod = await import("src/utils/axios");
 const axios = axiosMod.default;
@@ -910,7 +916,7 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBeDisabled();
   });
 
-  it("shows the active design request and four design stages in the normal building workspace", async () => {
+  it("shows an approved design's request and its design steps in the build strip", async () => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       job: {
@@ -926,12 +932,17 @@ describe("EnvironmentWorkspace route shell", () => {
       },
     });
     renderWorkspace("/dashboard/simulate/environments/job-build");
+    const strip = await screen.findByTestId("build-strip");
     expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
+      within(strip).getByText(
+        "Requested environment: Handle disputed refunds.",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText("Handle disputed refunds.")).toBeInTheDocument();
-    expect(screen.getByText("2 of 4")).toBeInTheDocument();
-    expect(screen.getByText("Sealed as your environment")).toBeInTheDocument();
+    expect(within(strip).getByText(/3 of 4/)).toBeInTheDocument();
+    expect(
+      within(strip).getByText("Now: Writing and proving scenarios"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
     expect(
       screen.getByRole("button", { name: "Rename environment" }),
     ).toBeInTheDocument();
@@ -993,9 +1004,7 @@ describe("EnvironmentWorkspace route shell", () => {
       }),
     );
     renderWorkspace("/dashboard/simulate/environments/job-build");
-    expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
     expect(screen.queryByText("Drafting the design")).toBeNull();
     cleanup();
 
@@ -1009,9 +1018,7 @@ describe("EnvironmentWorkspace route shell", () => {
       }),
     );
     renderWorkspace("/dashboard/simulate/environments/job-build");
-    expect(
-      await screen.findByText(PIPELINE_CHECKS_COPY.heading),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
     expect(screen.queryByText("Drafting the design")).toBeNull();
     cleanup();
 
@@ -1391,6 +1398,29 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(
       screen.getAllByText("Build stopped. Retry the build to continue.").length,
     ).toBeGreaterThan(0);
+  });
+
+  it("holds composer submission with 'Chat opens when the build finishes.' during a running build", async () => {
+    const user = userEvent.setup();
+    axios.post.mockClear();
+    enqueueSnackbar.mockClear();
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      status: { stage: "generating_environment", created_at: NOW },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+
+    const composer = await screen.findByPlaceholderText(
+      "Chat opens when the build finishes.",
+    );
+    await user.type(composer, "change the prompt{Enter}");
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Chat opens when the build finishes.",
+      { variant: "info" },
+    );
+    expect(composer).toHaveValue("change the prompt");
   });
 
   it("keeps the build strip through the release checks", async () => {

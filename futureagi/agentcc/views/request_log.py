@@ -15,12 +15,16 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Coalesce
-from django.http import QueryDict, StreamingHttpResponse
+from django.http import QueryDict
 from django.utils.dateparse import parse_datetime
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from accounts.utils import get_request_organization
 from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
 from agentcc.models.request_log import RequestLogTag
@@ -202,6 +206,18 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         is_stream = params.get("is_stream")
         if is_stream not in (None, ""):
             queryset = queryset.filter(is_stream=_parse_bool(is_stream))
+
+        account_pool_raw = params.get("account_pool_id")
+        if account_pool_raw:
+            account_pool_ids = [
+                part.strip()
+                for part in str(account_pool_raw).split(",")
+                if part.strip()
+            ]
+            if account_pool_ids:
+                queryset = queryset.filter(
+                    metadata__account_pool_id__in=account_pool_ids
+                )
 
         # Date range filters
         started_after = params.get("started_after")
@@ -447,18 +463,20 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
                 )
 
             fmt = request.query_params.get("export_format", "csv").lower()
+            # The export stops once the requester leaves the organization.
+            organization = get_request_organization(request)
 
             if fmt == "json":
-                response = StreamingHttpResponse(
-                    export_json(queryset),
+                response = IncrementalStreamingHttpResponse(
+                    stream_while_member(export_json(queryset), request, organization),
                     content_type="application/x-ndjson",
                 )
                 response["Content-Disposition"] = (
                     'attachment; filename="agentcc-logs.json"'
                 )
             else:
-                response = StreamingHttpResponse(
-                    export_csv(queryset),
+                response = IncrementalStreamingHttpResponse(
+                    stream_while_member(export_csv(queryset), request, organization),
                     content_type="text/csv",
                 )
                 response["Content-Disposition"] = (

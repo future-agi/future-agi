@@ -157,7 +157,9 @@ class ModelServingClient:
             raise TimeoutError(f"Request timed out after {request_timeout}s")
         except requests.exceptions.ConnectionError as e:
             logger.error(f"Connection error to serving service: {e}")
-            mark_serving_unavailable(self.base_url)
+            # A fresh probe decides the shared verdict: one reset on a healthy
+            # service must not fail every other call until the TTL expires.
+            serving_available(self.base_url, use_cache=False)
             raise ConnectionError(f"Failed to connect to serving service: {e}")
         except requests.exceptions.RequestException as e:
             logger.error(f"Request to serving service failed: {e}")

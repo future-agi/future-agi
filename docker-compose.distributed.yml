@@ -31,6 +31,8 @@ x-backend-env: &backend-env
   # Local-only defaults. deploy/docker-compose.production.yml re-binds these
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
   SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+  ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   # 'local' (not 'development') so settings.py's _IS_LOCAL fallbacks (DEBUG,
   # throwaway INTEGRATION_ENCRYPTION_KEY) activate for docker-compose installs.
   ENV_TYPE: ${ENV_TYPE:-local}
@@ -60,7 +62,9 @@ x-backend-env: &backend-env
   # Empty -> settings.py auto-generates a throwaway dev key. Set in .env for
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
-  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
+  # x-release-please-start-version
+  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+  # x-release-please-end
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
   FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
@@ -88,9 +92,10 @@ x-backend-env: &backend-env
   ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
   ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
   ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
-  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-3600}
+  # Empty lets the settings derive these from ALK_E2B_MAX_TTL_SECONDS when it is set.
+  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
   ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-  ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-7200}
+  ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
   # Long-running guests can remain healthy during a transient provider control-plane outage.
   ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
   ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -240,6 +245,7 @@ x-backend-env: &backend-env
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
   AWS_REGION: ${AWS_REGION:-us-east-1}
@@ -353,6 +359,8 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
     depends_on:
       - backend
     restart: unless-stopped
@@ -631,6 +639,7 @@ services:
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
       AGENTCC_CONTROL_PLANE_URL: http://backend
+      FI_BASE_URL: http://backend
       AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       AGENTCC_SYNC_ON_STARTUP: "true"
       # Re-read keys and org settings every minute too, so a gateway that
@@ -642,6 +651,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       GOOGLE_APPLICATION_CREDENTIALS: /app/Vertex_AI_Creds.json
@@ -917,6 +927,7 @@ services:
       - "127.0.0.1:${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"
       - "127.0.0.1:${FI_COLLECTOR_ADMIN_PORT:-9464}:9464"
     environment:
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
       FI_OBSERVED_CATALOG_MODE: kafka
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
@@ -1006,6 +1017,7 @@ services:
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
       FI_OBSERVED_CATALOG_KAFKA_GROUP: ${OBSERVED_CATALOG_KAFKA_GROUP:-futureagi.observed-attributes.consumer.v1}
+      FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS: ${PROPERTY_CATALOG_KAFKA_RETENTION_MS:-259200000}
       # Also inherited by the packaged backfill command on this service.
       FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN: ${FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN:-128}
       FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN: ${FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN:-256}

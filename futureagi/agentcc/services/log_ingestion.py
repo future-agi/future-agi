@@ -1,10 +1,11 @@
 import json
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import structlog
+from django.db import DataError, transaction
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
@@ -101,7 +102,9 @@ def _dispatch_webhook_events(org, logs):
             # says separately whether the match was Monitor-only.
             "guardrail_triggered": bool(entry.get("guardrail_triggered", False)),
             "guardrail_monitored": _monitor_only(entry),
-            "cost": float(entry.get("cost", 0) or 0),
+            "cost": 0.0
+            if bool(entry.get("cache_hit", False))
+            else float(entry.get("cost", 0) or 0),
         }
 
         for event_type in _event_types(entry):
@@ -151,7 +154,7 @@ def _send_email_alerts(org, logs):
     from agentcc.models import AgentccEmailAlert
     from agentcc.services.email_sender import send_alert_email_activity
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     )
@@ -254,6 +257,14 @@ def _compute_cost(entry):
     metadata = entry.get("metadata") or {}
     if not isinstance(metadata, dict):
         metadata = {}
+
+    # Gateway cache hits made no upstream call, so incurred cost is always 0
+    # and must never be re-priced from the cached response's token usage.
+    if (
+        bool(entry.get("cache_hit", False))
+        or metadata.get("cost_source") == "cache_hit"
+    ):
+        return 0
 
     # The gateway recorded what the provider itself said the request cost.
     # That is the cost even when it is 0 (free tiers exist), so it is never
@@ -365,11 +376,119 @@ def ingest_request_logs(logs):
     return sum(_ingest_org_logs(org, entries) for org, entries in batches)
 
 
+def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
+    """Save a batch of request logs; a row the database refuses drops alone.
+
+    The batch is saved in one insert. If the database refuses a value in it
+    (a field longer than its column, a number out of range, an unsupported
+    character in JSON), the rows are saved one at a time instead, and only the
+    refused rows are left out. The log names the database error by its class
+    and SQLSTATE code, never the values. Callers read back which rows were
+    saved.
+    """
+    try:
+        with transaction.atomic():
+            AgentccRequestLog.no_workspace_objects.bulk_create(
+                objects, ignore_conflicts=True
+            )
+        return
+    except DataError as exc:
+        logger.warning(
+            "request_log_batch_refused_saving_rows_one_by_one",
+            org_id=str(org.id),
+            rows=len(objects),
+            **_database_error_fields(exc),
+        )
+
+    for obj in objects:
+        try:
+            with transaction.atomic():
+                AgentccRequestLog.no_workspace_objects.bulk_create(
+                    [obj], ignore_conflicts=True
+                )
+        except DataError as exc:
+            logger.warning(
+                "request_log_row_refused",
+                org_id=str(org.id),
+                **_database_error_fields(exc),
+            )
+
+
+def _database_error_fields(exc: Exception) -> dict[str, str | None]:
+    """The driver's error class and SQLSTATE code (for example
+    StringDataRightTruncation and 22001). The error text is left out: for some
+    types Postgres quotes the refused value in it."""
+    cause = exc.__cause__ or exc
+    return {
+        "error_class": type(cause).__name__,
+        "sqlstate": getattr(cause, "sqlstate", None),
+    }
+
+
+def _gateway_log_storage_mode(org) -> str:
+    """Resolve the organization's gateway_log_storage_mode.
+
+    - Defaults to ``"raw_050"`` (store / standard retention) for every fresh or
+      upgraded organization without an explicit retention policy row, and when
+      the retention policy model is not installed (e.g. OSS builds), so Logs,
+      Analytics, and Overview populate immediately on the first LLM call.
+    - Returns ``"off"`` when the organization explicitly opted into Zero Data
+      Retention (``"off"`` / ``"zdr"``) OR when the policy lookup fails
+      unexpectedly (fail-closed so a DB fault never silently stores ZDR
+      payloads).
+    - Returns the configured storage mode (e.g. ``"raw_050"``, ``"observe_100"``)
+      when explicitly configured.
+    """
+    try:
+        from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+    except ImportError:
+        return "raw_050"
+    try:
+        policy = (
+            OrganizationRetentionPolicy.objects.filter(
+                organization=org,
+                data_type="gateway_logs",
+                deleted=False,
+            )
+            .only("gateway_log_storage_mode")
+            .first()
+        )
+        if policy is None:
+            return "raw_050"
+        raw_mode = getattr(policy, "gateway_log_storage_mode", "") or ""
+        mode = str(raw_mode).strip().lower()
+        if mode in ("off", "zdr"):
+            return "off"
+        return mode or "raw_050"
+    except Exception:
+        logger.warning(
+            "gateway_log_storage_mode_lookup_failed_failing_closed",
+            org_id=str(getattr(org, "id", "")),
+            exc_info=True,
+        )
+        return "off"
+
+
 def _ingest_org_logs(org, logs):
+    storage_mode = _gateway_log_storage_mode(org)
+    if storage_mode == "off":
+        logger.info(
+            "gateway_request_logs_skipped_zdr_off",
+            org_id=str(getattr(org, "id", "")),
+            log_count=len(logs),
+        )
+        return 0
+
     objects = []
     entries = []
     for entry in logs:
         try:
+            is_cache_hit = bool(entry.get("cache_hit", False))
+            raw_metadata = entry.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+            if is_cache_hit and not metadata.get("cost_source"):
+                metadata["cost_source"] = "cache_hit"
+
             obj = AgentccRequestLog(
                 organization=org,
                 request_id=entry.get("request_id", ""),
@@ -393,14 +512,14 @@ def _ingest_org_logs(org, logs):
                 is_error=bool(entry.get("is_error", False))
                 or int(entry.get("status_code", 0)) >= 400,
                 error_message=entry.get("error_message", ""),
-                cache_hit=bool(entry.get("cache_hit", False)),
+                cache_hit=is_cache_hit,
                 fallback_used=bool(entry.get("fallback_used", False)),
                 guardrail_triggered=bool(entry.get("guardrail_triggered", False)),
                 api_key_id=entry.get("auth_key_id") or entry.get("api_key_id") or "",
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
-                metadata=entry.get("metadata") or {},
+                metadata=metadata,
                 request_body=_truncate_json(entry.get("request_body")),
                 response_body=_truncate_json(entry.get("response_body")),
                 request_headers=_sanitize_headers(entry.get("request_headers")),
@@ -419,9 +538,7 @@ def _ingest_org_logs(org, logs):
             )
 
     if objects:
-        AgentccRequestLog.no_workspace_objects.bulk_create(
-            objects, ignore_conflicts=True
-        )
+        _save_request_logs(org, objects)
         # The gateway resends a batch whose response it did not get in time, so a
         # batch can hold rows saved already. The unique request ID skips those;
         # only the rows saved now go on to webhooks and metering.
@@ -430,7 +547,9 @@ def _ingest_org_logs(org, logs):
                 id__in=[obj.id for obj in objects]
             ).values_list("id", flat=True)
         )
-        entries = [e for o, e in zip(objects, entries) if o.id in saved_ids]
+        entries = [
+            e for o, e in zip(objects, entries, strict=True) if o.id in saved_ids
+        ]
         objects = [o for o in objects if o.id in saved_ids]
 
     try:
@@ -498,7 +617,7 @@ def _ingest_org_logs(org, logs):
         and (entry.get("api_key_id") or entry.get("auth_key_id"))
     }
     if api_key_ids:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         AgentccAPIKey.no_workspace_objects.filter(
             gateway_key_id__in=api_key_ids,
         ).update(last_used_at=now)

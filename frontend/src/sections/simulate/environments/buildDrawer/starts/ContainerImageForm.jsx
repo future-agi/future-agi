@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { enqueueSnackbar } from "notistack";
+import { useNavigate } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -15,15 +15,15 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { HARNESS_RELEASES_KEY } from "src/api/harness/releases";
+import { paths } from "src/routes/paths";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import {
   ACTIVE_IMAGE_WORLD_STORAGE_KEY,
   CONTAINER_IMAGE_RUNTIMES,
   PII_ACTION_OPTIONS,
+  buildImageWorld,
   getImageWorld,
   inspectImageWorld,
-  proveImageWorld,
-  publishImageWorld,
   reviewImageWorld,
 } from "src/api/simulate-environments/containerImageWorlds";
 import { BTN_SX, OUTLINED_BTN_SX, T12 } from "../drawerStyles";
@@ -33,7 +33,6 @@ import {
   InspectionRefusalPanel,
   InspectionStepper,
   LooksRightToggle,
-  ProofCheckRow,
   PublishedWorldBanner,
   WhatWeDidntReadCard,
 } from "./containerImageBits";
@@ -46,6 +45,8 @@ import {
 
 const DIGEST_PINNED_RE = /^[^\s@]+@sha256:[0-9a-f]{64}$/;
 const UPPERCASE_DIGEST_RE = /^[^\s@]+@sha256:[0-9a-fA-F]{64}$/;
+const TAGGED_IMAGE_RE =
+  /^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const WORLD_SLUG_RE = /^[a-z][a-z0-9_]*$/;
 
 const RUNTIME_LABEL_ID = "container-image-runtime-label";
@@ -56,36 +57,6 @@ const REVIEW_SECTION_META = [
   { key: "personal_data", label: "Personal data" },
   { key: "relationships", label: "Relationships" },
 ];
-
-const PROOF_CHECK_DEFS = [
-  {
-    key: "starts_from_pinned_image",
-    label: "It starts from the pinned image",
-  },
-  {
-    key: "resets_to_same_state_twice",
-    label: "It resets to the same state twice",
-  },
-  {
-    key: "reference_solution_passes",
-    label: "The reference solution passes",
-  },
-  {
-    key: "wrong_answer_fails",
-    label: "A wrong answer fails",
-  },
-];
-
-function checkDetailText(detail, status) {
-  if (typeof detail === "string") return detail;
-  if (status === "failed" && detail && typeof detail === "object") {
-    if (typeof detail.log === "string") return detail.log;
-    if (typeof detail.message === "string") return detail.message;
-    if (typeof detail.detail === "string") return detail.detail;
-    return JSON.stringify(detail, null, 2);
-  }
-  return "";
-}
 
 function resolvePiiAction(col) {
   const candidate = col.action || PII_ACTION_OPTIONS[0].id;
@@ -128,12 +99,12 @@ function resolveInitialRuntime(candidate) {
 }
 
 /**
- * Six-step flow for building a private environment release from a digest-pinned
- * container image on a supported runtime:
+ * Flow for building a hosted environment from a digest-pinned container image:
  * 1. Inspect the image in an isolated sandbox (staged progress + refusal states)
  * 2-5. Review Tables, Tools, Personal data (with per-column PII action),
  *      Relationships, and "What we didn't read"
- * 6. Prove it resets and grades (4 checks with inline failure logs) -> Publish
+ * 6. Build environment -> opens the live EnvironmentWorkspace (proves, seals, and
+ *    authors starter scenarios in E2B).
  */
 export default function ContainerImageForm({
   item,
@@ -148,6 +119,7 @@ export default function ContainerImageForm({
   const skipResume = Boolean(presetName);
 
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const publishedBannerRef = useRef(null);
   const [imageRef, setImageRef] = useState("");
   const [runtime, setRuntime] = useState(presetRuntime);
@@ -155,6 +127,10 @@ export default function ContainerImageForm({
   const [showCredentials, setShowCredentials] = useState(false);
   const [registryUsername, setRegistryUsername] = useState("");
   const [registryToken, setRegistryToken] = useState("");
+  const [showSuppliedArtifacts, setShowSuppliedArtifacts] = useState(false);
+  const [suppliedOpenapi, setSuppliedOpenapi] = useState("");
+  const [suppliedSchemaSql, setSuppliedSchemaSql] = useState("");
+  const [suppliedMcpTools, setSuppliedMcpTools] = useState("");
   const [world, setWorld] = useState(null);
   const [resuming, setResuming] = useState(
     () => !skipResume && Boolean(readActiveWorldId()),
@@ -163,14 +139,10 @@ export default function ContainerImageForm({
   const [inspectFailure, setInspectFailure] = useState(null);
   const [reviewingSection, setReviewingSection] = useState(null);
   const [reviewError, setReviewError] = useState(null);
-  const [proving, setProving] = useState(false);
-  const [proveError, setProveError] = useState(null);
-  const [publishing, setPublishing] = useState(false);
-  const [publishError, setPublishError] = useState(null);
+  const [building, setBuilding] = useState(false);
+  const [buildError, setBuildError] = useState(null);
 
-  const busy = Boolean(
-    resuming || inspecting || reviewingSection || proving || publishing,
-  );
+  const busy = Boolean(resuming || inspecting || reviewingSection || building);
 
   useEffect(() => {
     onBusyChange?.(busy);
@@ -206,6 +178,8 @@ export default function ContainerImageForm({
   }, [skipResume]);
 
   const isPublished = world?.status === "published";
+  const isBuilding = world?.status === "building";
+  const isLocked = isPublished || (isBuilding && Boolean(world?.design_job_id));
 
   useEffect(() => {
     if (!isPublished) return;
@@ -220,23 +194,25 @@ export default function ContainerImageForm({
     }
     setInspectFailure(null);
     setReviewError(null);
-    setProveError(null);
-    setPublishError(null);
+    setBuildError(null);
   };
 
   const trimmedImage = imageRef.trim();
-  const tagOnlyImage = Boolean(trimmedImage) && hasTagOnly(trimmedImage);
+  const tagOnlyImage =
+    Boolean(trimmedImage) &&
+    hasTagOnly(trimmedImage) &&
+    TAGGED_IMAGE_RE.test(trimmedImage);
   const imageInvalid =
-    Boolean(trimmedImage) && !DIGEST_PINNED_RE.test(trimmedImage);
+    Boolean(trimmedImage) &&
+    !DIGEST_PINNED_RE.test(trimmedImage) &&
+    !tagOnlyImage;
   const uppercaseDigest =
     imageInvalid && UPPERCASE_DIGEST_RE.test(trimmedImage);
   const imageErrorMessage = !imageInvalid
     ? null
     : uppercaseDigest
       ? "Digest must use lowercase hex characters (sha256:…)"
-      : tagOnlyImage
-        ? "Pin it by digest (…@sha256:…). A tag can point at a different image tomorrow."
-        : "Enter a digest-pinned image reference, like ghcr.io/acme/returns-desk@sha256:… (64 lowercase hex characters).";
+      : "Enter a digest-pinned image reference (ghcr.io/acme/returns-desk@sha256:…) or a tagged reference (ghcr.io/acme/returns-desk:v1.2).";
 
   const trimmedName = worldName.trim();
   const nameInvalid = Boolean(trimmedName) && !WORLD_SLUG_RE.test(trimmedName);
@@ -256,20 +232,6 @@ export default function ContainerImageForm({
     ? `Tick Looks right on ${listOf(missingReviewLabels)} first (${reviewedCount} of ${REVIEW_SECTION_META.length} reviewed).`
     : "";
 
-  const checks = PROOF_CHECK_DEFS.map((def) => {
-    const status = world?.checks?.[def.key] || "not_run";
-    return {
-      key: def.key,
-      label: def.label,
-      status,
-      detail: checkDetailText(world?.check_details?.[def.key], status),
-    };
-  });
-  const allChecksPassed =
-    Boolean(world) && checks.every((c) => c.status === "passed");
-  const anyCheckFailed = checks.some((c) => c.status === "failed");
-  const anyCheckRun = checks.some((c) => c.status !== "not_run");
-
   const inspectionStages = normalizeInspectionStages({
     stages: world?.stages || inspectFailure?.stages || null,
     failedStage: inspectFailure?.failedStage || null,
@@ -287,8 +249,7 @@ export default function ContainerImageForm({
     setInspecting(true);
     setInspectFailure(null);
     setReviewError(null);
-    setProveError(null);
-    setPublishError(null);
+    setBuildError(null);
     try {
       const requestPayload = {
         image_ref: trimmedImage,
@@ -298,8 +259,20 @@ export default function ContainerImageForm({
       if (auth) {
         requestPayload.registry_auth = auth;
       }
+      if (suppliedOpenapi.trim()) {
+        requestPayload.openapi_spec = suppliedOpenapi;
+      }
+      if (suppliedSchemaSql.trim()) {
+        requestPayload.schema_sql = suppliedSchemaSql;
+      }
+      if (suppliedMcpTools.trim()) {
+        requestPayload.mcp_tools = suppliedMcpTools;
+      }
       const response = await inspectImageWorld(requestPayload);
       setWorld(response);
+      if (response?.image_ref) {
+        setImageRef(response.image_ref);
+      }
       writeActiveWorldId(response.id);
       setShowCredentials(false);
     } catch (err) {
@@ -329,7 +302,7 @@ export default function ContainerImageForm({
   };
 
   const handlePersonalDataActionChange = async (colKey, nextAction) => {
-    if (!world?.id || busy || isPublished) return;
+    if (!world?.id || busy || isLocked) return;
     const nextActions = Object.fromEntries(
       (world.personal_data || []).map((col) => {
         const key = `${col.table}.${col.column}`;
@@ -352,45 +325,28 @@ export default function ContainerImageForm({
     }
   };
 
-  const handleProve = async () => {
-    if (!world?.id || !allReviewed || busy) return;
-    setProving(true);
-    setProveError(null);
-    setPublishError(null);
+  const handleBuild = async () => {
+    if (!world?.id || !allReviewed || nameInvalid || busy || isLocked) return;
+    setBuilding(true);
+    setBuildError(null);
     try {
-      const proved = await proveImageWorld(world.id);
-      setWorld(proved);
-    } catch (err) {
-      setProveError(errorMessage(err));
-    } finally {
-      setProving(false);
-    }
-  };
-
-  const handlePublish = async () => {
-    if (!world?.id || !allReviewed || !allChecksPassed || nameInvalid || busy)
-      return;
-    setPublishing(true);
-    setPublishError(null);
-    try {
-      const published = await publishImageWorld(
+      const created = await buildImageWorld(
         world.id,
         trimmedName ? { name: trimmedName } : {},
       );
-      setWorld(published);
-      clearActiveWorldId();
-      await queryClient.invalidateQueries({
-        queryKey: HARNESS_RELEASES_KEY,
-      });
-      enqueueSnackbar(
-        "Published as a private environment release in your organization.",
-        { variant: "success" },
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      navigate(
+        paths.dashboard.simulate.environments.detail(created.job.job_id),
       );
     } catch (err) {
-      setPublishError(errorMessage(err));
-    } finally {
-      setPublishing(false);
+      setBuildError(errorMessage(err));
+      setBuilding(false);
     }
+  };
+
+  const handleOpenEnvironment = () => {
+    if (!world?.design_job_id) return;
+    navigate(paths.dashboard.simulate.environments.detail(world.design_job_id));
   };
 
   const handleReinspectNewDigest = () => {
@@ -403,49 +359,103 @@ export default function ContainerImageForm({
     clearActiveWorldId();
     setInspectFailure(null);
     setReviewError(null);
-    setProveError(null);
-    setPublishError(null);
+    setBuildError(null);
     setRegistryUsername("");
     setRegistryToken("");
     setShowCredentials(false);
+    setSuppliedOpenapi("");
+    setSuppliedSchemaSql("");
+    setSuppliedMcpTools("");
+    setShowSuppliedArtifacts(false);
+  };
+
+  const handleSuppliedFile = (setter) => async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setter(text);
+    clearInspectedWorld();
+    event.target.value = "";
   };
 
   const footerDisabled =
-    !world ||
-    !allReviewed ||
-    !allChecksPassed ||
-    nameInvalid ||
-    busy ||
-    isPublished;
+    !world || !allReviewed || nameInvalid || busy || isLocked;
 
   let footerHint =
-    "Not every image can be inspected; unsupported ones are refused, not guessed at.";
+    "The image is never started; unsupported or empty images are refused, not guessed at.";
   if (isPublished) {
     footerHint =
       "Published as a private environment release in your organization.";
+  } else if (isBuilding) {
+    footerHint = "This environment is building in your workspace.";
   } else if (nameInvalid) {
     footerHint =
-      "Fix the world name format before publishing (lowercase letters, numbers, and underscores).";
+      "Fix the world name format before building (lowercase letters, numbers, and underscores).";
   } else if (world && !allReviewed) {
     footerHint = `Next: ${remainingReviewLine.charAt(0).toLowerCase()}${remainingReviewLine.slice(1)}`;
-  } else if (world && anyCheckFailed) {
-    footerHint = "All four checks must pass before publishing.";
-  } else if (world && !allChecksPassed) {
-    footerHint = "Run checks to verify reset and grading.";
-  } else if (world && allChecksPassed) {
+  } else if (world && allReviewed) {
     footerHint =
-      "Ready: it resets and grades. Only your organization will see it.";
+      "Building proves it resets and grades (4 checks) and writes starter scenarios.";
   }
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <Stack spacing={2.25} sx={{ p: 2.5, flex: 1 }}>
         {isPublished && (
-          <PublishedWorldBanner
-            ref={publishedBannerRef}
-            world={world}
-            onReinspect={handleReinspectNewDigest}
-          />
+          <Stack spacing={1}>
+            <PublishedWorldBanner
+              ref={publishedBannerRef}
+              world={world}
+              onReinspect={handleReinspectNewDigest}
+            />
+            {world.design_job_id && (
+              <Box>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={handleOpenEnvironment}
+                  sx={OUTLINED_BTN_SX}
+                >
+                  Open environment
+                </Button>
+              </Box>
+            )}
+          </Stack>
+        )}
+
+        {isBuilding && world?.design_job_id && (
+          <Alert
+            severity="info"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                onClick={handleOpenEnvironment}
+              >
+                Open environment
+              </Button>
+            }
+          >
+            This environment is currently building in your workspace.
+          </Alert>
+        )}
+
+        {!isLocked && world?.status === "inspected" && world?.design_job_id && (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                onClick={handleOpenEnvironment}
+              >
+                Last build stopped — open it
+              </Button>
+            }
+          >
+            The previous build did not finish. Open it to continue, or start a
+            new build below.
+          </Alert>
         )}
 
         {/* Step 1: The image */}
@@ -464,9 +474,13 @@ export default function ContainerImageForm({
                 setImageRef(val);
                 clearInspectedWorld();
               }}
-              placeholder="ghcr.io/acme/returns-desk@sha256:..."
+              placeholder="ghcr.io/acme/returns-desk:v1.2 or …@sha256:..."
               error={imageErrorMessage}
-              helper="Must be digest-pinned with @sha256:…. Tags like :latest are refused."
+              helper={
+                tagOnlyImage
+                  ? "We'll pin this tag to its current digest."
+                  : "Enter a pinned @sha256:… digest or a :tag (pinned to its current digest during inspection)."
+              }
             />
             <Box>
               <Typography
@@ -589,6 +603,177 @@ export default function ContainerImageForm({
               </Box>
             )}
 
+            {/* Optional collapsible customer-supplied spec / schema / MCP tools */}
+            <Box>
+              <Button
+                size="small"
+                color="inherit"
+                disabled={busy}
+                aria-expanded={showSuppliedArtifacts}
+                onClick={() => setShowSuppliedArtifacts((prev) => !prev)}
+                startIcon={
+                  <Iconify
+                    icon={
+                      showSuppliedArtifacts
+                        ? "solar:alt-arrow-up-linear"
+                        : "solar:alt-arrow-down-linear"
+                    }
+                    width={14}
+                  />
+                }
+                sx={{
+                  ...BTN_SX,
+                  px: 0.5,
+                  color: "text.secondary",
+                }}
+              >
+                Supply OpenAPI, schema, or MCP tools (optional)
+              </Button>
+              <Collapse in={showSuppliedArtifacts} unmountOnExit>
+                <Stack
+                  spacing={1.25}
+                  sx={{
+                    mt: 1,
+                    p: 1.5,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: "6px",
+                    bgcolor: "action.hover",
+                  }}
+                >
+                  <Typography sx={{ ...T12, color: "text.secondary" }}>
+                    For apps that generate specs at runtime (e.g. FastAPI,
+                    Express, Nest). Supplied artifacts are labelled as{" "}
+                    <strong>Supplied</strong> in review and sealed release
+                    metadata.
+                  </Typography>
+                  <Box>
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      sx={{ mb: 0.5 }}
+                    >
+                      <Typography sx={{ ...T12, fontWeight: 600 }}>
+                        OpenAPI spec (JSON or YAML)
+                      </Typography>
+                      <Button
+                        component="label"
+                        size="small"
+                        variant="text"
+                        disabled={busy}
+                        sx={{ ...T12, minWidth: 0, py: 0 }}
+                      >
+                        Upload file
+                        <input
+                          type="file"
+                          hidden
+                          accept=".json,.yaml,.yml"
+                          aria-label="Upload OpenAPI spec"
+                          onChange={handleSuppliedFile(setSuppliedOpenapi)}
+                        />
+                      </Button>
+                    </Stack>
+                    <Field
+                      label="Supplied OpenAPI spec"
+                      mono
+                      multiline
+                      minRows={2}
+                      disabled={busy}
+                      value={suppliedOpenapi}
+                      onChange={(val) => {
+                        setSuppliedOpenapi(val);
+                        clearInspectedWorld();
+                      }}
+                      placeholder="Paste openapi.json / openapi.yaml or upload above"
+                    />
+                  </Box>
+                  <Box>
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      sx={{ mb: 0.5 }}
+                    >
+                      <Typography sx={{ ...T12, fontWeight: 600 }}>
+                        SQL schema dump (DDL only)
+                      </Typography>
+                      <Button
+                        component="label"
+                        size="small"
+                        variant="text"
+                        disabled={busy}
+                        sx={{ ...T12, minWidth: 0, py: 0 }}
+                      >
+                        Upload file
+                        <input
+                          type="file"
+                          hidden
+                          accept=".sql"
+                          aria-label="Upload SQL schema dump"
+                          onChange={handleSuppliedFile(setSuppliedSchemaSql)}
+                        />
+                      </Button>
+                    </Stack>
+                    <Field
+                      label="Supplied SQL schema"
+                      mono
+                      multiline
+                      minRows={2}
+                      disabled={busy}
+                      value={suppliedSchemaSql}
+                      onChange={(val) => {
+                        setSuppliedSchemaSql(val);
+                        clearInspectedWorld();
+                      }}
+                      placeholder="Paste pg_dump --schema-only / schema.sql or upload above"
+                    />
+                  </Box>
+                  <Box>
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      sx={{ mb: 0.5 }}
+                    >
+                      <Typography sx={{ ...T12, fontWeight: 600 }}>
+                        MCP tools list (JSON)
+                      </Typography>
+                      <Button
+                        component="label"
+                        size="small"
+                        variant="text"
+                        disabled={busy}
+                        sx={{ ...T12, minWidth: 0, py: 0 }}
+                      >
+                        Upload file
+                        <input
+                          type="file"
+                          hidden
+                          accept=".json"
+                          aria-label="Upload MCP tools JSON"
+                          onChange={handleSuppliedFile(setSuppliedMcpTools)}
+                        />
+                      </Button>
+                    </Stack>
+                    <Field
+                      label="Supplied MCP tools"
+                      mono
+                      multiline
+                      minRows={2}
+                      disabled={busy}
+                      value={suppliedMcpTools}
+                      onChange={(val) => {
+                        setSuppliedMcpTools(val);
+                        clearInspectedWorld();
+                      }}
+                      placeholder='Paste MCP tools/list JSON ({"tools": [...]}) or upload above'
+                    />
+                  </Box>
+                </Stack>
+              </Collapse>
+            </Box>
+
             <Stack direction="row" alignItems="center" spacing={1.5}>
               <Button
                 size="small"
@@ -604,8 +789,7 @@ export default function ContainerImageForm({
                 <Stack direction="row" alignItems="center" spacing={1}>
                   <CircularProgress size={14} thickness={5} />
                   <Typography sx={{ ...T12, color: "text.secondary" }}>
-                    Starting the image in isolation and reading its schema and
-                    API…
+                    Reading the image&apos;s files (the image is never started)…
                   </Typography>
                 </Stack>
               )}
@@ -645,17 +829,26 @@ export default function ContainerImageForm({
             {/* Step 2: Tables */}
             <StartCard
               title={`2. Tables (${world.tables.length})`}
-              subtitle="The schema we read. Generated data fills these."
+              subtitle={
+                world.artifact_sources?.tables === "supplied"
+                  ? "Supplied schema (not found in image). Generated data fills these."
+                  : "The schema we read. Generated data fills these."
+              }
               action={
-                <LooksRightToggle
-                  sectionLabel="Tables"
-                  checked={Boolean(world.reviews.tables)}
-                  disabled={busy || isPublished}
-                  loading={reviewingSection === "tables"}
-                  onChange={(approved) =>
-                    handleReviewToggle("tables", approved)
-                  }
-                />
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  {world.artifact_sources?.tables === "supplied" && (
+                    <QuietTag>Supplied</QuietTag>
+                  )}
+                  <LooksRightToggle
+                    sectionLabel="Tables"
+                    checked={Boolean(world.reviews.tables)}
+                    disabled={busy || isLocked}
+                    loading={reviewingSection === "tables"}
+                    onChange={(approved) =>
+                      handleReviewToggle("tables", approved)
+                    }
+                  />
+                </Stack>
               }
             >
               {world.tables.length === 0 ? (
@@ -718,15 +911,24 @@ export default function ContainerImageForm({
             {/* Step 3: Tools */}
             <StartCard
               title={`3. Tools (${world.tools.length})`}
-              subtitle="What the API does to the world when the agent calls it."
+              subtitle={
+                world.artifact_sources?.tools === "supplied"
+                  ? "Supplied specification (not found in image). What the API does when the agent calls it."
+                  : "What the API does to the world when the agent calls it."
+              }
               action={
-                <LooksRightToggle
-                  sectionLabel="Tools"
-                  checked={Boolean(world.reviews.tools)}
-                  disabled={busy || isPublished}
-                  loading={reviewingSection === "tools"}
-                  onChange={(approved) => handleReviewToggle("tools", approved)}
-                />
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  {world.artifact_sources?.tools === "supplied" && (
+                    <QuietTag>Supplied</QuietTag>
+                  )}
+                  <LooksRightToggle
+                    sectionLabel="Tools"
+                    checked={Boolean(world.reviews.tools)}
+                    disabled={busy || isLocked}
+                    loading={reviewingSection === "tools"}
+                    onChange={(approved) => handleReviewToggle("tools", approved)}
+                  />
+                </Stack>
               }
             >
               {world.tools.length === 0 ? (
@@ -801,7 +1003,7 @@ export default function ContainerImageForm({
                 <LooksRightToggle
                   sectionLabel="Personal data"
                   checked={Boolean(world.reviews.personal_data)}
-                  disabled={busy || isPublished}
+                  disabled={busy || isLocked}
                   loading={reviewingSection === "personal_data"}
                   onChange={(approved) =>
                     handleReviewToggle("personal_data", approved)
@@ -858,7 +1060,7 @@ export default function ContainerImageForm({
                         <Select
                           size="small"
                           value={currentAction}
-                          disabled={busy || isPublished}
+                          disabled={busy || isLocked}
                           inputProps={{
                             "aria-label": `Action for ${colKey}`,
                           }}
@@ -904,7 +1106,7 @@ export default function ContainerImageForm({
                 <LooksRightToggle
                   sectionLabel="Relationships"
                   checked={Boolean(world.reviews.relationships)}
-                  disabled={busy || isPublished}
+                  disabled={busy || isLocked}
                   loading={reviewingSection === "relationships"}
                   onChange={(approved) =>
                     handleReviewToggle("relationships", approved)
@@ -941,80 +1143,25 @@ export default function ContainerImageForm({
 
             {/* Screen 4: What we didn't read */}
             <WhatWeDidntReadCard items={world.not_read} />
-
-            {/* Step 6: Prove it resets and grades */}
-            <StartCard
-              title="6. Prove it resets and grades"
-              subtitle="All four must pass before it becomes a private release."
-              action={
-                <Button
-                  size="small"
-                  variant="outlined"
-                  disabled={!allReviewed || busy || isPublished}
-                  onClick={handleProve}
-                  startIcon={
-                    proving ? (
-                      <CircularProgress size={12} thickness={5} />
-                    ) : undefined
-                  }
-                  sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
-                >
-                  {proving
-                    ? "Running checks…"
-                    : anyCheckRun
-                      ? "Run again"
-                      : "Run checks"}
-                </Button>
-              }
-            >
-              <Box>
-                {!allReviewed && (
-                  <Box
-                    sx={{
-                      px: 2,
-                      py: 1,
-                      bgcolor: "action.hover",
-                      borderBottom: "1px solid",
-                      borderColor: "divider",
-                    }}
-                  >
-                    <Typography sx={{ ...T12, color: "text.secondary" }}>
-                      {remainingReviewLine}
-                    </Typography>
-                  </Box>
-                )}
-                {proveError && (
-                  <Box sx={{ p: 1.5 }}>
-                    <Alert severity="error">{proveError}</Alert>
-                  </Box>
-                )}
-                {checks.map((check, idx) => (
-                  <ProofCheckRow
-                    key={check.key}
-                    check={check}
-                    index={idx}
-                    proving={proving}
-                  />
-                ))}
-              </Box>
-            </StartCard>
           </>
         )}
 
-        {publishError && <Alert severity="error">{publishError}</Alert>}
+        {buildError && <Alert severity="error">{buildError}</Alert>}
       </Stack>
 
       <StartFooter
         hint={footerHint}
         alwaysShowHint
         disabled={footerDisabled}
-        onClick={handlePublish}
+        onClick={handleBuild}
         label={
-          publishing
-            ? "Publishing…"
-            : isPublished
-              ? "Published"
-              : "Publish private release"
+          building
+            ? "Starting build…"
+            : isBuilding
+              ? "Building…"
+              : isPublished
+                ? "Published"
+                : "Build environment"
         }
         icon="solar:box-minimalistic-linear"
       />

@@ -42,6 +42,7 @@ AGENTCC_GATEWAY_URL = resolve_gateway_public_url()
 # Internal URL for container-to-container communication (e.g. http://agentcc-gateway:8080)
 AGENTCC_GATEWAY_INTERNAL_URL = resolve_gateway_internal_url()
 AGENTCC_ADMIN_TOKEN = os.environ.get("AGENTCC_ADMIN_TOKEN", "")
+AGENTCC_ADMIN_TOKEN_PREVIOUS = os.environ.get("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
 
 
 def _note_missing_admin_token(token):
@@ -187,7 +188,14 @@ class GatewayClient:
     # --- Chat Completions (for playground testing) ---
 
     def send_chat_completion(
-        self, prompt, model, api_key, system_prompt=None, cache_control=None
+        self,
+        prompt,
+        model,
+        api_key,
+        system_prompt=None,
+        cache_control=None,
+        tools=None,
+        tool_choice=None,
     ):
         """Send a real chat completion request through the gateway.
 
@@ -199,7 +207,11 @@ class GatewayClient:
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
-        body = {"model": model, "messages": messages}
+        body: dict = {"model": model, "messages": messages}
+        if tools:
+            body["tools"] = tools
+        if tool_choice is not None:
+            body["tool_choice"] = tool_choice
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",

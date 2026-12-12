@@ -66,7 +66,8 @@ test('SIM-E2E-010: an actor with no channel is named on Scenarios, and World sta
   await test.step('browser: Add actor opens the form straight away, with no side to pick', async () => {
     await page.goto(`/dashboard/simulate/environments/${seed.environmentId}?tab=actors`);
     await page.getByRole('button', { name: 'Add actor' }).click({ timeout: UI_READY });
-    await expect(page.getByText('Added to this environment\'s draft')).toBeVisible({ timeout: UI_READY });
+    // The form's header reads "New actor · id …" (ACTORS_COPY.worldActors.form.newActor).
+    await expect(page.getByText('New actor').first()).toBeVisible({ timeout: UI_READY });
     await expect(page.getByRole('menuitem')).toHaveCount(0);
   });
 

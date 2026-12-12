@@ -900,14 +900,57 @@ def test_trace_header_with_no_link_and_no_evidence_row_is_strict(
 def test_trace_header_with_no_link_and_no_evidence_row_is_stored_without_calls(
     auth_client, observe_project, header_store
 ):
-    # The control of the test above: with no call in the organization nothing
-    # is read, and the header is served as stored.
+    # The control of the test above: with no call in the organization only the
+    # resource mark probe is sent, no trace is read, and the header is served
+    # as stored.
     _add_trace(observe_project, header_store, "no-rows", [])
 
     rows = header_rows(auth_client, observe_project)
 
     assert_served_as_stored(rows["no-rows"])
-    assert header_store.calls == []
+    assert header_store.statements() == ["resource_mark"]
+
+
+def test_resource_mark_probe_cap_overrun_starts_the_read_on_the_trace_row_list(
+    auth_client, observe_project, header_store
+):
+    # No simulation call in the organization, and no trace is marked anywhere:
+    # the store holds no resource mark at all. Only the cap overrun of the
+    # resource mark probe over one trace can mark it, and so start the evidence
+    # read, which sets that trace aside in strict mode.
+    big = _add_trace(observe_project, header_store, "big", [{"call.status": "ended"}])
+    _add_trace(observe_project, header_store, "plain", [{"call.status": "ended"}])
+    # Keep twin: with no overrun both rows are served as stored, and only the
+    # resource mark probe is sent.
+    rows = header_rows(auth_client, observe_project)
+    assert_served_as_stored(rows["big"])
+    assert_served_as_stored(rows["plain"])
+    assert header_store.statements() == ["resource_mark"]
+
+    # The resource mark probe over a trace of ``overrun`` raises the cap error
+    # too, as the evidence statement does (``HeaderStore.statement``).
+    answer = header_store.answer
+
+    def answer_with_probe_overrun(sql, params):
+        listed = {trace for _project, trace in params["ev_pairs"] if trace}
+        if header_store.kind(sql) == "resource_mark" and header_store.overrun & listed:
+            raise cap_overrun()
+        return answer(sql, params)
+
+    header_store.answer = answer_with_probe_overrun
+    header_store.overrun = {big}
+    header_store.calls.clear()
+    rows = header_rows(auth_client, observe_project)
+
+    # No 503: the overrun trace is strict, the other row is served as stored.
+    assert_header_strict(rows["big"])
+    assert_served_as_stored(rows["plain"])
+    assert "://" in json.dumps(rows["plain"], default=str)
+    listed = header_store.listed("resource_mark")
+    assert any(set(traces) == {big} for traces in listed)
+    # The overrun started the evidence read of the page.
+    assert "evidence" in header_store.statements()
+    assert big in {t for traces in header_store.listed("evidence") for t in traces}
 
 
 @pytest.mark.parametrize("place", LINK_PLACES)

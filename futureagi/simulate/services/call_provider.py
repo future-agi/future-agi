@@ -34,11 +34,43 @@ def record_hosted_voice_target(calls, version, provider: str) -> None:
     )
 
 
-def record_harness_target(metadata: dict[str, Any], call: CallExecution) -> None:
-    if HOSTED_TARGET_PROVIDER not in metadata:
-        metadata[HOSTED_TARGET_PROVIDER] = (
-            _configured_provider(call.test_execution, call.agent_version) or ""
+def _surface_provider_label(
+    metadata: dict[str, Any] | None, *, job: Any = None
+) -> str | None:
+    """Infer a meaningful surface provider label for browser/desktop CUA agents."""
+    if isinstance(metadata, dict):
+        visual = metadata.get("alk_visual_artifacts")
+        if isinstance(visual, dict) and visual:
+            surface = str(visual.get("surface") or "").strip().lower()
+            works_by = str(visual.get("works_by") or "").strip().lower()
+            if surface == "desktop" or works_by == "screen":
+                return "Desktop · E2B"
+            if surface == "browser" or works_by == "page" or visual.get("timeline"):
+                return "Browser · Playwright"
+    if job is not None:
+        payload = getattr(job, "payload", None)
+        if isinstance(payload, dict):
+            from simulate.services.browser_surface import detect_surface_kind
+
+            kind = detect_surface_kind(payload, is_payload=True)
+            if kind == "desktop":
+                return "Desktop · E2B"
+            if kind == "browser":
+                return "Browser · Playwright"
+    return None
+
+
+def record_harness_target(
+    metadata: dict[str, Any], call: CallExecution, *, job: Any = None
+) -> None:
+    existing = metadata.get(HOSTED_TARGET_PROVIDER)
+    if HOSTED_TARGET_PROVIDER not in metadata or not existing:
+        resolved = (
+            _configured_provider(call.test_execution, call.agent_version)
+            or _surface_provider_label(metadata, job=job)
+            or ""
         )
+        metadata[HOSTED_TARGET_PROVIDER] = resolved
 
 
 def _configured_provider(
@@ -84,10 +116,15 @@ def call_agent_provider(call: CallExecution) -> str | None:
         return cast("str | None", call.result_provider)
     metadata = call.call_metadata
     if isinstance(metadata, dict) and HOSTED_TARGET_PROVIDER in metadata:
-        return cast("str | None", metadata[HOSTED_TARGET_PROVIDER] or None)
-    return _configured_provider(
-        call.test_execution, getattr(call, "agent_version", None)
-    ) or _payload_provider(call.provider_call_data)
+        recorded = metadata[HOSTED_TARGET_PROVIDER]
+        if recorded:
+            return cast("str | None", recorded)
+        return _surface_provider_label(metadata)
+    return (
+        _configured_provider(call.test_execution, getattr(call, "agent_version", None))
+        or _surface_provider_label(metadata if isinstance(metadata, dict) else None)
+        or _payload_provider(call.provider_call_data)
+    )
 
 
 class _FirstObjectPayloadKey(Func):
@@ -108,9 +145,30 @@ def call_agent_provider_expression() -> Case:
     """SQL equivalent of call_agent_provider for pages, exports and aggregation."""
     empty = Value("", output_field=TextField())
     recorded = NullIf(KeyTextTransform(HOSTED_TARGET_PROVIDER, "call_metadata"), empty)
+    surface_fallback = Case(
+        When(
+            call_metadata__alk_visual_artifacts__surface="desktop",
+            then=Value("Desktop · E2B"),
+        ),
+        When(
+            call_metadata__alk_visual_artifacts__works_by="screen",
+            then=Value("Desktop · E2B"),
+        ),
+        When(
+            call_metadata__has_key="alk_visual_artifacts",
+            then=Value("Browser · Playwright"),
+        ),
+        default=Value(None, output_field=TextField()),
+        output_field=TextField(),
+    )
     return Case(
-        When(call_metadata__has_key=HOSTED_TARGET_PROVIDER, then=recorded),
-        default=_resolved_provider(empty),
+        When(
+            call_metadata__has_key=HOSTED_TARGET_PROVIDER,
+            then=Coalesce(recorded, surface_fallback, output_field=TextField()),
+        ),
+        default=Coalesce(
+            _resolved_provider(empty), surface_fallback, output_field=TextField()
+        ),
         output_field=TextField(),
     )
 

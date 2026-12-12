@@ -123,17 +123,28 @@ const EXCLUDED = new Set([
 
 const CHART_HEIGHT = 140;
 
-// Legacy graph routes return UTC buckets without an offset. Give parseISO a
-// zone before parsing, so neither calendar dates nor clock times become local.
-function parseBucketDate(timestamp) {
-  if (typeof timestamp !== "string") return new Date(timestamp);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(timestamp)) {
-    return parseISO(`${timestamp}T00:00:00Z`);
-  }
-  if (/[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(timestamp)) {
-    return parseISO(`${timestamp}Z`);
-  }
-  return parseISO(timestamp);
+// Bucket timestamps are UTC. One written without an offset, either a bare
+// calendar date or a date followed by a clock time, gets an explicit UTC zone
+// so it is never read as the browser's local time. Any other text, including
+// a timestamp that already names its zone, is returned unchanged.
+const BARE_CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TRAILING_ZONELESS_TIME = /[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
+function withUtcZone(text) {
+  if (BARE_CALENDAR_DATE.test(text)) return `${text}T00:00:00Z`;
+  if (TRAILING_ZONELESS_TIME.test(text)) return `${text}Z`;
+  return text;
+}
+
+// Epoch milliseconds of a graph bucket, so a point sits at the same instant in
+// every timezone. Null when the bucket is missing or cannot be read.
+function bucketEpochMs(bucket) {
+  if (bucket == null) return null;
+  const instant =
+    typeof bucket === "string"
+      ? parseISO(withUtcZone(bucket))
+      : new Date(bucket);
+  return isValid(instant) ? instant.getTime() : null;
 }
 
 const graphMetricIdentity = (metric) =>
@@ -942,17 +953,17 @@ const PrimaryGraph = ({
     const tData = [];
 
     for (const item of items) {
-      if (item.timestamp == null) continue;
-      const date = parseBucketDate(item.timestamp);
-      if (!isValid(date)) continue;
-      const ts = date.getTime();
+      // A point with a missing or unreadable bucket has no place on the time
+      // axis. Only that point is left out; the rest of the series still plots.
+      const x = bucketEpochMs(item.timestamp);
+      if (x === null) continue;
       mData.push({
-        x: ts,
+        x,
         y: isIncompleteCost(item.cost_coverage) || item.value == null ? null : Number(item.value),
         cost_coverage: item.cost_coverage,
       });
       tData.push({
-        x: ts,
+        x,
         y: item.primary_traffic == null ? null : Number(item.primary_traffic),
       });
     }
@@ -1004,17 +1015,15 @@ const PrimaryGraph = ({
     [lineSeriesName, metricData, trafficData, trafficSeriesName],
   );
 
-  // Drag-to-zoom → apply as date filter
+  // A drag across the chart applies the selected span as a custom range. Its
+  // bounds are written as UTC ISO strings, so the range covers the same
+  // instants in every timezone.
   const handleZoomed = useCallback(
     (_, { xaxis }) => {
-      if (!setDateFilter || !Number.isFinite(xaxis?.min) || !Number.isFinite(xaxis?.max)) {
-        return;
-      }
+      const span = [xaxis?.min, xaxis?.max];
+      if (!setDateFilter || !span.every(Number.isFinite)) return;
       setDateFilter({
-        dateFilter: [
-          new Date(xaxis.min).toISOString(),
-          new Date(xaxis.max).toISOString(),
-        ],
+        dateFilter: span.map((ms) => new Date(ms).toISOString()),
         dateOption: "Custom",
       });
     },

@@ -1,18 +1,33 @@
 import axios from "src/utils/axios";
-
-const BASE = "/simulate/api/harness-image-worlds";
+import { apiPath } from "src/api/contracts/api-surface";
 
 export const ACTIVE_IMAGE_WORLD_STORAGE_KEY =
   "futureagi.containerImageWorld.activeId";
 
 export const CONTAINER_IMAGE_RUNTIMES = Object.freeze([
   {
+    id: "auto",
+    label: "Detect automatically",
+  },
+  {
     id: "postgres_rest",
     label: "Postgres database + REST API",
   },
   {
+    id: "postgres_mcp",
+    label: "Postgres database + MCP server",
+  },
+  {
     id: "mysql_rest",
     label: "MySQL database + REST API",
+  },
+  {
+    id: "mysql_mcp",
+    label: "MySQL database + MCP server",
+  },
+  {
+    id: "sqlite_rest",
+    label: "SQLite database + REST API",
   },
   {
     id: "sqlite_mcp",
@@ -54,7 +69,7 @@ export const DEFAULT_NOT_READ_ITEMS = Object.freeze([
     id: "network",
     label: "Live external services & network traffic",
     detail:
-      "Inspection runs in a sealed --network=none sandbox; outbound calls are refused.",
+      "The image is never started; its files are copied out and read in a sealed sandbox.",
   },
   {
     id: "db_internals",
@@ -71,10 +86,17 @@ export const DEFAULT_NOT_READ_ITEMS = Object.freeze([
 ]);
 
 const RUNTIME_LABELS = Object.freeze({
+  auto: "Detect automatically",
   postgres_rest: "Postgres database + REST API",
   "postgres-rest": "Postgres database + REST API",
+  postgres_mcp: "Postgres database + MCP server",
+  "postgres-mcp": "Postgres database + MCP server",
   mysql_rest: "MySQL database + REST API",
   "mysql-rest": "MySQL database + REST API",
+  mysql_mcp: "MySQL database + MCP server",
+  "mysql-mcp": "MySQL database + MCP server",
+  sqlite_rest: "SQLite database + REST API",
+  "sqlite-rest": "SQLite database + REST API",
   sqlite_mcp: "SQLite database + MCP server",
   "sqlite-mcp": "SQLite database + MCP server",
 });
@@ -125,14 +147,20 @@ export const normalizeContainerImage = (raw) => {
   const runtime = raw.runtime || null;
   const inspectedAt = raw.inspected_at || raw.inspectedAt || null;
   if (!imageRef && !digest && !runtime && !inspectedAt) return null;
-  return { imageRef, digest, runtime, inspectedAt };
+  const normalized = { imageRef, digest, runtime, inspectedAt };
+  const rawSources = raw.artifact_sources || raw.artifactSources || null;
+  if (rawSources && typeof rawSources === "object") {
+    normalized.artifactSources = {
+      tables: rawSources.tables === "supplied" ? "supplied" : "image",
+      tools: rawSources.tools === "supplied" ? "supplied" : "image",
+    };
+  }
+  return normalized;
 };
 
-const worldPath = (id, suffix = "") =>
-  `${BASE}/${encodeURIComponent(String(id))}/${suffix}`;
-
 /** List container image world inspections for the active scope. */
-export const listImageWorlds = async () => (await axios.get(`${BASE}/`)).data;
+export const listImageWorlds = async () =>
+  (await axios.get(apiPath("/simulate/api/harness-image-worlds/"))).data;
 
 /**
  * Inspect a digest-pinned container image in an isolated sandbox and read its
@@ -146,6 +174,9 @@ export const inspectImageWorld = async ({
   runtime,
   name,
   registry_auth,
+  openapi_spec,
+  mcp_tools,
+  schema_sql,
 }) => {
   const payload = { image_ref, runtime };
   if (name) payload.name = name;
@@ -156,12 +187,30 @@ export const inspectImageWorld = async ({
       token,
     };
   }
-  return (await axios.post(`${BASE}/inspect/`, payload)).data;
+  if (openapi_spec != null && String(openapi_spec).trim()) {
+    payload.openapi_spec = openapi_spec;
+  }
+  if (mcp_tools != null && String(mcp_tools).trim()) {
+    payload.mcp_tools = mcp_tools;
+  }
+  if (schema_sql != null && String(schema_sql).trim()) {
+    payload.schema_sql = schema_sql;
+  }
+  return (
+    await axios.post(
+      apiPath("/simulate/api/harness-image-worlds/inspect/"),
+      payload,
+    )
+  ).data;
 };
 
 /** Fetch an inspected container image world by ID. */
 export const getImageWorld = async (id) =>
-  (await axios.get(worldPath(id))).data;
+  (
+    await axios.get(
+      apiPath("/simulate/api/harness-image-worlds/{id}/", { id }),
+    )
+  ).data;
 
 /**
  * Mark a review section (tables, tools, personal_data, relationships) approved
@@ -175,15 +224,21 @@ export const reviewImageWorld = async (
   if (personal_data_actions && Object.keys(personal_data_actions).length > 0) {
     payload.personal_data_actions = personal_data_actions;
   }
-  return (await axios.post(worldPath(id, "review/"), payload)).data;
+  return (
+    await axios.post(
+      apiPath("/simulate/api/harness-image-worlds/{id}/review/", { id }),
+      payload,
+    )
+  ).data;
 };
 
-/** Run the four reset and grading proof checks against the inspected world. */
-export const proveImageWorld = async (id) =>
-  (await axios.post(worldPath(id, "prove/"), {})).data;
-
-/** Publish a proved image world as a private environment release. */
-export const publishImageWorld = async (id, { name } = {}) => {
+/** Start a hosted environment design build from a reviewed container image inspection. */
+export const buildImageWorld = async (id, { name } = {}) => {
   const payload = name ? { name } : {};
-  return (await axios.post(worldPath(id, "publish/"), payload)).data;
+  return (
+    await axios.post(
+      apiPath("/simulate/api/harness-image-worlds/{id}/build/", { id }),
+      payload,
+    )
+  ).data;
 };

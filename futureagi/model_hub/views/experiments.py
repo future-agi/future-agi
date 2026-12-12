@@ -55,6 +55,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.experiment_contracts import (
     ExperimentAddEvalResponseSerializer,
     ExperimentComparisonDetailsResponseSerializer,
+    ExperimentCreateV2ResponseSerializer,
     ExperimentDatasetComparisonResponseSerializer,
     ExperimentDerivedVariablesResponseSerializer,
     ExperimentEvaluationStatsResponseSerializer,
@@ -101,6 +102,10 @@ from model_hub.services.dataset_table_snapshot import (
 from model_hub.services.experiment_agent_versions import resolve_agent_version
 from model_hub.services.lifecycle import bulk_soft_delete
 from model_hub.tasks.experiment_runner import process_experiments
+from model_hub.utils.eval_reasons import (
+    eval_name_from_reason_column_name,
+    is_reason_column_name,
+)
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
@@ -110,7 +115,7 @@ from model_hub.utils.utils import get_diff
 from model_hub.views.experiment_runner import ExperimentRunner
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.functions import calculate_column_average
 from tfc.utils.general_methods import GeneralMethods
@@ -155,7 +160,8 @@ _DEFAULT_EXPERIMENT_COMPARISON_WEIGHTS = {
 def _request_workspace_filter(request, field_name="dataset__workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
     if getattr(workspace, "is_default", False):
         return (
             Q(**{field_name: workspace})
@@ -1210,14 +1216,14 @@ class DatasetExperimentsView(APIView):
                         ),
                         "data_type": (
                             column.data_type
-                            if "-reason" not in column.name
+                            if not is_reason_column_name(column.name)
                             else column.source
                         ),
                         "status": col_status,
                         "group": {
                             "id": (
                                 str(column.source_id.split("-sourceid-")[1])
-                                if "-reason" in column.name
+                                if is_reason_column_name(column.name)
                                 and column.source_id
                                 and "-sourceid-" in column.source_id
                                 else (
@@ -1228,14 +1234,10 @@ class DatasetExperimentsView(APIView):
                                     else str(column.id)
                                 )
                             ),
-                            "name": (
-                                column.name
-                                if "-reason" not in column.name
-                                else column.name.split("-reason")[0]
-                            ),
+                            "name": eval_name_from_reason_column_name(column.name),
                             "data_type": (
                                 column.data_type
-                                if "-reason" not in column.name
+                                if not is_reason_column_name(column.name)
                                 else "text"
                             ),
                             "origin": (
@@ -1451,7 +1453,7 @@ class DatasetExperimentsView(APIView):
                             "name": grp_name,
                             "data_type": (
                                 column.data_type
-                                if "-reason" not in column.name
+                                if not is_reason_column_name(column.name)
                                 else "text"
                             ),
                             "origin": "Experiment",
@@ -1462,7 +1464,9 @@ class DatasetExperimentsView(APIView):
                         "name": column.name,
                         "origin_type": origin_type,
                         "data_type": (
-                            column.data_type if "-reason" not in column.name else "text"
+                            column.data_type
+                            if not is_reason_column_name(column.name)
+                            else "text"
                         ),
                         "status": col_status,
                         "group": group,
@@ -4007,7 +4011,7 @@ class ExperimentsTableV2View(APIView):
     @validated_request(
         request_serializer=ExperimentCreateV2Serializer,
         responses={
-            200: ExperimentStringResultResponseSerializer,
+            200: ExperimentCreateV2ResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -4301,6 +4305,7 @@ class ExperimentsTableV2View(APIView):
             _build_and_save_v2_column_order(experiment, snapshot_dataset)
 
             # Start V2 Temporal workflow
+            workflow_id: str | None = None
             try:
                 from tfc.temporal.experiments import start_experiment_v2_workflow
 
@@ -4320,12 +4325,25 @@ class ExperimentsTableV2View(APIView):
                     error=str(e),
                 )
 
-            # Carry the id in the message: the response contract is
-            # {status, result: str}, and without the id a caller that just
-            # created an experiment has no handle to poll it with. Keeping it
-            # inside `result` avoids changing the published response shape.
             return self._gm.success_response(
-                f"Experiment created successfully. experiment_id={experiment.id}"
+                {
+                    "id": str(experiment.id),
+                    "experiment_id": str(experiment.id),
+                    "run_id": workflow_id,
+                    "name": experiment.name,
+                    "status": experiment.status,
+                    "dataset_id": str(experiment.dataset_id),
+                    "snapshot_dataset_id": (
+                        str(experiment.snapshot_dataset_id)
+                        if experiment.snapshot_dataset_id
+                        else None
+                    ),
+                    "experiment_type": experiment.experiment_type,
+                    "workflow_id": workflow_id,
+                    "message": (
+                        f"Experiment created successfully. experiment_id={experiment.id}"
+                    ),
+                }
             )
 
         except ValueError as e:

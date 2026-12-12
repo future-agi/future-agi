@@ -28,7 +28,11 @@ from litellm import completion
 from openai import AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
-from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    is_blank,
+    require_choice,
+)
 from agentic_eval.core.llm.provider_keys import (
     optional_provider_key,
     required_provider_key,
@@ -353,6 +357,9 @@ class LLM:
             # Left as None, not an SDK client, when no OpenRouter key is set.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             if openrouter_key is not None:
+                self.provider_api_keys["openrouter"] = openrouter_key
+                if self.api_key is None:
+                    self.api_key = openrouter_key
                 self.llm_client = OpenAI(
                     base_url="https://openrouter.ai/api/v1",
                     api_key=openrouter_key,
@@ -367,6 +374,9 @@ class LLM:
             # requests check for it with _require_direct_client.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             if xai_key is not None:
+                self.provider_api_keys["xai"] = xai_key
+                if self.api_key is None:
+                    self.api_key = xai_key
                 self.llm_client = OpenAI(
                     base_url="https://api.x.ai/v1",
                     api_key=xai_key,
@@ -460,14 +470,28 @@ class LLM:
     def _endpoint_key(self, api_key: Any, env_var: str) -> str | None:
         """Key for an OpenAI-compatible client on ``self.provider``'s endpoint.
 
-        A string key from the caller wins, then ``env_var``. A dict credential
-        (a custom model's JSON, sent through litellm with its own api_base) is
-        never used for this endpoint: with no env key, ``None`` is returned and
-        no direct client is built. Any other missing key raises ``ValueError``.
+        A string key from the caller wins, then ``env_var``, then the
+        organization's AI Gateway BYOK key when ``self.org_id`` is set. A dict
+        credential (a custom model's JSON, sent through litellm with its own
+        api_base) is never used for this endpoint: with no env key, ``None`` is
+        returned and no direct client is built. Any other missing key raises
+        ``ValueError``.
         """
         if isinstance(api_key, dict):
-            return optional_provider_key(None, env_var)
-        return required_provider_key(self.provider, api_key, env_var)
+            return optional_provider_key(
+                None,
+                env_var,
+                provider=self.provider,
+                organization_id=getattr(self, "org_id", None),
+                workspace_id=getattr(self, "workspace_id", None),
+            )
+        return required_provider_key(
+            self.provider,
+            api_key,
+            env_var,
+            organization_id=getattr(self, "org_id", None),
+            workspace_id=getattr(self, "workspace_id", None),
+        )
 
     def _require_direct_client(self, attr: str) -> None:
         """Raise before a direct-client request when no client was built."""
@@ -900,7 +924,7 @@ class LLM:
                             except Exception as e:
                                 logger.exception(f"An error occurred: {str(e)}")
                                 raise e
-                        empty_verdict = self.is_judge and not response_content
+                        empty_verdict = self.is_judge and is_blank(response_content)
                         status = "error" if empty_verdict else "completed"
                         message["streaming_status"] = status
                         message["chunk"] = response_content
@@ -1311,7 +1335,7 @@ class LLM:
                             finally:
                                 i += 1
 
-                        empty_verdict = self.is_judge and not response_content
+                        empty_verdict = self.is_judge and is_blank(response_content)
                         status = "error" if empty_verdict else "completed"
                         if type in ("improve_id", "improve_prompt"):
                             await ws_manager.send_improve_prompt_activity_message(
@@ -1424,7 +1448,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as vertex_error:
             logger.exception(
@@ -1459,7 +1484,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
@@ -1747,7 +1773,7 @@ class LLM:
             msg = choice0.get("message") or {}
             content = msg.get("content") or choice0.get("text") or ""
 
-            if not content:
+            if not content or (self.is_judge and is_blank(content)):
                 logger.warning(
                     "protect_response_empty_content",
                     metric=metric,
@@ -1831,7 +1857,9 @@ class LLM:
         if response.status_code == 200:
             result = response.json()
             choices = result.get("choices")
-            if self.is_judge and (not choices or not (choices[0] or {}).get("text")):
+            if self.is_judge and (
+                not choices or is_blank((choices[0] or {}).get("text"))
+            ):
                 raise EmptyCompletionError()
             text = result.get("choices", [{}])[0].get("text", "")
             return text if text is not None else ""
@@ -1906,7 +1934,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as vertex_error:
             logger.exception(
@@ -1941,7 +1970,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
