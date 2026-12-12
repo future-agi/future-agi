@@ -107,11 +107,32 @@ const TestDetailSideDrawerChild = ({
     (data?.call_type != null ||
       data?.observation_span?.[0]?.observation_type === "conversation" ||
       data?.simulation_call_type === "voice");
-  const { data: voiceDetail, isLoading: isVoiceDetailLoading } =
-    useVoiceCallDetail(traceId, {
-      enabled: urlModule === "project" && isVoiceCall && !!traceId,
-      projectId: resolvedProjectId,
-    });
+  const isVoiceDetailEnabled =
+    urlModule === "project" && isVoiceCall && !!traceId;
+  const {
+    data: voiceDetail,
+    isLoading: isVoiceDetailLoading,
+    isError: isVoiceDetailError,
+    error: voiceDetailError,
+    isFetching: isVoiceDetailFetching,
+    refetch: refetchVoiceDetail,
+  } = useVoiceCallDetail(traceId, {
+    enabled: isVoiceDetailEnabled,
+    projectId: resolvedProjectId,
+  });
+  // When the call's detail cannot be loaded, the drawer shows an error with a
+  // Retry instead of the list row, which lacks the recording. A 404 still
+  // falls back to the list row, and a failed background refetch keeps the
+  // detail that already loaded on screen.
+  const voiceDetailFailed =
+    isVoiceDetailEnabled &&
+    isVoiceDetailError === true &&
+    voiceDetailError?.statusCode !== 404 &&
+    !voiceDetail;
+  // A retry after a failure shows the loading skeleton until it settles.
+  const isVoiceDrawerLoading =
+    isVoiceDetailLoading === true ||
+    (voiceDetailFailed && isVoiceDetailFetching === true);
 
   // Fetch full call execution detail for simulate calls. The list response
   // strips `transcript` when `detail_mode=false` (see
@@ -664,7 +685,9 @@ const TestDetailSideDrawerChild = ({
             urlModule === "simulate" ? setCompareReplay : undefined
           }
           scenarioId={scenarioId}
-          isLoading={isVoiceDetailLoading}
+          isLoading={isVoiceDrawerLoading}
+          loadError={voiceDetailFailed}
+          onRetry={() => refetchVoiceDetail?.()}
         />
       </ShowComponent>
 
