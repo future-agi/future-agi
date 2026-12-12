@@ -3125,6 +3125,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "integrations.services.reencrypt": {
+        "_count_delivery_columns": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "integrations_reencrypt key-rotation service reading Postgres "
+                "EncryptedDeliveryField columns on alert monitors"
+            ),
+            table="the Postgres model tables it is given",
+        ),
+        "_raw_delivery_rows": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "integrations_reencrypt key-rotation service reading Postgres "
+                "EncryptedDeliveryField columns on alert monitors"
+            ),
+            table="the Postgres model tables it is given",
+        ),
+    },
     "tracer.views.trace_session": {
         "TraceSessionView._fetch_end_user_info": filed(
             PROJECT_SET,
@@ -3670,6 +3688,7 @@ TABLE_FROM_THE_CALLER = frozenset(
     {
         "agentic_eval.core.database.ch_vector",
         "ee.usage.migrations.0015_backfill_plan_and_wallet_credits",
+        "integrations.services.reencrypt",
         "model_hub.management.commands.migrate_ch_vector_tables",
         "model_hub.management.commands.migrate_m2m_to_fk",
         "model_hub.utils.clickhouse",
