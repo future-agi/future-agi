@@ -1660,19 +1660,27 @@ class LitellmAPIView(CreateAPIView):
         # handles only domain execution errors.
         organization = _request_organization(request)
         organization_id = organization.id if organization else None
-        model_name = validated_data.get("model")
-        if model_name and not is_model_in_catalog(
-            model_name, organization_id=organization_id
-        ):
-            return self._gm.bad_request(
-                f"Model '{model_name}' is no longer available. "
-                "Please update the column to use a supported model before running."
-            )
         dataset = (
             _request_dataset_queryset(request)
             .filter(id=validated_data.get("dataset_id"))
             .first()
         )
+        from tfc.middleware.workspace_context import get_current_workspace
+
+        workspace = get_current_workspace()
+        workspace_id = getattr(dataset, "workspace_id", None) or (
+            workspace.id if workspace else None
+        )
+        model_name = validated_data.get("model")
+        if model_name and not is_model_in_catalog(
+            model_name,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        ):
+            return self._gm.bad_request(
+                f"Model '{model_name}' is no longer available. "
+                "Please update the column to use a supported model before running."
+            )
         if not dataset:
             return self._gm.not_found("Dataset not found")
         try:
@@ -2343,8 +2351,16 @@ class AddRunPromptColumnView(APIView):
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
             model_name = config.get("model")
+            from tfc.middleware.workspace_context import get_current_workspace
+
+            current_ws = get_current_workspace()
+            catalog_ws_id = dataset.workspace_id or (
+                current_ws.id if current_ws else None
+            )
             if model_name and not is_model_in_catalog(
-                model_name, organization_id=organization.id
+                model_name,
+                organization_id=organization.id,
+                workspace_id=catalog_ws_id,
             ):
                 return self._gm.bad_request(
                     f"Model '{model_name}' is no longer available. "
@@ -2520,10 +2536,14 @@ class PreviewRunPromptColumnView(APIView):
             organization_id = dataset.organization_id
             workspace_id = dataset.workspace_id
             model_manager = LiteLLMModelManager(
-                config.get("model", ""), organization_id=organization_id
+                config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             provider = model_manager.get_provider(
-                model_name=config.get("model", ""), organization_id=organization_id
+                model_name=config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             model_manager.get_api_key(
                 organization_id=organization_id,
@@ -2652,8 +2672,16 @@ class EditRunPromptColumnView(APIView):
                 return self._gm.not_found("Column or dataset not found")
 
             model_name = config.get("model")
+            from tfc.middleware.workspace_context import get_current_workspace
+
+            current_ws = get_current_workspace()
+            catalog_ws_id = dataset.workspace_id or (
+                current_ws.id if current_ws else None
+            )
             if model_name and not is_model_in_catalog(
-                model_name, organization_id=dataset.organization_id
+                model_name,
+                organization_id=dataset.organization_id,
+                workspace_id=catalog_ws_id,
             ):
                 return self._gm.bad_request(
                     f"Model '{model_name}' is no longer available. "
@@ -3395,11 +3423,20 @@ class RunPromptForRowsView(APIView):
                 if set(map(str, scoped_rows)) != requested_row_ids:
                     return self._gm.not_found("Row not found")
 
+            from tfc.middleware.workspace_context import get_current_workspace
+
+            current_ws = get_current_workspace()
+            fallback_ws_id = current_ws.id if current_ws else None
             deprecated_models = [
                 rp.model
                 for rp in run_prompters
                 if rp.model
-                and not is_model_in_catalog(rp.model, organization_id=user_org_id)
+                and not is_model_in_catalog(
+                    rp.model,
+                    organization_id=user_org_id,
+                    workspace_id=getattr(rp.dataset, "workspace_id", None)
+                    or fallback_ws_id,
+                )
             ]
             if deprecated_models:
                 names = ", ".join(f"'{m}'" for m in set(deprecated_models))

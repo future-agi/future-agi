@@ -1,6 +1,7 @@
 import os
 
 import structlog
+from django.db.models import Q
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -97,11 +98,18 @@ def provider_key_error_message(error):
 
 
 class LiteLLMModelManager:
-    def __init__(self, model_name, organization_id=None, exclude_providers=None):
+    def __init__(
+        self,
+        model_name,
+        organization_id=None,
+        exclude_providers=None,
+        workspace_id=None,
+    ):
         if exclude_providers is None:
             exclude_providers = []
         self.model_name = model_name
         self.organization_id = organization_id
+        self.workspace_id = workspace_id
         self.models = AVAILABLE_MODELS
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
@@ -109,22 +117,77 @@ class LiteLLMModelManager:
         # The saved provider key entry the last get_api_key call resolved to;
         # None when it used a custom model's credentials.
         self.api_key_entry = None
-        if organization_id:
-            self._add_custom_models(organization_id)
+        # The CustomAIModel row resolved during this manager's lookups, plus a
+        # per-instance cache (misses included) so repeated calls don't re-query.
+        self.resolved_custom_model = None
+        self._custom_model_cache: dict[tuple[str, str, str], object] = {}
+        self._custom_model_names: dict[tuple[str, str], set[str]] = {}
         self._remove_failed_models()
+        self._catalog_models = list(self.models)
+        if organization_id:
+            self._add_custom_models(organization_id, workspace_id=workspace_id)
+            self._remove_failed_models()
 
-    def _add_custom_models(self, organization_id):
-        custom_models = CustomAIModel.objects.filter(
-            organization=organization_id,
-        ).values("user_model_id", "provider")
+    def _add_custom_models(self, organization_id, workspace_id=None):
+        resolved_workspace_id, allowed = self._resolve_workspace_scope(
+            organization_id, workspace_id
+        )
+        if not allowed:
+            return
+
+        workspace = get_current_workspace()
+        base_models = (
+            CustomAIModel.no_workspace_objects.all()
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
+        if resolved_workspace_id:
+            rows = list(
+                base_models.filter(
+                    Q(
+                        organization_id=organization_id,
+                        workspace_id=resolved_workspace_id,
+                        workspace__organization_id=organization_id,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        deleted=False,
+                    )
+                    | Q(
+                        organization_id=organization_id,
+                        workspace_id__isnull=True,
+                        organization__workspaces__pk=resolved_workspace_id,
+                        organization__workspaces__is_active=True,
+                        organization__workspaces__deleted=False,
+                        deleted=False,
+                    )
+                )
+                .distinct()
+                .values("user_model_id", "provider", "workspace_id")
+            )
+            # Org-level rows first so workspace-scoped rows take precedence.
+            rows.sort(key=lambda r: r["workspace_id"] is not None)
+            custom_models = rows
+        else:
+            custom_models = list(
+                base_models.filter(
+                    organization_id=organization_id,
+                    workspace_id__isnull=True,
+                    deleted=False,
+                ).values("user_model_id", "provider", "workspace_id")
+            )
+
+        scope_key = (str(organization_id), str(resolved_workspace_id or ""))
+        self._custom_model_names[scope_key] = {
+            m["user_model_id"] for m in custom_models
+        }
 
         # Convert self.models list into dict keyed by model_name
         models_dict = {m["model_name"]: m for m in self.models}
 
         for model in custom_models:
             # Rename keys and add "mode"
-            model_name = model.pop("user_model_id")
-            providers = model.pop("provider")
+            model_name = model["user_model_id"]
+            providers = model["provider"]
 
             if self.exclude_providers and providers in self.exclude_providers:
                 continue
@@ -235,33 +298,160 @@ class LiteLLMModelManager:
 
         os.environ[api_key_name] = api_key
 
+    def _resolve_workspace_scope(self, organization_id, workspace_id):
+        """Return ``(resolved_workspace_id, allowed)`` for a credential lookup.
+
+        An explicit ``workspace_id`` (or ``self.workspace_id``) is honoured as
+        given, rejecting any mismatch with an ambient request workspace. When
+        no workspace is passed, an ambient workspace of the same organization
+        wins; otherwise the organization's default workspace is used unless the
+        request is marked ``no_workspace_access``.
+        """
+        workspace = get_current_workspace()
+        effective_workspace_id = workspace_id or self.workspace_id
+
+        if workspace is not None:
+            if str(workspace.organization_id) != str(organization_id):
+                return None, False
+            if effective_workspace_id:
+                if str(workspace.pk) != str(effective_workspace_id):
+                    return None, False
+                return effective_workspace_id, True
+            return workspace.pk, True
+
+        from tfc.middleware.workspace_context import no_workspace_access_bound
+
+        if no_workspace_access_bound():
+            return None, False
+
+        if not effective_workspace_id:
+            effective_workspace_id = self._resolve_default_workspace_id(organization_id)
+
+        return effective_workspace_id, True
+
+    def _query_custom_model(self, organization_id, resolved_workspace_id, target_model):
+        cache_key = (
+            str(organization_id),
+            str(resolved_workspace_id or ""),
+            str(target_model),
+        )
+        if cache_key in self._custom_model_cache:
+            return self._custom_model_cache[cache_key]
+
+        scope_key = (str(organization_id), str(resolved_workspace_id or ""))
+        known_names = self._custom_model_names.get(scope_key)
+        if known_names is not None and target_model not in known_names:
+            self._custom_model_cache[cache_key] = None
+            return None
+
+        workspace = get_current_workspace()
+        base_models = (
+            CustomAIModel.no_workspace_objects.all()
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
+        if resolved_workspace_id:
+            matches = list(
+                base_models.filter(
+                    Q(
+                        organization_id=organization_id,
+                        workspace_id=resolved_workspace_id,
+                        workspace__organization_id=organization_id,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        user_model_id=target_model,
+                        deleted=False,
+                    )
+                    | Q(
+                        organization_id=organization_id,
+                        workspace_id__isnull=True,
+                        organization__workspaces__pk=resolved_workspace_id,
+                        organization__workspaces__is_active=True,
+                        organization__workspaces__deleted=False,
+                        user_model_id=target_model,
+                        deleted=False,
+                    )
+                ).distinct()
+            )
+            # Prefer workspace-scoped row over org-level fallback.
+            matches.sort(key=lambda m: m.workspace_id is None)
+            result = matches[0] if matches else None
+        else:
+            result = base_models.filter(
+                organization_id=organization_id,
+                workspace_id__isnull=True,
+                user_model_id=target_model,
+                deleted=False,
+            ).first()
+
+        self._custom_model_cache[cache_key] = result
+        return result
+
+    def _find_custom_model(self, organization_id, workspace_id, model_name=None):
+        """Workspace-scoped custom model wins if present; falls back to an
+        org-level custom model (workspace unset) only for an active workspace
+        of the same organization."""
+        target_model = self.model_name if model_name is None else model_name
+        if not organization_id or not target_model:
+            return None
+
+        resolved_workspace_id, allowed = self._resolve_workspace_scope(
+            organization_id, workspace_id
+        )
+        if not allowed:
+            return None
+
+        return self._query_custom_model(
+            organization_id, resolved_workspace_id, target_model
+        )
+
     def get_api_key(self, organization_id, workspace_id=None, provider=None):
         self.api_key_entry = None
-        try:
-            custom_models = CustomAIModel.objects.get(
-                organization=organization_id,
-                user_model_id=self.model_name,
-                deleted=False,
+        effective_workspace_id = workspace_id or self.workspace_id
+        resolved_workspace_id = effective_workspace_id
+        allowed = True
+        custom_model = None
+
+        if organization_id:
+            resolved_workspace_id, allowed = self._resolve_workspace_scope(
+                organization_id, effective_workspace_id
             )
-        except CustomAIModel.DoesNotExist:
-            pass
-        else:
+            if allowed and self.model_name:
+                custom_model = self._query_custom_model(
+                    organization_id, resolved_workspace_id, self.model_name
+                )
+
+        if custom_model is not None:
             from model_hub.utils.custom_model_credentials import (
                 custom_model_credential_error,
             )
 
-            credentials = custom_models.actual_json
-            error = custom_model_credential_error(custom_models.provider, credentials)
+            self.resolved_custom_model = custom_model
+            credentials = custom_model.actual_json
+            error = custom_model_credential_error(custom_model.provider, credentials)
             if error:
-                raise InvalidCustomModelKeyError(custom_models.provider, error)
+                raise InvalidCustomModelKeyError(custom_model.provider, error)
             # Callers that build the provider call themselves (the evaluator)
             # use the provider these credentials were saved for.
-            self.credential_provider = custom_models.provider
+            self.credential_provider = custom_model.provider
             return credentials
-        if not provider:
-            provider = self.get_provider(self.model_name)
 
-        credentials = self.get_provider_api_key(organization_id, provider, workspace_id)
+        if not provider:
+            provider_workspace_id = (
+                resolved_workspace_id if allowed else effective_workspace_id
+            )
+            provider = self.get_provider(
+                self.model_name,
+                organization_id=organization_id,
+                workspace_id=provider_workspace_id,
+            )
+
+        if not allowed:
+            raise MissingProviderKeyError(provider)
+
+        credentials = self.get_provider_api_key(
+            organization_id, provider, resolved_workspace_id
+        )
         self.credential_provider = provider
         return credentials
 
@@ -366,30 +556,48 @@ class LiteLLMModelManager:
             provider=provider,
         ).first()
 
-    def get_provider(self, model_name, organization_id=None, workspace_id=None):
-        provider = None
+    @staticmethod
+    def _lookup_model_provider(models, model_name):
+        for model in models:
+            if isinstance(model, dict) and model_name == model.get("model_name"):
+                return model.get("providers")
+        return None
 
-        for model in self.models:
-            if model_name == model.get("model_name"):
-                provider = model.get("providers")
+    def get_provider(self, model_name, organization_id=None, workspace_id=None):
+        effective_workspace_id = workspace_id or self.workspace_id
+        effective_organization_id = organization_id or self.organization_id
+
+        if effective_organization_id and (
+            effective_workspace_id or organization_id is not None
+        ):
+            custom_model = self._find_custom_model(
+                effective_organization_id,
+                effective_workspace_id,
+                model_name=model_name,
+            )
+            if custom_model is not None and (
+                not self.exclude_providers
+                or custom_model.provider not in self.exclude_providers
+            ):
+                return custom_model.provider
+
+            provider = self._lookup_model_provider(self._catalog_models, model_name)
+            if provider is not None:
                 return provider
 
-        try:
-            custom_models = CustomAIModel.objects.get(
-                organization=organization_id,
-                workspace=workspace_id,
-                user_model_id=model_name,
-            )
+            raise UnavailableModelError(model_name)
 
-            return custom_models.provider
+        provider = self._lookup_model_provider(self.models, model_name)
+        if provider is not None:
+            return provider
 
-        except CustomAIModel.MultipleObjectsReturned:
-            raise ValueError(
-                f"Multiple custom models found for {model_name} for organization {organization_id} and workspace {workspace_id}"
-            ) from None
+        custom_model = self._find_custom_model(
+            organization_id, workspace_id, model_name=model_name
+        )
+        if custom_model is not None:
+            return custom_model.provider
 
-        except CustomAIModel.DoesNotExist:
-            raise UnavailableModelError(model_name) from None
+        raise UnavailableModelError(model_name)
 
     def get_model_by_provider(self, provider):
         model_name = []

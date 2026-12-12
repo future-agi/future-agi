@@ -1009,11 +1009,15 @@ class RunPrompt:
             # Get custom model to calculate cost based on stored token costs
 
             try:
-                custom_model = CustomAIModel.objects.get(
-                    organization_id=self.organization_id,
-                    user_model_id=self.model,
-                    deleted=False,
-                )
+                custom_model = getattr(self, "_resolved_custom_model", None)
+                if custom_model is None:
+                    custom_model = LiteLLMModelManager(self.model)._find_custom_model(
+                        self.organization_id,
+                        self.workspace_id,
+                        model_name=self.model,
+                    )
+                if custom_model is None:
+                    raise CustomAIModel.DoesNotExist()
 
                 # Extract message content for token counting
                 prompt_text, image_urls = (
@@ -1976,10 +1980,14 @@ class RunPrompt:
 
             payload = {}
             model_manager = LiteLLMModelManager(
-                self.model, organization_id=self.organization_id
+                self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             provider = model_manager.get_provider(
-                model_name=self.model, organization_id=self.organization_id
+                model_name=self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             api_key = model_manager.get_api_key(
                 organization_id=self.organization_id,
@@ -2282,11 +2290,15 @@ class RunPrompt:
 
             payload = {}
             model_manager = await sync_to_async(LiteLLMModelManager)(
-                self.model, organization_id=self.organization_id
+                self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
 
             provider = await sync_to_async(model_manager.get_provider)(
-                model_name=self.model, organization_id=self.organization_id
+                model_name=self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             api_key = await sync_to_async(model_manager.get_api_key)(
                 organization_id=self.organization_id,
@@ -3229,10 +3241,14 @@ class RunPrompt:
 
             # Setup model manager and get provider/API key
             model_manager = LiteLLMModelManager(
-                self.model, organization_id=self.organization_id
+                self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             provider = model_manager.get_provider(
-                model_name=self.model, organization_id=self.organization_id
+                model_name=self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             api_key = model_manager.get_api_key(
                 organization_id=self.organization_id,
@@ -3260,6 +3276,11 @@ class RunPrompt:
                 api_key=api_key,
             )
             context.uses_saved_provider_key = key_entry is not None
+            context.resolved_custom_model = getattr(
+                model_manager, "resolved_custom_model", None
+            )
+            context.custom_model_resolved = True
+            self._resolved_custom_model = context.resolved_custom_model
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3344,10 +3365,14 @@ class RunPrompt:
 
             # Setup model manager and get provider/API key (async)
             model_manager = await sync_to_async(LiteLLMModelManager)(
-                self.model, organization_id=self.organization_id
+                self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             provider = await sync_to_async(model_manager.get_provider)(
-                model_name=self.model, organization_id=self.organization_id
+                model_name=self.model,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             api_key = await sync_to_async(model_manager.get_api_key)(
                 organization_id=self.organization_id,
@@ -3376,6 +3401,11 @@ class RunPrompt:
                 api_key=api_key,
             )
             context.uses_saved_provider_key = key_entry is not None
+            context.resolved_custom_model = getattr(
+                model_manager, "resolved_custom_model", None
+            )
+            context.custom_model_resolved = True
+            self._resolved_custom_model = context.resolved_custom_model
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
