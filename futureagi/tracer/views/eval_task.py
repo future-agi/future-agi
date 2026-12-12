@@ -3160,18 +3160,21 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Cannot update a deleted evaluation task."
                     )
 
-                # Separate evaluators visible in the caller's scope from any
-                # live links pointing outside the caller's workspace: the
-                # caller edits only what their edit form sees, so hidden links
-                # neither trigger false evals_changed nor get dropped on save.
+                # Compare only the project's editable links. Preserve live
+                # links outside that set only within the task's organization.
                 original_evals = set(
                     CustomEvalConfig.objects.using("default")
-                    .filter(eval_tasks=eval_task, project__deleted=False)
+                    .filter(
+                        eval_tasks=eval_task,
+                        project__deleted=False,
+                        project__organization_id=eval_task.project.organization_id,
+                    )
                     .values_list("id", flat=True)
                 )
                 visible_original_evals = set(
                     self._scope_custom_eval_config_queryset(
-                        CustomEvalConfig.objects.using("default")
+                        CustomEvalConfig.objects.using("default"),
+                        project_id=eval_task.project_id,
                     )
                     .filter(eval_tasks=eval_task)
                     .values_list("id", flat=True)

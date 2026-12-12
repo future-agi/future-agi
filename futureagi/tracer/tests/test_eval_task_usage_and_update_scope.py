@@ -218,7 +218,7 @@ def test_update_eval_task_preserves_other_workspace_links_and_scopes_evals_chang
     auth_client, organization, workspace, project, user, monkeypatch
 ):
     """Updating task configuration evaluates evals_changed against visible
-    evaluators only and preserves out-of-scope links across edits."""
+    evaluators only and preserves same-organization links across edits."""
     dispatched_eval_ids = []
 
     def _record_dispatch(task, *, replace_existing=False):
@@ -247,7 +247,7 @@ def test_update_eval_task_preserves_other_workspace_links_and_scopes_evals_chang
 
     task = _make_task(project=project, name="Update Scope Task")
     task.evals.add(visible_a, other_ws_config, other_org_config)
-    hidden_ids = {other_ws_config.id, other_org_config.id}
+    hidden_ids = {other_ws_config.id}
 
     # Echoing the visible evaluator while editing sampling_rate under edit_rerun
     # must succeed (evals_changed is False) and keep hidden links intact.
@@ -266,6 +266,8 @@ def test_update_eval_task_preserves_other_workspace_links_and_scopes_evals_chang
     assert task.sampling_rate == 50.0
     assert set(task.evals.values_list("id", flat=True)) == {visible_a.id, *hidden_ids}
     assert dispatched_eval_ids[-1] == {visible_a.id, *hidden_ids}
+    assert not task.evals.filter(pk=other_org_config.pk).exists()
+    assert all(other_org_config.id not in ids for ids in dispatched_eval_ids)
 
     # Replacing the visible evaluator under edit_rerun updates only visible links
     # and preserves out-of-scope links.
@@ -341,6 +343,16 @@ def test_update_eval_task_continuous_echoed_visible_evals_keeps_cursor(
         project=project, template=template, name="Continuous Visible Eval"
     )
     other_ws_config, _ = _make_outside_configs(project, user)
+    sibling = Project.no_workspace_objects.create(
+        name="Same Workspace Sibling Project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    sibling_config = _make_config(
+        project=sibling, template=template, name="Sibling Project Eval"
+    )
 
     cursor = timezone.now() - timedelta(minutes=5)
     task = _make_task(
@@ -351,7 +363,7 @@ def test_update_eval_task_continuous_echoed_visible_evals_keeps_cursor(
     task.start_time = cursor - timedelta(hours=1)
     task.continuous_cursor = cursor
     task.save(update_fields=["start_time", "continuous_cursor"])
-    task.evals.add(visible, other_ws_config)
+    task.evals.add(visible, other_ws_config, sibling_config)
 
     response = auth_client.patch(
         UPDATE_URL,
@@ -371,6 +383,7 @@ def test_update_eval_task_continuous_echoed_visible_evals_keeps_cursor(
     assert set(task.evals.values_list("id", flat=True)) == {
         visible.id,
         other_ws_config.id,
+        sibling_config.id,
     }
 
 
