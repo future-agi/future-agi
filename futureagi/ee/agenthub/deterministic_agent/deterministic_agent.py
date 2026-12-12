@@ -123,6 +123,8 @@ class DeterministicAgent:
         fewshots: Optional[List] = None,
         knowledge_base_id: Optional[str] = None,
         turing_api_url: Optional[str] = None,
+        organization_id: str | None = None,
+        workspace_id: str | None = None,
         **kwargs,
     ) -> None:
         """
@@ -188,6 +190,8 @@ class DeterministicAgent:
         self.check_internet = check_internet
         self.fewshots = fewshots or []
         self.knowledge_base_id = knowledge_base_id
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
         self.criteria = criteria or ""
 
         self.turing_client: Optional[TuringClient] = None
@@ -416,7 +420,11 @@ class DeterministicAgent:
         seen_file_ids: Optional[set[str]] = None,
     ) -> List[Dict[str, Any]]:
         # Resolve knowledge-base document ids into provider file blocks.
-        urls = get_file_from_s3(str(kb_identifier))
+        urls = get_file_from_s3(
+            str(kb_identifier),
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+        )
         if not urls:
             return []
 
