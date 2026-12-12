@@ -135,7 +135,9 @@ def test_standalone_app_service_contract() -> None:
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
     release_tag = f"v{json.loads((ROOT / '.release-please-manifest.json').read_text('utf-8'))['.']}"
-    assert app["image"] == f"futureagi/standalone:${{FUTURE_AGI_VERSION:-{release_tag}}}"
+    assert (
+        app["image"] == f"futureagi/standalone:${{FUTURE_AGI_VERSION:-{release_tag}}}"
+    )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
     assert env["FI_SKIP_CH25_MIGRATION"] == "1"
