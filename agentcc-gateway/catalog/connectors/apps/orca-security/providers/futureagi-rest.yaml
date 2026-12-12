@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "orca-security"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/orca-security/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "Orca Security API key"
+      help: "API credential from your Orca Security developer settings."
+      helpUrl: "https://docs.orcasecurity.io/reference/getting-started-with-your-api"
+  verify:
+    tool: "list_orca_alerts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.orcasecurity.io/reference/getting-started-with-your-api"
+    format: "openapi-3"
+    sha256: "2093a90dd077687419253d0428c4944f0083663d43f00a289aa87bb3a28cc1e9"
+    licence: "Vendor API specification at orca.security"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.orcasecurity.io/reference/getting-started-with-your-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

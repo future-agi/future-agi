@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "apache-iceberg-mcp"
+version: "1.0.0"
+name: "Apache Iceberg MCP"
+description: "Local stdio MCP server inspecting Apache Iceberg catalogs, schemas, and snapshots."
+vendor:
+  name: "Apache Software Foundation"
+  domains:
+    - "iceberg.apache.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "lakehouse"
+  - "table-format"
+  - "catalog"
+tags:
+  - "iceberg"
+  - "lakehouse"
+  - "snapshots"
+  - "metadata"
+docsUrl: "https://iceberg.apache.org/docs/latest"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://iceberg.apache.org/docs/latest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

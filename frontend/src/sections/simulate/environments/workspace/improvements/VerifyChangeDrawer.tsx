@@ -175,6 +175,8 @@ export default function VerifyChangeDrawer({
       const created = await submit.mutateAsync({
         source_run_id: effectiveRunId,
         agent_version_id: selectedVersionId,
+        // On by default; the epoch's own header turns it off.
+        notify_me: true,
       });
       onClose();
       if (created?.id) {

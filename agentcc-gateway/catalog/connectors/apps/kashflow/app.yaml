@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kashflow"
+version: "1.0.0"
+name: "KashFlow"
+description: "UK small business cloud accounting software supporting Making Tax Digital VAT, quotes, and payroll."
+vendor:
+  name: "IRIS Software"
+  domains:
+    - "kashflow.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "uk-accounting"
+  - "smb"
+tags:
+  - "kashflow"
+  - "iris"
+  - "mtd-vat"
+  - "bookkeeping"
+docsUrl: "https://www.kashflow.com/developers/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.kashflow.com/developers/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

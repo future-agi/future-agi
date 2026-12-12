@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "goto-connect"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/goto-connect/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "GoTo Connect API key"
+      help: "API credential from your GoTo Connect developer settings."
+      helpUrl: "https://developer.goto.com/GoToConnect/"
+  verify:
+    tool: "list_gt_lines"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.goto.com/GoToConnect/"
+    format: "openapi-3"
+    sha256: "a8fa184d02f2e8e420fd27a5ad1022f5f31b30633978161fa2200880df66d279"
+    licence: "Vendor API specification at goto.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.goto.com/GoToConnect/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

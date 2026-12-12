@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "openmetadata"
+version: "1.0.0"
+name: "OpenMetadata"
+description: "Unified open-source metadata, data profiling, quality tests, and lineage hub."
+vendor:
+  name: "Collate"
+  domains:
+    - "open-metadata.org"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-catalog"
+  - "data-quality"
+  - "metadata"
+tags:
+  - "openmetadata"
+  - "profiler"
+  - "lineage"
+  - "catalog"
+docsUrl: "https://docs.open-metadata.org"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.open-metadata.org"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

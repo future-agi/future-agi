@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "amadeus-travel"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/amadeus-travel/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Amadeus Travel API key"
+      help: "API credential from your Amadeus Travel developer settings."
+      helpUrl: "https://developers.amadeus.com/self-service"
+  verify:
+    tool: "list_flight_offers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.amadeus.com/self-service"
+    format: "openapi-3"
+    sha256: "ca1889279c6db784fdcdc9714857add9312190ef387f89ba6221540dda125607"
+    licence: "Vendor API specification at amadeus.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.amadeus.com/self-service"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

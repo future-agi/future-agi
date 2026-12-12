@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "teamwork-desk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/teamwork-desk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Teamwork Desk API key"
+      help: "API credential from your Teamwork Desk developer settings."
+      helpUrl: "https://apidocs.teamwork.com/docs/desk/v1"
+  verify:
+    tool: "list_desk_tickets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.teamwork.com/docs/desk/v1"
+    format: "openapi-3"
+    sha256: "059326fb6f07772ad31ef10901a589fad1acdd5b642d9d563fdecbb12aea3a97"
+    licence: "Vendor API specification at teamwork.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.teamwork.com/docs/desk/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "telegram"
+version: "1.0.0"
+name: "Telegram Bot"
+description: "Verify bot identity, send messages and documents, read updates, and inspect chats via the."
+vendor:
+  name: "Telegram Bot"
+  domains:
+    - "telegram.org"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "communication"
+  - "messaging"
+tags:
+  - "communication"
+  - "marketing"
+  - "messaging"
+docsUrl: "https://core.telegram.org/bots/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://core.telegram.org/bots/api"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://core.telegram.org/bots/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

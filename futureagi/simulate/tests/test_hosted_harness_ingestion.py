@@ -316,3 +316,139 @@ def test_completed_receipt_with_turns_and_no_transcript_logs_warning(
             "hosted receipt completed with turns but no transcript artifact"
             not in caplog.text
         )
+
+
+def test_target_metrics_stores_and_clears_provider_end_reason() -> None:
+    call = SimpleNamespace(call_metadata={}, conversation_metrics_data={})
+
+    ingestion._apply_target_metrics(call, {"provider_end_reason": "inactivity"})
+    assert call.call_metadata["provider_end_reason"] == "inactivity"
+
+    # A rerun without provider_end_reason clears the prior attempt's value.
+    ingestion._apply_target_metrics(call, {})
+    assert "provider_end_reason" not in call.call_metadata
+
+    ingestion._apply_target_metrics(call, {"provider_end_reason": "user_hangup"})
+    assert call.call_metadata["provider_end_reason"] == "user_hangup"
+
+    ingestion._apply_target_metrics(call, None)
+    assert "provider_end_reason" not in call.call_metadata
+
+
+def test_voice_transcript_stores_and_clears_ttfw_and_media_connected_offset(
+    organization, workspace
+) -> None:
+    from simulate.serializers.test_execution import CallExecutionDetailSerializer
+    from simulate.tests.test_harness_call_actors import _ingest
+
+    metadata: dict = {}
+    call = _ingest(
+        organization,
+        workspace,
+        "retell-ttfw-timing",
+        CallExecution.SimulationCallType.VOICE,
+        {
+            "recording_offset_ms": 13_500,
+            "media_connected_offset_ms": 12_000,
+            "ttfw_ms": 1_500,
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": "Hello, how can I help?",
+                    "started_speaking_at": 113.5,
+                    "stopped_speaking_at": 115.0,
+                }
+            ],
+        },
+        metadata,
+    )
+
+    assert metadata["media_connected_offset_ms"] == 12_000
+    assert metadata["ttfw_ms"] == 1_500
+    # Turn offsets remain anchored on recording_offset_ms, never shifted by media_connected_offset_ms.
+    row = call.transcripts.get()
+    assert row.start_time_ms == 13_500
+    assert row.end_time_ms == 15_000
+
+    # Serializer exposes the fields from call_metadata cleanly.
+    call.call_metadata = {**metadata, "provider_end_reason": "agent_hangup"}
+    call.save(update_fields=["call_metadata"])
+    serialized = CallExecutionDetailSerializer(call).data
+    assert serialized["ttfw_ms"] == 1_500
+    assert serialized["media_connected_offset_ms"] == 12_000
+    assert serialized["provider_end_reason"] == "agent_hangup"
+
+    # A rerun whose transcript omits those timing fields clears them.
+    _ingest(
+        organization,
+        workspace,
+        "retell-ttfw-timing-rerun",
+        CallExecution.SimulationCallType.VOICE,
+        {
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": "Hi again.",
+                    "started_speaking_at": 200.0,
+                    "stopped_speaking_at": 201.0,
+                }
+            ],
+        },
+        metadata,
+    )
+    assert "media_connected_offset_ms" not in metadata
+    assert "ttfw_ms" not in metadata
+
+
+def test_voice_transcript_keeps_zero_ttfw_and_rejects_negative_or_bool_timing(
+    organization, workspace
+) -> None:
+    from simulate.tests.test_harness_call_actors import _ingest
+
+    metadata: dict = {}
+    _ingest(
+        organization,
+        workspace,
+        "retell-ttfw-zero",
+        CallExecution.SimulationCallType.VOICE,
+        {
+            "media_connected_offset_ms": 0,
+            "ttfw_ms": 0,
+            "messages": [{"role": "assistant", "content": "Hello."}],
+        },
+        metadata,
+    )
+    assert metadata["media_connected_offset_ms"] == 0
+    assert metadata["ttfw_ms"] == 0
+
+    # Negative TTFW indicates inconsistent clocks and is cleared rather than clamped to 0.
+    _ingest(
+        organization,
+        workspace,
+        "retell-ttfw-negative",
+        CallExecution.SimulationCallType.VOICE,
+        {
+            "ttfw_ms": -50,
+            "messages": [{"role": "assistant", "content": "Hello."}],
+        },
+        metadata,
+    )
+    assert "ttfw_ms" not in metadata
+
+    # Booleans are not timing numbers and are ignored.
+    metadata["ttfw_ms"] = 500
+    metadata["media_connected_offset_ms"] = 1000
+    _ingest(
+        organization,
+        workspace,
+        "retell-ttfw-bool",
+        CallExecution.SimulationCallType.VOICE,
+        {
+            "ttfw_ms": True,
+            "media_connected_offset_ms": False,
+            "messages": [{"role": "assistant", "content": "Hello."}],
+        },
+        metadata,
+    )
+    assert "ttfw_ms" not in metadata
+    assert "media_connected_offset_ms" not in metadata

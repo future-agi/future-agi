@@ -113,10 +113,11 @@ export function errorExcerptOf(log, before = 4, after = 2) {
   if (!hit) return null;
   const { step, line } = hit;
   const lines = step.lines || [];
-  const index = lines.indexOf(line);
+  let end = lines.indexOf(line);
+  while (lines[end + 1]?.level === "error") end += 1;
   return {
     step,
-    lines: lines.slice(Math.max(0, index - before), index + 1 + after),
+    lines: lines.slice(Math.max(0, end - before), end + 1 + after),
   };
 }
 

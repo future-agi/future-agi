@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "inorbit-ai"
+version: "1.0.0"
+name: "InOrbit"
+description: "Orchestrate heterogeneous warehouse AMR missions, VDA5050 maps, and RobOps KPIs via InOrbit."
+vendor:
+  name: "InOrbit"
+  domains:
+    - "inorbit.ai"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "robotics"
+  - "robops"
+  - "warehouse-robotics"
+tags:
+  - "inorbit"
+  - "missions"
+  - "vda5050"
+  - "amr"
+docsUrl: "https://developer.inorbit.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.inorbit.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

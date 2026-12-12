@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mode-analytics"
+version: "1.0.0"
+name: "Mode"
+description: "Collaborative BI studio combining SQL queries, Python notebooks, and datasets."
+vendor:
+  name: "ThoughtSpot"
+  domains:
+    - "mode.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "sql-notebooks"
+  - "analytics"
+tags:
+  - "mode"
+  - "sql"
+  - "python"
+  - "reports"
+docsUrl: "https://mode.com/developer"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://mode.com/developer"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hashicorp-vault"
+version: "1.0.0"
+name: "HashiCorp Vault"
+description: "Secrets management, encryption-as-a-service, and dynamic identity-based access control."
+vendor:
+  name: "HashiCorp"
+  domains:
+    - "hashicorp.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "secrets"
+  - "kms"
+  - "security"
+tags:
+  - "vault"
+  - "pki"
+  - "encryption"
+  - "leases"
+docsUrl: "https://developer.hashicorp.com/vault/api-docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.hashicorp.com/vault/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

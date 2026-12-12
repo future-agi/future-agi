@@ -1,0 +1,537 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-reference.shutterstock.com/",
+    "sha256": "e0528bb23ff492b797a97b957f4985cd5cb03cbabe103f1f1c1b31d4e6e9b63f"
+  },
+  "tools": [
+    {
+      "name": "list_sstk_images",
+      "title": "List Shutterstock sstk images",
+      "description": "Retrieve a paginated list of sstk images from Shutterstock.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/images/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sstk images per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sstk_image",
+      "title": "Get Shutterstock sstk image",
+      "description": "Fetch full details for one Shutterstock sstk image by image_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/images/search/{image_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_id": {
+            "type": "string",
+            "description": "Shutterstock sstk image identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "image_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sstk_images",
+      "title": "Search Shutterstock sstk images",
+      "description": "Search and filter Shutterstock sstk images by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/images/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sstk images"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sstk_videos",
+      "title": "List Shutterstock sstk videos",
+      "description": "Retrieve a paginated list of sstk videos from Shutterstock.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/videos/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sstk videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sstk_video",
+      "title": "Get Shutterstock sstk video",
+      "description": "Fetch full details for one Shutterstock sstk video by video_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/videos/search/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Shutterstock sstk video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sstk_videos",
+      "title": "Search Shutterstock sstk videos",
+      "description": "Search and filter Shutterstock sstk videos by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/videos/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sstk videos"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sstk_audio_tracks",
+      "title": "List Shutterstock sstk audio tracks",
+      "description": "Retrieve a paginated list of sstk audio tracks from Shutterstock.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/audio/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sstk audio tracks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sstk_audio_track",
+      "title": "Get Shutterstock sstk audio track",
+      "description": "Fetch full details for one Shutterstock sstk audio track by track_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/audio/search/{track_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "description": "Shutterstock sstk audio track identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "track_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sstk_audio_tracks",
+      "title": "Search Shutterstock sstk audio tracks",
+      "description": "Search and filter Shutterstock sstk audio tracks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/audio/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sstk audio tracks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_image_lightboxes",
+      "title": "List Shutterstock image lightboxes",
+      "description": "Retrieve a paginated list of image lightboxes from Shutterstock.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/images/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum image lightboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_image_lightbox",
+      "title": "Get Shutterstock image lightbox",
+      "description": "Fetch full details for one Shutterstock image lightbox by collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/images/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Shutterstock image lightbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_image_lightbox",
+      "title": "Create Shutterstock image lightbox",
+      "description": "Create a new image lightbox record in Shutterstock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/images/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Curated media lightbox name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_image_lightbox",
+      "title": "Update Shutterstock image lightbox",
+      "description": "Update fields on an existing Shutterstock image lightbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/images/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Shutterstock image lightbox identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Curated media lightbox name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_image_lightbox",
+      "title": "Delete Shutterstock image lightbox",
+      "description": "Permanently delete a image lightbox from Shutterstock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/images/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Shutterstock image lightbox identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "license_sstk_images",
+      "title": "License Shutterstock image",
+      "description": "Redeem a subscription credit to license and download a stock photo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/images/licenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Shutterstock subscription ID"
+          },
+          "images": {
+            "type": "array",
+            "description": "Image IDs and sizes to license",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com",
+        "required": [
+          "subscription_id",
+          "images"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sstk_subscriptions",
+      "title": "List Shutterstock subscriptions",
+      "description": "Inspect active enterprise licensing plans and remaining downloads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/user/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.shutterstock.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

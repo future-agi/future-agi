@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "maestroqa"
+version: "1.0.0"
+name: "MaestroQA"
+description: "Customer experience QA platform automating ticket sampling, grading rubrics, and coaching."
+vendor:
+  name: "MaestroQA"
+  domains:
+    - "maestroqa.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "support-qa"
+  - "cx-analytics"
+  - "coaching"
+tags:
+  - "qa"
+  - "gradings"
+  - "rubrics"
+  - "coaching"
+docsUrl: "https://developers.maestroqa.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.maestroqa.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

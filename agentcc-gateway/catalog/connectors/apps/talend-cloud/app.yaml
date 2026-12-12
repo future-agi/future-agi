@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "talend-cloud"
+version: "1.0.0"
+name: "Talend Cloud"
+description: "Cloud data integration pipelines, trust scores, and data preparation MCP server."
+vendor:
+  name: "Qlik"
+  domains:
+    - "talend.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-integration"
+  - "etl"
+  - "data-quality"
+tags:
+  - "talend"
+  - "etl"
+  - "pipelines"
+  - "quality"
+docsUrl: "https://help.talend.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.talend.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

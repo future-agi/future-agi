@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "uspto-patentsview"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/uspto-patentsview/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "USPTO PatentsView API key"
+      help: "API credential from your USPTO PatentsView developer settings."
+      helpUrl: "https://search.patentsview.org/docs/"
+  verify:
+    tool: "list_us_patents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://search.patentsview.org/docs/"
+    format: "openapi-3"
+    sha256: "0d6738f5dd3e406c239dab4e376d0368adddb14a3867c80cd1851e5b6334838d"
+    licence: "Vendor API specification at patentsview.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://search.patentsview.org/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

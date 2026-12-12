@@ -1,0 +1,86 @@
+# Capsule's hosted MCP server is OAuth only and needs a client registered by
+# hand: a Web Application created on the Capsule Developer Hub, with the
+# redirect URL of the calling tool. Capsule documents no dynamic
+# registration and says tools that rely only on it cannot connect. The
+# server needs a Growth plan or higher. The connection acts as the user who
+# signs in. OSS is left out until its registry can carry the client id and
+# secret Capsule requires. No authenticated smoke or tools snapshot was run.
+# Refresh tokens can rotate. Capsule's authentication page (saved 2026-11-20,
+# sha256 d660556c578d3a205c47efa33dcd81bd281e50624398874ca49ff149b073c608)
+# says of a refresh response: "Note that you might receive a new refresh token
+# as part of the response. In this case you must discard the old refresh token
+# and replace it with the new refresh token."
+schema: "connector-manifest/v1#provider"
+app: capsule-crm
+id: mcp
+version: 1.0.1
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp-server.capsulecrm.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  help: "A Capsule admin must register a Web Application in the Capsule Developer Hub with the redirect URL. The server needs a Growth plan or higher."
+  oauth2:
+    authorizeUrl: https://api.capsulecrm.com/oauth/authorise
+    tokenUrl: https://api.capsulecrm.com/oauth/token
+    scopes: [read, write]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    refresh: { supported: true, rotates: true }
+    registration: [preregistered]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp-server.capsulecrm.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+    fetchedAt: 2026-11-19
+  - fact: auth.help
+    url: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api.capsulecrm.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://api.capsulecrm.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp-server.capsulecrm.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://developer.capsulecrm.com/v2/overview/authentication
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://api.capsulecrm.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.clientAuth
+    url: https://api.capsulecrm.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.refresh
+    url: https://developer.capsulecrm.com/v2/overview/authentication
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+    fetchedAt: 2026-11-19
+  - fact: tools.source
+    url: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+    fetchedAt: 2026-11-19
+  - fact: pricing.model
+    url: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude }

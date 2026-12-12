@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gumloop"
+version: "1.0.0"
+name: "Gumloop"
+description: "Visual AI pipeline automation orchestrating modular flows, inputs, and workbooks."
+vendor:
+  name: "Gumloop"
+  domains:
+    - "gumloop.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ai-workflows"
+  - "no-code-ai"
+  - "automation"
+tags:
+  - "gumloop"
+  - "pipelines"
+  - "subflows"
+  - "ai-automation"
+docsUrl: "https://docs.gumloop.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gumloop.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

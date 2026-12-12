@@ -33,6 +33,16 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.settings.settings import get_assertion_url, get_entity_id
 
 
+@pytest.fixture(autouse=True)
+def _allow_saml_sso_in_protocol_tests(monkeypatch):
+    """Allow SAML SSO through the Enterprise gate for SAML protocol tests.
+
+    Dedicated OSS/EE gating tests override ``_saml_sso_entitled`` or test the
+    real capability service directly.
+    """
+    monkeypatch.setattr("saml2_auth.views._saml_sso_entitled", lambda: True)
+
+
 @dataclass(frozen=True)
 class SamlTenants:
     org_a: Organization
@@ -97,6 +107,23 @@ def _workspace(organization: Organization, owner: User, name: str) -> Workspace:
         is_active=True,
     )
     return workspace
+
+
+def seat(user: User, workspace: Workspace) -> None:
+    """A seat for ``user`` in ``workspace``. A member below Admin with no seat
+    in the organization is refused before the IdP views run, so tests of
+    those views' own rules seat the member first."""
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=user, organization_id=workspace.organization_id
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        organization_membership=membership,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
 
 
 @pytest.fixture(scope="session")

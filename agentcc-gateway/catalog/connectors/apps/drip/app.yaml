@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "drip"
+version: "1.0.0"
+name: "Drip"
+description: "Ecommerce email and onsite marketing automation built around subscriber workflows and events."
+vendor:
+  name: "Drip"
+  domains:
+    - "drip.com"
+    - "getdrip.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-marketing"
+  - "email-automation"
+  - "workflows"
+tags:
+  - "ecommerce-email"
+  - "subscribers"
+  - "workflows"
+  - "broadcasts"
+docsUrl: "https://developer.drip.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.drip.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

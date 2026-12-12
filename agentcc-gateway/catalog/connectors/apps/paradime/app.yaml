@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "paradime"
+version: "1.0.0"
+name: "Paradime"
+description: "Analytics engineering IDE, Bolt CI/CD scheduler, and Radar warehouse cost ops."
+vendor:
+  name: "Paradime"
+  domains:
+    - "paradime.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "analytics-engineering"
+  - "dataops"
+  - "dbt"
+tags:
+  - "paradime"
+  - "bolt"
+  - "dbt"
+  - "radar"
+docsUrl: "https://docs.paradime.io"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.paradime.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
