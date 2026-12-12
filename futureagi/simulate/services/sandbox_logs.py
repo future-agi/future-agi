@@ -1420,6 +1420,97 @@ def _job_title(job: HostedHarnessJob, scope: str) -> str:
     return f"{scope.title()} {str(job.id)[:8]}"
 
 
+@dataclass(frozen=True)
+class _EventLine:
+    """One hosted harness event as the log reader shows it."""
+
+    message: str
+    level: str
+    source: str
+    detail: str | None
+    world: str | None
+    trial_key: str | None
+    turn_index: int | None
+
+
+def _event_line(
+    event: HostedHarnessEvent, *, stage_key: str, job_failed: bool
+) -> _EventLine | None:
+    """The log line one event becomes, or None for a ``log`` event with no text (the reader skips it)."""
+    payload = event.payload if isinstance(event.payload, Mapping) else {}
+    ev_type = str(event.event_type or "log")
+    world = payload.get("world") or payload.get("world_id")
+    trial_key = (
+        payload.get("execution_key")
+        or payload.get("trial_key")
+        or payload.get("scenario_key")
+    )
+    raw_turn = payload.get("turn_index")
+    turn_index = (
+        int(raw_turn)
+        if isinstance(raw_turn, int)
+        and not isinstance(raw_turn, bool)
+        and raw_turn >= 0
+        else None
+    )
+    detail: str | None = None
+    if ev_type == "log":
+        msg = str(payload.get("message") or payload.get("text") or "").strip()
+        if not msg:
+            return None
+        level = _normalize_level(payload.get("level"), msg)
+        source = _normalize_source(payload.get("source"), "system")
+        detail = str(payload.get("detail") or "") or None
+    elif ev_type == "stage_changed":
+        msg = str(
+            payload.get("message")
+            or f"Entered stage {_STAGE_TITLES.get(stage_key, stage_key)}"
+        )
+        level, source = "info", "system"
+    elif ev_type == "world_unhealthy":
+        msg = str(
+            payload.get("message")
+            or payload.get("reason")
+            or f"World {world or ''} became unhealthy".strip()
+        )
+        level, source = "error", "world"
+    elif ev_type == "parallelism_degraded":
+        reason = payload.get("reason") or "resource_limited"
+        eff = payload.get("effective_parallelism")
+        msg = f"Parallelism degraded ({reason})" + (
+            f" -> {eff}" if eff is not None else ""
+        )
+        level, source = "warn", "system"
+    elif ev_type == "scenario_started":
+        msg = f"Started trial {trial_key or ''}".strip()
+        level, source = "info", "world"
+    elif ev_type == "scenario_retried":
+        msg = f"Retried trial {trial_key or ''}".strip()
+        level, source = "warn", "world"
+    elif ev_type == "terminal":
+        reason = str(payload.get("reason") or payload.get("status") or stage_key)
+        msg = str(payload.get("message") or f"Terminal: {reason}")
+        level = "error" if stage_key == "failed" or job_failed else "info"
+        source = "system"
+    else:
+        msg = str(payload.get("message") or f"{ev_type}")
+        level = _normalize_level(payload.get("level"), msg)
+        source = _normalize_source(payload.get("source"), "system")
+    return _EventLine(
+        message=msg,
+        level=level,
+        source=source,
+        detail=detail,
+        world=str(world) if world else None,
+        trial_key=str(trial_key) if trial_key else None,
+        turn_index=turn_index,
+    )
+
+
+def _event_stage_key(event: HostedHarnessEvent) -> str:
+    return str(event.stage or "running").strip().lower() or "running"
+
+
 def _events_to_steps(
     events: Sequence[HostedHarnessEvent],
     *,
@@ -1434,7 +1525,7 @@ def _events_to_steps(
     stage_buckets: dict[str, dict[str, Any]] = {}
 
     for idx, event in enumerate(events):
-        stage_key = str(event.stage or "running").strip().lower() or "running"
+        stage_key = _event_stage_key(event)
         if stage_key not in stage_buckets:
             stage_order.append(stage_key)
             stage_buckets[stage_key] = {
@@ -1450,91 +1541,22 @@ def _events_to_steps(
             if bucket["last_dt"] is None or event.emitted_at > bucket["last_dt"]:
                 bucket["last_dt"] = event.emitted_at
 
-        payload = event.payload if isinstance(event.payload, Mapping) else {}
+        line = _event_line(event, stage_key=stage_key, job_failed=job_failed)
+        if line is None:
+            continue
         ts, ts_ms = _format_ts(event.emitted_at, origin)
-        ev_type = str(event.event_type or "log")
-        world = payload.get("world") or payload.get("world_id")
-        trial_key = (
-            payload.get("execution_key")
-            or payload.get("trial_key")
-            or payload.get("scenario_key")
-        )
-        raw_turn = payload.get("turn_index")
-        turn_index = (
-            int(raw_turn)
-            if isinstance(raw_turn, int)
-            and not isinstance(raw_turn, bool)
-            and raw_turn >= 0
-            else None
-        )
-
-        if ev_type == "log":
-            msg = str(payload.get("message") or payload.get("text") or "").strip()
-            if not msg:
-                continue
-            level = _normalize_level(payload.get("level"), msg)
-            source = _normalize_source(payload.get("source"), "system")
-            detail = str(payload.get("detail") or "") or None
-        elif ev_type == "stage_changed":
-            msg = str(
-                payload.get("message")
-                or f"Entered stage {_STAGE_TITLES.get(stage_key, stage_key)}"
-            )
-            level = "info"
-            source = "system"
-            detail = None
-        elif ev_type == "world_unhealthy":
-            msg = str(
-                payload.get("message")
-                or payload.get("reason")
-                or f"World {world or ''} became unhealthy".strip()
-            )
-            level = "error"
-            source = "world"
-            detail = None
-        elif ev_type == "parallelism_degraded":
-            reason = payload.get("reason") or "resource_limited"
-            eff = payload.get("effective_parallelism")
-            msg = f"Parallelism degraded ({reason})" + (
-                f" -> {eff}" if eff is not None else ""
-            )
-            level = "warn"
-            source = "system"
-            detail = None
-        elif ev_type == "scenario_started":
-            msg = f"Started trial {trial_key or ''}".strip()
-            level = "info"
-            source = "world"
-            detail = None
-        elif ev_type == "scenario_retried":
-            msg = f"Retried trial {trial_key or ''}".strip()
-            level = "warn"
-            source = "world"
-            detail = None
-        elif ev_type == "terminal":
-            reason = str(payload.get("reason") or payload.get("status") or stage_key)
-            msg = str(payload.get("message") or f"Terminal: {reason}")
-            level = "error" if stage_key == "failed" or job_failed else "info"
-            source = "system"
-            detail = None
-        else:
-            msg = str(payload.get("message") or f"{ev_type}")
-            level = _normalize_level(payload.get("level"), msg)
-            source = _normalize_source(payload.get("source"), "system")
-            detail = None
-
         bucket["entries"].append(
             _make_entry(
                 entry_id=f"ev-{event.sequence or idx + 1}",
-                message=msg,
-                level=level,
-                source=source,
+                message=line.message,
+                level=line.level,
+                source=line.source,
                 ts=ts,
                 ts_ms=ts_ms,
-                world=str(world) if world else None,
-                trial_key=str(trial_key) if trial_key else None,
-                turn_index=turn_index,
-                detail=detail,
+                world=line.world,
+                trial_key=line.trial_key,
+                turn_index=line.turn_index,
+                detail=line.detail,
                 abs_dt=event.emitted_at,
             )
         )
@@ -2108,11 +2130,15 @@ def resolve_call_job(call: CallExecution) -> HostedHarnessJob | None:
     return None
 
 
-def _trial_identity(call: CallExecution) -> tuple[str | None, str | None, str]:
+def _trial_identity(
+    call: CallExecution, hh_exec: HostedHarnessExecution | None = None
+) -> tuple[str | None, str | None, str]:
+    """``(execution_key, scenario_key, title)`` for a trial; pass ``hh_exec`` when it is already loaded."""
     execution_key: str | None = None
     scenario_key: str | None = None
     try:
-        hh_exec = call.hosted_harness_execution
+        if hh_exec is None:
+            hh_exec = call.hosted_harness_execution
         if hh_exec is not None:
             execution_key = hh_exec.execution_key
             if hh_exec.source_scenario is not None:
@@ -2265,6 +2291,73 @@ def _call_log_level(entry: CallLogEntry) -> str:
     return "info"
 
 
+_LIVE_CALL_STATUSES = frozenset(
+    {
+        CallExecution.CallStatus.PENDING,
+        CallExecution.CallStatus.REGISTERED,
+        CallExecution.CallStatus.ONGOING,
+        CallExecution.CallStatus.ANALYZING,
+    }
+)
+
+
+def _trial_match_keys(
+    execution_key: str | None,
+    scenario_key: str | None,
+    call_id: Any,
+    *,
+    scenario_is_unique: bool,
+) -> set[str]:
+    """Keys that tie a log line to one trial.
+
+    A bare ``scenario_key`` counts only when the job has one trial of that scenario, so sibling
+    trials never take each other's lines.
+    """
+    return {
+        k
+        for k in (
+            execution_key,
+            scenario_key if scenario_is_unique else None,
+            str(call_id),
+        )
+        if k
+    }
+
+
+def _trial_retention_ref(
+    call: CallExecution,
+    attempt: HostedHarnessAttempt | None,
+    job: HostedHarnessJob | None,
+) -> datetime | None:
+    """The time a trial's logs age from: the diagnostics capture, else the call's end, else earlier marks."""
+    sandbox_runtime = (
+        attempt.sandbox_runtime
+        if attempt is not None and isinstance(attempt.sandbox_runtime, Mapping)
+        else {}
+    )
+    return (
+        (attempt.diagnostics_captured_at if attempt is not None else None)
+        or _parse_dt(call.ended_at)
+        or _parse_dt(call.completed_at)
+        or _parse_dt(sandbox_runtime.get("ended_at"))
+        or (job.terminal_at if job is not None else None)
+        or _parse_dt(call.started_at)
+        or _parse_dt(getattr(call, "created_at", None))
+        or (job.created_at if job is not None else None)
+    )
+
+
+def _trial_logs_expired(
+    call: CallExecution,
+    attempt: HostedHarnessAttempt | None,
+    job: HostedHarnessJob | None,
+) -> bool:
+    """Whether the reader would answer ``expired`` for this trial; a live trial never expires."""
+    if call.status in _LIVE_CALL_STATUSES:
+        return False
+    return _is_expired(_trial_retention_ref(call, attempt, job))
+
+
 def _trial_key_regex(match_keys: Iterable[str]) -> re.Pattern[str] | None:
     escaped = sorted((re.escape(k) for k in match_keys if k), key=len, reverse=True)
     if not escaped:
@@ -2289,12 +2382,7 @@ def build_trial_sandbox_logs(
 
     call_start = _parse_dt(call.started_at)
     call_end = _parse_dt(call.ended_at) or _parse_dt(call.completed_at)
-    live = call.status in {
-        CallExecution.CallStatus.PENDING,
-        CallExecution.CallStatus.REGISTERED,
-        CallExecution.CallStatus.ONGOING,
-        CallExecution.CallStatus.ANALYZING,
-    }
+    live = call.status in _LIVE_CALL_STATUSES
     attempt: HostedHarnessAttempt | None = None
     sandbox_runtime: Mapping[str, Any] = {}
     if job is not None:
@@ -2307,16 +2395,7 @@ def build_trial_sandbox_logs(
         if attempt is not None and isinstance(attempt.sandbox_runtime, Mapping):
             sandbox_runtime = attempt.sandbox_runtime
 
-    retention_ref = (
-        (attempt.diagnostics_captured_at if attempt is not None else None)
-        or call_end
-        or _parse_dt(sandbox_runtime.get("ended_at"))
-        or (job.terminal_at if job is not None else None)
-        or call_start
-        or _parse_dt(getattr(call, "created_at", None))
-        or (job.created_at if job is not None else None)
-    )
-    if not live and _is_expired(retention_ref):
+    if _trial_logs_expired(call, attempt, job):
         return build_unavailable_sandbox_logs(
             scope="trial",
             title=title,
@@ -2336,15 +2415,9 @@ def build_trial_sandbox_logs(
             job=job, source_scenario__scenario_key=scenario_key
         ).count()
         scenario_is_unique = sibling_count <= 1
-    match_keys = {
-        k
-        for k in (
-            execution_key,
-            scenario_key if scenario_is_unique else None,
-            str(call.id),
-        )
-        if k
-    }
+    match_keys = _trial_match_keys(
+        execution_key, scenario_key, call.id, scenario_is_unique=scenario_is_unique
+    )
     key_pattern = _trial_key_regex(match_keys)
 
     raw_steps: list[dict[str, Any]] = []
@@ -2572,6 +2645,123 @@ def build_trial_sandbox_logs(
         turn_error_markers=turn_error_markers,
         finalized=finalized,
     )
+
+
+@dataclass(frozen=True)
+class TrialEventCounts:
+    """How many harness-event lines ``build_trial_sandbox_logs`` shows for a trial, and how many are errors."""
+
+    lines: int
+    errors: int
+
+
+def count_trial_event_lines(
+    executions: Sequence[HostedHarnessExecution],
+) -> dict[Any, TrialEventCounts]:
+    """Count each trial's harness-event log lines the way ``build_trial_sandbox_logs`` builds them.
+
+    For list pages: a fixed number of queries for any number of trials, and no diagnostics read. It uses
+    the reader's own rules (latest attempt, ``_event_line``, ``_trial_match_keys``, the key regex for lines
+    without a trial key, ``_trial_logs_expired``, and the call's error line), so the counts agree with the
+    reader for event-backed lines. Lines that come only from the diagnostics bundle are not counted.
+    Keyed by ``call_execution_id``; a trial with no lines, or with expired logs, is left out.
+    """
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        sanitize_public_text,
+    )
+
+    if not executions:
+        return {}
+    job_ids = {ex.job_id for ex in executions}
+    jobs = {
+        job.id: job
+        for job in HostedHarnessJob.no_workspace_objects.filter(id__in=job_ids)
+    }
+    latest: dict[Any, HostedHarnessAttempt] = {}
+    for attempt in HostedHarnessAttempt.no_workspace_objects.filter(
+        job_id__in=job_ids
+    ).order_by("job_id", "-attempt_number"):
+        latest.setdefault(attempt.job_id, attempt)
+    scenario_counts: dict[tuple[Any, str], int] = {}
+    for row in HostedHarnessExecution.no_workspace_objects.filter(
+        job_id__in=job_ids, source_scenario__isnull=False
+    ).values("job_id", "source_scenario__scenario_key"):
+        key = (row["job_id"], row["source_scenario__scenario_key"])
+        scenario_counts[key] = scenario_counts.get(key, 0) + 1
+
+    customer_view = attribution_enabled()
+    attempt_job = {attempt.id: attempt.job_id for attempt in latest.values()}
+    lines_by_job: dict[Any, list[_EventLine]] = {}
+    seen_per_attempt: dict[Any, int] = {}
+    for event in HostedHarnessEvent.no_workspace_objects.filter(
+        attempt_id__in=list(attempt_job), accepted=True
+    ).order_by("attempt_id", "sequence"):
+        seen = seen_per_attempt.get(event.attempt_id, 0)
+        if seen >= MAX_HOSTED_EVENTS:
+            continue
+        seen_per_attempt[event.attempt_id] = seen + 1
+        job_id = attempt_job[event.attempt_id]
+        job = jobs.get(job_id)
+        line = _event_line(
+            event,
+            stage_key=_event_stage_key(event),
+            job_failed=job is not None and job.state == HostedHarnessJob.State.FAILED,
+        )
+        if line is None:
+            continue
+        message = redact_log_text(line.message).strip()
+        if customer_view:
+            message = sanitize_public_text(message, attempt_id=None)
+        lines_by_job.setdefault(job_id, []).append(
+            _EventLine(
+                message=message,
+                level=line.level,
+                source=line.source,
+                detail=None,
+                world=line.world,
+                trial_key=line.trial_key,
+                turn_index=line.turn_index,
+            )
+        )
+
+    counts: dict[Any, TrialEventCounts] = {}
+    for ex in executions:
+        call = ex.call_execution
+        job = jobs.get(ex.job_id)
+        attempt = latest.get(ex.job_id)
+        if _trial_logs_expired(call, attempt, job):
+            continue
+        execution_key, scenario_key, _title = _trial_identity(call, ex)
+        match_keys = _trial_match_keys(
+            execution_key,
+            scenario_key,
+            call.id,
+            scenario_is_unique=scenario_counts.get((ex.job_id, scenario_key or ""), 0)
+            <= 1,
+        )
+        key_pattern = _trial_key_regex(match_keys)
+        matched = [
+            line
+            for line in lines_by_job.get(ex.job_id, [])
+            if (
+                line.trial_key in match_keys
+                if line.trial_key
+                else (
+                    key_pattern is not None
+                    and key_pattern.search(line.message) is not None
+                )
+            )
+        ]
+        total = len(matched)
+        errors = sum(1 for line in matched if line.level == "error")
+        err_text = str(call.error_message or "").strip()
+        if err_text and not any(err_text in line.message for line in matched):
+            total += 1
+            errors += 1
+        if total:
+            counts[ex.call_execution_id] = TrialEventCounts(lines=total, errors=errors)
+    return counts
 
 
 def _ephemeral_meta(container: Any) -> dict[str, Any]:
