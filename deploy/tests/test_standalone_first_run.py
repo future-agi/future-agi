@@ -191,29 +191,45 @@ class BootSummaryTest(RunDir):
     def test_telemetry(self):
         self.assertEqual(
             self.row("Telemetry"),
-            "on: owner, admin and staff emails once, then usage counts every 6 h, "
-            "never content, to api.futureagi.com. FUTURE_AGI_TELEMETRY_DISABLED=true "
-            "turns it off",
+            "on: owner, admin and staff emails once, then usage counts every 6 h "
+            "and content-free journey events, such as sign-ins, API key creation "
+            "and one per request made with a sign-in, an API key, or an agent or "
+            "MCP client header (including its route template, method, status, "
+            "duration and auth method, a pseudonymous actor id, and organization "
+            "and workspace ids), never content, to api.futureagi.com. Recording "
+            "an event starts a best-effort send; events not yet sent are retried "
+            "every 60 s. FUTURE_AGI_TELEMETRY_DISABLED=true turns it off",
         )
         # The sender's own rules: an interval it does not accept falls back to 6.
         for hours, shown in (("12", "12 h"), ("5", "6 h"), ("often", "6 h")):
             self.assertIn(
-                f"every {shown},",
+                f"every {shown} and",
                 self.row("Telemetry", FUTURE_AGI_TELEMETRY_INTERVAL_HOURS=hours),
                 hours,
             )
+        # The retry schedule, by the same rules: 30 to 900 s, else 60.
+        for seconds, shown in (("120", "120 s"), ("10", "60 s"), ("soon", "60 s")):
+            row = self.row(
+                "Telemetry", FUTURE_AGI_TELEMETRY_EVENT_FLUSH_SECONDS=seconds
+            )
+            self.assertIn(f"retried every {shown}.", row, seconds)
         self.assertIn(
             "to t.example.com:8443.",
             self.row(
                 "Telemetry", FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/"
             ),
         )
-        # What the opt-out still sends (wire_reference.toml [opt_out], the telemetry page).
-        self.assertEqual(
-            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="true"),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
-        )
+        # Off sends nothing, not even a registration, whichever switch is used.
+        for env in (
+            {"FUTURE_AGI_TELEMETRY_DISABLED": "true"},
+            {"DO_NOT_TRACK": "1"},
+            {"FUTURE_AGI_ANALYTICS": "false"},
+        ):
+            self.assertEqual(
+                self.row("Telemetry", **env),
+                "off: nothing is sent, not even a registration",
+                env,
+            )
 
     def test_password_reset(self):
         self.assertIn(

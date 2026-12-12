@@ -2503,6 +2503,29 @@ def test_a_sandbox_profile_set_only_in_the_shell_is_called_out(tmp_path: Path) -
     assert "COMPOSE_PROFILES=sandbox is set in your shell but not in .env" in stderr
 
 
+# What the installers' telemetry notice says, line by line (bin/install and
+# bin/install.ps1 print the same words): tfc/deployment_telemetry/events.py
+# records an event, starts a best-effort send, and the event flush schedule
+# retries what is left (FUTURE_AGI_TELEMETRY_EVENT_FLUSH_SECONDS).
+TELEMETRY_NOTICE_FACTS = (
+    "instance id, version, deployment type, and the emails and domains of owners,",
+    "admins and staff/superuser accounts",
+    "usage counts every 6 h and content-free journey events, such as",
+    "sign-ins, API key creation and one per request made with a sign-in, an API",
+    "key, or an agent or MCP client header (including route template, method,",
+    "Recording an event starts a best-effort send; events not yet",
+    "sent are retried every 60 s by default. Never traces, prompts or other content.",
+    "nothing is sent, not even a registration.",
+)
+# DO_NOT_TRACK and FUTURE_AGI_ANALYTICS reach the app only through .env:
+# docker-compose.yml lists neither under `environment`, so one exported only
+# in the installer's shell never reaches the containers.
+SHELL_OPT_OUT_HINT = (
+    "The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+)
+TELEMETRY_OFF = "Off (nothing is sent, not even a registration)."
+
+
 def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     tmp_path: Path,
 ) -> None:
@@ -2519,13 +2542,12 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     assert notice < stdout.index("Email    : ")
     # Worded as the telemetry page (https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
     for fact in (
-        "instance id, version, deployment type, and the emails and domains of owners,",
-        "admins and staff/superuser accounts",
-        "usage counts every 6 h",
+        *TELEMETRY_NOTICE_FACTS,
         "Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
-        "registration remains: instance id, version, deployment type, timestamp.",
     ):
         assert fact in stdout
+    # Nothing in this shell names an opt-out the app would not see.
+    assert SHELL_OPT_OUT_HINT not in stdout
 
 
 def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
@@ -2538,35 +2560,144 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     assert code == 0, stderr
     env_at_up = _read(state / "env_at_up").splitlines()
     assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in env_at_up
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
-    assert "instance id, version, deployment type, timestamp" in stdout
+    assert "Off (nothing is sent, not even a registration)" in stdout
+    assert "instance id, version, deployment type, timestamp" not in stdout
 
     # .env keeps it: a later run without the flag stays opted out.
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
     assert code == 0, stderr
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
+    assert "Off (nothing is sent, not even a registration)" in stdout
 
 
 @pytest.mark.parametrize(
-    "name, value, off",
+    "line, off",
     [
-        ("DO_NOT_TRACK", "1", True),
-        ("FUTURE_AGI_ANALYTICS", "off", True),
-        ("DO_NOT_TRACK", "0", False),
-        ("FUTURE_AGI_ANALYTICS", "on", False),
+        ("DO_NOT_TRACK=1", True),
+        ("FUTURE_AGI_ANALYTICS=off", True),
+        ("DO_NOT_TRACK=0", False),
+        ("FUTURE_AGI_ANALYTICS=on", False),
     ],
 )
-def test_the_telemetry_notice_honours_every_off_switch(
-    tmp_path: Path, name: str, value: str, off: bool
+def test_the_telemetry_notice_honours_every_off_switch_in_env(
+    tmp_path: Path, line: str, off: bool
 ) -> None:
+    """The app reads these from .env (env_file), so the notice does too."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + line + "\n", encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert (TELEMETRY_OFF in stdout) is off
+    assert ("this install registers with" in stdout) is not off
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [("DO_NOT_TRACK", "1"), ("FUTURE_AGI_ANALYTICS", "off")],
+)
+def test_an_off_switch_only_in_the_shell_is_not_reported_as_off(
+    tmp_path: Path, name: str, value: str
+) -> None:
+    """Exported in the installer's shell but not in .env, it never reaches the
+    app, which keeps sending: the notice must say so rather than "Off"."""
     script, environment, _ = _installer_sandbox(tmp_path, CI="1")
     environment[name] = value
 
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
 
     assert code == 0, stderr
-    assert ("Off (" in stdout) is off
-    assert ("this install registers with" in stdout) is not off
+    assert "Off (" not in stdout
+    assert "this install registers with" in stdout
+    assert SHELL_OPT_OUT_HINT in stdout
+
+
+def test_both_installers_read_the_env_file_only_opt_outs_from_env() -> None:
+    """Text check of what the two runs above (and the pwsh one below, where
+    pwsh exists) exercise: DO_NOT_TRACK and FUTURE_AGI_ANALYTICS come from
+    .env alone, FUTURE_AGI_TELEMETRY_DISABLED as Compose resolves it."""
+    shell = _read(INSTALL_SH)
+    powershell = _read(INSTALL_PS1)
+    for name in ("DO_NOT_TRACK", "FUTURE_AGI_ANALYTICS"):
+        assert f"$(env_value {name} |" in shell
+        assert f"compose_env_value {name}" not in shell
+        assert f"Get-EnvValue '{name}'" in powershell
+        assert f"Get-ComposeEnvValue '{name}'" not in powershell
+    assert "$(compose_env_value FUTURE_AGI_TELEMETRY_DISABLED |" in shell
+    assert "Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED'" in powershell
+    for installer in (shell, powershell):
+        assert SHELL_OPT_OUT_HINT in installer
+    # Why: the app services interpolate only FUTURE_AGI_TELEMETRY_DISABLED from
+    # the shell; the other two reach them through env_file (.env) alone.
+    for compose, name in ((STANDALONE_COMPOSE_FILE, "app"), (COMPOSE_FILE, "backend")):
+        service = yaml.safe_load(_read(compose))["services"][name]
+        assert service["env_file"], name
+        environment = service["environment"]
+        assert "FUTURE_AGI_TELEMETRY_DISABLED" in environment, name
+        assert not {"DO_NOT_TRACK", "FUTURE_AGI_ANALYTICS"} & set(environment), name
+
+
+@pytest.mark.parametrize(
+    "dotenv, exported, off",
+    [
+        pytest.param("", {"DO_NOT_TRACK": "1"}, False, id="shell-dnt"),
+        pytest.param("", {"FUTURE_AGI_ANALYTICS": "off"}, False, id="shell-analytics"),
+        pytest.param("DO_NOT_TRACK=1\n", {}, True, id="dotenv-dnt"),
+        pytest.param("FUTURE_AGI_ANALYTICS=off\n", {}, True, id="dotenv-analytics"),
+        pytest.param("DO_NOT_TRACK=0\n", {}, False, id="dotenv-dnt-zero"),
+        pytest.param(
+            "", {"FUTURE_AGI_TELEMETRY_DISABLED": "true"}, True, id="shell-disabled"
+        ),
+    ],
+)
+def test_power_shell_telemetry_notice_honours_only_what_the_app_sees(
+    tmp_path: Path, dotenv: str, exported: dict[str, str], off: bool
+) -> None:
+    """install.ps1's Test-TelemetryOff and Show-TelemetryNotice under pwsh:
+    the same .env-only rule and the same words as bin/install."""
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env").write_text(dotenv, encoding="utf-8")
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'",
+            "$NoTelemetry = $false",
+            "function Step { param($m) }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Warn { param($m) Write-Output $m }",
+            "function Say { param($m) Write-Output $m }",
+            f"Set-Location -LiteralPath '{repo}'",
+            _power_shell_section(_read(INSTALL_PS1), "telemetry and unsafe settings"),
+            "Show-TelemetryNotice",
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), **exported},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (TELEMETRY_OFF in result.stdout) is off
+    if off:
+        return
+    assert "this install registers with api.futureagi.com:" in result.stdout
+    for fact in (
+        *TELEMETRY_NOTICE_FACTS,
+        "Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
+    ):
+        assert fact in result.stdout
+    assert (SHELL_OPT_OUT_HINT in result.stdout) is bool(exported)
 
 
 @pytest.mark.parametrize("configured, passed", [(None, "2"), ("10", "10")])

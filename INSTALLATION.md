@@ -896,23 +896,33 @@ must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 
 A self-hosted install sends **deployment telemetry** to Future AGI, on by
 default: it registers once, with the email addresses of its owner and
-administrator accounts, and then sends usage counts on a schedule. It never
-sends traces, prompts, completions, datasets or any other content. To opt
-out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
-set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Opting out still
-sends one registration, without email addresses; block `api.futureagi.com` to
-send nothing. The installer shows what telemetry sends before it asks for the
-first account's email.
+administrator accounts, and then sends usage counts on a schedule and
+content-free journey events, such as sign-ins, API key creation and one per
+request made with a sign-in, an API key, or an agent or MCP client header
+(including the route template, method, status, duration, auth method, a
+pseudonymous actor id, and organization and workspace ids). Recording an
+event starts a best-effort send; events not yet sent are retried every 60
+seconds by default. It never sends traces, prompts, completions, datasets or
+any other content. To opt out, install with `./bin/install --no-telemetry`
+(Windows: `-NoTelemetry`), or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in
+`.env` and run `docker compose up -d` (Helm: `config.telemetry=false`). With
+telemetry off, nothing is sent, not even a registration. The telemetry
+opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or
+Protect) sends the instance id and version, plus a hash of the license key
+when one is set, for license activation, and an install with an Enterprise
+license key sends a daily license heartbeat with its instance id, license id,
+version, deployment type and usage counts unless
+`FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`. The installer shows what
+telemetry sends before it asks for the first account's email.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
 
 [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) is the reference: the exact payloads
-and schedule, what the opt-out still sends, how to see what your install
-sent, and every other outbound connection, with what an install that allows
-no outbound traffic must also set.
+and schedule (nothing is sent when telemetry is off), how to see what your
+install sent, and every other outbound connection, with what an install that
+allows no outbound traffic must also set.
 
 ---
 

@@ -169,8 +169,8 @@ NOTE     The CA bundle {{ $v.global.caBundle.configMap | default $v.global.caBun
 {{- if eq (toString $v.global.airgap) "true" }}
 
 NOTE     Air-gapped: telemetry and the license heartbeat are off{{ if $v.serving.enabled }}, serving runs offline from its
-         pre-seeded volume{{ end }}. One minimal registration attempt remains; offline it fails
-         harmlessly and is retried. Mirror every image first:
+         pre-seeded volume{{ end }}. Telemetry sends nothing, not even a registration.
+         Mirror every image first:
            hack/list-images.sh -- -f your-values.yaml   (from the chart's source, or the
            futureagi-images-<version>.txt release asset), then `oras copy -r` or `crane copy`
            each one, and set global.imageRegistry and global.imagePullSecrets (now {{ $v.global.imageRegistry | default "not set" }}).
@@ -205,8 +205,14 @@ NOTE     Embedding-based evals and knowledge bases (and, with an Enterprise
 {{- if and $v.config.telemetry (ne (toString $v.global.airgap) "true") }}
 
 NOTE     Deployment telemetry is on: an instance id, the version, the emails of
-         owners, admins and staff/superuser accounts, and usage counts every
-         6 hours; never traces, prompts or other content.
+         owners, admins and staff/superuser accounts, usage counts every
+         6 hours, and content-free journey events, such as sign-ins, API key
+         creation and one per request made with a sign-in, an API key, or an
+         agent or MCP client header (including the route template, method,
+         status, duration, auth method, a pseudonymous actor id, and
+         organization and workspace ids). Recording an event starts a
+         best-effort send; events not yet sent are retried every 60 seconds
+         by default. Never traces, prompts or other content.
          Opt out with config.telemetry=false.
 {{- end }}
 {{- if not $v.secrets.existingSecret }}

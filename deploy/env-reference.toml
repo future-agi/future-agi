@@ -1171,8 +1171,8 @@ Distributed's `backend` read them too.
   body = '''
 Deployment telemetry is **on** by default, so Future AGI knows how many
 installs run which version. It never sends traces, prompts, completions,
-datasets or any other content. What it sends and when, what the opt-out still
-sends, and how to see what your install sent:
+datasets or any other content. What it sends and when (nothing when it is
+off), and how to see what your install sent:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).
 '''
 
@@ -1180,7 +1180,7 @@ sends, and how to see what your install sent:
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = '`true` opts out (`1`, `yes` and `on` also work): no email addresses, heartbeats or journey events are sent, and buffered telemetry is deleted; one minimal registration remains ([what it contains](/docs/self-hosting/configuration/telemetry#turn-it-off)). `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes it before anything starts. Helm: `config.telemetry=false`.'
+    text = '`true` opts out (`1`, `yes` and `on` also work): no telemetry registration, email addresses, heartbeats or journey events are sent, and buffered telemetry is deleted. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes it before anything starts. Helm: `config.telemetry=false`. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`.'
     tag = "telemetry"
 
     [[part.section.row]]

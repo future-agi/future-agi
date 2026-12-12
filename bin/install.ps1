@@ -201,7 +201,7 @@ if (-not (Test-Path '.env')) {
 
 # ---- telemetry and unsafe settings ----
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if ($NoTelemetry) {
   Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
   Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
@@ -212,9 +212,12 @@ if ((Get-EnvValue 'OSS_RETURN_PASSWORD_RESET_LINK') -eq 'true') {
 }
 
 # Any off switch wins, as in the app (tfc/deployment_telemetry/config.py).
+# The app sees DO_NOT_TRACK and FUTURE_AGI_ANALYTICS only through .env
+# (env_file); the compose files pass FUTURE_AGI_TELEMETRY_DISABLED from the
+# shell too.
 function Test-TelemetryOff {
-  $dnt = "$(Get-ComposeEnvValue 'DO_NOT_TRACK')".Trim()
-  $analytics = "$(Get-ComposeEnvValue 'FUTURE_AGI_ANALYTICS')".Trim().ToLower()
+  $dnt = "$(Get-EnvValue 'DO_NOT_TRACK')".Trim()
+  $analytics = "$(Get-EnvValue 'FUTURE_AGI_ANALYTICS')".Trim().ToLower()
   $disabled = "$(Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED')".Trim()
   if ($dnt -and $dnt -ne '0') { return $true }
   if ($analytics -and $analytics -notmatch '^(1|true|yes|on)$') { return $true }
@@ -232,14 +235,22 @@ function Show-TelemetryNotice {
   if (-not $hours) { $hours = 6 }
   Step "Telemetry"
   if (Test-TelemetryOff) {
-    Ok "Off (FUTURE_AGI_TELEMETRY_DISABLED=true). One minimal registration still goes to ${telemetryHost}: instance id, version, deployment type, timestamp."
+    Ok "Off (nothing is sent, not even a registration)."
   } else {
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
     Say "  instance id, version, deployment type, and the emails and domains of owners,"
     Say "  admins and staff/superuser accounts. Then it"
-    Say "  sends usage counts every $hours h; never traces, prompts or other content."
-    Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. One minimal"
-    Say "  registration remains: instance id, version, deployment type, timestamp."
+    Say "  sends usage counts every $hours h and content-free journey events, such as"
+    Say "  sign-ins, API key creation and one per request made with a sign-in, an API"
+    Say "  key, or an agent or MCP client header (including route template, method,"
+    Say "  status, duration, auth method, a pseudonymous actor id, organization and"
+    Say "  workspace ids). Recording an event starts a best-effort send; events not yet"
+    Say "  sent are retried every 60 s by default. Never traces, prompts or other content."
+    if ($env:DO_NOT_TRACK -or $env:FUTURE_AGI_ANALYTICS) {
+      Say "  The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+    }
+    Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. Then"
+    Say "  nothing is sent, not even a registration."
   }
   Say "  Details: https://docs.futureagi.com/docs/self-hosting/configuration/telemetry"
 }
