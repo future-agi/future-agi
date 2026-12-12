@@ -2916,6 +2916,8 @@ class EvaluationRunner:
         model=ModelChoices.TURING_LARGE.value,
         kb_id=None,
         runtime_config=None,
+        organization_id=None,
+        workspace_id=None,
     ):
         """Create evaluation instance based on configuration.
 
@@ -2940,12 +2942,14 @@ class EvaluationRunner:
         if runtime_config is None and self.user_eval_metric:
             runtime_config = self.user_eval_metric.config
 
-        organization_id = self.organization_id
-        workspace_id = self.workspace_id
+        resolved_organization_id = organization_id or self.organization_id
+        resolved_workspace_id = (
+            workspace_id if organization_id or workspace_id else self.workspace_id
+        )
         dataset = self.optimize.dataset if self.optimize is not None else self.dataset
-        if dataset is not None:
-            organization_id = dataset.organization_id
-            workspace_id = dataset.workspace_id
+        if not organization_id and dataset is not None:
+            resolved_organization_id = dataset.organization_id
+            resolved_workspace_id = dataset.workspace_id
 
         create_kwargs = {
             "eval_class": self.eval_class,
@@ -2954,8 +2958,12 @@ class EvaluationRunner:
             "model": model,
             "kb_id": kb_id,
             "runtime_config": runtime_config,
-            "organization_id": str(organization_id) if organization_id else None,
-            "workspace_id": str(workspace_id) if workspace_id else None,
+            "organization_id": (
+                str(resolved_organization_id) if resolved_organization_id else None
+            ),
+            "workspace_id": (
+                str(resolved_workspace_id) if resolved_workspace_id else None
+            ),
             "version_number": self.version_number,
             "is_futureagi": self.futureagi_eval,
             "use_working_copy": getattr(self, "use_working_copy", False),
