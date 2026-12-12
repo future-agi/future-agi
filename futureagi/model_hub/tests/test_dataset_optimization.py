@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -131,8 +132,9 @@ def create_optimization_run(column, **overrides):
 
 @pytest.mark.django_db
 def test_dataset_optimization_create_uses_ai_model_user_model_id(
-    output_column, ai_model
+    organization, workspace, user, output_column, ai_model
 ):
+    request = SimpleNamespace(organization=organization, workspace=workspace, user=user)
     serializer = DatasetOptimizationCreateSerializer(
         data={
             "name": "Optimization Run",
@@ -141,7 +143,8 @@ def test_dataset_optimization_create_uses_ai_model_user_model_id(
             "optimizer_model_id": "gpt-4o-mini",
             "optimizer_config": {"num_variations": 1},
             "user_eval_template_ids": [],
-        }
+        },
+        context={"request": request},
     )
 
     assert serializer.is_valid(), serializer.errors

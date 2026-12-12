@@ -805,12 +805,14 @@ def _expand_session_group(
 
 def _get_request_organization(request):
     return getattr(request, "organization", None) or getattr(
-        request.user, "organization", None
+        getattr(request, "user", None), "organization", None
     )
 
 
 def _project_workspace_scope_q(request, project_prefix="project__"):
     organization = _get_request_organization(request)
+    if organization is None:
+        return no_rows_q()
     scope = Q(**{f"{project_prefix}organization": organization})
     workspace = getattr(request, "workspace", None)
     if not workspace and withholds_workspace_rows(request):
