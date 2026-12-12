@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "gcp-alloydb"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/gcp-alloydb/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Google AlloyDB API key"
+      help: "API credential from your Google AlloyDB developer settings."
+      helpUrl: "https://cloud.google.com/alloydb/docs/reference/rest"
+  verify:
+    tool: "list_alloydb_clusters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://cloud.google.com/alloydb/docs/reference/rest"
+    format: "openapi-3"
+    sha256: "d1b5198a5ce16e525938195ca6e4579a87f49386654dba42ca7a1a7368428741"
+    licence: "Vendor API specification at cloud.google.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://cloud.google.com/alloydb/docs/reference/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "wasabi-storage"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/wasabi-storage/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "AWS4-HMAC-SHA256 "
+      secret: true
+      label: "Wasabi Hot Cloud Storage API key"
+      help: "API credential from your Wasabi Hot Cloud Storage developer settings."
+      helpUrl: "https://docs.wasabi.com/docs/wasabi-api-overview"
+  verify:
+    tool: "list_wasabi_buckets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.wasabi.com/docs/wasabi-api-overview"
+    format: "openapi-3"
+    sha256: "0096b549a5ff2638f04a34e3b7468f2ad15ff23ead7ec7a4e6e3623cf7cc73e1"
+    licence: "Vendor API specification at wasabi.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.wasabi.com/docs/wasabi-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

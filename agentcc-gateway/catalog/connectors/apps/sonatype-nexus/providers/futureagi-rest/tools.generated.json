@@ -1,0 +1,602 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.sonatype.com/en/rest-and-integration-api.html",
+    "sha256": "6f653789df67bfa2dfb1aec4b19b05fcb97b71e56cebcdf6e3f2e86bb0e77515"
+  },
+  "tools": [
+    {
+      "name": "list_nexus_repos",
+      "title": "List Sonatype Nexus Repository nexus repos",
+      "description": "Retrieve a paginated list of nexus repos from Sonatype Nexus Repository.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nexus repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nexus_repo",
+      "title": "Get Sonatype Nexus Repository nexus repo",
+      "description": "Fetch full details for one Sonatype Nexus Repository nexus repo by repo_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_name": {
+            "type": "string",
+            "description": "Sonatype Nexus Repository nexus repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nexus_repo",
+      "title": "Delete Sonatype Nexus Repository nexus repo",
+      "description": "Permanently delete a nexus repo from Sonatype Nexus Repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/service/rest/v1/repositories/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_name": {
+            "type": "string",
+            "description": "Sonatype Nexus Repository nexus repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nexus_components",
+      "title": "List Sonatype Nexus Repository nexus components",
+      "description": "Retrieve a paginated list of nexus components from Sonatype Nexus Repository.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/components"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nexus components per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "repository"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nexus_component",
+      "title": "Get Sonatype Nexus Repository nexus component",
+      "description": "Fetch full details for one Sonatype Nexus Repository nexus component by component_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/components/{component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Sonatype Nexus Repository nexus component identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "repository",
+          "component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nexus_component",
+      "title": "Delete Sonatype Nexus Repository nexus component",
+      "description": "Permanently delete a nexus component from Sonatype Nexus Repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/service/rest/v1/components/{component_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "component_id": {
+            "type": "string",
+            "description": "Sonatype Nexus Repository nexus component identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "repository",
+          "component_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nexus_blobstores",
+      "title": "List Sonatype Nexus Repository nexus blobstores",
+      "description": "Retrieve a paginated list of nexus blobstores from Sonatype Nexus Repository.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/blobstores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nexus blobstores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nexus_blobstore",
+      "title": "Get Sonatype Nexus Repository nexus blobstore",
+      "description": "Fetch full details for one Sonatype Nexus Repository nexus blobstore by blobstore_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/blobstores/{blobstore_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blobstore_name": {
+            "type": "string",
+            "description": "Sonatype Nexus Repository nexus blobstore identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "blobstore_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nexus_blobstore",
+      "title": "Create Sonatype Nexus Repository nexus blobstore",
+      "description": "Create a new nexus blobstore record in Sonatype Nexus Repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/service/rest/v1/blobstores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Blob store name"
+          },
+          "path": {
+            "type": "string",
+            "description": "File or S3 path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "name",
+          "path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nexus_blobstore",
+      "title": "Delete Sonatype Nexus Repository nexus blobstore",
+      "description": "Permanently delete a nexus blobstore from Sonatype Nexus Repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/service/rest/v1/blobstores/{blobstore_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "blobstore_name": {
+            "type": "string",
+            "description": "Sonatype Nexus Repository nexus blobstore identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "blobstore_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nexus_tasks",
+      "title": "List Sonatype Nexus Repository nexus tasks",
+      "description": "Retrieve a paginated list of nexus tasks from Sonatype Nexus Repository.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nexus tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nexus_task",
+      "title": "Get Sonatype Nexus Repository nexus task",
+      "description": "Fetch full details for one Sonatype Nexus Repository nexus task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Sonatype Nexus Repository nexus task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nexus_assets",
+      "title": "Search Nexus package assets",
+      "description": "Search Maven, npm, PyPI, or Docker assets by GAV coordinates or SHA256.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/search/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "group": {
+            "type": "string",
+            "description": "Group ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Package name"
+          },
+          "version": {
+            "type": "string",
+            "description": "Semver"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_nexus_task",
+      "title": "Trigger Nexus maintenance task",
+      "description": "Run a scheduled Nexus blob compact or cleanup policy task immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/service/rest/v1/tasks/{task_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nexus_routing_rule",
+      "title": "Create Nexus routing rule",
+      "description": "Block or allow upstream proxy artifact paths with regex routing rules.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/service/rest/v1/routing-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Rule name"
+          },
+          "mode": {
+            "type": "string",
+            "description": "ALLOW or BLOCK"
+          },
+          "matchers": {
+            "type": "array",
+            "description": "Regex path matchers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "name",
+          "mode",
+          "matchers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_nexus_readiness",
+      "title": "Check Nexus repository health",
+      "description": "Verify Nexus storage, memory, and cluster health readiness probes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/service/rest/v1/status/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nexus_asset",
+      "title": "Delete Nexus package asset",
+      "description": "Permanently remove a single artifact file from a Nexus hosted repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/service/rest/v1/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "description": "Asset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sonatype.com",
+        "required": [
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

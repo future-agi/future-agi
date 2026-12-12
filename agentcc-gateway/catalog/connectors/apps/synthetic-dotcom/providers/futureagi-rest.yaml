@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "synthetic-dotcom"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/synthetic-dotcom/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dotcom-Monitor API key"
+      help: "API credential from your Dotcom-Monitor developer settings."
+      helpUrl: "https://www.dotcom-monitor.com/wiki/knowledge-base/rest-api-overview/"
+  verify:
+    tool: "list_dcm_devices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.dotcom-monitor.com/wiki/knowledge-base/rest-api-overview/"
+    format: "openapi-3"
+    sha256: "13539b6ff3ed6ce2b41f9ce487ac2cc06fffe3758b02ed635483a1090664df42"
+    licence: "Vendor API specification at dotcom-monitor.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.dotcom-monitor.com/wiki/knowledge-base/rest-api-overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

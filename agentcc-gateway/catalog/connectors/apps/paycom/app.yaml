@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "paycom"
+version: "1.0.0"
+name: "Paycom"
+description: "Single-database HCM and Beti employee-driven payroll and time management MCP."
+vendor:
+  name: "Paycom"
+  domains:
+    - "paycom.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hcm"
+  - "payroll"
+  - "self-service-hr"
+tags:
+  - "paycom"
+  - "beti"
+  - "payroll"
+  - "hris"
+docsUrl: "https://www.paycom.com/developers"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.paycom.com/developers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

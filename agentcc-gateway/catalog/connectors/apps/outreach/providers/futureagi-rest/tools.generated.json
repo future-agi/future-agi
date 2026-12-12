@@ -1,0 +1,165 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.outreach.io/api/",
+    "sha256": "cdd00145828aa0a72c99428d34237ad86e156d94665966a9d44714bf0acce40c"
+  },
+  "tools": [
+    {
+      "name": "list_prospects",
+      "title": "List Outreach prospects",
+      "description": "List sales prospects in Outreach with JSON:API filters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "prospects.all",
+        "sequences.read",
+        "sequenceStates.all"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/prospects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter[emails]": {
+            "type": "string",
+            "description": "Email filter"
+          },
+          "page[size]": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outreach.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prospect",
+      "title": "Create Outreach prospect",
+      "description": "Add a new sales prospect to Outreach.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "prospects.all",
+        "sequences.read",
+        "sequenceStates.all"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/prospects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "JSON:API prospect resource object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "x-origin": "https://api.outreach.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sequences",
+      "title": "List Outreach sequences",
+      "description": "List outbound sales engagement sequences in Outreach.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "prospects.all",
+        "sequences.read",
+        "sequenceStates.all"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sequences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page[size]": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.outreach.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enroll_prospect_in_sequence",
+      "title": "Enroll prospect in Outreach sequence",
+      "description": "Create a sequenceState enrolling a prospect in an Outreach sequence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "prospects.all",
+        "sequences.read",
+        "sequenceStates.all"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sequenceStates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "JSON:API sequenceState payload with prospect, sequence, and mailbox relationships",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "x-origin": "https://api.outreach.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

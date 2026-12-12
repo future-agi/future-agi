@@ -15,6 +15,7 @@ Run with:
 import json
 import sys
 import unittest
+import uuid
 from unittest.mock import MagicMock, patch
 
 # Django bootstrap is handled by conftest.py (pytest_configure hook).
@@ -370,7 +371,14 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
 
     def test_search_kb_only_reaches_the_connected_kb(self):
         orch = _make_orchestrator(kb_id=_CONNECTED_KB_ID)
-        with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+        # Treat the connected KB as owned so only the connected-id check applies.
+        with (
+            patch(
+                "tfc.utils.storage.resolve_owned_kb_id",
+                side_effect=lambda kb_id, *args, **kwargs: kb_id,
+            ),
+            patch("model_hub.utils.kb_indexer.KBIndexer") as indexer,
+        ):
             indexer.return_value.search.return_value = [{"chunk_text": "policy"}]
             other = orch._execute_tool(
                 "search_kb", {"query": "policy", "kb_id": _OTHER_KB_ID}
@@ -395,7 +403,14 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
             for requested in [_CONNECTED_KB_ID, *spellings]:
                 with self.subTest(connected=connected, requested=requested):
                     orch = _make_orchestrator(kb_id=connected)
-                    with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+                    # Treat the connected KB as owned so only id spelling matters.
+                    with (
+                        patch(
+                            "tfc.utils.storage.resolve_owned_kb_id",
+                            side_effect=lambda kb_id, *args, **kwargs: kb_id,
+                        ),
+                        patch("model_hub.utils.kb_indexer.KBIndexer") as indexer,
+                    ):
                         indexer.return_value.search.return_value = [
                             {"chunk_text": "policy"}
                         ]
@@ -431,6 +446,31 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
                 )
                 self.assertNotIn("kb", orch._resources_used)
                 indexer.return_value.search.assert_not_called()
+
+    def test_search_kb_needs_the_connected_kb_to_be_owned(self):
+        # A connected KB is only searched when the evaluation's organization
+        # owns it; otherwise it reads as not found and the index is not touched.
+        org_id = "5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c"
+        orch = _make_orchestrator(kb_id=_CONNECTED_KB_ID)
+        orch._org_id = org_id
+        with (
+            patch(
+                "tfc.utils.storage.resolve_owned_kb_id", return_value=None
+            ) as resolve_owned,
+            patch("model_hub.utils.kb_indexer.KBIndexer") as indexer,
+        ):
+            result = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": _CONNECTED_KB_ID}
+            )
+
+        self.assertEqual(result, {"error": "Knowledge base not found.", "chunks": []})
+        indexer.return_value.search.assert_not_called()
+        self.assertNotIn("kb", orch._resources_used)
+        resolve_owned.assert_called_once_with(
+            uuid.UUID(_CONNECTED_KB_ID),
+            organization_id=org_id,
+            workspace_id=None,
+        )
 
 
 class TestOrchestratorMaxEvalGuard(unittest.TestCase):

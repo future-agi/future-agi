@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "logtail-graylog"
+version: "1.0.0"
+name: "Graylog"
+description: "Administer Graylog log streams, index sets, processing pipelines, inputs, and event definitions."
+vendor:
+  name: "Graylog"
+  domains:
+    - "graylog.org"
+    - "graylog.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "observability"
+  - "syslog"
+tags:
+  - "graylog"
+  - "streams"
+  - "pipelines"
+  - "extractors"
+docsUrl: "https://go2docs.graylog.org/current/setting_up_graylog/rest_api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://go2docs.graylog.org/current/setting_up_graylog/rest_api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

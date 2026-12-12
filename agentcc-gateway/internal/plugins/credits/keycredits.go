@@ -1,0 +1,490 @@
+package credits
+
+import (
+	"fmt"
+	"net/http"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+)
+
+const defaultKeyHoldTTL = 5 * time.Minute
+
+// RedisCreditBackend is an optional interface for Redis-backed managed-key
+// credit balances.
+type RedisCreditBackend interface {
+	DeductMicros(keyID string, amount int64) (int64, bool)
+	ForceDeductMicros(keyID string, amount int64) (int64, bool)
+	GetBalance(keyID string) (int64, bool)
+	Available() bool
+}
+
+// RedisKeyHoldBackend is an optional extension of RedisCreditBackend that
+// supports atomic cross-replica pre-flight holds and refunds on managed keys.
+type RedisKeyHoldBackend interface {
+	ReserveMicros(keyID string, amount int64) (int64, bool)
+	AddMicros(keyID string, amount int64) (int64, bool)
+}
+
+// RedisTTLKeyHoldBackend is an optional extension of RedisCreditBackend that
+// backs managed-key holds with bounded Redis TTLs and idempotent settle/release
+// so pod crashes never permanently deduct customer funds.
+type RedisTTLKeyHoldBackend interface {
+	ReserveKeyHold(keyID, holdID string, amount int64, ttl time.Duration) (int64, bool)
+	SettleKeyHold(keyID, holdID string, actualMicros int64) (int64, bool)
+	ReleaseKeyHold(keyID, holdID string) (int64, bool)
+}
+
+type pendingKeySettle struct {
+	holdID       string
+	actualMicros int64
+}
+
+type keyHoldState struct {
+	mu                 sync.Mutex
+	heldMicros         int64 // sum of active pod-local holds not yet settled or released
+	pendingTTLReleases []string
+	pendingTTLSettles  []pendingKeySettle
+}
+
+func (p *Plugin) keyHoldTTLDuration() time.Duration {
+	if p.keyHoldTTL > 0 {
+		return p.keyHoldTTL
+	}
+	return defaultKeyHoldTTL
+}
+
+// SetKeyHoldTTL overrides the TTL applied to Redis managed-key holds.
+func (p *Plugin) SetKeyHoldTTL(ttl time.Duration) {
+	p.keyHoldTTL = ttl
+}
+
+func (p *Plugin) nextKeyHoldID(rc *models.RequestContext) string {
+	seq := p.keyHoldSeq.Add(1)
+	if rc != nil && rc.RequestID != "" {
+		return fmt.Sprintf("%s-%d", rc.RequestID, seq)
+	}
+	return fmt.Sprintf("kh-%d-%d", time.Now().UnixNano(), seq)
+}
+
+func (p *Plugin) keyHoldStateFor(keyID string) *keyHoldState {
+	if v, ok := p.keyHolds.Load(keyID); ok {
+		return v.(*keyHoldState)
+	}
+	v, _ := p.keyHolds.LoadOrStore(keyID, &keyHoldState{})
+	return v.(*keyHoldState)
+}
+
+// managedKey returns rc's key when it is a managed key (key_type managed)
+// with its own prepaid balance, else nil.
+func (p *Plugin) managedKey(rc *models.RequestContext) (*auth.APIKey, string) {
+	if p.keyStore == nil || rc.Metadata["key_type"] != "managed" {
+		return nil, ""
+	}
+	keyID := rc.Metadata["auth_key_id"]
+	if keyID == "" {
+		return nil, ""
+	}
+	return p.keyStore.Get(keyID), keyID
+}
+
+func errKeyCreditsExhausted(balanceUSD float64) *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusPaymentRequired,
+		Type:    "insufficient_credits",
+		Code:    "payment_required",
+		Message: fmt.Sprintf("Insufficient credits. Current balance: $%.4f. Top up to continue.", balanceUSD),
+	}
+}
+
+// estimateKeyHoldMicros computes the pre-flight hold amount in micro-dollars for
+// a managed-key request so concurrent bursts cannot drive the balance negative.
+func (p *Plugin) estimateKeyHoldMicros(rc *models.RequestContext) int64 {
+	if p.prices != nil && (rc.Request != nil || rc.Model != "") {
+		if est, priced := p.primaryEstimate(rc); priced && est > 0 {
+			return est
+		}
+	}
+	if rc.Billing.HoldMicros > 0 {
+		return rc.Billing.HoldMicros
+	}
+	if raw := rc.Metadata["billing_estimate"]; raw != "" {
+		if usd, err := strconv.ParseFloat(raw, 64); err == nil && usd > 0 {
+			if m := models.SpendMicros(usd); m > 0 {
+				return m
+			}
+		}
+	}
+	// Always hold at least 1 micro-dollar when unpriced so even a minimal
+	// balance serializes concurrent requests atomically.
+	return 1
+}
+
+// checkKeyBalance atomically checks a managed key's available balance and places
+// a pre-flight reservation before upstream dispatch so concurrent bursts cannot
+// overdraft the key. Redis is authoritative across replicas when reachable.
+func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResult {
+	key, keyID := p.managedKey(rc)
+	if key == nil {
+		return pipeline.ResultContinue()
+	}
+
+	state := p.keyHoldStateFor(keyID)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
+	holdMicros := p.estimateKeyHoldMicros(rc)
+
+	var balanceMicros int64
+	redisReadable := false
+	if p.redisCredit != nil && p.redisCredit.Available() {
+		p.flushUnrecordedLocked(keyID, state)
+		if redisBal, ok := p.redisCredit.GetBalance(keyID); ok {
+			// Charges the store refused (a full noeviction Redis) are not in
+			// its balance yet: count them, so the key never spends past it.
+			redisBal -= p.unrecordedMicros(keyID)
+			key.SetBalanceMicros(redisBal) // sync local
+			balanceMicros = redisBal
+			redisReadable = true
+		}
+	}
+	if !redisReadable {
+		balanceMicros = key.BalanceMicros()
+	}
+
+	availMicros := balanceMicros - state.heldMicros
+	if availMicros <= 0 || availMicros < holdMicros {
+		return pipeline.ResultError(errKeyCreditsExhausted(auth.MicrosToUSD(availMicros)))
+	}
+
+	// Prefer TTL-tracked Redis holds so pod crashes cannot permanently deduct
+	// customer funds; fall back to legacy ReserveMicros or local hold.
+	if redisReadable {
+		if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
+			holdID := p.nextKeyHoldID(rc)
+			if newBal, ok := ttlHolder.ReserveKeyHold(keyID, holdID, holdMicros, p.keyHoldTTLDuration()); ok {
+				if newBal < 0 {
+					return pipeline.ResultError(errKeyCreditsExhausted(auth.MicrosToUSD(availMicros)))
+				}
+				key.SetBalanceMicros(newBal)
+				rc.Billing.KeyHoldKeyID = keyID
+				rc.Billing.KeyHoldID = holdID
+				rc.Billing.KeyHoldMicros = holdMicros
+				rc.Billing.KeyHoldInRedis = true
+				rc.AddFinalizer(func() { p.releaseKeyHold(rc) })
+				return pipeline.ResultContinue()
+			}
+		} else if holder, ok := p.redisCredit.(RedisKeyHoldBackend); ok {
+			if newBal, ok := holder.ReserveMicros(keyID, holdMicros); ok {
+				if newBal < 0 {
+					return pipeline.ResultError(errKeyCreditsExhausted(auth.MicrosToUSD(availMicros)))
+				}
+				key.SetBalanceMicros(newBal)
+				rc.Billing.KeyHoldKeyID = keyID
+				rc.Billing.KeyHoldID = ""
+				rc.Billing.KeyHoldMicros = holdMicros
+				rc.Billing.KeyHoldInRedis = true
+				rc.AddFinalizer(func() { p.releaseKeyHold(rc) })
+				return pipeline.ResultContinue()
+			}
+		}
+	}
+
+	state.heldMicros += holdMicros
+	rc.Billing.KeyHoldKeyID = keyID
+	rc.Billing.KeyHoldID = ""
+	rc.Billing.KeyHoldMicros = holdMicros
+	rc.Billing.KeyHoldInRedis = false
+	rc.AddFinalizer(func() { p.releaseKeyHold(rc) })
+	return pipeline.ResultContinue()
+}
+
+// releaseKeyHold idempotently releases an unsettled managed-key pre-flight hold
+// on cancel, error, panic, cache hit, or zero-cost completion.
+func (p *Plugin) releaseKeyHold(rc *models.RequestContext) {
+	if rc == nil || rc.Billing.KeyHoldMicros <= 0 || rc.Billing.KeyHoldKeyID == "" {
+		return
+	}
+	keyID := rc.Billing.KeyHoldKeyID
+	state := p.keyHoldStateFor(keyID)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
+	holdMicros := rc.Billing.KeyHoldMicros
+	if holdMicros <= 0 {
+		return
+	}
+	holdID := rc.Billing.KeyHoldID
+	inRedis := rc.Billing.KeyHoldInRedis
+	rc.Billing.KeyHoldMicros = 0
+	rc.Billing.KeyHoldKeyID = ""
+	rc.Billing.KeyHoldID = ""
+	rc.Billing.KeyHoldInRedis = false
+
+	if inRedis {
+		if holdID != "" {
+			if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
+				if p.redisCredit.Available() {
+					if newBal, ok := ttlHolder.ReleaseKeyHold(keyID, holdID); ok {
+						if key := p.keyStore.Get(keyID); key != nil {
+							key.SetBalanceMicros(newBal)
+						}
+						return
+					}
+				}
+				// Queue idempotent TTL hold release for retry once Redis recovers
+				// (and TTL guarantees automatic reclamation even if this pod dies).
+				state.pendingTTLReleases = append(state.pendingTTLReleases, holdID)
+				if key := p.keyStore.Get(keyID); key != nil {
+					key.AddMicros(holdMicros)
+				}
+				return
+			}
+		}
+		if holder, ok := p.redisCredit.(RedisKeyHoldBackend); ok && p.redisCredit.Available() {
+			if newBal, ok := holder.AddMicros(keyID, holdMicros); ok {
+				if key := p.keyStore.Get(keyID); key != nil {
+					key.SetBalanceMicros(newBal)
+				}
+				return
+			}
+		}
+		// Redis unreachable or refused write: record negative unrecorded delta
+		// (pending refund) so flushUnrecordedLocked replays AddMicros and
+		// checkKeyBalance never clobbers the customer's refunded balance.
+		p.addUnrecorded(keyID, -holdMicros)
+		if key := p.keyStore.Get(keyID); key != nil {
+			key.AddMicros(holdMicros)
+		}
+		return
+	}
+
+	state.heldMicros -= holdMicros
+	if state.heldMicros < 0 {
+		state.heldMicros = 0
+	}
+}
+
+// chargeKey reconciles a managed key's pre-flight hold against actual spend.
+// A cache hit made no upstream call, releases any hold, and is never charged.
+func (p *Plugin) chargeKey(rc *models.RequestContext) pipeline.PluginResult {
+	key, keyID := p.managedKey(rc)
+	if key == nil {
+		return pipeline.ResultContinue()
+	}
+	if rc.Flags.CacheHit {
+		p.releaseKeyHold(rc)
+		return pipeline.ResultContinue()
+	}
+	costUSD, err := strconv.ParseFloat(rc.Metadata["cost"], 64)
+	if err != nil || costUSD <= 0 {
+		p.releaseKeyHold(rc)
+		return pipeline.ResultContinue()
+	}
+	// credits_used reports what is deducted, not the raw cost: a cost below
+	// half a micro-dollar is deducted as one micro-dollar, and a huge cost
+	// saturates at models.MaxSpendMicros.
+	micros := models.SpendMicros(costUSD)
+
+	state := p.keyHoldStateFor(keyID)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
+	// Consume any pre-flight hold atomically alongside the settlement deduction.
+	holdMicros := rc.Billing.KeyHoldMicros
+	holdID := rc.Billing.KeyHoldID
+	inRedis := rc.Billing.KeyHoldInRedis
+	rc.Billing.KeyHoldMicros = 0
+	rc.Billing.KeyHoldKeyID = ""
+	rc.Billing.KeyHoldID = ""
+	rc.Billing.KeyHoldInRedis = false
+
+	if inRedis && holdMicros > 0 {
+		delta := micros - holdMicros
+		var finalBal int64
+		reconciled := false
+		if holdID != "" {
+			if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
+				if p.redisCredit.Available() {
+					if bal, ok := ttlHolder.SettleKeyHold(keyID, holdID, micros); ok {
+						finalBal, reconciled = bal, true
+					}
+				}
+				if reconciled {
+					key.SetBalanceMicros(finalBal)
+					rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+					rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(finalBal))
+					return pipeline.ResultContinue()
+				}
+				// Redis unreachable or refused write: queue idempotent TTL settlement
+				// retry so flushUnrecordedLocked reconciles when Redis recovers.
+				state.pendingTTLSettles = append(state.pendingTTLSettles, pendingKeySettle{
+					holdID:       holdID,
+					actualMicros: micros,
+				})
+				var newBalUSD float64
+				if delta > 0 {
+					newBalUSD = key.DeductMicros(delta)
+				} else if delta < 0 {
+					newBalUSD = key.AddMicros(-delta)
+				} else {
+					newBalUSD = auth.MicrosToUSD(key.BalanceMicros())
+				}
+				rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+				rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", newBalUSD)
+				return pipeline.ResultContinue()
+			}
+		}
+		if p.redisCredit != nil && p.redisCredit.Available() {
+			switch {
+			case delta == 0:
+				if bal, ok := p.redisCredit.GetBalance(keyID); ok {
+					finalBal, reconciled = bal, true
+				}
+			case delta > 0:
+				if bal, ok := p.redisCredit.ForceDeductMicros(keyID, delta); ok {
+					finalBal, reconciled = bal, true
+				}
+			case delta < 0:
+				if holder, ok := p.redisCredit.(RedisKeyHoldBackend); ok {
+					if bal, ok := holder.AddMicros(keyID, -delta); ok {
+						finalBal, reconciled = bal, true
+					}
+				}
+			}
+		}
+		if reconciled {
+			key.SetBalanceMicros(finalBal)
+			rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+			rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(finalBal))
+			return pipeline.ResultContinue()
+		}
+		// Redis write failed on reconciliation delta: track signed delta so
+		// neither debits (>0) nor unused-hold refunds (<0) are silently lost.
+		if delta > 0 {
+			p.addUnrecorded(keyID, delta)
+			newBalUSD := key.DeductMicros(delta)
+			rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+			rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", newBalUSD)
+		} else if delta < 0 {
+			p.addUnrecorded(keyID, delta)
+			newBalUSD := key.AddMicros(-delta)
+			rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+			rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", newBalUSD)
+		} else {
+			rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+			rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(key.BalanceMicros()))
+		}
+		return pipeline.ResultContinue()
+	}
+
+	if holdMicros > 0 {
+		state.heldMicros -= holdMicros
+		if state.heldMicros < 0 {
+			state.heldMicros = 0
+		}
+	}
+
+	// Write-through: unconditionally deduct from Redis (shared), then sync
+	// local. ForceDeductMicros is used because the request already completed:
+	// spend is recorded even if the balance dropped to zero since the check.
+	if p.redisCredit != nil && p.redisCredit.Available() {
+		if redisBal, ok := p.redisCredit.ForceDeductMicros(keyID, micros); ok {
+			key.SetBalanceMicros(redisBal)
+			rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+			rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(redisBal))
+			return pipeline.ResultContinue()
+		}
+	}
+
+	// Fallback: local-only deduction. With a store that refused the write,
+	// the charge is kept until the store takes it (flushUnrecorded).
+	if p.redisCredit != nil {
+		p.addUnrecorded(keyID, micros)
+	}
+	newBalance := key.DeductMicros(micros)
+	rc.Metadata["credits_used"] = fmt.Sprintf("%.6f", auth.MicrosToUSD(micros))
+	rc.Metadata["credits_remaining"] = fmt.Sprintf("%.6f", newBalance)
+	return pipeline.ResultContinue()
+}
+
+// unrecorded holds, per managed key, the micro-dollars charged while the
+// Redis store refused the deduct (OME-1159: a noeviction Redis at its memory
+// cap refuses writes while reads still answer).
+func (p *Plugin) unrecordedMicros(keyID string) int64 {
+	if v, ok := p.unrecorded.Load(keyID); ok {
+		return v.(*atomic.Int64).Load()
+	}
+	return 0
+}
+
+func (p *Plugin) addUnrecorded(keyID string, micros int64) {
+	v, _ := p.unrecorded.LoadOrStore(keyID, new(atomic.Int64))
+	v.(*atomic.Int64).Add(micros)
+}
+
+// flushUnrecorded writes a key's unrecorded charges/refunds and pending TTL
+// hold settlements/releases to the store once it takes writes again. Uses
+// atomic Swap(0) under per-key serialization so concurrent callers can never
+// double-deduct or double-refund.
+func (p *Plugin) flushUnrecorded(keyID string) {
+	state := p.keyHoldStateFor(keyID)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	p.flushUnrecordedLocked(keyID, state)
+}
+
+func (p *Plugin) flushUnrecordedLocked(keyID string, state *keyHoldState) {
+	if p.redisCredit == nil || !p.redisCredit.Available() {
+		return
+	}
+	if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok && state != nil {
+		if len(state.pendingTTLReleases) > 0 {
+			remaining := state.pendingTTLReleases[:0]
+			for _, hid := range state.pendingTTLReleases {
+				if _, ok := ttlHolder.ReleaseKeyHold(keyID, hid); !ok {
+					remaining = append(remaining, hid)
+				}
+			}
+			state.pendingTTLReleases = remaining
+		}
+		if len(state.pendingTTLSettles) > 0 {
+			remaining := state.pendingTTLSettles[:0]
+			for _, item := range state.pendingTTLSettles {
+				if _, ok := ttlHolder.SettleKeyHold(keyID, item.holdID, item.actualMicros); !ok {
+					remaining = append(remaining, item)
+				}
+			}
+			state.pendingTTLSettles = remaining
+		}
+	}
+	v, ok := p.unrecorded.Load(keyID)
+	if !ok {
+		return
+	}
+	pending := v.(*atomic.Int64)
+	amount := pending.Swap(0)
+	if amount == 0 {
+		return
+	}
+	if amount > 0 {
+		if _, ok := p.redisCredit.ForceDeductMicros(keyID, amount); !ok {
+			// Store still refusing writes: restore pending amount so nothing is lost.
+			pending.Add(amount)
+		}
+		return
+	}
+	// amount < 0: pending unused-hold refund owed back to the customer in Redis.
+	if holder, ok := p.redisCredit.(RedisKeyHoldBackend); ok {
+		if _, ok := holder.AddMicros(keyID, -amount); !ok {
+			pending.Add(amount)
+		}
+		return
+	}
+	pending.Add(amount)
+}

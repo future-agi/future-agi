@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "bls-gov"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bls-gov/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Bureau of Labor Statistics API key"
+      help: "API credential from your Bureau of Labor Statistics developer settings."
+      helpUrl: "https://www.bls.gov/developers/"
+  verify:
+    tool: "list_bls_series"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.bls.gov/developers/"
+    format: "openapi-3"
+    sha256: "a092485d535f49afbcc9d2b65513c56243791890e28abb3bac0b414755a78835"
+    licence: "Vendor API specification at bls.gov"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.bls.gov/developers/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

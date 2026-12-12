@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flipt"
+version: "1.0.0"
+name: "Flipt"
+description: "Control Flipt Git-native open-source feature flags, namespaces, segments, and rollout rules."
+vendor:
+  name: "Flipt"
+  domains:
+    - "flipt.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "gitops"
+  - "open-source"
+tags:
+  - "flipt"
+  - "flags"
+  - "namespaces"
+  - "segments"
+docsUrl: "https://docs.flipt.io/reference/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.flipt.io/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

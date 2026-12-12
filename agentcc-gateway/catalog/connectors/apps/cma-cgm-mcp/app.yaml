@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cma-cgm-mcp"
+version: "1.0.0"
+name: "CMA CGM Maritime MCP"
+description: "Query CMA CGM ocean routing schedules, container milestones, and SpotOn pricing via MCP."
+vendor:
+  name: "CMA CGM Group"
+  domains:
+    - "cma-cgm.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "ocean-shipping"
+  - "containers"
+  - "mcp"
+tags:
+  - "cma-cgm"
+  - "dcsa"
+  - "voyages"
+  - "mcp"
+docsUrl: "https://api-portal.cma-cgm.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-portal.cma-cgm.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.firstpromoter.com/",
+    "sha256": "7db3fd24e59587029237141aaed00d7b061630691cc69b92acc19be4db46b60a"
+  },
+  "tools": [
+    {
+      "name": "list_fp_promoters",
+      "title": "List FirstPromoter fp promoters",
+      "description": "Retrieve a paginated list of fp promoters from FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/promoters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fp promoters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fp_promoter",
+      "title": "Get FirstPromoter fp promoter",
+      "description": "Fetch full details for one FirstPromoter fp promoter by promoter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/promoters/{promoter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "promoter_id": {
+            "type": "string",
+            "description": "FirstPromoter fp promoter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "promoter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fp_promoter",
+      "title": "Create FirstPromoter fp promoter",
+      "description": "Create a new fp promoter record in FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/promoters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Promoter email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "ref_id": {
+            "type": "string",
+            "description": "Custom referral slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fp_promoter",
+      "title": "Update FirstPromoter fp promoter",
+      "description": "Update fields on an existing FirstPromoter fp promoter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/promoters/{promoter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "promoter_id": {
+            "type": "string",
+            "description": "FirstPromoter fp promoter identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Promoter email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "ref_id": {
+            "type": "string",
+            "description": "Custom referral slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "promoter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fp_promoter",
+      "title": "Delete FirstPromoter fp promoter",
+      "description": "Permanently delete a fp promoter from FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/promoters/{promoter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "promoter_id": {
+            "type": "string",
+            "description": "FirstPromoter fp promoter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "promoter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fp_campaigns",
+      "title": "List FirstPromoter fp campaigns",
+      "description": "Retrieve a paginated list of fp campaigns from FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fp campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fp_campaign",
+      "title": "Get FirstPromoter fp campaign",
+      "description": "Fetch full details for one FirstPromoter fp campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "FirstPromoter fp campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fp_campaign",
+      "title": "Create FirstPromoter fp campaign",
+      "description": "Create a new fp campaign record in FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Referral program name"
+          },
+          "reward_type": {
+            "type": "string",
+            "description": "percentage or fixed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "name",
+          "reward_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fp_campaign",
+      "title": "Update FirstPromoter fp campaign",
+      "description": "Update fields on an existing FirstPromoter fp campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "FirstPromoter fp campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Referral program name"
+          },
+          "reward_type": {
+            "type": "string",
+            "description": "percentage or fixed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_referral_leads",
+      "title": "List FirstPromoter referral leads",
+      "description": "Retrieve a paginated list of referral leads from FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum referral leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_referral_lead",
+      "title": "Get FirstPromoter referral lead",
+      "description": "Fetch full details for one FirstPromoter referral lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "FirstPromoter referral lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_referral_lead",
+      "title": "Create FirstPromoter referral lead",
+      "description": "Create a new referral lead record in FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Referred signup email"
+          },
+          "ref_id": {
+            "type": "string",
+            "description": "Referring promoter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "email",
+          "ref_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_referral_lead",
+      "title": "Delete FirstPromoter referral lead",
+      "description": "Permanently delete a referral lead from FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "FirstPromoter referral lead identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_promoter_rewards",
+      "title": "List FirstPromoter promoter rewards",
+      "description": "Retrieve a paginated list of promoter rewards from FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rewards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum promoter rewards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_promoter_reward",
+      "title": "Get FirstPromoter promoter reward",
+      "description": "Fetch full details for one FirstPromoter promoter reward by reward_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rewards/{reward_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reward_id": {
+            "type": "string",
+            "description": "FirstPromoter promoter reward identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "reward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_promoter_reward",
+      "title": "Create FirstPromoter promoter reward",
+      "description": "Create a new promoter reward record in FirstPromoter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/rewards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "promoter_id": {
+            "type": "integer",
+            "description": "Promoter ID"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Reward cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "promoter_id",
+          "amount_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_promoter_reward",
+      "title": "Update FirstPromoter promoter reward",
+      "description": "Update fields on an existing FirstPromoter promoter reward.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/rewards/{reward_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reward_id": {
+            "type": "string",
+            "description": "FirstPromoter promoter reward identifier"
+          },
+          "promoter_id": {
+            "type": "integer",
+            "description": "Promoter ID"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Reward cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "reward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_fp_referral_signup",
+      "title": "Track FirstPromoter referral signup",
+      "description": "Attribute a newly registered SaaS user to a promoter referral token.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/track/signup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "tid": {
+            "type": "string",
+            "description": "Tracking cookie TID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "email",
+          "tid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_fp_referral_sale",
+      "title": "Track FirstPromoter recurring sale",
+      "description": "Record a SaaS invoice payment to calculate recurring affiliate commission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/track/sale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Unique invoice ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Sale amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://firstpromoter.com",
+        "required": [
+          "email",
+          "event_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

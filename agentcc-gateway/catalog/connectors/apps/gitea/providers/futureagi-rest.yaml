@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "gitea"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/gitea/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "token "
+      secret: true
+      label: "Gitea API key"
+      help: "API credential from your Gitea developer settings."
+      helpUrl: "https://docs.gitea.com/api/1.22/"
+    - in: "header"
+      name: "X-Gitea-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "gitea.com"
+      hostMatch: "self_hosted"
+      placeholder: "https://gitea.your-company.com"
+      label: "Gitea instance URL"
+      help: "Your self-hosted Gitea instance URL, e.g. https://gitea.your-company.com."
+      helpUrl: "https://docs.gitea.com/api/1.22/"
+  verify:
+    tool: "list_gitea_repos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.gitea.com/api/1.22/"
+    format: "openapi-3"
+    sha256: "87bf660995db50c0cdef2a6082cbaae82298d4c1e4686859110dc8a3fe8d1346"
+    licence: "Vendor API specification at gitea.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.gitea.com/api/1.22/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

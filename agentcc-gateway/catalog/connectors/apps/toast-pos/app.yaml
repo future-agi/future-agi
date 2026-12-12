@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "toast-pos"
+version: "1.0.0"
+name: "Toast POS"
+description: "Restaurant commerce and cloud POS API managing menus, online orders, kitchen checks, and stock."
+vendor:
+  name: "Toast"
+  domains:
+    - "pos.toasttab.com"
+    - "toasttab.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "restaurant-pos"
+  - "hospitality-commerce"
+  - "online-ordering"
+tags:
+  - "restaurants"
+  - "menus"
+  - "pos"
+  - "ordering"
+docsUrl: "https://doc.toasttab.com/openapi/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://doc.toasttab.com/openapi/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

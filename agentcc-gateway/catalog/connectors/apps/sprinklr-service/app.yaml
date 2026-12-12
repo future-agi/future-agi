@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sprinklr-service"
+version: "1.0.0"
+name: "Sprinklr Service"
+description: "Unified enterprise CCaaS and social customer service platform across 30+ digital channels."
+vendor:
+  name: "Sprinklr"
+  domains:
+    - "sprinklr.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "enterprise-cx"
+  - "ccaas"
+  - "customer-support"
+tags:
+  - "cxm"
+  - "enterprise"
+  - "cases"
+  - "voice-ai"
+docsUrl: "https://developer.sprinklr.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sprinklr.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

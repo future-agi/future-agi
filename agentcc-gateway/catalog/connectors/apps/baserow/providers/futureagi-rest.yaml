@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "baserow"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/baserow/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "Baserow API key"
+      help: "API credential from your Baserow developer settings."
+      helpUrl: "https://baserow.io/api-docs"
+  verify:
+    tool: "list_baserow_tables"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://baserow.io/api-docs"
+    format: "openapi-3"
+    sha256: "74bc9e63651b4a4a8f00b104dc92901fb4cf2f3669e7994a110f4a208eac9b4e"
+    licence: "Vendor API specification at baserow.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://baserow.io/api-docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

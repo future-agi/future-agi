@@ -1,0 +1,21 @@
+# Cited pages (saved 2026-11-21):
+#   https://whimsical.com/mcp  sha256 07ca12417336e16d71b2d520c20a88e0d0853a65dc453449755cfe8c9d8a1606  (2026-11-21)
+schema: "connector-manifest/v1#app"
+id: whimsical
+version: 1.0.0
+name: Whimsical
+description: "Create and search Whimsical flowcharts, mind maps, wireframes and docs from an AI agent."
+vendor:
+  name: Whimsical
+  domains: [whimsical.com]
+eeCategory: productivity
+group: other
+categories: [design, diagramming]
+tags: [diagrams, flowcharts, mind-maps]
+docsUrl: https://whimsical.com/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://whimsical.com/mcp
+    fetchedAt: 2026-11-21

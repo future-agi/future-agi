@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "databento"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/databento/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Databento API key"
+      help: "API credential from your Databento developer settings."
+      helpUrl: "https://databento.com/docs/api-reference-historical"
+  verify:
+    tool: "list_dbento_datasets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://databento.com/docs/api-reference-historical"
+    format: "openapi-3"
+    sha256: "77e3a535eecbe6eb8d290fb2078cc41b204a654c6a3381bec6014de499eb81c0"
+    licence: "Vendor API specification at databento.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://databento.com/docs/api-reference-historical"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
