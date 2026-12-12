@@ -6,6 +6,8 @@ import { useAgentDetailsStore } from "src/sections/agents/store/agentDetailsStor
 import { resetPromptState } from "src/sections/workbench-v2/store/usePromptStore";
 import { resetUserStore } from "./userStoreResets";
 import { resetAllStates as resetDevelopDetailStates } from "src/sections/develop-detail/states";
+import { forgetKey as forgetOmegaCodeKey } from "src/sections/omega/code/keyStore";
+import { forgetAllAccessTokens as forgetOmegaDeploymentTokens } from "src/sections/omega/deployments/lib/accessTokens";
 import logger from "src/utils/logger";
 import { resetAllStores } from "src/utils/zustand";
 
@@ -45,6 +47,8 @@ export const resetAllUserStores = () => {
     ["prompt", resetPromptState],
     ["graph-builder", () => resetUserStore("graph-builder")],
     ["develop-detail", resetDevelopDetailStates],
+    ["omega-code-key", forgetOmegaCodeKey],
+    ["omega-deployment-tokens", forgetOmegaDeploymentTokens],
   ];
 
   for (const [name, reset] of resets) {

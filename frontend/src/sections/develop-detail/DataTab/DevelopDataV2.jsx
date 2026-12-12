@@ -102,6 +102,14 @@ const getResultSyntheticPercentage = (result) =>
   result?.synthetic_dataset_percentage ?? 100;
 const getResultIsSyntheticRegenerate = (result) =>
   Boolean(result?.synthetic_regenerate);
+const getResultSyntheticStatus = (result) =>
+  result?.synthetic_dataset_status ??
+  result?.dataset_config?.synthetic_generation_status ??
+  null;
+const getResultSyntheticError = (result) =>
+  result?.synthetic_dataset_error ??
+  result?.dataset_config?.synthetic_generation_error ??
+  null;
 const getRowId = (row) => row?.row_id ?? row?.rowId;
 const getColumnSourceId = (column) =>
   column?.source_id !== undefined ? column.source_id : column?.sourceId;
@@ -150,6 +158,7 @@ const selectionColumnDef = {
 
 const CustomRowOverlay = ({
   failedToGenerateData,
+  syntheticGenerationError,
   setOpenSummaryDrawer,
   gridApiRef,
   updateProcessingSyntheticData,
@@ -159,9 +168,13 @@ const CustomRowOverlay = ({
     getDatasetQueryOptions(dataset, 0, [], [], "", { enabled: false }),
   );
 
+  const result = tableData?.data?.result;
+  const resolvedError =
+    syntheticGenerationError || getResultSyntheticError(result);
   const getStatus = () => {
-    const result = tableData?.data?.result;
-    if (failedToGenerateData) return "failed-to-generate-synthetic";
+    if (failedToGenerateData || getResultSyntheticStatus(result) === "failed") {
+      return "failed-to-generate-synthetic";
+    }
     if (getResultIsSyntheticRegenerate(result)) return "regenerating-synthetic";
     return "default-synthetic";
   };
@@ -185,11 +198,10 @@ const CustomRowOverlay = ({
     >
       {DatasetLoader({
         status: getStatus(),
+        errorMessage: resolvedError,
         onAction: () => setOpenSummaryDrawer(true),
         gridApiRef,
-        isSyntheticDataset: getResultIsSyntheticDataset(
-          tableData?.data?.result,
-        ),
+        isSyntheticDataset: getResultIsSyntheticDataset(result),
         updateProcessingSyntheticData,
       })}
     </Box>
@@ -198,6 +210,7 @@ const CustomRowOverlay = ({
 
 CustomRowOverlay.propTypes = {
   failedToGenerateData: PropTypes.bool,
+  syntheticGenerationError: PropTypes.string,
   setOpenSummaryDrawer: PropTypes.func,
   gridApiRef: PropTypes.object,
   updateProcessingSyntheticData: PropTypes.func,
@@ -260,14 +273,38 @@ const getDataSource = (
           : null;
         const columnConfig = getResultColumnConfig(result);
 
-        if (getResultIsSyntheticDataset(result)) {
+        const isSynthetic = getResultIsSyntheticDataset(result);
+        const syntheticStatus = isSynthetic
+          ? getResultSyntheticStatus(result)
+          : null;
+        const syntheticFailed = syntheticStatus === "failed";
+        const syntheticError = isSynthetic
+          ? getResultSyntheticError(result)
+          : null;
+
+        if (isSynthetic) {
           const syntheticPercentage = getResultSyntheticPercentage(result);
           params.api.syntheticDatasetPercentage = syntheticPercentage;
-          updateProcessingSyntheticData(syntheticPercentage !== 100);
+          if (syntheticFailed) {
+            setFailedToGenerateData(true);
+            useEditSyntheticDataStore
+              .getState()
+              .setSyntheticGenerationError(syntheticError);
+            updateProcessingSyntheticData(false);
+          } else {
+            if (syntheticPercentage === 100) {
+              setFailedToGenerateData(false);
+              useEditSyntheticDataStore
+                .getState()
+                .setSyntheticGenerationError(null);
+            }
+            updateProcessingSyntheticData(syntheticPercentage !== 100);
+          }
         }
         updateRefreshing(
-          columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
-            processingData,
+          !syntheticFailed &&
+            (columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
+              processingData),
         );
 
         params.api.setGridOption("context", {
@@ -275,8 +312,8 @@ const getDataSource = (
         });
 
         if (
-          getResultIsSyntheticDataset(result) &&
-          getResultSyntheticPercentage(result) !== 100
+          isSynthetic &&
+          (syntheticFailed || getResultSyntheticPercentage(result) !== 100)
         ) {
           if (overlayTimeoutRef.current) {
             clearTimeout(overlayTimeoutRef.current);
@@ -616,6 +653,8 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
     setOpenSummaryDrawer,
     failedToGenerateData,
     setFailedToGenerateData,
+    syntheticGenerationError,
+    setSyntheticGenerationError,
   } = useEditSyntheticDataStore();
 
   // Grid Options
@@ -1002,6 +1041,15 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
             : getResultColumnConfig(result);
 
           if (getResultIsSyntheticDataset(result)) {
+            const syntheticStatus = getResultSyntheticStatus(result);
+            if (syntheticStatus === "failed") {
+              setFailedToGenerateData(true);
+              setSyntheticGenerationError(getResultSyntheticError(result));
+              isProcessingSyntheticData.current = false;
+              isRefreshingColumns.current = false;
+              api.showLoadingOverlay();
+              return;
+            }
             const initialState = isProcessingSyntheticData.current;
             const percentage = getResultSyntheticPercentage(result);
             isProcessingSyntheticData.current = percentage !== 100;
@@ -1067,7 +1115,13 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
         });
       }
     }
-  }, [dataset, queryClient, refreshAverage]);
+  }, [
+    dataset,
+    queryClient,
+    refreshAverage,
+    setFailedToGenerateData,
+    setSyntheticGenerationError,
+  ]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -1378,6 +1432,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
                   loadingOverlayComponent={CustomRowOverlay}
                   loadingOverlayComponentParams={{
                     failedToGenerateData,
+                    syntheticGenerationError,
                     setOpenSummaryDrawer,
                     gridApiRef,
                     updateProcessingSyntheticData,
