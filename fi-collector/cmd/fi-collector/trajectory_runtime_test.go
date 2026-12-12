@@ -187,7 +187,7 @@ func TestTrajectoryOptionsDormantBuildsNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if opts := trajectoryOptions(context.Background(), log, cfg, nil, nil, nil); opts != nil {
+		if opts := trajectoryOptions(context.Background(), log, cfg, nil, nil, nil, nil); opts != nil {
 			t.Fatalf("%v: dedup off must wire nothing, got %d options", env, len(opts))
 		}
 	}
@@ -204,7 +204,7 @@ func TestTrajectoryOptionsDormantBuildsNothing(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if opts := trajectoryOptions(ctx, log, cfg, nil, nil, nil); len(opts) != 2 {
+	if opts := trajectoryOptions(ctx, log, cfg, nil, nil, nil, nil); len(opts) != 2 {
 		t.Fatalf("active dedup wires the store and the gate, got %d options", len(opts))
 	}
 	if !strings.Contains(logs.String(), "redis_not_configured") {
@@ -343,13 +343,262 @@ func TestTrajectoryOptionsRedisBudget(t *testing.T) {
 			defer cancel()
 			logs := &guardedBuffer{}
 			log := slog.New(slog.NewJSONHandler(logs, nil))
-			opts := trajectoryOptions(ctx, log, cfg, nil, rdb, nil)
+			opts := trajectoryOptions(ctx, log, cfg, nil, rdb, nil, nil)
 			if tc.refused == "" {
 				if len(opts) != 2 {
 					t.Fatalf("expected to wire dedup, got %d options: %s", len(opts), logs.String())
 				}
 			} else if len(opts) != 0 || !strings.Contains(logs.String(), tc.refused) {
 				t.Fatalf("expected dedup to stay off with reason %q, got %d options: %s", tc.refused, len(opts), logs.String())
+			}
+		})
+	}
+}
+
+func getenvOf(env map[string]string) func(string) string {
+	return func(k string) string { return env[k] }
+}
+
+func dedupOn(t *testing.T, env map[string]string) trajectory.Config {
+	t.Helper()
+	cfg, err := trajectory.ConfigFromEnv(trajectory.Config{}, func(k string) string {
+		if k == "FI_TRAJECTORY_DEDUP_MODE" {
+			return "on"
+		}
+		return env[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestSeenRedisFromBuildsOnlyForActiveDedupWithAnAddress(t *testing.T) {
+	active := dedupOn(t, nil)
+	dormant, err := trajectory.ConfigFromEnv(trajectory.Config{}, noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No address: the store uses the collector's Redis.
+	if c, err := seenRedisFrom(active, noEnv); c != nil || err != nil {
+		t.Fatalf("no address must build nothing: %v %v", c, err)
+	}
+	// Dormant dedup builds and checks nothing, whatever the address (even
+	// with the shared store off).
+	addr := getenvOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS_ADDR": "seen:6379"})
+	if c, err := seenRedisFrom(dormant, addr); c != nil || err != nil {
+		t.Fatalf("dormant dedup must build nothing: %v %v", c, err)
+	}
+	dormantOff, err := trajectory.ConfigFromEnv(trajectory.Config{}, getenvOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS": "off"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := seenRedisFrom(dormantOff, addr); c != nil || err != nil {
+		t.Fatalf("dormant dedup must not refuse its seen Redis settings: %v %v", c, err)
+	}
+	// The store's own Redis takes its own password and TLS flag, never the
+	// collector Redis's.
+	c, err := seenRedisFrom(active, getenvOf(map[string]string{
+		"FI_TRAJECTORY_SEEN_REDIS_ADDR":     "seen.example.internal:6380",
+		"FI_TRAJECTORY_SEEN_REDIS_PASSWORD": "seenpass",
+		"FI_AUTH_REDIS_PASSWORD":            "authpass",
+		"FI_REDIS_TLS":                      "true",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if o := c.Options(); o.Addr != "seen.example.internal:6380" || o.Password != "seenpass" || o.TLSConfig != nil {
+		t.Fatalf("the seen client must use its own address, password and TLS flag (addr %s, TLS %v)", o.Addr, o.TLSConfig != nil)
+	}
+	secure, err := seenRedisFrom(active, getenvOf(map[string]string{
+		"FI_TRAJECTORY_SEEN_REDIS_ADDR": "seen.example.internal:6380",
+		"FI_TRAJECTORY_SEEN_REDIS_TLS":  "true",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secure.Close()
+	if o := secure.Options(); o.TLSConfig == nil || o.TLSConfig.ServerName != "seen.example.internal" {
+		t.Fatal("FI_TRAJECTORY_SEEN_REDIS_TLS=true must connect the seen client with TLS")
+	}
+}
+
+func TestSeenRedisFromRefusesWithoutShowingTheAddress(t *testing.T) {
+	secret := "redis://:sup3rsecret@seen:6379/0"
+	off := dedupOn(t, map[string]string{"FI_TRAJECTORY_SEEN_REDIS": "off"})
+	_, err := seenRedisFrom(off, getenvOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS_ADDR": secret}))
+	if err == nil || !strings.Contains(err.Error(), "FI_TRAJECTORY_SEEN_REDIS is off") || strings.Contains(err.Error(), "sup3rsecret") {
+		t.Fatalf("an address with the shared store off must refuse, without the value: %v", err)
+	}
+	active := dedupOn(t, nil)
+	bad := getenvOf(map[string]string{"FI_TRAJECTORY_SEEN_REDIS_ADDR": "rediss://:sup3rsecret@seen:notaport/x"})
+	_, err = seenRedisFrom(active, bad)
+	if err == nil || !strings.Contains(err.Error(), "FI_TRAJECTORY_SEEN_REDIS_ADDR") || strings.Contains(err.Error(), "sup3rsecret") {
+		t.Fatalf("an invalid seen address must be named, never shown: %v", err)
+	}
+	_, err = seenRedisFrom(active, getenvOf(map[string]string{
+		"FI_TRAJECTORY_SEEN_REDIS_ADDR": "seen:6379",
+		"FI_TRAJECTORY_SEEN_REDIS_TLS":  "sometimes",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "FI_TRAJECTORY_SEEN_REDIS_TLS") {
+		t.Fatalf("an invalid seen TLS flag must be named: %v", err)
+	}
+}
+
+// keyCommands counts the commands one client sends that name key.
+type keyCommands struct {
+	key string
+	n   atomic.Int64
+}
+
+func (h *keyCommands) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *keyCommands) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		for _, arg := range cmd.Args()[1:] {
+			if arg == h.key {
+				h.n.Add(1)
+			}
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h *keyCommands) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+
+// TestNewSeenStoreNamesItsRedisNextToTheGateKey: the store keeps its id on
+// the Redis it uses and names that id on the collector's Redis, so the
+// backend can tell which Redis to reset.
+func TestNewSeenStoreNamesItsRedisNextToTheGateKey(t *testing.T) {
+	cfg := dedupOn(t, nil)
+	for _, separate := range []bool{true, false} {
+		collector, own := miniredis.RunT(t), miniredis.RunT(t)
+		rdb := redis.NewClient(&redis.Options{Addr: collector.Addr()})
+		defer rdb.Close()
+		var seenRdb *redis.Client
+		storeMr := collector
+		if separate {
+			seenRdb = redis.NewClient(&redis.Options{Addr: own.Addr()})
+			defer seenRdb.Close()
+			storeMr = own
+		}
+		if err := newSeenStore(cfg, rdb, seenRdb).WriteLocation(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		id, err := storeMr.Get(trajectory.SeenStoreIDKey)
+		if err != nil || id == "" {
+			t.Fatalf("separate=%v: the store's Redis must hold its id: %v", separate, err)
+		}
+		if last, _ := collector.Get(trajectory.SeenStoreLastKey); last != id {
+			t.Fatalf("separate=%v: the collector's Redis must name the store id: %q, want %q", separate, last, id)
+		}
+		if separate && collector.Exists(trajectory.SeenStoreIDKey) {
+			t.Fatal("a separate store's id must not land on the collector's Redis")
+		}
+	}
+}
+
+// TestTrajectoryOptionsBuildsAStoreThatNamesItsRedis: the store
+// trajectoryOptions wires keeps its id on its own Redis and names it on the
+// collector's.
+func TestTrajectoryOptionsBuildsAStoreThatNamesItsRedis(t *testing.T) {
+	var built *trajectory.SeenStore
+	orig := buildSeenStore
+	buildSeenStore = func(cfg trajectory.Config, rdb, seenRdb *redis.Client) *trajectory.SeenStore {
+		built = orig(cfg, rdb, seenRdb)
+		return built
+	}
+	t.Cleanup(func() { buildSeenStore = orig })
+	collector, own := miniredis.RunT(t), miniredis.RunT(t)
+	if err := own.Server().Register("CONFIG", func(peer *redisserver.Peer, _ string, _ []string) {
+		peer.WriteStrings([]string{"maxmemory", strconv.Itoa(128 << 20), "maxmemory-policy", "noeviction"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: collector.Addr()})
+	defer rdb.Close()
+	seenRdb := redis.NewClient(&redis.Options{Addr: own.Addr()})
+	defer seenRdb.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	if opts := trajectoryOptions(ctx, log, dedupOn(t, nil), nil, rdb, seenRdb, nil); len(opts) != 2 || built == nil {
+		t.Fatalf("dedup must be wired through buildSeenStore: %d options", len(opts))
+	}
+	if err := built.WriteLocation(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id, err := own.Get(trajectory.SeenStoreIDKey)
+	if err != nil || id == "" {
+		t.Fatalf("the store's own Redis must hold its id: %v", err)
+	}
+	if last, _ := collector.Get(trajectory.SeenStoreLastKey); last != id {
+		t.Fatalf("the collector's Redis must name the store id: %q, want %q", last, id)
+	}
+}
+
+// TestTrajectoryOptionsSeenStoreChecksItsOwnRedis: with a separate seen
+// Redis, the startup memory check reads that Redis and not the collector's,
+// and the gate still reads its key on the collector's Redis.
+func TestTrajectoryOptionsSeenStoreChecksItsOwnRedis(t *testing.T) {
+	memory := func(t *testing.T, mr *miniredis.Miniredis, maxmemory int) {
+		t.Helper()
+		if err := mr.Server().Register("CONFIG", func(peer *redisserver.Peer, _ string, args []string) {
+			if len(args) != 2 || args[0] != "get" || args[1] != "maxmemory*" {
+				peer.WriteError("ERR unexpected CONFIG command")
+				return
+			}
+			peer.WriteStrings([]string{"maxmemory", strconv.Itoa(maxmemory), "maxmemory-policy", "noeviction"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := dedupOn(t, nil)
+	for _, tc := range []struct {
+		name                  string
+		collectorMax, seenMax int
+		wired                 bool
+	}{
+		{name: "seen bounded, collector unbounded", seenMax: 128 << 20, wired: true},
+		{name: "seen unbounded, collector bounded", collectorMax: 128 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			collector, seen := miniredis.RunT(t), miniredis.RunT(t)
+			memory(t, collector, tc.collectorMax)
+			memory(t, seen, tc.seenMax)
+			rdb := redis.NewClient(&redis.Options{Addr: collector.Addr()})
+			defer rdb.Close()
+			seenRdb := redis.NewClient(&redis.Options{Addr: seen.Addr()})
+			defer seenRdb.Close()
+			collectorGate := &keyCommands{key: trajectory.DefaultGateKey}
+			seenGate := &keyCommands{key: trajectory.DefaultGateKey}
+			rdb.AddHook(collectorGate)
+			seenRdb.AddHook(seenGate)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			logs := &guardedBuffer{}
+			log := slog.New(slog.NewJSONHandler(logs, nil))
+			opts := trajectoryOptions(ctx, log, cfg, nil, rdb, seenRdb, nil)
+			if wired := len(opts) == 2; wired != tc.wired {
+				t.Fatalf("wired %v, want %v: %s", wired, tc.wired, logs.String())
+			}
+			if !strings.Contains(logs.String(), "trajectory_seen_redis_separate") {
+				t.Fatalf("a separate seen Redis must be logged: %s", logs.String())
+			}
+			if !tc.wired {
+				return
+			}
+			// The gate's first check reads its key at once, on the
+			// collector's Redis only.
+			deadline := time.Now().Add(5 * time.Second)
+			for collectorGate.n.Load() == 0 && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if collectorGate.n.Load() == 0 || seenGate.n.Load() != 0 {
+				t.Fatalf("gate key reads: collector %d, seen %d", collectorGate.n.Load(), seenGate.n.Load())
 			}
 		})
 	}

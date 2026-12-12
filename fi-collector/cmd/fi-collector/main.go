@@ -168,7 +168,15 @@ func main() {
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
-	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, authenticator)...)
+	seenRdb, err := seenRedisFrom(cfg.Trajectory, os.Getenv)
+	if err != nil {
+		log.Error("invalid trajectory seen-store Redis configuration", "err", err)
+		os.Exit(1)
+	}
+	if seenRdb != nil {
+		defer seenRdb.Close()
+	}
+	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, seenRdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {

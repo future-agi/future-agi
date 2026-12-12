@@ -29,8 +29,10 @@ same pod and process start the rates cover the interval between them,
 otherwise the process lifetime (``basis`` says which). Fewer pods than
 ``FI_TRAJECTORY_COLLECTOR_MIN_PODS`` alerts.
 
-Redis: ``INFO memory`` of the collectors' Redis (which also holds billing
-streams and quota counters): used against ``maxmemory`` and the policy.
+Redis: ``INFO memory`` of the Redis the seen store fills: the collectors'
+Redis (which also holds billing streams and quota counters), or the store's
+own when ``FI_TRAJECTORY_SEEN_REDIS_URL`` names one: used against
+``maxmemory`` and the policy.
 
 Billing (Postgres, EE usage log; per organisation, because usage events carry
 no project id). Every statement is bounded by an index: the canary
@@ -462,8 +464,8 @@ def hydration_queries(
 
 
 def seen_redis_memory(info: dict[str, Any]) -> dict[str, Any]:
-    """``INFO memory`` of the Redis the seen store shares with billing
-    streams and quota counters."""
+    """``INFO memory`` of the Redis the seen store fills (shared with billing
+    streams and quota counters unless the store has its own)."""
     used = int(info.get("used_memory") or 0)
     limit = int(info.get("maxmemory") or 0)
     return {
@@ -1076,7 +1078,10 @@ def run(
     the previous scrape from Redis, and the alerts routed."""
     from django.conf import settings
 
-    from tracer.services.trajectory_seen_contract import open_seen_redis
+    from tracer.services.trajectory_seen_contract import (
+        open_seen_redis,
+        open_separate_seen_redis,
+    )
 
     targets = parse_targets(
         healthz
@@ -1084,7 +1089,24 @@ def run(
         else getattr(settings, "FI_TRAJECTORY_COLLECTOR_HEALTHZ", "")
     )
     redis_client = open_seen_redis()
+    # The memory section watches the Redis the seen store fills: its own when
+    # it has one. The scrape state stays on the collectors' Redis.
+    store_client = None
+    store_error: Exception | None = None
     try:
+        try:
+            store_client = open_separate_seen_redis()
+        except ValueError as exc:
+            # An unusable FI_TRAJECTORY_SEEN_REDIS_URL marks the memory
+            # section unavailable; the rest of the report still runs.
+            store_error = exc
+        memory_client = redis_client if store_client is None else store_client
+
+        def memory_info():
+            if store_error is not None:
+                raise store_error
+            return memory_client.info("memory")
+
         execute, close = open_readonly_executor()
         try:
             report, state = build_report(
@@ -1095,7 +1117,7 @@ def run(
                 cluster=configured_cluster() if cluster is None else cluster,
                 healthz_targets=targets,
                 previous_collectors=_load_state(redis_client) if keep_state else None,
-                redis_info=lambda: redis_client.info("memory"),
+                redis_info=memory_info,
                 min_pods=int(
                     getattr(settings, "FI_TRAJECTORY_COLLECTOR_MIN_PODS", 0) or 0
                 ),
@@ -1109,6 +1131,8 @@ def run(
             _store_state(redis_client, state)
     finally:
         redis_client.close()
+        if store_client is not None:
+            store_client.close()
     if alerts:
         route_alerts(
             report,
