@@ -21,10 +21,11 @@ const ORDINAL = 'fi.skill.files_read.ordinal';
 const UNMANAGED = 'fi.skill.files_read.unmanaged_count';
 const DROPPED = 'fi.skill.files_read.dropped_count';
 const GUIDE = 'references/refund-steps.md';
+const TONE = 'references/tone.md';
 // A version's files are numbered in code-point order of their paths, never by
-// insertion or DB collation: SKILL.md is 0 and the references file is 1 even
-// though the references file is published first below.
-const ORDER = ['SKILL.md', GUIDE].sort();
+// insertion or DB collation: SKILL.md is 0, the refund steps 1 and the tone
+// guide 2, even though they are published in the reverse order below.
+const ORDER = ['SKILL.md', GUIDE, TONE].sort();
 const ROOT = '0000000000000001';
 
 type Version = { id: string; number: number; digest: string };
@@ -69,16 +70,17 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
   annotation: flowAnnotation({ id: 'SKILLS-E2E-150', area: 'skills',
     userGoal: 'See which published files of a skill version agents read, without the product keeping any file text the app reported',
     steps: [
-      'publish a skill version with SKILL.md and one references file',
-      'send two traced requests whose skill load reports its files in two overlapping batches (integer ordinals and counts, with reported file text beside them; one batch is delivered twice), and a third request that reports only counts',
+      'publish a skill version with SKILL.md and two references files',
+      'send two traced requests whose skill load reports its files in two overlapping batches (integer ordinals and counts, with reported file text beside them; one batch is delivered twice, and one load names one file only in its first batch and another file only in its later batch), and a third request that reports only counts',
       'open the skill Runtime tab and read Files read',
       'filter Observe traces by each published file',
     ],
     backendChecks: [
-      'every stored span revision, span event and trace row keeps the integer ordinals and counts and a non-reserved control value, and neither ClickHouse, Postgres nor trace detail holds the reported file text',
+      'the winning revision of each stored load span keeps exactly its batch\'s integer ordinals and counts as its only file-read keys, and each batch\'s span event keeps only a non-reserved control value',
+      'the reported file text is in no physical span revision or trace row of the project in ClickHouse, no Postgres project, trace or span row for these traces, and not in the overlap trace\'s detail; the span scan and that detail do return the control value',
       'four stored batches make two logical loads in two traces; the count-only request adds no load',
-      'usage grouped by file names both files from the stored version with exact load and trace counts and sums the reported counts',
-      'the file picker lists both published files and the Observe file filter returns exactly the traces whose load read that file',
+      'usage grouped by file names all three files from the stored version with exact load and trace counts, including the file only a later batch reported, and sums the reported counts',
+      'the file picker lists all three published files and the Observe file filter returns exactly the traces whose load read that file in any of its batches',
     ],
   }),
 }, async ({ actor, request, probe, page }, info) => {
@@ -94,8 +96,9 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
   const CONTROL = `stored_control_${token}`;
   const published = await actor.api.post<Published>(`${API}publish/`, {
     files: [
+      { path: TONE, content: '# Reply tone\nKeep replies short and plain.\n' },
       { path: GUIDE, content: '# Refund steps\nConfirm the order before answering.\n' },
-      { path: 'SKILL.md', content: `---\nname: ${name}\ndescription: Review the synthetic ${name} fixture.\n---\nRead the refund steps in ${GUIDE}.\n` },
+      { path: 'SKILL.md', content: `---\nname: ${name}\ndescription: Review the synthetic ${name} fixture.\n---\nRead the refund steps in ${GUIDE} and the reply tone in ${TONE}.\n` },
     ],
     labels: ['production'], expected_release_revision: 0, acknowledge_warnings: true,
   });
@@ -104,14 +107,16 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
     'SELECT f.path, v.file_count::int AS file_count FROM model_hub_hubskillfile f JOIN model_hub_hubskillversion v ON v.id = f.version_id WHERE v.id = $1 AND v.skill_id = $2',
     [version.id, skill.id]);
   expect(files.map(f => f.path).sort()).toEqual(ORDER);
-  expect(files.map(f => f.file_count)).toEqual([2, 2]);
+  expect(files.map(f => f.file_count)).toEqual([3, 3, 3]);
 
   const traces = { overlap: randomUUID(), repeat: randomUUID(), countOnly: randomUUID() };
   // Each load reports its files in two batches whose ordinals overlap; one
-  // logical load per trace and version reads each file once.
+  // logical load per trace and version reads each file once. In the overlap
+  // trace file 0 is only in the first batch and file 2 only in the later one,
+  // so a read of either batch alone misses a file.
   const batches: Batch[] = [
     { trace: traces.overlap, span: '0000000000000002', offset: 100, ordinals: [0, 1], unmanaged: 1 },
-    { trace: traces.overlap, span: '0000000000000003', offset: 400, ordinals: [1], dropped: 2 },
+    { trace: traces.overlap, span: '0000000000000003', offset: 400, ordinals: [1, 2], dropped: 2 },
     { trace: traces.repeat, span: '0000000000000002', offset: 100, ordinals: [1] },
     { trace: traces.repeat, span: '0000000000000003', offset: 400, ordinals: [1] },
   ];
@@ -216,6 +221,8 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
       { ordinal: 0, path: ORDER[0], version: version.id, loads: 1, traces: 1 },
       // File 1 is in all four batches: once per logical load, not once per batch.
       { ordinal: 1, path: ORDER[1], version: version.id, loads: 2, traces: 2 },
+      // File 2 is read only by the later batch of the overlap trace.
+      { ordinal: 2, path: ORDER[2], version: version.id, loads: 1, traces: 1 },
     ]);
     expect([byFile.summary.loads, byFile.summary.traces]).toEqual([2, 2]);
     // Counts sum per batch (1 + 3 unmanaged, 2 + 1 dropped), the count-only trace included.
@@ -235,9 +242,9 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
     await page.goto(`/dashboard/skills/${skill.id}?tab=runtime`);
     const section = page.locator('[data-section="files-read"]');
     const rows = section.getByRole('table', { name: 'Files read', exact: true }).locator('tr[data-row="file"]');
-    await expect(rows).toHaveCount(2, { timeout: UI_READY });
+    await expect(rows).toHaveCount(3, { timeout: UI_READY });
     await expect(section.getByText(`Files of v${version.number} read by agents, by published file name.`, { exact: true })).toBeVisible();
-    for (const [path, loads] of [[ORDER[0], '1'], [ORDER[1], '2']]) {
+    for (const [path, loads] of [[ORDER[0], '1'], [ORDER[1], '2'], [ORDER[2], '1']]) {
       await expect(rows.filter({ has: page.getByText(path, { exact: true }) }).getByRole('cell').nth(1)).toHaveText(loads);
     }
     await expect(section.locator('[data-line="files-read-note"]')).toHaveText([
@@ -246,7 +253,7 @@ test('SKILLS-E2E-150: name the published files agents read without storing repor
     await info.attach('skill-runtime--files-read', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  const cases: [number, string[]][] = [[0, [traces.overlap]], [1, [traces.overlap, traces.repeat]]];
+  const cases: [number, string[]][] = [[0, [traces.overlap]], [1, [traces.overlap, traces.repeat]], [2, [traces.overlap]]];
   for (const [ordinal, expected] of cases) {
     await test.step(`Observe filtered by ${ORDER[ordinal]} lists exactly its traces`, async () => {
       const listed = await observeFile(page, projectId, `${version.id}:${ordinal}`);
