@@ -1614,14 +1614,23 @@ def build_preflight(
 
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
         reader = (
-            reading_environment(version.id, organization_id=version.organization_id)
+            reading_environment(
+                version.id,
+                organization_id=version.organization_id,
+                workspace_id=version.workspace_id,
+            )
             if ready
             else None
         )
         if reader is not None:
             version_status = "in_progress"
+            where = (
+                f'the environment "{reader["name"]}"'
+                if reader["name"]
+                else "another environment in your organization"
+            )
             version_message = (
-                f'{label} is still being read for the environment "{reader["name"]}".'
+                f"{label} is still being read for {where}."
                 " Wait for the read to finish before building."
             )
         elif ready:

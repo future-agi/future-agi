@@ -512,49 +512,109 @@ def reading_version_id(job_id: str) -> str | None:
 
 
 def _readings_of(version_ids: list[str], organization_ids: set[str]):
-    return HostedHarnessJob.no_workspace_objects.filter(
-        organization_id__in=organization_ids,
-        state=HostedHarnessJob.State.RECEIVED,
-        deleted=False,
-        payload__metadata__design_review__status=READING,
-        payload__metadata__design_review__agent_version_id__in=version_ids,
-    ).order_by("created_at")
+    return (
+        HostedHarnessJob.no_workspace_objects.filter(
+            organization_id__in=organization_ids,
+            state=HostedHarnessJob.State.RECEIVED,
+            deleted=False,
+            payload__metadata__design_review__status=READING,
+            payload__metadata__design_review__agent_version_id__in=version_ids,
+        )
+        .select_related("workspace")
+        .order_by("created_at")
+    )
 
 
-def reading_environment(
-    version_id: Any, *, organization_id: Any, exclude_job_id: Any = None
-) -> dict[str, str] | None:
-    """The environment of the version's own organization still reading this
-    version, if one is."""
+def _workspaces_of(workspace_ids: set[str]) -> dict[str, Any]:
+    from accounts.models import Workspace
+
+    if not workspace_ids:
+        return {}
+    return {
+        str(workspace.id): workspace
+        for workspace in Workspace.no_workspace_objects.filter(pk__in=workspace_ids)
+    }
+
+
+def _reader(
+    job: HostedHarnessJob, workspace_id: Any, workspace: Any
+) -> dict[str, str | None]:
     from simulate.services.harness_environment import environment_name
 
-    jobs = _readings_of([str(version_id)], {str(organization_id)})
-    if exclude_job_id is not None:
-        jobs = jobs.exclude(id=exclude_job_id)
-    job = jobs.first()
-    if job is None:
-        return None
+    if workspace_id is None:
+        in_scope = job.workspace_id is None
+    elif workspace is None or workspace.organization_id != job.organization_id:
+        in_scope = False
+    else:
+        in_scope = job.workspace_id == workspace.id or (
+            workspace.is_default
+            and (
+                job.workspace_id is None
+                or (
+                    job.workspace.is_default
+                    and job.workspace.organization_id == job.organization_id
+                )
+            )
+        )
+    if not in_scope:
+        return {"id": None, "name": None}
     return {"id": str(job.id), "name": environment_name(job)}
 
 
-def reading_environments(versions: list[Any]) -> dict[str, dict[str, str]]:
-    """For each of these versions an environment of its own organization is still
-    reading, that environment."""
-    from simulate.services.harness_environment import environment_name
+def reading_environment(
+    version_id: Any,
+    *,
+    organization_id: Any,
+    workspace_id: Any,
+    exclude_job_id: Any = None,
+) -> dict[str, str | None] | None:
+    """The environment of the version's own organization still reading this
+    version, if one is, named only when it is in the version's workspace."""
+    jobs = _readings_of([str(version_id)], {str(organization_id)})
+    if exclude_job_id is not None:
+        jobs = jobs.exclude(id=exclude_job_id)
+    jobs = list(jobs)
+    if not jobs:
+        return None
+    workspaces = _workspaces_of({str(workspace_id)} if workspace_id else set())
+    workspace = workspaces.get(str(workspace_id))
+    readers = [_reader(job, workspace_id, workspace) for job in jobs]
+    return next((reader for reader in readers if reader["id"]), readers[0])
 
-    found: dict[str, dict[str, str]] = {}
-    owners = {str(version.id): str(version.organization_id) for version in versions}
+
+def reading_environments(versions: list[Any]) -> dict[str, dict[str, str | None]]:
+    """For each of these versions an environment of its own organization is still
+    reading, that environment, named only when it is in the version's workspace."""
+    found: dict[str, dict[str, str | None]] = {}
+    owners = {str(version.id): version for version in versions}
     if not owners:
         return found
-    for job in _readings_of(list(owners), set(owners.values())):
+    jobs = list(
+        _readings_of(
+            list(owners), {str(version.organization_id) for version in versions}
+        )
+    )
+    if not jobs:
+        return found
+    workspaces = _workspaces_of(
+        {str(version.workspace_id) for version in versions if version.workspace_id}
+    )
+    for job in jobs:
         version_id = str(
             ((job.payload or {}).get("metadata") or {})
             .get(REVIEW_KEY, {})
             .get("agent_version_id")
         )
-        if owners.get(version_id) != str(job.organization_id):
+        version = owners.get(version_id)
+        if version is None or str(version.organization_id) != str(job.organization_id):
             continue
-        found.setdefault(version_id, {"id": str(job.id), "name": environment_name(job)})
+        if (found.get(version_id) or {}).get("id"):
+            continue
+        found[version_id] = _reader(
+            job,
+            version.workspace_id,
+            workspaces.get(str(version.workspace_id)),
+        )
     return found
 
 
