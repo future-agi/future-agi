@@ -6,10 +6,13 @@ import time
 import structlog
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import is_support_session
+from accounts.permissions import RefusesSupportSession
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.exceptions import RateLimitExceededError
 from mcp_server.generated_registry import registry
@@ -109,6 +112,12 @@ class MCPToolCallView(APIView):
                 status=404,
             )
 
+        support_session = is_support_session(request)
+        if support_session and not tool.annotations.get("readOnlyHint"):
+            raise PermissionDenied(
+                RefusesSupportSession.message, code="support_session"
+            )
+
         connection = get_or_create_connection(user, organization, workspace)
         if tool_name not in get_enabled_tools(connection):
             return Response(
@@ -151,6 +160,7 @@ class MCPToolCallView(APIView):
             organization=organization,
             workspace=workspace,
             api_key=getattr(request, "org_api_key", None),
+            support_session=support_session,
         )
 
         start_time = time.monotonic()

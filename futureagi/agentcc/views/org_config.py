@@ -8,9 +8,10 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -88,6 +89,13 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     # already serves it to every member of the organization.
     allow_org_wide_without_workspace = True
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     def get_queryset(self):
         return super().get_queryset().order_by("-version")
