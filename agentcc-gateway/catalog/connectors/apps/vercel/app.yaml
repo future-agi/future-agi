@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: vercel
+version: 1.0.1
+name: Vercel
+description: "Projects, deployments, logs and docs."
+vendor:
+  name: Vercel
+  domains: [vercel.com]
+eeCategory: developer
+group: other
+categories: [developer, hosting]
+tags: [deployments, projects]
+docsUrl: https://vercel.com/docs/agent-resources/vercel-mcp
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#000000" d="m12 1.608 12 20.784H0Z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="m12 1.608 12 20.784H0Z"/></svg>'
+  color: '#000000'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/vercel.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://vercel.com/docs/agent-resources/vercel-mcp
+    fetchedAt: 2026-10-21

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "justworks"
+version: "1.0.0"
+name: "Justworks"
+description: "PEO platform managing employee directories, pay runs, PTO, and health benefits."
+vendor:
+  name: "Justworks"
+  domains:
+    - "justworks.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "peo"
+  - "payroll"
+  - "benefits"
+tags:
+  - "justworks"
+  - "peo"
+  - "payroll"
+  - "benefits"
+docsUrl: "https://developer.justworks.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.justworks.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

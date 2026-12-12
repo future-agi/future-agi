@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.coalesce.io",
+    "sha256": "80aa325415894692c4bc8ca2a08acc5f2a221689c246d56adce803da9372b9e8"
+  },
+  "tools": [
+    {
+      "name": "list_coalesce_nodes",
+      "title": "List Coalesce coalesce nodes",
+      "description": "Retrieve a paginated list of coalesce nodes from Coalesce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/nodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coalesce nodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coalesce_node",
+      "title": "Get Coalesce coalesce node",
+      "description": "Fetch full details for one Coalesce coalesce node by coalesce_node_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/nodes/{coalesce_node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coalesce_node_id": {
+            "type": "string",
+            "description": "Coalesce coalesce node identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "coalesce_node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coalesce_node",
+      "title": "Create Coalesce coalesce node",
+      "description": "Create a new coalesce node record in Coalesce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/nodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Node table name"
+          },
+          "node_type": {
+            "type": "string",
+            "description": "Stage, Dimension, or Fact"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "name",
+          "node_type",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coalesce_node",
+      "title": "Update Coalesce coalesce node",
+      "description": "Update fields on an existing Coalesce coalesce node.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/nodes/{coalesce_node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coalesce_node_id": {
+            "type": "string",
+            "description": "Coalesce coalesce node identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Node table name"
+          },
+          "node_type": {
+            "type": "string",
+            "description": "Stage, Dimension, or Fact"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "coalesce_node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coalesce_node",
+      "title": "Delete Coalesce coalesce node",
+      "description": "Permanently delete a coalesce node from Coalesce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/nodes/{coalesce_node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coalesce_node_id": {
+            "type": "string",
+            "description": "Coalesce coalesce node identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "coalesce_node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coalesce_jobs",
+      "title": "List Coalesce coalesce jobs",
+      "description": "Retrieve a paginated list of coalesce jobs from Coalesce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coalesce jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coalesce_job",
+      "title": "Get Coalesce coalesce job",
+      "description": "Fetch full details for one Coalesce coalesce job by coalesce_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/jobs/{coalesce_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coalesce_job_id": {
+            "type": "string",
+            "description": "Coalesce coalesce job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "coalesce_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coalesce_job",
+      "title": "Create Coalesce coalesce job",
+      "description": "Create a new coalesce job record in Coalesce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Refresh job name"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "include_nodes": {
+            "type": "string",
+            "description": "Node selector expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "name",
+          "environment_id",
+          "include_nodes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coalesce_job",
+      "title": "Update Coalesce coalesce job",
+      "description": "Update fields on an existing Coalesce coalesce job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/jobs/{coalesce_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coalesce_job_id": {
+            "type": "string",
+            "description": "Coalesce coalesce job identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Refresh job name"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "include_nodes": {
+            "type": "string",
+            "description": "Node selector expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "coalesce_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coalesce_environments",
+      "title": "List Coalesce coalesce environments",
+      "description": "Retrieve a paginated list of coalesce environments from Coalesce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coalesce environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coalesce_environment",
+      "title": "Get Coalesce coalesce environment",
+      "description": "Fetch full details for one Coalesce coalesce environment by coalesce_environment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/environments/{coalesce_environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coalesce_environment_id": {
+            "type": "string",
+            "description": "Coalesce coalesce environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "coalesce_environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coalesce_environment",
+      "title": "Create Coalesce coalesce environment",
+      "description": "Create a new coalesce environment record in Coalesce.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "storage_mappings": {
+            "type": "object",
+            "description": "Schema target map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "name",
+          "storage_mappings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_coalesce_environment",
+      "title": "Update Coalesce coalesce environment",
+      "description": "Update fields on an existing Coalesce coalesce environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/environments/{coalesce_environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coalesce_environment_id": {
+            "type": "string",
+            "description": "Coalesce coalesce environment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "storage_mappings": {
+            "type": "object",
+            "description": "Schema target map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "coalesce_environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_refresh_runs",
+      "title": "List Coalesce refresh runs",
+      "description": "Retrieve a paginated list of refresh runs from Coalesce.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum refresh runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_refresh_run",
+      "title": "Get Coalesce refresh run",
+      "description": "Fetch full details for one Coalesce refresh run by refresh_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs/{refresh_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "refresh_run_id": {
+            "type": "string",
+            "description": "Coalesce refresh run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "refresh_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_refresh_runs",
+      "title": "Search Coalesce refresh runs",
+      "description": "Search and filter Coalesce refresh runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for refresh runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_coalesce_refresh",
+      "title": "Start Coalesce refresh run",
+      "description": "Execute a DAG-ordered SQL refresh job in an environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scheduler/startRun"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "environment_id",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_coalesce_run",
+      "title": "Cancel Coalesce run",
+      "description": "Abort an active Coalesce transformation refresh run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scheduler/cancelRun"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.coalesce.io",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

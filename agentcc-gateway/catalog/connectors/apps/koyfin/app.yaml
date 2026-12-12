@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "koyfin"
+version: "1.0.0"
+name: "Koyfin"
+description: "Market analytics for financial advisors covering equity valuation, ETFs, and macro."
+vendor:
+  name: "Koyfin"
+  domains:
+    - "koyfin.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "market-data"
+  - "portfolio-analytics"
+  - "research"
+tags:
+  - "koyfin"
+  - "screening"
+  - "charts"
+  - "multiples"
+docsUrl: "https://www.koyfin.com/help/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.koyfin.com/help/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

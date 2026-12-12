@@ -1075,6 +1075,104 @@ describe("BuildEnvironmentDialog", () => {
     await expectSubmitTooltip("Replace the rejected keys first");
   });
 
+  const refusedAtBuild = {
+    error: "agent_preflight_failed",
+    preflight_report: { missing: [], invalid: [KEY], checks: [] },
+    agent_definition_id: "a1",
+  };
+
+  const saveNewKey = async () => {
+    const form = await screen.findByTestId("agent-keys-form");
+    fireEvent.change(within(form).getByLabelText(KEY), {
+      target: { value: "sk-new" },
+    });
+    fireEvent.click(
+      within(form).getByRole("button", {
+        name: "Save to the agent and continue",
+      }),
+    );
+    await act(async () =>
+      mockChangeVersion.mock.calls[0][1].onSuccess({ version: { id: "v2" } }),
+    );
+  };
+
+  it("sends the build again on the saved version once keys refused at build are replaced", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mintKey
+      .mockReturnValueOnce("key-open")
+      .mockReturnValueOnce("key-refused")
+      .mockReturnValueOnce("key-saved");
+    mockCreateJob
+      .mockRejectedValueOnce(refusedAtBuild)
+      .mockResolvedValueOnce({ job: { job_id: "job-held" } });
+    const onClose = renderDialog();
+    fireEvent.click(buildButton());
+
+    await saveNewKey();
+
+    await waitFor(() => expect(mockCreateJob).toHaveBeenCalledTimes(2));
+    const [first, firstKey] = mockCreateJob.mock.calls[0];
+    const [again, againKey] = mockCreateJob.mock.calls[1];
+    expect(again.metadata).toEqual({
+      ...first.metadata,
+      agent_version_id: "v2",
+    });
+    expect(again.scenario_count).toBe(first.scenario_count);
+    expect(again.source).toEqual(first.source);
+    expect(first).not.toHaveProperty("hold_until_checked");
+    expect(again.hold_until_checked).toBe(true);
+    expect(againKey).not.toBe(firstKey);
+    expect(againKey).toBe("key-saved");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mockNavigate.mock.calls[0][0]).toContain("job-held");
+  });
+
+  it("shows why the build on the saved version was refused and stays open", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockRejectedValueOnce(refusedAtBuild).mockRejectedValueOnce({
+      error: "version_not_ready",
+      message:
+        "This version is still being checked; wait a moment and try again.",
+    });
+    const onClose = renderDialog();
+    fireEvent.click(buildButton());
+
+    await saveNewKey();
+
+    expect(
+      await within(screen.getByRole("dialog")).findByRole("alert"),
+    ).toHaveTextContent("This version is still being checked");
+    expect(mockCreateJob).toHaveBeenCalledTimes(2);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mockPreflightArgs).toHaveBeenLastCalledWith("a1", "v2", {
+      enabled: true,
+    });
+  });
+
+  it("sends no build when values the preflight only warned of are saved", async () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        missing: [KEY],
+        checks: [
+          {
+            name: "values",
+            status: "warning",
+            message: `This version has no value for ${KEY}`,
+          },
+        ],
+      },
+      refetch: vi.fn(),
+    };
+    const onClose = renderDialog();
+
+    await saveNewKey();
+
+    expect(mockCreateJob).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("keeps Build disabled for a viewer with permission wording when preflight is ok", async () => {
     auth.role = "Viewer";
     preflight.current = { data: { ok: true, checks: [] } };

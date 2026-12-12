@@ -1,0 +1,661 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.zoominfo.com/",
+    "sha256": "993f6fef3b92fe2467445c07b6f573dcc75aaedf560ce6d95bcf92a2995b9352"
+  },
+  "tools": [
+    {
+      "name": "list_sales_recordings",
+      "title": "List Chorus by ZoomInfo sales recordings",
+      "description": "Retrieve a paginated list of sales recordings from Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/engagements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sales recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sales_recording",
+      "title": "Get Chorus by ZoomInfo sales recording",
+      "description": "Fetch full details for one Chorus by ZoomInfo sales recording by engagement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/engagements/{engagement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "engagement_id": {
+            "type": "string",
+            "description": "Chorus by ZoomInfo sales recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "engagement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sales_recording",
+      "title": "Create Chorus by ZoomInfo sales recording",
+      "description": "Create a new sales recording record in Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/engagements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Meeting subject"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "CRM account ID"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Call ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sales_recording",
+      "title": "Delete Chorus by ZoomInfo sales recording",
+      "description": "Permanently delete a sales recording from Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/engagements/{engagement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "engagement_id": {
+            "type": "string",
+            "description": "Chorus by ZoomInfo sales recording identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "engagement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_call_trackers",
+      "title": "List Chorus by ZoomInfo call trackers",
+      "description": "Retrieve a paginated list of call trackers from Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/trackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum call trackers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_call_tracker",
+      "title": "Get Chorus by ZoomInfo call tracker",
+      "description": "Fetch full details for one Chorus by ZoomInfo call tracker by tracker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/trackers/{tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracker_id": {
+            "type": "string",
+            "description": "Chorus by ZoomInfo call tracker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_call_tracker",
+      "title": "Create Chorus by ZoomInfo call tracker",
+      "description": "Create a new call tracker record in Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/trackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Keyword tracker name"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "Tracked phrases",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "name",
+          "keywords"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_call_tracker",
+      "title": "Update Chorus by ZoomInfo call tracker",
+      "description": "Update fields on an existing Chorus by ZoomInfo call tracker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/trackers/{tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracker_id": {
+            "type": "string",
+            "description": "Chorus by ZoomInfo call tracker identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Keyword tracker name"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "Tracked phrases",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coaching_moments",
+      "title": "List Chorus by ZoomInfo coaching moments",
+      "description": "Retrieve a paginated list of coaching moments from Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/moments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coaching moments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coaching_moment",
+      "title": "Get Chorus by ZoomInfo coaching moment",
+      "description": "Fetch full details for one Chorus by ZoomInfo coaching moment by moment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/moments/{moment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "moment_id": {
+            "type": "string",
+            "description": "Chorus by ZoomInfo coaching moment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "moment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_coaching_moment",
+      "title": "Create Chorus by ZoomInfo coaching moment",
+      "description": "Create a new coaching moment record in Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/moments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "engagement_id": {
+            "type": "string",
+            "description": "Call ID"
+          },
+          "start_sec": {
+            "type": "integer",
+            "description": "Clip start second"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Coaching note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "engagement_id",
+          "start_sec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_coaching_moment",
+      "title": "Delete Chorus by ZoomInfo coaching moment",
+      "description": "Permanently delete a coaching moment from Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/moments/{moment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "moment_id": {
+            "type": "string",
+            "description": "Chorus by ZoomInfo coaching moment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "moment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deal_scorecards",
+      "title": "List Chorus by ZoomInfo deal scorecards",
+      "description": "Retrieve a paginated list of deal scorecards from Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deal scorecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deal_scorecard",
+      "title": "Get Chorus by ZoomInfo deal scorecard",
+      "description": "Fetch full details for one Chorus by ZoomInfo deal scorecard by scorecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/scorecards/{scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_id": {
+            "type": "string",
+            "description": "Chorus by ZoomInfo deal scorecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deal_scorecard",
+      "title": "Create Chorus by ZoomInfo deal scorecard",
+      "description": "Create a new deal scorecard record in Chorus by ZoomInfo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "engagement_id": {
+            "type": "string",
+            "description": "Call ID"
+          },
+          "rubric_id": {
+            "type": "string",
+            "description": "Scorecard template ID"
+          },
+          "score": {
+            "type": "number",
+            "description": "Overall score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "engagement_id",
+          "rubric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deal_scorecard",
+      "title": "Update Chorus by ZoomInfo deal scorecard",
+      "description": "Update fields on an existing Chorus by ZoomInfo deal scorecard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/scorecards/{scorecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_id": {
+            "type": "string",
+            "description": "Chorus by ZoomInfo deal scorecard identifier"
+          },
+          "engagement_id": {
+            "type": "string",
+            "description": "Call ID"
+          },
+          "rubric_id": {
+            "type": "string",
+            "description": "Scorecard template ID"
+          },
+          "score": {
+            "type": "number",
+            "description": "Overall score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "scorecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_chorus_transcript",
+      "title": "Fetch Chorus call transcript",
+      "description": "Retrieve speaker-diarized transcript lines for a recorded Chorus call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/engagements/{engagement_id}/transcript"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "engagement_id": {
+            "type": "string",
+            "description": "Engagement ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "engagement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "share_chorus_playlist",
+      "title": "Share Chorus coaching playlist",
+      "description": "Add a recorded call moment to a sales coaching playlist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/playlists/{playlist_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "Playlist ID"
+          },
+          "moment_id": {
+            "type": "string",
+            "description": "Moment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chorus.ai",
+        "required": [
+          "playlist_id",
+          "moment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

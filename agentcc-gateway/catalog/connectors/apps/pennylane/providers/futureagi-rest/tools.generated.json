@@ -1,0 +1,738 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://pennylane.readme.io/reference/introduction",
+    "sha256": "dae1cfd57081da8627f60be58bde1a580b6ea3f703b858c2dc27ba54d37153ab"
+  },
+  "tools": [
+    {
+      "name": "list_pl_cust_invoices",
+      "title": "List Pennylane pl cust invoices",
+      "description": "Retrieve a paginated list of pl cust invoices from Pennylane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/external/v2/customer_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/finalized/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pl cust invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pl_cust_invoice",
+      "title": "Get Pennylane pl cust invoice",
+      "description": "Fetch full details for one Pennylane pl cust invoice by pl_cust_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/external/v2/customer_invoices/{pl_cust_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/finalized/paid"
+          },
+          "pl_cust_invoice_id": {
+            "type": "string",
+            "description": "Pennylane pl cust invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "pl_cust_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pl_cust_invoice",
+      "title": "Create Pennylane pl cust invoice",
+      "description": "Create a new pl cust invoice record in Pennylane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/external/v2/customer_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/finalized/paid"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Pennylane customer ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Invoice date"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "Factur-X line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "customer_id",
+          "date",
+          "invoice_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pl_cust_invoice",
+      "title": "Update Pennylane pl cust invoice",
+      "description": "Update fields on an existing Pennylane pl cust invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/external/v2/customer_invoices/{pl_cust_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/finalized/paid"
+          },
+          "pl_cust_invoice_id": {
+            "type": "string",
+            "description": "Pennylane pl cust invoice identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Pennylane customer ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Invoice date"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "Factur-X line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "pl_cust_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pl_supp_invoices",
+      "title": "List Pennylane pl supp invoices",
+      "description": "Retrieve a paginated list of pl supp invoices from Pennylane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/external/v2/supplier_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "unpaid/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pl supp invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pl_supp_invoice",
+      "title": "Get Pennylane pl supp invoice",
+      "description": "Fetch full details for one Pennylane pl supp invoice by pl_supp_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/external/v2/supplier_invoices/{pl_supp_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "unpaid/paid"
+          },
+          "pl_supp_invoice_id": {
+            "type": "string",
+            "description": "Pennylane pl supp invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "pl_supp_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pl_supp_invoice",
+      "title": "Create Pennylane pl supp invoice",
+      "description": "Create a new pl supp invoice record in Pennylane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/external/v2/supplier_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "unpaid/paid"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice ref"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Gross EUR amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "supplier_id",
+          "invoice_number",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pl_supp_invoice",
+      "title": "Update Pennylane pl supp invoice",
+      "description": "Update fields on an existing Pennylane pl supp invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/external/v2/supplier_invoices/{pl_supp_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_status": {
+            "type": "string",
+            "description": "unpaid/paid"
+          },
+          "pl_supp_invoice_id": {
+            "type": "string",
+            "description": "Pennylane pl supp invoice identifier"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice ref"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Gross EUR amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "pl_supp_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pl_ledger_accounts",
+      "title": "List Pennylane pl ledger accounts",
+      "description": "Retrieve a paginated list of pl ledger accounts from Pennylane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/external/v2/ledger_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled accounts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pl ledger accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pl_ledger_account",
+      "title": "Get Pennylane pl ledger account",
+      "description": "Fetch full details for one Pennylane pl ledger account by pl_ledger_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/external/v2/ledger_accounts/{pl_ledger_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled accounts"
+          },
+          "pl_ledger_account_id": {
+            "type": "string",
+            "description": "Pennylane pl ledger account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "pl_ledger_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pl_ledger_account",
+      "title": "Create Pennylane pl ledger account",
+      "description": "Create a new pl ledger account record in Pennylane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/external/v2/ledger_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled accounts"
+          },
+          "number": {
+            "type": "string",
+            "description": "PCG account number"
+          },
+          "label": {
+            "type": "string",
+            "description": "Account title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "number",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pl_ledger_account",
+      "title": "Update Pennylane pl ledger account",
+      "description": "Update fields on an existing Pennylane pl ledger account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/external/v2/ledger_accounts/{pl_ledger_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled accounts"
+          },
+          "pl_ledger_account_id": {
+            "type": "string",
+            "description": "Pennylane pl ledger account identifier"
+          },
+          "number": {
+            "type": "string",
+            "description": "PCG account number"
+          },
+          "label": {
+            "type": "string",
+            "description": "Account title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "pl_ledger_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pl_journal_entries",
+      "title": "List Pennylane pl journal entries",
+      "description": "Retrieve a paginated list of pl journal entries from Pennylane.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/external/v2/ledger_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pl journal entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pl_journal_entry",
+      "title": "Get Pennylane pl journal entry",
+      "description": "Fetch full details for one Pennylane pl journal entry by pl_journal_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/external/v2/ledger_entries/{pl_journal_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pl_journal_entry_id": {
+            "type": "string",
+            "description": "Pennylane pl journal entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "pl_journal_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pl_journal_entry",
+      "title": "Create Pennylane pl journal entry",
+      "description": "Create a new pl journal entry record in Pennylane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/external/v2/ledger_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "Entry date"
+          },
+          "journal_id": {
+            "type": "string",
+            "description": "Accounting journal ID"
+          },
+          "ledger_entry_lines": {
+            "type": "array",
+            "description": "Balanced PCG lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "date",
+          "journal_id",
+          "ledger_entry_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pl_journal_entry",
+      "title": "Update Pennylane pl journal entry",
+      "description": "Update fields on an existing Pennylane pl journal entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/external/v2/ledger_entries/{pl_journal_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pl_journal_entry_id": {
+            "type": "string",
+            "description": "Pennylane pl journal entry identifier"
+          },
+          "date": {
+            "type": "string",
+            "description": "Entry date"
+          },
+          "journal_id": {
+            "type": "string",
+            "description": "Accounting journal ID"
+          },
+          "ledger_entry_lines": {
+            "type": "array",
+            "description": "Balanced PCG lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "pl_journal_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "finalize_pl_invoice",
+      "title": "Finalize Pennylane Invoice",
+      "description": "Issue a Factur-X compliant invoice number on a draft Pennylane invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/external/v2/customer_invoices/{invoice_id}/finalize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Pennylane invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_pl_invoice",
+      "title": "Cancel Pennylane Draft Invoice",
+      "description": "Delete an unfinalized draft Pennylane customer invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/external/v2/customer_invoices/{invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Draft invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.pennylane.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

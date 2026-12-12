@@ -44,6 +44,7 @@ import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvi
 import {
   environmentVersionsKey,
   useEnvironmentVersions,
+  useNudges,
 } from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
 import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
@@ -99,6 +100,7 @@ import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import BuildStoppedStrip from "./BuildStoppedStrip";
 import {
+  HELD_FOR_CHECK_STAGE,
   buildStartTime,
   designBuildStep,
   designStartTime,
@@ -602,11 +604,21 @@ export default function EnvironmentWorkspace() {
         events: jobEvents,
         outputs: jobQuery.data?.stage_outputs,
         designApproved: Boolean(env?.designApproved),
+        metadata,
       })
     : null;
+  const stoppedCopy = stopStep?.held
+    ? CONSOLE_COPY.stoppedUnstarted
+    : CONSOLE_COPY.stopped;
   const buildVersions = useEnvironmentVersions(envId, {
     enabled: backed && building && Boolean(env?.versioning?.enabled),
   });
+  const stoppedNudges = useNudges(envId, {
+    enabled:
+      backed && Boolean(stopStep) && Boolean(env?.versioning?.nudges_enabled),
+  });
+  const pendingOffer = stoppedNudges.data?.pendingEnvironment;
+  const newerOffer = pendingOffer?.facts?.firstBuild ? pendingOffer : null;
   const landed = landedOf(env, liveStep || stopStep, {
     versions:
       Boolean(stopStep) ||
@@ -1454,6 +1466,11 @@ export default function EnvironmentWorkspace() {
           readsAgent={readsAgent}
           brief={design?.requirements}
           onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
+          heldFor={
+            buildStage === HELD_FOR_CHECK_STAGE
+              ? metadata.agent_check_hold?.version_label || ""
+              : undefined
+          }
         />
       )}
       {building && sourcedReview && (
@@ -1490,6 +1507,7 @@ export default function EnvironmentWorkspace() {
               ? () => openBuildLogs(firstErrorOf(buildLog)?.line?.id || null)
               : undefined
           }
+          newerOffer={newerOffer}
         />
       )}
       {!designBuilds && designPanel}
@@ -1566,7 +1584,7 @@ export default function EnvironmentWorkspace() {
                 frozenReason={
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
-                      ? CONSOLE_COPY.stopped
+                      ? stoppedCopy
                       : BUILD_QUESTION_COPY.composerBuildFrozen
                     : chat.frozenReason
                 }
@@ -1586,8 +1604,10 @@ export default function EnvironmentWorkspace() {
                 emptyMessage={
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
-                      ? CONSOLE_COPY.stopped
-                      : CONSOLE_COPY.emptyBuilding
+                      ? stoppedCopy
+                      : buildStage === HELD_FOR_CHECK_STAGE
+                        ? CONSOLE_COPY.emptyHeld
+                        : CONSOLE_COPY.emptyBuilding
                     : undefined
                 }
                 answerWithOptions={chat.answerWithOptions}

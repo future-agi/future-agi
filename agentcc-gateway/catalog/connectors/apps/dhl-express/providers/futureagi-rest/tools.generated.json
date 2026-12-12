@@ -1,0 +1,622 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.dhl.com/api-reference/dhl-express-mydhl-api",
+    "sha256": "832d5cdf7f6b9826dac4ff43edefa1d5c598a4aecaa48767fb05727a88c40984"
+  },
+  "tools": [
+    {
+      "name": "list_dhl_shipments",
+      "title": "List DHL Express dhl shipments",
+      "description": "Retrieve a paginated list of dhl shipments from DHL Express.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dhl shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dhl_shipment",
+      "title": "Get DHL Express dhl shipment",
+      "description": "Fetch full details for one DHL Express dhl shipment by waybill_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/shipments/{waybill_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "waybill_number": {
+            "type": "string",
+            "description": "DHL Express dhl shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "waybill_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dhl_shipment",
+      "title": "Create DHL Express dhl shipment",
+      "description": "Create a new dhl shipment record in DHL Express.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/mydhlapi/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "description": "DHL product code e.g. P Worldwide Express"
+          },
+          "shipper_country": {
+            "type": "string",
+            "description": "Origin ISO country"
+          },
+          "receiver_country": {
+            "type": "string",
+            "description": "Destination ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "product_code",
+          "shipper_country",
+          "receiver_country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dhl_shipment",
+      "title": "Delete DHL Express dhl shipment",
+      "description": "Permanently delete a dhl shipment from DHL Express.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/mydhlapi/shipments/{waybill_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "waybill_number": {
+            "type": "string",
+            "description": "DHL Express dhl shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "waybill_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dhl_pickups",
+      "title": "List DHL Express dhl pickups",
+      "description": "Retrieve a paginated list of dhl pickups from DHL Express.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/pickups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dhl pickups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dhl_pickup",
+      "title": "Get DHL Express dhl pickup",
+      "description": "Fetch full details for one DHL Express dhl pickup by dispatch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/pickups/{dispatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dispatch_id": {
+            "type": "string",
+            "description": "DHL Express dhl pickup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "dispatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dhl_pickup",
+      "title": "Create DHL Express dhl pickup",
+      "description": "Create a new dhl pickup record in DHL Express.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/mydhlapi/pickups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "planned_pickup_time": {
+            "type": "string",
+            "description": "ISO courier arrival time"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "DHL Express account number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "planned_pickup_time",
+          "account_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dhl_pickup",
+      "title": "Update DHL Express dhl pickup",
+      "description": "Update fields on an existing DHL Express dhl pickup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/mydhlapi/pickups/{dispatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dispatch_id": {
+            "type": "string",
+            "description": "DHL Express dhl pickup identifier"
+          },
+          "planned_pickup_time": {
+            "type": "string",
+            "description": "ISO courier arrival time"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "DHL Express account number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "dispatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dhl_pickup",
+      "title": "Delete DHL Express dhl pickup",
+      "description": "Permanently delete a dhl pickup from DHL Express.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/mydhlapi/pickups/{dispatch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dispatch_id": {
+            "type": "string",
+            "description": "DHL Express dhl pickup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "dispatch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_service_points",
+      "title": "List DHL Express service points",
+      "description": "Retrieve a paginated list of service points from DHL Express.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/servicepoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum service points per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_service_point",
+      "title": "Get DHL Express service point",
+      "description": "Fetch full details for one DHL Express service point by service_point_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/servicepoints/{service_point_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_point_id": {
+            "type": "string",
+            "description": "DHL Express service point identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "service_point_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_service_points",
+      "title": "Search DHL Express service points",
+      "description": "Search and filter DHL Express service points by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/servicepoints/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for service points"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_customs_invoices",
+      "title": "List DHL Express customs invoices",
+      "description": "Retrieve a paginated list of customs invoices from DHL Express.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/shipments/{waybill_number}/upload-invoice-data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "waybill_number": {
+            "type": "string",
+            "description": "DHL Air Waybill number"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum customs invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "waybill_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_customs_invoice",
+      "title": "Get DHL Express customs invoice",
+      "description": "Fetch full details for one DHL Express customs invoice by invoice_ref.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/shipments/{waybill_number}/upload-invoice-data/{invoice_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "waybill_number": {
+            "type": "string",
+            "description": "DHL Air Waybill number"
+          },
+          "invoice_ref": {
+            "type": "string",
+            "description": "DHL Express customs invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "waybill_number",
+          "invoice_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_customs_invoice",
+      "title": "Create DHL Express customs invoice",
+      "description": "Create a new customs invoice record in DHL Express.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/mydhlapi/shipments/{waybill_number}/upload-invoice-data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "waybill_number": {
+            "type": "string",
+            "description": "DHL Air Waybill number"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "HS-coded customs commodity lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "waybill_number",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "calculate_landed_cost",
+      "title": "Calculate DHL international landed cost",
+      "description": "Estimate import duties, VAT, brokerage fees, and express freight charges.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/mydhlapi/landed-cost"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "origin_country": {
+            "type": "string",
+            "description": "ISO origin country"
+          },
+          "dest_country": {
+            "type": "string",
+            "description": "ISO destination country"
+          },
+          "items": {
+            "type": "array",
+            "description": "HS codes and declared values",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "origin_country",
+          "dest_country",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dhl_pod_image",
+      "title": "Download DHL proof of delivery",
+      "description": "Retrieve signed delivery receipt PDF for a completed DHL waybill.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/mydhlapi/shipments/{waybill_number}/proof-of-delivery"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "waybill_number": {
+            "type": "string",
+            "description": "DHL waybill number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://express.api.dhl.com",
+        "required": [
+          "waybill_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

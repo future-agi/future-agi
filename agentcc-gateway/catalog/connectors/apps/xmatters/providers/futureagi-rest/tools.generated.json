@@ -1,0 +1,707 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.xmatters.com/xmapi/",
+    "sha256": "b4b80916ce29e7c6661e0be8b23676f4eaba9bcedaef223e1f81117927fbcffc"
+  },
+  "tools": [
+    {
+      "name": "list_xm_events",
+      "title": "List Everbridge xMatters xm events",
+      "description": "Retrieve a paginated list of xm events from Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_event",
+      "title": "Get Everbridge xMatters xm event",
+      "description": "Fetch full details for one Everbridge xMatters xm event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Everbridge xMatters xm event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_event",
+      "title": "Create Everbridge xMatters xm event",
+      "description": "Create a new xm event record in Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/xm/1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "priority": {
+            "type": "string",
+            "description": "LOW, MEDIUM, or HIGH"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Target groups or users",
+            "items": {
+              "type": "string"
+            }
+          },
+          "properties": {
+            "type": "object",
+            "description": "Form payload fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "priority",
+          "recipients",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xm_groups",
+      "title": "List Everbridge xMatters xm groups",
+      "description": "Retrieve a paginated list of xm groups from Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_group",
+      "title": "Get Everbridge xMatters xm group",
+      "description": "Fetch full details for one Everbridge xMatters xm group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Everbridge xMatters xm group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_group",
+      "title": "Create Everbridge xMatters xm group",
+      "description": "Create a new xm group record in Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/xm/1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "targetName": {
+            "type": "string",
+            "description": "Resolver group name"
+          },
+          "recipientType": {
+            "type": "string",
+            "description": "GROUP"
+          },
+          "description": {
+            "type": "string",
+            "description": "Group purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "targetName",
+          "recipientType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xm_group",
+      "title": "Update Everbridge xMatters xm group",
+      "description": "Update fields on an existing Everbridge xMatters xm group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/xm/1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Everbridge xMatters xm group identifier"
+          },
+          "targetName": {
+            "type": "string",
+            "description": "Resolver group name"
+          },
+          "recipientType": {
+            "type": "string",
+            "description": "GROUP"
+          },
+          "description": {
+            "type": "string",
+            "description": "Group purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_group",
+      "title": "Delete Everbridge xMatters xm group",
+      "description": "Permanently delete a xm group from Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/xm/1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Everbridge xMatters xm group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xm_shifts",
+      "title": "List Everbridge xMatters xm shifts",
+      "description": "Retrieve a paginated list of xm shifts from Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/groups/{group_id}/shifts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Group UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm shifts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_shift",
+      "title": "Get Everbridge xMatters xm shift",
+      "description": "Fetch full details for one Everbridge xMatters xm shift by shift_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/groups/{group_id}/shifts/{shift_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Group UUID"
+          },
+          "shift_id": {
+            "type": "string",
+            "description": "Everbridge xMatters xm shift identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "group_id",
+          "shift_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_shift",
+      "title": "Create Everbridge xMatters xm shift",
+      "description": "Create a new xm shift record in Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/xm/1/groups/{group_id}/shifts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Group UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "On-call shift name"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO shift start"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "group_id",
+          "name",
+          "start",
+          "timezone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_shift",
+      "title": "Delete Everbridge xMatters xm shift",
+      "description": "Permanently delete a xm shift from Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/xm/1/groups/{group_id}/shifts/{shift_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Group UUID"
+          },
+          "shift_id": {
+            "type": "string",
+            "description": "Everbridge xMatters xm shift identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "group_id",
+          "shift_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xm_services",
+      "title": "List Everbridge xMatters xm services",
+      "description": "Retrieve a paginated list of xm services from Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_service",
+      "title": "Get Everbridge xMatters xm service",
+      "description": "Fetch full details for one Everbridge xMatters xm service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Everbridge xMatters xm service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_service",
+      "title": "Create Everbridge xMatters xm service",
+      "description": "Create a new xm service record in Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/xm/1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "targetName": {
+            "type": "string",
+            "description": "Service catalog name"
+          },
+          "tier": {
+            "type": "string",
+            "description": "Gold, Silver, or Bronze"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "targetName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_service",
+      "title": "Delete Everbridge xMatters xm service",
+      "description": "Permanently delete a xm service from Everbridge xMatters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/xm/1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Everbridge xMatters xm service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_xm_event",
+      "title": "Terminate xMatters alert event",
+      "description": "Stop all active escalations and notifications for an xMatters event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/xm/1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Event UUID"
+          },
+          "status": {
+            "type": "string",
+            "description": "TERMINATED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_xm_who_is_oncall",
+      "title": "Query xMatters current on-call",
+      "description": "Retrieve active primary and backup on-call responders for groups.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/xm/1/on-call"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "groups": {
+            "type": "string",
+            "description": "Comma-separated group names"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "groups"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_event_audit",
+      "title": "Suspend xMatters event notifications",
+      "description": "Suspend outbound alerts for a noisy xMatters event stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/xm/1/events/{event_id}/suspend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Event UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xmatters.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

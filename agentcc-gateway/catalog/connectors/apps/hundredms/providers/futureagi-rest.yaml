@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "hundredms"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/hundredms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "100ms API key"
+      help: "API credential from your 100ms developer settings."
+      helpUrl: "https://www.100ms.live/docs/server-side/v2/api-reference/overview"
+  verify:
+    tool: "list_hms_rooms"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.100ms.live/docs/server-side/v2/api-reference/overview"
+    format: "openapi-3"
+    sha256: "0fecf6dc26ceee140be8f69f1a3348df34b9befe4a49c195faf12531dfa6b6e4"
+    licence: "Vendor API specification at 100ms.live"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.100ms.live/docs/server-side/v2/api-reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

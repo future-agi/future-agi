@@ -13,8 +13,8 @@ const KEYS = '/agentcc/api-keys/';
 const REQUEST_LOGS = '/agentcc/request-logs/';
 // paths.dashboard.gateway.logs.
 const LOGS_ROUTE = '/dashboard/gateway/logs';
-// docker-compose.distributed.yml default admin token, as in GW-E2E-004.
-const ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
+// The stack's generated gateway admin token (bin/e2e), as in GW-E2E-004.
+const ADMIN_TOKEN = E2E.gatewayAdminToken;
 // agentcc-gateway/internal/middleware/requestid.go; stored as agentcc_request_log.request_id.
 const REQUEST_ID_HEADER = 'x-agentcc-request-id';
 // The gateway posts each request log to the backend webhook; the poll absorbs its flush interval.

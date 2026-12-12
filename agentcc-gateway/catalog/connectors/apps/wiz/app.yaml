@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wiz"
+version: "1.0.0"
+name: "Wiz"
+description: "Agentless CNAPP mapping cloud risks, vulnerabilities, IAM paths, and toxic combinations."
+vendor:
+  name: "Wiz"
+  domains:
+    - "wiz.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cnapp"
+  - "cspm"
+  - "security"
+tags:
+  - "wiz"
+  - "cloud-security"
+  - "security-graph"
+  - "kspm"
+docsUrl: "https://docs.wiz.io/wiz-docs/docs/using-the-wiz-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.wiz.io/wiz-docs/docs/using-the-wiz-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

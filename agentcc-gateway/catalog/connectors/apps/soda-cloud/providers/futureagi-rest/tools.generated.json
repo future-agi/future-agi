@@ -1,0 +1,657 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.soda.io",
+    "sha256": "fb857d16a25779a1c68744b075aa9d51a037dd6806bdccd929986b913e30497b"
+  },
+  "tools": [
+    {
+      "name": "list_sodacl_checks",
+      "title": "List Soda Cloud sodacl checks",
+      "description": "Retrieve a paginated list of sodacl checks from Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sodacl checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sodacl_check",
+      "title": "Get Soda Cloud sodacl check",
+      "description": "Fetch full details for one Soda Cloud sodacl check by sodacl_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/checks/{sodacl_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sodacl_check_id": {
+            "type": "string",
+            "description": "Soda Cloud sodacl check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "sodacl_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sodacl_check",
+      "title": "Create Soda Cloud sodacl check",
+      "description": "Create a new sodacl check record in Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Check name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "definition": {
+            "type": "string",
+            "description": "SodaCL check expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "name",
+          "dataset_id",
+          "definition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sodacl_check",
+      "title": "Update Soda Cloud sodacl check",
+      "description": "Update fields on an existing Soda Cloud sodacl check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/checks/{sodacl_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sodacl_check_id": {
+            "type": "string",
+            "description": "Soda Cloud sodacl check identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Check name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "definition": {
+            "type": "string",
+            "description": "SodaCL check expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "sodacl_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sodacl_check",
+      "title": "Delete Soda Cloud sodacl check",
+      "description": "Permanently delete a sodacl check from Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/checks/{sodacl_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sodacl_check_id": {
+            "type": "string",
+            "description": "Soda Cloud sodacl check identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "sodacl_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_monitored_datasets",
+      "title": "List Soda Cloud monitored datasets",
+      "description": "Retrieve a paginated list of monitored datasets from Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum monitored datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_monitored_dataset",
+      "title": "Get Soda Cloud monitored dataset",
+      "description": "Fetch full details for one Soda Cloud monitored dataset by monitored_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/datasets/{monitored_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitored_dataset_id": {
+            "type": "string",
+            "description": "Soda Cloud monitored dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "monitored_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_monitored_dataset",
+      "title": "Create Soda Cloud monitored dataset",
+      "description": "Create a new monitored dataset record in Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "datasource_id": {
+            "type": "string",
+            "description": "Datasource UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "name",
+          "datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_monitored_dataset",
+      "title": "Update Soda Cloud monitored dataset",
+      "description": "Update fields on an existing Soda Cloud monitored dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/datasets/{monitored_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitored_dataset_id": {
+            "type": "string",
+            "description": "Soda Cloud monitored dataset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "datasource_id": {
+            "type": "string",
+            "description": "Datasource UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "monitored_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quality_incidents",
+      "title": "List Soda Cloud quality incidents",
+      "description": "Retrieve a paginated list of quality incidents from Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quality incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quality_incident",
+      "title": "Get Soda Cloud quality incident",
+      "description": "Fetch full details for one Soda Cloud quality incident by quality_incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/incidents/{quality_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quality_incident_id": {
+            "type": "string",
+            "description": "Soda Cloud quality incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "quality_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quality_incident",
+      "title": "Create Soda Cloud quality incident",
+      "description": "Create a new quality incident record in Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Incident summary"
+          },
+          "severity": {
+            "type": "string",
+            "description": "minor, major, or critical"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "title",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quality_incident",
+      "title": "Update Soda Cloud quality incident",
+      "description": "Update fields on an existing Soda Cloud quality incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/incidents/{quality_incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quality_incident_id": {
+            "type": "string",
+            "description": "Soda Cloud quality incident identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Incident summary"
+          },
+          "severity": {
+            "type": "string",
+            "description": "minor, major, or critical"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "quality_incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scan_definitions",
+      "title": "List Soda Cloud scan definitions",
+      "description": "Retrieve a paginated list of scan definitions from Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scan definitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scan_definition",
+      "title": "Get Soda Cloud scan definition",
+      "description": "Fetch full details for one Soda Cloud scan definition by scan_definition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scans/{scan_definition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_definition_id": {
+            "type": "string",
+            "description": "Soda Cloud scan definition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "scan_definition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scan_definition",
+      "title": "Create Soda Cloud scan definition",
+      "description": "Create a new scan definition record in Soda Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Scan definition name"
+          },
+          "schedule": {
+            "type": "string",
+            "description": "Cron schedule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "name",
+          "schedule"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_soda_scan",
+      "title": "Trigger Soda quality scan",
+      "description": "Run an immediate SodaCL data quality scan against a dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scans/{scan_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_id": {
+            "type": "string",
+            "description": "Scan definition ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_quality_incident",
+      "title": "Resolve Soda quality incident",
+      "description": "Close a data quality incident with resolution notes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/incidents/{incident_id}/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          },
+          "resolution_note": {
+            "type": "string",
+            "description": "Root cause summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.soda.io",
+        "required": [
+          "incident_id",
+          "resolution_note"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

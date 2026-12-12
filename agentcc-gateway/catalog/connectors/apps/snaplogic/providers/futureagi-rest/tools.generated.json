@@ -1,0 +1,644 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs-snaplogic.atlassian.net",
+    "sha256": "7beab6a6b0f2e6ed06627b0e9c51d463712192501c88a35f0ff94d47157d56ef"
+  },
+  "tools": [
+    {
+      "name": "list_snap_tasks",
+      "title": "List SnapLogic snap tasks",
+      "description": "Retrieve a paginated list of snap tasks from SnapLogic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum snap tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_snap_task",
+      "title": "Get SnapLogic snap task",
+      "description": "Fetch full details for one SnapLogic snap task by snap_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/tasks/{snap_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snap_task_id": {
+            "type": "string",
+            "description": "SnapLogic snap task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "snap_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_snap_task",
+      "title": "Create SnapLogic snap task",
+      "description": "Create a new snap task record in SnapLogic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/rest/public/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Task name"
+          },
+          "pipeline_path": {
+            "type": "string",
+            "description": "Project pipeline path"
+          },
+          "snaplex_path": {
+            "type": "string",
+            "description": "Execution Snaplex path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "name",
+          "pipeline_path",
+          "snaplex_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_snap_task",
+      "title": "Update SnapLogic snap task",
+      "description": "Update fields on an existing SnapLogic snap task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/rest/public/tasks/{snap_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snap_task_id": {
+            "type": "string",
+            "description": "SnapLogic snap task identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Task name"
+          },
+          "pipeline_path": {
+            "type": "string",
+            "description": "Project pipeline path"
+          },
+          "snaplex_path": {
+            "type": "string",
+            "description": "Execution Snaplex path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "snap_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_snap_task",
+      "title": "Delete SnapLogic snap task",
+      "description": "Permanently delete a snap task from SnapLogic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/rest/public/tasks/{snap_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snap_task_id": {
+            "type": "string",
+            "description": "SnapLogic snap task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "snap_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_snaplex_nodes",
+      "title": "List SnapLogic snaplex nodes",
+      "description": "Retrieve a paginated list of snaplex nodes from SnapLogic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/snaplex"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum snaplex nodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_snaplex_node",
+      "title": "Get SnapLogic snaplex node",
+      "description": "Fetch full details for one SnapLogic snaplex node by snaplex_node_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/snaplex/{snaplex_node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snaplex_node_id": {
+            "type": "string",
+            "description": "SnapLogic snaplex node identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "snaplex_node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_snaplex_node",
+      "title": "Create SnapLogic snaplex node",
+      "description": "Create a new snaplex node record in SnapLogic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/rest/public/snaplex"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Snaplex cluster name"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Cloudplex or Groundplex"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "name",
+          "environment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_snaplex_node",
+      "title": "Update SnapLogic snaplex node",
+      "description": "Update fields on an existing SnapLogic snaplex node.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/rest/public/snaplex/{snaplex_node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snaplex_node_id": {
+            "type": "string",
+            "description": "SnapLogic snaplex node identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Snaplex cluster name"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Cloudplex or Groundplex"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "snaplex_node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_snap_pipelines",
+      "title": "List SnapLogic snap pipelines",
+      "description": "Retrieve a paginated list of snap pipelines from SnapLogic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_space": {
+            "type": "string",
+            "description": "Project space name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum snap pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_snap_pipeline",
+      "title": "Get SnapLogic snap pipeline",
+      "description": "Fetch full details for one SnapLogic snap pipeline by snap_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/pipelines/{snap_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_space": {
+            "type": "string",
+            "description": "Project space name"
+          },
+          "snap_pipeline_id": {
+            "type": "string",
+            "description": "SnapLogic snap pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "snap_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_snap_pipelines",
+      "title": "Search SnapLogic snap pipelines",
+      "description": "Search and filter SnapLogic snap pipelines by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/pipelines/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_space": {
+            "type": "string",
+            "description": "Project space name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for snap pipelines"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_task_executions",
+      "title": "List SnapLogic task executions",
+      "description": "Retrieve a paginated list of task executions from SnapLogic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/runtime/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_name": {
+            "type": "string",
+            "description": "Organization name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum task executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_task_execution",
+      "title": "Get SnapLogic task execution",
+      "description": "Fetch full details for one SnapLogic task execution by task_execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/runtime/executions/{task_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_name": {
+            "type": "string",
+            "description": "Organization name"
+          },
+          "task_execution_id": {
+            "type": "string",
+            "description": "SnapLogic task execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "task_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_task_executions",
+      "title": "Search SnapLogic task executions",
+      "description": "Search and filter SnapLogic task executions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/rest/public/runtime/executions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_name": {
+            "type": "string",
+            "description": "Organization name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for task executions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_triggered_task",
+      "title": "Invoke SnapLogic triggered task",
+      "description": "Execute a SnapLogic Triggered Task REST endpoint with input JSON.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/rest/public/api/1/rest/slsched/feed/{org}/{space}/{project}/{task}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "space": {
+            "type": "string",
+            "description": "Project space"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "task": {
+            "type": "string",
+            "description": "Triggered task name"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Input document"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "org",
+          "space",
+          "project",
+          "task"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_snap_execution",
+      "title": "Stop SnapLogic pipeline run",
+      "description": "Terminate a long-running SnapLogic pipeline execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/rest/public/runtime/{ruuid}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ruuid": {
+            "type": "string",
+            "description": "Runtime execution UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elastic.snaplogic.com",
+        "required": [
+          "ruuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

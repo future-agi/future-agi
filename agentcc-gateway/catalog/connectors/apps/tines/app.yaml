@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tines"
+version: "1.0.0"
+name: "Tines"
+description: "Smart, secure workflow automation platform built for SOC orchestration and incident response."
+vendor:
+  name: "Tines"
+  domains:
+    - "tines.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "soar"
+  - "automation"
+  - "security"
+tags:
+  - "tines"
+  - "secops"
+  - "stories"
+  - "workflows"
+docsUrl: "https://www.tines.com/api/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.tines.com/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
