@@ -409,6 +409,15 @@ def _empty_workspace_archive() -> bytes:
     return stream.getvalue()
 
 
+_AUTHORING_DURATION_EXPORT = "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"
+
+
+def _authoring_duration_export() -> str:
+    # The setting holds the duration derived to fit the provider's lifetime limit; the
+    # copied operator variable can be raw or absent.
+    return str(int(getattr(settings, _AUTHORING_DURATION_EXPORT, 3600)))
+
+
 def _authoring_ttl_seconds(provider_name: str | None = None) -> int:
     if provider_name == "daytona":
         return max(
@@ -5642,11 +5651,7 @@ class HostedHarnessGateway:
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
             # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
             # default, not the authoring budget this deployment sized the sandbox for.
-            authoring_exports["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] = str(
-                int(
-                    getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
-                )
-            )
+            authoring_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 authoring_exports["PYTHONPATH"] = "/work/alk-src"
             provider_profile_args = (
@@ -6261,6 +6266,7 @@ class HostedHarnessGateway:
         }
         chat_exports["PATH"] = _CHAT_RUNTIME_PATH
         chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
+        chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
         if overlay is not None:
             chat_exports["PYTHONPATH"] = "/work/alk-chat-src"
         command = sandbox.process.execute_session_command(
@@ -6798,6 +6804,7 @@ class HostedHarnessGateway:
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
+            chat_exports[_AUTHORING_DURATION_EXPORT] = _authoring_duration_export()
             if overlay is not None:
                 chat_exports["PYTHONPATH"] = "/work/alk-src"
             command = sandbox.process.execute_session_command(
