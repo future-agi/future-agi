@@ -427,6 +427,23 @@ class EvalOrchestrator:
             lines.append("")
         return "\n".join(lines)
 
+    @staticmethod
+    def _resources_for_model(available: dict) -> dict:
+        """The resources as the model reads them. MCP tool entries leave out
+        their connector id, which only the tool dispatch uses."""
+        mcp_tools = available.get("mcp_tools")
+        if not isinstance(mcp_tools, list):
+            return available
+        return {
+            **available,
+            "mcp_tools": [
+                {k: v for k, v in tool.items() if k != "connector_id"}
+                if isinstance(tool, dict)
+                else tool
+                for tool in mcp_tools
+            ],
+        }
+
     def _build_user_prompt(self) -> str:
         available = self.scout_brief.get("available_resources", {}) or {}
         parts = [
@@ -459,7 +476,7 @@ class EvalOrchestrator:
             ),
             "",
             "## AVAILABLE RESOURCES",
-            json.dumps(available, indent=2),
+            json.dumps(self._resources_for_model(available), indent=2),
             "",
             "## AVAILABLE TOOLS",
             self._build_tools_description(self.tools),

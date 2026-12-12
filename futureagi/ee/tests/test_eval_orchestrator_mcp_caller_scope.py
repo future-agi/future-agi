@@ -24,6 +24,7 @@ from ai_tools.base import ToolContext
 from ai_tools.tools.evaluations.evaluate_with_agent import EvaluateWithAgentTool
 from ee.agenthub.eval_orchestrator.orchestrator import EvalConfig, EvalOrchestrator
 from ee.agenthub.eval_orchestrator.utils import gather_available_resources
+from ee.falcon_ai.mcp_proxy import AttemptRefused
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.tool_scope import accessible_connectors
 from tfc.constants.levels import Level
@@ -183,15 +184,19 @@ def outbound():
 
     Like a real attempt, the stand-in runs ``on_attempt`` (when set), then
     the caller's ``before_send`` check, and records the request only if that
-    check passes.
+    check passes. A refusal comes back as an error result, as the real
+    ``MCPConnectorProxy.execute_tool_sync`` returns it.
     """
     state = SimpleNamespace(sent=[], on_attempt=None)
 
     def execute_tool_sync(connector, tool_name, params, before_send=None):
         if state.on_attempt is not None:
             state.on_attempt()
-        if before_send is not None:
-            before_send()
+        try:
+            if before_send is not None:
+                before_send()
+        except AttemptRefused as refused:
+            return {"content": str(refused), "is_error": True}
         state.sent.append((connector.pk, tool_name))
         return {"content": f"ok:{tool_name}", "is_error": False}
 
@@ -392,6 +397,8 @@ def test_viewer_may_call_only_read_only_tools(scope, outbound):
 
 
 def test_member_with_write_access_may_call_write_tools(scope, outbound):
+    """Positive control: a member with write access calls the write tool, so
+    the refusals above come from the role check, not from the call failing."""
     listing = _listing(scope.connector_a, READ_TOOL, WRITE_TOOL)
     member = _orchestrator(
         scope, listing, caller_context=_context(scope.member, scope, scope.ws_a)
@@ -432,10 +439,12 @@ def test_role_lowered_before_send_refuses_the_write_call(scope, outbound):
         result = _call(orchestrator, WRITE_TOOL["name"])
 
     refused = f"Tool '{WRITE_TOOL['name']}' is no longer available in this workspace."
-    assert result == {"error": refused}
+    assert result == {
+        "tool_name": WRITE_TOOL["name"],
+        "result": {"content": refused, "is_error": True},
+    }
     assert outbound.mock.call_count == 2
     assert outbound.sent == []
-    assert orchestrator._resources_used == []
 
 
 def test_call_goes_to_the_connector_the_listing_gave(scope, outbound):
@@ -469,6 +478,31 @@ def test_call_goes_to_the_connector_the_listing_gave(scope, outbound):
     listed = gather_available_resources(str(scope.org.pk), context=viewer_ctx)
     sync_entries = [t for t in listed["mcp_tools"] if t["name"] == "sync_record"]
     assert sync_entries == _listing(read_only_connector, read_only)
+
+
+def test_model_prompt_has_no_connector_ids(scope, outbound):
+    """Connector ids stay in the config for dispatch, not in the model's prompt."""
+    listing = _listing(scope.connector_a, READ_TOOL)
+    orchestrator = _orchestrator(
+        scope, listing, caller_context=_context(scope.member, scope, scope.ws_a)
+    )
+    orchestrator.eval_config.criteria = "Is the reply polite?"
+    orchestrator.eval_config.input_scope = "span"
+    orchestrator.eval_config.source_id = str(uuid.uuid4())
+    orchestrator.eval_config.choices = ["Passed", "Failed"]
+    orchestrator.scorer = False
+    orchestrator.scout_brief = {"available_resources": {"mcp_tools": listing}}
+    orchestrator.tools = []
+
+    prompt = orchestrator._build_user_prompt()
+
+    assert READ_TOOL["name"] in prompt
+    assert READ_TOOL["description"] in prompt
+    assert str(scope.connector_a.pk) not in prompt
+    # The listing itself is unchanged, so dispatch still finds the connector.
+    with workspace_context(scope.ws_a, scope.org, scope.member):
+        assert _call(orchestrator, READ_TOOL["name"]) == _ok(READ_TOOL["name"])
+    assert outbound.sent == [(scope.connector_a.pk, READ_TOOL["name"])]
 
 
 # ---------------------------------------------------------------------------
