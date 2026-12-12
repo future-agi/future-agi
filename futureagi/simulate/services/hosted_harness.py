@@ -2882,6 +2882,13 @@ def rerun_calls_in_run(
     # Paused platform telephony refuses the re-run before any call row is reset, with
     # `auto` resolved from the credential names as the launch resolves it.
     _refuse_if_saved_telephony_paused(saved_payload or {})
+    from simulate.services.harness_usage import refuse_call_run_over_usage
+
+    # Refused as the Run endpoint refuses, before any call row is reset.
+    run_job = HostedHarnessJob.no_workspace_objects.select_related("environment").get(
+        id=job_id
+    )
+    refuse_call_run_over_usage(run_job.environment or run_job)
     # The job and run turn terminal before the previous gateway workflow returns, and
     # starting its id again while it is still exiting would attach to it, not launch.
     try:
@@ -3121,6 +3128,7 @@ def resume_run(
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_usage import (
         is_cloud_billing_active,
+        refuse_call_run_over_usage,
         resolve_run_limit,
     )
     from simulate.services.harness_versioning.backfill import effective_runtime
@@ -3137,6 +3145,8 @@ def resume_run(
         )
 
     _refuse_if_saved_telephony_paused(initial_job.payload or {})
+    # A run stopped by the plan limit stays stopped until the plan allows calls again.
+    refuse_call_run_over_usage(initial_job.environment or initial_job)
     base_url = _require_public_base_url()
     try:
         workflow_running = hosted_harness_gateway_workflow_running(str(initial_job.id))
