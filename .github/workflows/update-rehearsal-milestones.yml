@@ -77,14 +77,14 @@ jobs:
         with:
           name: source-snapshot-m1-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ~/fagi-upd-e2e-driver-m1-plan-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            ~/fagi-upd-e2e-driver-m1-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            !**/recovery.json
-            !**/snapshot-recovery.json
-            !**/inventory.json
-            !**/snapshot-inventory.json
-            !**/op-*-intent.json
-            !**/op-*-result.json
+            ~/fagi-upd-e2e-driver-m1-plan-${{ github.run_id }}-${{ github.run_attempt }}/job-plan.json
+            ~/fagi-upd-e2e-driver-m1-plan-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-driver-m1-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-driver-m1-${{ github.run_id }}-${{ github.run_attempt }}/snapshot-proof.json
+            ~/fagi-upd-e2e-driver-m1-${{ github.run_id }}-${{ github.run_attempt }}/snapshot-backup-seal.json
+            ~/fagi-upd-e2e-driver-m1-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
+            ~/fagi-upd-e2e-driver-m1-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics.json
+            ~/fagi-upd-e2e-driver-m1-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-failure.json
           if-no-files-found: warn
           retention-days: 7
           compression-level: 6
@@ -140,14 +140,13 @@ jobs:
         with:
           name: target-readiness-m2-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ~/fagi-upd-e2e-m2-plan-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            ~/fagi-upd-e2e-m2-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            !**/recovery.json
-            !**/snapshot-recovery.json
-            !**/inventory.json
-            !**/snapshot-inventory.json
-            !**/op-*-intent.json
-            !**/op-*-result.json
+            ~/fagi-upd-e2e-m2-plan-${{ github.run_id }}-${{ github.run_attempt }}/job-plan.json
+            ~/fagi-upd-e2e-m2-plan-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-m2-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-m2-${{ github.run_id }}-${{ github.run_attempt }}/target-success-decision.json
+            ~/fagi-upd-e2e-m2-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
+            ~/fagi-upd-e2e-m2-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics.json
+            ~/fagi-upd-e2e-m2-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-failure.json
           if-no-files-found: warn
           retention-days: 7
           compression-level: 6
@@ -203,15 +202,14 @@ jobs:
         with:
           name: failure-restore-m3-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ~/fagi-upd-e2e-m3-failure-plan-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            ~/fagi-upd-e2e-m3-failure-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            ~/fagi-upd-e2e-m3-failure-${{ github.run_id }}-${{ github.run_attempt }}/authority/*.json
-            !**/recovery.json
-            !**/snapshot-recovery.json
-            !**/inventory.json
-            !**/snapshot-inventory.json
-            !**/op-*-intent.json
-            !**/op-*-result.json
+            ~/fagi-upd-e2e-m3-failure-plan-${{ github.run_id }}-${{ github.run_attempt }}/job-plan.json
+            ~/fagi-upd-e2e-m3-failure-plan-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-m3-failure-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-m3-failure-${{ github.run_id }}-${{ github.run_attempt }}/restore-result.json
+            ~/fagi-upd-e2e-m3-failure-${{ github.run_id }}-${{ github.run_attempt }}/genuine-tree-equality.json
+            ~/fagi-upd-e2e-m3-failure-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
+            ~/fagi-upd-e2e-m3-failure-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics.json
+            ~/fagi-upd-e2e-m3-failure-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-failure.json
           if-no-files-found: warn
           retention-days: 7
           compression-level: 6
@@ -267,17 +265,14 @@ jobs:
         with:
           name: interruption-restore-m3-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ~/fagi-upd-e2e-m3-interruption-plan-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/authority/*.json
-            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/interruption-*/*.json
-            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/interruption-*/authority/*.json
-            !**/recovery.json
-            !**/snapshot-recovery.json
-            !**/inventory.json
-            !**/snapshot-inventory.json
-            !**/op-*-intent.json
-            !**/op-*-result.json
+            ~/fagi-upd-e2e-m3-interruption-plan-${{ github.run_id }}-${{ github.run_attempt }}/job-plan.json
+            ~/fagi-upd-e2e-m3-interruption-plan-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/interruption-summary.json
+            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/interruption-*/diagnostics.json
+            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
+            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics.json
+            ~/fagi-upd-e2e-m3-interruption-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-failure.json
           if-no-files-found: warn
           retention-days: 7
           compression-level: 6
@@ -333,15 +328,21 @@ jobs:
         with:
           name: backup-integrity-m3-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ~/fagi-upd-e2e-m3-integrity-plan-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/*.json
-            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/authority/*.json
-            !**/recovery.json
-            !**/snapshot-recovery.json
-            !**/inventory.json
-            !**/snapshot-inventory.json
-            !**/op-*-intent.json
-            !**/op-*-result.json
+            ~/fagi-upd-e2e-m3-integrity-plan-${{ github.run_id }}-${{ github.run_attempt }}/job-plan.json
+            ~/fagi-upd-e2e-m3-integrity-plan-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/milestone.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/backup-integrity-result.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/genuine-tree-equality.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/integrity-truncated_archive.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/integrity-substituted_archive.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/integrity-tampered_archive.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/integrity-truncated_inventory.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/integrity-substituted_inventory.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/integrity-tampered_inventory.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/integrity-tampered_members.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics.json
+            ~/fagi-upd-e2e-m3-integrity-${{ github.run_id }}-${{ github.run_attempt }}/cleanup-failure.json
           if-no-files-found: warn
           retention-days: 7
           compression-level: 6
