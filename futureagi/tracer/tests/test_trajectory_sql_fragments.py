@@ -81,6 +81,13 @@ def test_the_production_scopes_predicates_and_identifiers_are_accepted():
     )
     assert _relation(project_sql=BOUND, span_scope_sql=NESTED_OR)
     assert _join(project_sql=BOUND, alias="s", join_alias="lc_join")
+    assert _join(
+        project_sql=BOUND,
+        alias=cluster_rca_spans._RCA_ROWS,
+        join_alias="lc_in",
+        span_scope_sql=cluster_rca_spans._RCA_TRACE_SCOPE,
+        row_scope_sql=cluster_rca_spans._RCA_ROW_SCOPE,
+    )
     for alias in ("", "s", "rs", "session_message_rows"):
         assert trajectory_sql.side_is_inline_sql(SIDE, alias)
     # The RCA dev predicates must be registered: the guard takes them as
@@ -142,6 +149,8 @@ def test_an_unbounded_project_keeps_its_own_refusal():
 def test_an_unregistered_scope_is_refused(kwargs):
     with pytest.raises(ValueError, match="scope_fragment"):
         _predicate(project_sql=BOUND, **kwargs)
+    with pytest.raises(ValueError, match="scope_fragment"):
+        _join(project_sql=BOUND, alias="s", **kwargs)
     if "row_scope_sql" not in kwargs:
         with pytest.raises(ValueError, match="scope_fragment"):
             _relation(project_sql=BOUND, **kwargs)
