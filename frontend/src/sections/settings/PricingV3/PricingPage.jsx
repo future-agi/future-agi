@@ -878,10 +878,23 @@ export default function PricingPage() {
   const removeMutation = useMutation({
     mutationFn: (plan) =>
       axios.post(endpoints.settings.v2.removeAddon, { plan }),
-    onSuccess: () => {
-      enqueueSnackbar("Add-on will be removed at end of billing period", {
-        variant: "info",
-      });
+    onSuccess: (res, plan) => {
+      const action = res?.data?.result?.action;
+      const removedImmediately =
+        plan === "security_pack" ||
+        (typeof action === "string" &&
+          action !== "cancel_scheduled" &&
+          action !== "already_scheduled");
+      enqueueSnackbar(
+        removedImmediately
+          ? plan === "security_pack"
+            ? "Security Pack removed immediately. Prorated credit will appear on your next invoice."
+            : "Add-on removed immediately. Prorated credit will appear on your next invoice."
+          : "Add-on will be removed at end of billing period",
+        {
+          variant: "info",
+        },
+      );
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -1884,6 +1897,7 @@ export default function PricingPage() {
           )}
           {addonDialog.action === "remove" && (
             <Box
+              data-testid="addon-remove-timing-notice"
               sx={{
                 borderRadius: "4px",
                 bgcolor: (theme) => alpha(theme.palette.warning.main, 0.06),
@@ -1898,8 +1912,9 @@ export default function PricingPage() {
                 color="text.secondary"
                 fontWeight={"500"}
               >
-                Your add-on will remain active until the end of the current
-                billing period
+                {addonDialog.plan === "security_pack"
+                  ? "Removing Security Pack turns off SAML SSO, custom roles, PII masking, IP allow-listing, and audit-log export immediately. Unused time is prorated on your next invoice."
+                  : "Your add-on will remain active until the end of the current billing period"}
               </Typography>
             </Box>
           )}

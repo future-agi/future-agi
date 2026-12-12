@@ -285,7 +285,7 @@ export default function AddOnsSection({
           testId="security-pack-card"
           icon="solar:shield-check-linear"
           name={securityPack.name}
-          description="SAML SSO, SCIM, HIPAA BAA, custom roles, PII masking, audit-log export"
+          description="SAML SSO, HIPAA BAA, custom roles, PII masking, audit-log export"
           priceLabel={securityPack.priceLabel}
           state={securityState}
           activeLabel="Active"
@@ -361,12 +361,12 @@ export function AddOnDialog({
   if (isSecurity && adding) {
     title = `Add Security Pack (${usd(securityPack.monthlyFeeUsd).replace(".00", "")}/mo)`;
     action = `Add for ${usd(securityPack.monthlyFeeUsd)}/mo`;
-    body = `Adds SAML single sign-on, SCIM, a HIPAA BAA, custom roles, PII masking, IP allow-listing and audit-log export to your Business plan. ${usd(securityPack.monthlyFeeUsd)}/mo is added to your next invoice.`;
+    body = `Adds SAML single sign-on, a HIPAA BAA, custom roles, PII masking, IP allow-listing and audit-log export to your Business plan. ${usd(securityPack.monthlyFeeUsd)}/mo is added to your next invoice.`;
   } else if (isSecurity) {
     title = "Remove Security Pack?";
     action = "Remove";
     body =
-      "SSO, SCIM, the HIPAA BAA and the other Security Pack controls turn off now, and the pack is no longer on your next invoice.";
+      "SAML SSO, the HIPAA BAA, custom roles, PII masking, IP allow-listing, and audit-log export turn off immediately. Unused time is prorated on your next invoice.";
   } else if (adding) {
     const next = poolCount + 1;
     title = `Add ${warmPool.name} (${usd(warmPool.monthlyFeeUsd).replace(".00", "")}/mo)`;

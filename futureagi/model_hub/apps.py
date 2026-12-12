@@ -72,6 +72,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "omega_hub_retention",
         "omega_hub_rules_notify",
         "omega_hub_storage",
+        "sync_billing_config",
         "sync_v2_security_entitlements",
         "provision_grouping_features",
         "enable_sampled_grouping",

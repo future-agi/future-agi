@@ -803,4 +803,64 @@ describe("PricingPage", () => {
     expect(screen.queryByText("Remove add-on")).not.toBeInTheDocument();
     expect(screen.queryByText(/Current: Enterprise/i)).not.toBeInTheDocument();
   });
+
+  it("shows immediate-removal and proration copy when removing Security Pack instead of end-of-period text", async () => {
+    const { enqueueSnackbar } = await import("notistack");
+    const { UNIFIED_PLANS, SECURITY_PACK_ADDON } = await import(
+      "../hostedSandboxPricing"
+    );
+    const staticText = JSON.stringify({ UNIFIED_PLANS, SECURITY_PACK_ADDON });
+    expect(staticText).not.toMatch(/\bSCIM\b/i);
+
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "business",
+          plan_v2: "business",
+          addons: [
+            {
+              key: "security_pack",
+              display_name: "Security Pack",
+              platform_fee_monthly: 250,
+              is_current: true,
+              features: {
+                has_saml_sso: true,
+                has_custom_roles: true,
+                has_audit_logs: true,
+              },
+            },
+          ],
+        },
+      },
+    });
+    mockPost.mockResolvedValueOnce({
+      data: { result: { action: "updated", plan: "security_pack" } },
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const removeBtn = await screen.findByRole("button", {
+      name: /Remove add-on/i,
+    });
+    fireEvent.click(removeBtn);
+
+    const notice = await screen.findByTestId("addon-remove-timing-notice");
+    expect(notice).toHaveTextContent(/turns off.*immediately/i);
+    expect(notice).toHaveTextContent(/prorated on your next invoice/i);
+    expect(notice.textContent).not.toMatch(
+      /remain active until the end of the current billing period/i,
+    );
+
+    const confirmBtn = screen.getByRole("button", { name: /^Remove$/i });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Security Pack removed immediately. Prorated credit will appear on your next invoice.",
+        expect.objectContaining({ variant: "info" }),
+      );
+    });
+  });
 });

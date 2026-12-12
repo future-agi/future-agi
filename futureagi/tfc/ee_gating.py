@@ -277,7 +277,7 @@ def _try_capability_service(
     try:
         from tfc.capabilities import service
         from tfc.capabilities.registry import is_registered
-    except Exception:
+    except ImportError:
         return False
 
     if not service.is_configured():

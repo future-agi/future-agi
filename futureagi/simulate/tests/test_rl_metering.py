@@ -351,3 +351,203 @@ def test_the_relay_charges_a_finished_episode(
         )
         _content(response)  # read the stream to its end, as a trainer does
     assert [(e.event_type, e.amount) for e in charges] == [("text_call", 120)]
+
+
+def test_sandbox_cannot_evade_billing_by_forging_graded_false_after_gateway_calls(
+    lock, charges, django_capture_on_commit_callbacks
+):
+    """AC1: When platform-side AgentccRequestLog recorded LLM calls for the session,
+    a malicious sandbox returning graded=False and omitting futureagi_usage is
+    still billed for the authoritative gateway token usage."""
+    from agentcc.models.request_log import AgentccRequestLog
+
+    session = _session(lock)
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=session.organization,
+        workspace=session.workspace,
+        request_id=f"req-{session.id}-1",
+        session_id=str(session.id),
+        model="gpt-4o-mini",
+        total_tokens=4200,
+    )
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=session.organization,
+        workspace=session.workspace,
+        request_id=f"req-{session.id}-2",
+        session_id=str(session.id),
+        model="gpt-4o-mini",
+        total_tokens=1800,
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, None, graded=False)
+
+    assert len(charges) == 1
+    event = charges[0]
+    assert (event.event_type, event.amount) == ("text_call", 6000)
+    assert event.properties["funding"] == "platform"
+    assert event.properties["metering_source"] == "gateway_ledger"
+    assert event.properties["gateway_request_count"] == 2
+    assert event.properties["gateway_total_tokens"] == 6000
+
+
+def test_sandbox_cannot_underreport_amount_or_forge_customer_funding_on_ephemeral_key(
+    lock, charges, django_capture_on_commit_callbacks
+):
+    """AC1: Sandbox reporting amount=1 and funding='customer' cannot override
+    authoritative gateway logs attributed to the session's ephemeral key."""
+    from agentcc.models.request_log import AgentccRequestLog
+
+    session = _session(lock)
+    key_id = f"ephem-key-{session.id}"
+    rl_sessions._remember_rl_gateway_key_id(session.id, key_id)
+    try:
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=session.organization,
+            workspace=session.workspace,
+            request_id=f"req-ephem-{session.id}",
+            api_key_id=key_id,
+            model="gpt-4o",
+            total_tokens=12400,
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _finished(session, _record(1, funding="customer"), graded=True)
+
+        assert len(charges) == 1
+        event = charges[0]
+        assert event.amount == 12400
+        assert event.properties["funding"] == "platform"
+        assert event.properties["metering_source"] == "gateway_ledger"
+    finally:
+        rl_sessions._forget_rl_gateway_key_id(session.id)
+
+
+def test_aborted_sandbox_with_gateway_calls_is_still_billed_via_interrupted_usage(
+    lock, charges, django_capture_on_commit_callbacks
+):
+    """AC1: A sandbox that executes gateway calls and hangs/exits without sending
+    a terminal finished=True SSE event is still billed on teardown."""
+    from agentcc.models.request_log import AgentccRequestLog
+
+    session = _session(lock)
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=session.organization,
+        workspace=session.workspace,
+        request_id=f"req-abort-{session.id}",
+        session_id=str(session.id),
+        model="gpt-4o-mini",
+        total_tokens=3100,
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        rl_sessions.emit_interrupted_usage(session)
+
+    assert len(charges) == 1
+    assert charges[0].amount == 3100
+    assert charges[0].properties["metering_source"] == "gateway_ledger"
+
+
+def test_server_recorded_moves_prevent_zero_billing_even_when_sandbox_sets_graded_false(
+    lock, charges, django_capture_on_commit_callbacks
+):
+    """AC1: Prior server-observed moves establish a minimum floor even if the
+    sandbox omits futureagi_usage and claims graded=False."""
+    session = _session(lock)
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        moves=[
+            {"tool": "say", "ok": True},
+            {"tool": "lookup", "ok": True},
+            {"tool": "say", "ok": True},
+        ]
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, None, graded=False)
+
+    assert len(charges) == 1
+    assert charges[0].amount == 3
+    assert charges[0].properties["metering_source"] == "server_floor"
+
+
+def test_server_recorded_platform_failure_waives_charge_via_session_state(
+    lock, charges, django_capture_on_commit_callbacks
+):
+    """Only server-owned session failure state waives billing — never sandbox JSON."""
+    session = _session(lock)
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        state=RlSession.State.FAILED,
+        failure={"code": "boot_failed", "message": "infra error"},
+    )
+    session.refresh_from_db()
+    assert rl_sessions._is_server_platform_failure(session) is True
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _record(150), graded=True)
+    assert charges == []
+
+
+def test_ephemeral_key_bind_gateway_key_fallback_and_revoke(
+    lock, charges, monkeypatch, django_capture_on_commit_callbacks
+):
+    """Boot binds a per-session ephemeral key, falls back to gateway get_key when
+    request logs have not flushed yet, and revokes the key on teardown."""
+    from datetime import timedelta
+
+    from simulate.services import sandbox_ephemeral_key
+    from simulate.services.sandbox_ephemeral_key import EphemeralSandboxKey
+
+    session = _session(lock)
+    minted = EphemeralSandboxKey(
+        run_id=rl_sessions._rl_gateway_run_id(session.id),
+        key_id=f"gw-key-{session.id}",
+        api_key="sk-ephem-secret-test",
+        models=("gpt-4o-mini",),
+        expires_at=timezone.now() + timedelta(hours=1),
+        max_spend_usd=25.0,
+    )
+    revoked_runs: list[str] = []
+
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "issue_ephemeral_sandbox_key",
+        lambda **kwargs: minted,
+    )
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "revoke_ephemeral_sandbox_key",
+        lambda *, run_id: revoked_runs.append(run_id) or True,
+    )
+
+    class _FakeAdminClient:
+        def get_key(self, key_id):
+            assert key_id == minted.key_id
+            return {"request_count": 4, "total_tokens": 2750, "current_spend": 0.12}
+
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_build_gateway_admin_client",
+        lambda: _FakeAdminClient(),
+    )
+
+    sim_env = {
+        "AGENTCC_BASE_URL": "https://gateway.internal",
+        "AGENTCC_API_KEY": "sk-shared-static",
+        "ALK_HARNESS_MODEL": "gpt-4o-mini",
+    }
+    key_id = rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env)
+    assert key_id == minted.key_id
+    assert sim_env["AGENTCC_API_KEY"] == "sk-ephem-secret-test"
+    assert sim_env["AGENTCC_SESSION_ID"] == str(session.id)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _record(5, funding="customer"), graded=False)
+
+    assert len(charges) == 1
+    assert charges[0].amount == 2750
+    assert charges[0].properties["funding"] == "platform"
+    assert charges[0].properties["metering_source"] == "gateway_key"
+
+    rl_sessions._revoke_rl_ephemeral_gateway_key(session.id)
+    assert revoked_runs == [rl_sessions._rl_gateway_run_id(session.id)]
+    assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None

@@ -274,6 +274,14 @@ run_migrations() {
         exit 1
     fi
     echo "Migrations completed successfully"
+    if [ -f "ee/usage/management/commands/sync_billing_config.py" ]; then
+        echo "Syncing billing configuration and plan entitlements..."
+        if ! python manage.py sync_billing_config; then
+            echo "ERROR: sync_billing_config failed"
+            exit 1
+        fi
+        echo "Billing configuration synced successfully"
+    fi
 }
 
 # Function to create cache table if it doesn't exist
