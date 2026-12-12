@@ -2203,7 +2203,7 @@ def _other_workspace(user, organization):
     return other
 
 
-def test_workspace_runs_cover_every_locked_environment_of_the_workspace_only(
+def test_workspace_runs_cover_every_environment_of_the_workspace_only(
     signed_in_client, user, workspace, lock, storage
 ):
     from simulate.models import HarnessLockedVersion
@@ -2220,7 +2220,7 @@ def test_workspace_runs_cover_every_locked_environment_of_the_workspace_only(
     HarnessLockedVersion.no_workspace_objects.filter(id=unlocked.id).update(
         unlocked_at=timezone.now()
     )
-    _environment(user, workspace, storage, "never-locked")
+    never = _environment(user, workspace, storage, "never-locked")
     # A locked environment of another workspace of the same organization.
     other_ws = _other_workspace(user, env.organization)
     elsewhere = _locked_environment(user, other_ws, storage, "elsewhere")
@@ -2228,12 +2228,13 @@ def test_workspace_runs_cover_every_locked_environment_of_the_workspace_only(
     resp = signed_in_client.get(WORKSPACE_RUNS)
     assert resp.status_code == 200
     body = resp.json()
-    assert (body["count"], body["page"], body["page_size"]) == (3, 1, 50)
+    assert (body["count"], body["page"], body["page_size"]) == (4, 1, 50)
     rows = {row["environment_id"]: row for row in body["results"]}
     assert set(rows) == {
         str(env.id),
         str(waiting.environment_id),
         str(unlocked.environment_id),
+        str(never.id),
     }
 
     with_run = rows[str(env.id)]
@@ -2252,9 +2253,16 @@ def test_workspace_runs_cover_every_locked_environment_of_the_workspace_only(
     assert no_run["active_lock"] == _lock_ref(waiting)
     was_locked = rows[str(unlocked.environment_id)]
     assert was_locked["run"] is None and was_locked["active_lock"] is None
+    # Never locked: one row with neither a lock nor a run, so the screen can say "not locked".
+    assert rows[str(never.id)] == {
+        "environment_id": str(never.id),
+        "environment_name": environment_name(never),
+        "active_lock": None,
+        "run": None,
+    }
 
     paged = signed_in_client.get(f"{WORKSPACE_RUNS}?page=2&page_size=1").json()
-    assert (paged["count"], paged["page"], len(paged["results"])) == (3, 2, 1)
+    assert (paged["count"], paged["page"], len(paged["results"])) == (4, 2, 1)
     assert signed_in_client.get(f"{WORKSPACE_RUNS}?page=0").status_code == 400
 
     # The other workspace reads its own environment and none of this one's.
@@ -2266,6 +2274,35 @@ def test_workspace_runs_cover_every_locked_environment_of_the_workspace_only(
     foreign = signed_in_client.get(_ui_url(env.id, f"runs/?lock={waiting.id}"))
     assert foreign.status_code == 404
     assert foreign.json()["error"] == "lock_not_found"
+
+
+def test_workspace_runs_cost_a_fixed_number_of_queries_per_locked_environment(
+    signed_in_client, user, workspace, lock, storage
+):
+    """Each locked environment adds the same handful of queries to every page; a never-locked
+    one adds none. Batching across environments would change these numbers on purpose."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.tests.test_harness_locked_versions import _environment
+
+    def queries():
+        # Warm once: the first read after a change fills per-process caches.
+        assert signed_in_client.get(WORKSPACE_RUNS).status_code == 200
+        with CaptureQueriesContext(connection) as captured:
+            assert signed_in_client.get(WORKSPACE_RUNS).status_code == 200
+        return len(captured.captured_queries)
+
+    one = queries()
+    _locked_environment(user, workspace, storage, "second")
+    two = queries()
+    _locked_environment(user, workspace, storage, "third")
+    three = queries()
+    per_environment = two - one
+    assert three - two == per_environment
+    assert 0 < per_environment <= 10
+    _environment(user, workspace, storage, "never-locked")
+    assert queries() == three
 
 
 def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(

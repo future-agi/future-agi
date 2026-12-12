@@ -188,7 +188,7 @@ def rl_scope(request, queryset, environment: str):
     return scoped
 
 
-def _rl_environments(request):
+def rl_environments(request):
     """The environments (not their copies) the caller may train on."""
     return rl_scope(
         request,
@@ -409,7 +409,7 @@ def active_locks(request):
     """Active locks of environments the caller may see, latest first. A key bound to one
     environment sees only that environment's."""
     return HarnessLockedVersion.no_workspace_objects.filter(
-        unlocked_at__isnull=True, environment__in=_rl_environments(request)
+        unlocked_at__isnull=True, environment__in=rl_environments(request)
     ).order_by("-locked_at")
 
 
@@ -836,7 +836,7 @@ def _was_unlocked(request, env_name: str) -> bool:
         environment_version__hash__in=_named_releases(request)
         .filter(name=env_name)
         .values("digest"),
-        environment__in=_rl_environments(request),
+        environment__in=rl_environments(request),
     )
     return unlocked.exists()
 
@@ -3572,14 +3572,16 @@ def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:
     from accounts.models import OrgApiKey
     from model_hub.models.api_key import mask_key
 
+    reaches = Q(simulation_environment_id=environment.id)
+    if environment.workspace_id is not None:
+        reaches |= Q(
+            simulation_environment_id__isnull=True,
+            workspace=environment.workspace_id,
+        )
     key = (
         OrgApiKey.no_workspace_objects.filter(
             Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
-            Q(simulation_environment_id=environment.id)
-            | Q(
-                simulation_environment_id__isnull=True,
-                workspace=environment.workspace_id,
-            ),
+            reaches,
             organization=environment.organization_id,
             type="rl_trainer",
             enabled=True,
@@ -3616,7 +3618,7 @@ def rl_access(
     )
     from simulate.services.harness_environment import environment_name
 
-    environment = _rl_environments(request).filter(id=environment_id).first()
+    environment = rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
     from simulate.services.hosted_harness import (

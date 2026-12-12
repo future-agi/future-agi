@@ -114,7 +114,7 @@ def resolve_ui_target(
     """Resolve and scope an authored environment or ready catalogue release."""
     if environment_id is not None:
         environment = (
-            rl_sessions._rl_environments(request).filter(id=environment_id).first()
+            rl_sessions.rl_environments(request).filter(id=environment_id).first()
         )
         if environment is None:
             raise _refuse("environment_not_found", "No such environment.", 404)
@@ -742,15 +742,19 @@ def list_locks(target: UiTarget) -> dict[str, Any]:
 def list_workspace_runs(
     request, *, page: int = 1, page_size: int = 50
 ) -> dict[str, Any]:
-    """The runs of every environment of the caller's workspace that has ever been locked,
-    newest first. An environment with no run yet is one row with ``run`` null, dated by its
-    latest lock."""
+    """The runs of every built environment of the caller's workspace, newest first. An
+    environment with no run yet is one row with ``run`` null, dated by its latest lock, or by
+    its creation when it was never locked (``active_lock`` null too).
+
+    Cost: every page reads each ever-locked environment's runs (about eight queries per
+    environment), then sorts and pages in memory; a never-locked one costs no query of its
+    own, since a run needs a lock. Batching across environments is a follow-up."""
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
         list
     )
     for lock in (
         HarnessLockedVersion.no_workspace_objects.filter(
-            environment__in=rl_sessions._rl_environments(request)
+            environment__in=rl_sessions.rl_environments(request)
         )
         .select_related("environment")
         .order_by("-locked_at")
@@ -783,6 +787,21 @@ def list_workspace_runs(
             dated_rows.append((e["started_at"], {**shown, "run": _run_row(e)}))
         if not entries:
             dated_rows.append((locks[0].locked_at, {**shown, "run": None}))
+
+    for environment in rl_sessions.rl_environments(request).filter(
+        environment_version__isnull=False
+    ).exclude(id__in=locks_by_environment.keys()):
+        dated_rows.append(
+            (
+                environment.created_at,
+                {
+                    "environment_id": str(environment.id),
+                    "environment_name": environment_name(environment),
+                    "active_lock": None,
+                    "run": None,
+                },
+            )
+        )
 
     dated_rows.sort(key=lambda dated: dated[0], reverse=True)
     return paginate_items([row for _, row in dated_rows], page, page_size)

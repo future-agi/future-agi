@@ -621,6 +621,27 @@ class TestRlAccessScreen:
         assert unlocked["lock"] is None
         assert unlocked["trainer_key"]["id"] == str(whole_workspace.id)
 
+    def test_a_key_of_no_workspace_never_reaches_an_environment_of_no_workspace(
+        self, lock, user, workspace
+    ):
+        from simulate.models import HostedHarnessJob
+
+        environment = lock.environment
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            workspace=None
+        )
+        environment.refresh_from_db()
+        assert environment.workspace_id is None
+        key = _key(workspace.organization, workspace, user, "rl_trainer")
+        OrgApiKey.no_workspace_objects.filter(id=key.id).update(workspace=None)
+        assert rl_sessions.trainer_key_of(environment) is None
+        # A key bound to the environment itself still reaches it.
+        OrgApiKey.no_workspace_objects.filter(id=key.id).update(
+            simulation_environment_id=environment.id
+        )
+        shown = rl_sessions.trainer_key_of(environment)
+        assert (shown["id"], shown["scope"]) == (str(key.id), "environment")
+
     def test_another_organizations_user_gets_not_found(self, lock):
         from accounts.models import User
 
