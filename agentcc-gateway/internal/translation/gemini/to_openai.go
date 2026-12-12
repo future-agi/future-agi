@@ -2,12 +2,14 @@ package gemini
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -64,7 +66,7 @@ func NativeInspectionRequest(body []byte) (*models.ChatCompletionRequest, error)
 			},
 		})
 	}
-	if err := req.attachNativeExtras(view); err != nil {
+	if err := req.attachNativeExtras(view, body); err != nil {
 		return nil, err
 	}
 	return view, nil
@@ -216,7 +218,7 @@ func (req *geminiRequest) canonicalInput(nativeInspect bool) (*models.ChatComple
 // attachNativeExtras places non-canonical Gemini request fields that are
 // forwarded as sent onto view.Extra so input guardrails can inspect them
 // without altering the canonical message shape.
-func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest) error {
+func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest, rawBody []byte) error {
 	setExtra := func(key string, raw json.RawMessage) {
 		if view.Extra == nil {
 			view.Extra = make(map[string]json.RawMessage)
@@ -283,6 +285,26 @@ func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest)
 		}
 		if len(cfg.ResponseJSONSchema) > 0 {
 			setExtra("gemini_response_json_schema", cfg.ResponseJSONSchema)
+		}
+	}
+
+	var topLevel map[string]json.RawMessage
+	if json.Unmarshal(rawBody, &topLevel) == nil {
+		for _, known := range []string{
+			"contents",
+			"systemInstruction", "system_instruction",
+			"generationConfig", "generation_config",
+			"tools",
+			"toolConfig", "tool_config",
+			"safetySettings", "safety_settings",
+			"cachedContent", "cached_content",
+		} {
+			delete(topLevel, known)
+		}
+		if len(topLevel) > 0 {
+			if raw, err := json.Marshal(topLevel); err == nil {
+				setExtra("gemini_extra_fields", raw)
+			}
 		}
 	}
 	return nil
@@ -553,8 +575,21 @@ func translateContent(
 
 		if hasImages || (nativeInspect && len(contentParts) > 1) {
 			encoded := make([]map[string]interface{}, 0, len(contentParts))
+			var textRun strings.Builder
+			textRunCount := 0
+			flushTextRun := func() {
+				if nativeInspect && textRunCount >= 2 {
+					encoded = append(encoded, map[string]interface{}{
+						"type": "text",
+						"text": textRun.String(),
+					})
+				}
+				textRun.Reset()
+				textRunCount = 0
+			}
 			for _, p := range contentParts {
 				if p.isImage {
+					flushTextRun()
 					encoded = append(encoded, map[string]interface{}{
 						"type":      "image_url",
 						"image_url": map[string]string{"url": p.imageURL},
@@ -564,8 +599,13 @@ func translateContent(
 						"type": "text",
 						"text": p.text,
 					})
+					if nativeInspect {
+						textRun.WriteString(p.text)
+						textRunCount++
+					}
 				}
 			}
+			flushTextRun()
 			contentBytes, _ := json.Marshal(encoded)
 			msg.Content = json.RawMessage(contentBytes)
 		} else if len(contentParts) > 0 {
@@ -666,8 +706,90 @@ func isTextInlineMime(mime string) bool {
 	return false
 }
 
+// maxInlineInspectDecodedBytes caps inlineData base64 decoding during
+// guardrail inspection so oversized payloads cannot trigger unbounded allocation.
+const maxInlineInspectDecodedBytes = 1 << 20
+
+// mimeCharset extracts a lowercased charset parameter from a MIME type string.
+func mimeCharset(mime string) string {
+	params := mimeTypeParams(mime)
+	for _, seg := range strings.Split(params, ";") {
+		k, v, ok := strings.Cut(seg, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(k), "charset") {
+			v = strings.TrimSpace(v)
+			v = strings.Trim(v, `"'`)
+			return strings.ToLower(v)
+		}
+	}
+	return ""
+}
+
+// decodeInlineBytesByCharset decodes text bytes according to charset when
+// supported (UTF-8/ASCII, UTF-16/LE/BE, ISO-8859-1/Latin-1). Unknown charsets
+// or unprintable payloads return ("", false) so the caller treats them as
+// unsupported binary data.
+func decodeInlineBytesByCharset(b []byte, charset string) (string, bool) {
+	if len(b) == 0 {
+		return "", false
+	}
+	switch charset {
+	case "", "utf-8", "utf8", "us-ascii", "ascii":
+		if isPrintableUTF8(b) {
+			return string(b), true
+		}
+		return "", false
+	case "utf-16", "utf-16le", "utf-16be":
+		decoded, ok := decodeUTF16(b, charset)
+		if !ok || !isPrintableUTF8([]byte(decoded)) {
+			return "", false
+		}
+		return decoded, true
+	case "iso-8859-1", "latin1", "latin-1":
+		var sb strings.Builder
+		sb.Grow(len(b))
+		for _, c := range b {
+			sb.WriteRune(rune(c))
+		}
+		decoded := sb.String()
+		if !isPrintableUTF8([]byte(decoded)) {
+			return "", false
+		}
+		return decoded, true
+	default:
+		return "", false
+	}
+}
+
+func decodeUTF16(b []byte, charset string) (string, bool) {
+	bigEndian := charset == "utf-16be"
+	if len(b) >= 2 {
+		if b[0] == 0xFE && b[1] == 0xFF {
+			bigEndian = true
+			b = b[2:]
+		} else if b[0] == 0xFF && b[1] == 0xFE {
+			bigEndian = false
+			b = b[2:]
+		}
+	}
+	if len(b) == 0 || len(b)%2 != 0 {
+		return "", false
+	}
+	u16 := make([]uint16, len(b)/2)
+	for i := range u16 {
+		if bigEndian {
+			u16[i] = binary.BigEndian.Uint16(b[2*i:])
+		} else {
+			u16[i] = binary.LittleEndian.Uint16(b[2*i:])
+		}
+	}
+	return string(utf16.Decode(u16)), true
+}
+
 // inlineDataInspectText extracts inspectable text from an inlineData part.
-// The second result reports whether the payload yielded printable UTF-8 text.
+// The second result reports whether the payload yielded printable text.
 func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 	if d == nil {
 		return "", false
@@ -678,12 +800,14 @@ func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 	}
 	printable := false
 	if d.Data != "" {
-		if decoded, ok := decodeBase64Flex(d.Data); ok {
-			if isPrintableUTF8(decoded) {
-				pieces = append(pieces, string(decoded))
+		if decoded, ok := decodeBase64Capped(d.Data, maxInlineInspectDecodedBytes); ok {
+			charset := ""
+			if isTextInlineMime(d.MimeType) {
+				charset = mimeCharset(d.MimeType)
+			}
+			if text, ok := decodeInlineBytesByCharset(decoded, charset); ok {
+				pieces = append(pieces, text)
 				printable = true
-			} else if isTextInlineMime(d.MimeType) && len(decoded) > 0 {
-				pieces = append(pieces, string(decoded))
 			}
 		} else if isPrintableUTF8([]byte(d.Data)) {
 			pieces = append(pieces, d.Data)
@@ -693,9 +817,9 @@ func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 	return strings.Join(pieces, "\n"), printable
 }
 
-// decodeBase64Flex decodes standard or URL-safe base64, padded or unpadded,
-// ignoring MIME line breaks without removing inline spaces.
-func decodeBase64Flex(raw string) ([]byte, bool) {
+// decodeBase64Capped decodes standard or URL-safe base64 (padded or unpadded)
+// in a single pass chosen by alphabet, capping decoded output at maxBytes.
+func decodeBase64Capped(raw string, maxBytes int) ([]byte, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return nil, false
@@ -703,17 +827,40 @@ func decodeBase64Flex(raw string) ([]byte, bool) {
 	if strings.ContainsAny(s, "\r\n") {
 		s = strings.NewReplacer("\r", "", "\n", "").Replace(s)
 	}
-	for _, enc := range []*base64.Encoding{
-		base64.StdEncoding,
-		base64.RawStdEncoding,
-		base64.URLEncoding,
-		base64.RawURLEncoding,
-	} {
-		if b, err := enc.DecodeString(s); err == nil {
-			return b, true
+	isURL := strings.ContainsAny(s, "-_")
+	hasPad := strings.HasSuffix(s, "=")
+	var enc *base64.Encoding
+	switch {
+	case isURL && hasPad:
+		enc = base64.URLEncoding
+	case isURL:
+		enc = base64.RawURLEncoding
+	case hasPad:
+		enc = base64.StdEncoding
+	default:
+		enc = base64.RawStdEncoding
+	}
+	if maxBytes > 0 {
+		// 4 base64 chars produce 3 decoded bytes. Truncate on a 4-char
+		// boundary and use the unpadded encoding when we cut off padding.
+		maxEncoded := (maxBytes / 3) * 4
+		if maxEncoded > 0 && len(s) > maxEncoded {
+			s = s[:maxEncoded]
+			if isURL {
+				enc = base64.RawURLEncoding
+			} else {
+				enc = base64.RawStdEncoding
+			}
 		}
 	}
-	return nil, false
+	b, err := enc.DecodeString(s)
+	if err != nil {
+		return nil, false
+	}
+	if maxBytes > 0 && len(b) > maxBytes {
+		b = b[:maxBytes]
+	}
+	return b, true
 }
 
 // isPrintableUTF8 reports whether b is non-empty valid UTF-8 with no control

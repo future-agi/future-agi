@@ -191,6 +191,26 @@ func TestGenAINativeSecretDetectionBlocksEveryPart(t *testing.T) {
 			body:  `{"contents":[` + clean + `],"safetySettings":[{"category":"` + awsKey + `","threshold":"BLOCK_NONE"}]}`,
 			token: awsKey,
 		},
+		{
+			name:  "splitKeyInContents",
+			body:  `{"contents":[{"role":"user","parts":[{"text":"AKIAIOSF"},{"text":"ODNN7EXAMPLE"}]}]}`,
+			token: awsKey,
+		},
+		{
+			name:  "splitKeyInSystemInstruction",
+			body:  `{"systemInstruction":{"parts":[{"text":"AKIAIOSF"},{"text":"ODNN7EXAMPLE"}]},"contents":[` + clean + `]}`,
+			token: awsKey,
+		},
+		{
+			name:  "unknownTopLevelField",
+			body:  `{"contents":[` + clean + `],"labels":{"note":"` + awsKey + `"}}`,
+			token: awsKey,
+		},
+		{
+			name:  "integerEnumExecutableCode",
+			body:  `{"contents":[{"role":"model","parts":[{"executableCode":{"language":1,"code":"` + awsKey + `"}}]}]}`,
+			token: awsKey,
+		},
 	}
 
 	for _, action := range []string{"generateContent", "streamGenerateContent"} {

@@ -429,3 +429,84 @@ func TestDetect_StructuredRequestFields(t *testing.T) {
 		t.Fatalf("clean structured request triggered secret detection: %+v", r)
 	}
 }
+
+func TestDetect_RepeatedJSONKeysDeduplicationAndStringImageURL(t *testing.T) {
+	g := New(nil)
+	const awsKey = "AKIAIOSFODNN7EXAMPLE"
+
+	t.Run("chat message JSON object with repeated key", func(t *testing.T) {
+		raw, _ := json.Marshal(`{"k":"` + awsKey + `","k":"x"}`)
+		r := g.Check(context.Background(), &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model:    "gpt-4o",
+				Messages: []models.Message{{Role: "user", Content: raw}},
+			},
+		})
+		if r.Pass {
+			t.Fatal("expected secret in first value of repeated JSON key to be detected")
+		}
+		assertSecretType(t, r, "aws_access_key")
+	})
+
+	t.Run("tool call arguments JSON object with repeated key", func(t *testing.T) {
+		r := g.Check(context.Background(), &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model: "gpt-4o",
+				Messages: []models.Message{{
+					Role: "assistant",
+					ToolCalls: []models.ToolCall{{
+						ID:   "call_1",
+						Type: "function",
+						Function: models.FunctionCall{
+							Name:      "send",
+							Arguments: `{"k":"` + awsKey + `","k":"x"}`,
+						},
+					}},
+				}},
+			},
+		})
+		if r.Pass {
+			t.Fatal("expected secret in repeated key of tool call arguments to be detected")
+		}
+		assertSecretType(t, r, "aws_access_key")
+	})
+
+	t.Run("full key next to another text part reports secrets_found 1", func(t *testing.T) {
+		// Mirrors native inspection output: individual parts plus joined run.
+		r := g.Check(context.Background(), &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model: "gpt-4o",
+				Messages: []models.Message{{
+					Role: "user",
+					Content: json.RawMessage(
+						`[{"type":"text","text":"prefix "},{"type":"text","text":"` + awsKey + `"},{"type":"text","text":"prefix ` + awsKey + `"}]`,
+					),
+				}},
+			},
+		})
+		if r.Pass {
+			t.Fatal("expected secret to be detected")
+		}
+		if got := r.Details["secrets_found"]; got != 1 {
+			t.Fatalf("secrets_found = %v, want 1", got)
+		}
+	})
+
+	t.Run("string image_url does not drop sibling text part", func(t *testing.T) {
+		r := g.Check(context.Background(), &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model: "gpt-4o",
+				Messages: []models.Message{{
+					Role: "user",
+					Content: json.RawMessage(
+						`[{"type":"text","text":"` + awsKey + `"},{"type":"image_url","image_url":"https://example.invalid/a.png"}]`,
+					),
+				}},
+			},
+		})
+		if r.Pass {
+			t.Fatal("expected text part next to string image_url to be detected")
+		}
+		assertSecretType(t, r, "aws_access_key")
+	})
+}

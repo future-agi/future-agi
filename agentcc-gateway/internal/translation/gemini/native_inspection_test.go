@@ -163,13 +163,14 @@ func TestNativeInspectionProjectsEveryPartType(t *testing.T) {
 		}
 	}
 	// System instruction with multiple text parts uses multipart so adjacent
-	// text parts do not glue word characters together.
+	// text parts keep separate word boundaries while also appending the joined
+	// run for split-token inspection.
 	if len(view.Messages) == 0 || view.Messages[0].Role != "system" {
 		t.Fatalf("expected leading system message, got %+v", view.Messages)
 	}
 	var sysParts []map[string]string
-	if err := json.Unmarshal(view.Messages[0].Content, &sysParts); err != nil || len(sysParts) != 3 {
-		t.Fatalf("system content = %s, want 3 multipart text blocks", view.Messages[0].Content)
+	if err := json.Unmarshal(view.Messages[0].Content, &sysParts); err != nil || len(sysParts) != 4 {
+		t.Fatalf("system content = %s, want 4 multipart text blocks (3 parts + 1 joined run)", view.Messages[0].Content)
 	}
 }
 
@@ -246,5 +247,82 @@ func TestDuplicatePartAndConfigFieldSpellingsRefused(t *testing.T) {
 				t.Fatalf("RequestToCanonical = %v, %v; want error %q", req, err, tc.want)
 			}
 		})
+	}
+}
+
+// Adjacent text runs in the native inspection view emit both the individual
+// text blocks (preserving word boundaries) and one joined block per run of 2+
+// text parts so tokens split across parts are still visible.
+func TestNativeInspectionAdjacentTextRunJoined(t *testing.T) {
+	png := base64.StdEncoding.EncodeToString([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	body := `{"systemInstruction":{"parts":[{"text":"AKIAIOSF"},{"text":"ODNN7EXAMPLE"}]},"contents":[{"role":"user","parts":[{"text":"AKIAIOSF"},{"text":"ODNN7EXAMPLE"},{"inlineData":{"mimeType":"image/png","data":"` + png + `"}},{"text":"ghp_1234567890"},{"text":"abcdefghijklmnopqrstuvwxyz"}]}]}`
+
+	view, err := gemini.NativeInspectionRequest([]byte(body))
+	if err != nil {
+		t.Fatalf("NativeInspectionRequest: %v", err)
+	}
+	if len(view.Messages) != 2 {
+		t.Fatalf("messages = %d, want 2", len(view.Messages))
+	}
+
+	var sysParts []map[string]any
+	if err := json.Unmarshal(view.Messages[0].Content, &sysParts); err != nil {
+		t.Fatalf("unmarshal system parts: %v", err)
+	}
+	if len(sysParts) != 3 || sysParts[2]["text"] != testAWSKey {
+		t.Fatalf("system parts = %s, want 3 blocks ending with joined %q", view.Messages[0].Content, testAWSKey)
+	}
+
+	var userParts []map[string]any
+	if err := json.Unmarshal(view.Messages[1].Content, &userParts); err != nil {
+		t.Fatalf("unmarshal user parts: %v", err)
+	}
+	// Run 1 (2 text + 1 joined) + 1 image + Run 2 (2 text + 1 joined) = 7 blocks.
+	if len(userParts) != 7 {
+		t.Fatalf("user parts = %d (%s), want 7", len(userParts), view.Messages[1].Content)
+	}
+	if userParts[2]["text"] != testAWSKey {
+		t.Errorf("first joined block = %v, want %q", userParts[2]["text"], testAWSKey)
+	}
+	if userParts[3]["type"] != "image_url" {
+		t.Errorf("middle block = %v, want image_url", userParts[3])
+	}
+	if userParts[6]["text"] != "ghp_1234567890abcdefghijklmnopqrstuvwxyz" {
+		t.Errorf("second joined block = %v, want joined github token", userParts[6]["text"])
+	}
+}
+
+// ProtoJSON integer enums, unknown top-level fields, and charset-tagged
+// inlineData are handled cleanly by NativeInspectionRequest.
+func TestNativeInspectionProtoEnumsExtraFieldsAndCharsets(t *testing.T) {
+	// UTF-16LE with BOM encoding of "key AKIAIOSFODNN7EXAMPLE".
+	plain := "key " + testAWSKey
+	utf16le := []byte{0xFF, 0xFE}
+	for i := 0; i < len(plain); i++ {
+		utf16le = append(utf16le, plain[i], 0x00)
+	}
+	utf16B64 := base64.StdEncoding.EncodeToString(utf16le)
+
+	body := `{
+		"contents": [
+			{"role":"model","parts":[{"executableCode":{"language":1,"code":"print(1)"}}]},
+			{"role":"user","parts":[
+				{"codeExecutionResult":{"outcome":1,"output":"ok"}},
+				{"inlineData":{"mimeType":"text/plain; charset=utf-16le","data":"` + utf16B64 + `"}}
+			]}
+		],
+		"labels": {"owner": "` + testAWSKey + `"}
+	}`
+
+	view, err := gemini.NativeInspectionRequest([]byte(body))
+	if err != nil {
+		t.Fatalf("NativeInspectionRequest rejected integer enums/charset: %v", err)
+	}
+	all, _ := json.Marshal(view.Messages)
+	if !strings.Contains(string(all), testAWSKey) {
+		t.Errorf("UTF-16LE inlineData text not decoded into messages: %s", all)
+	}
+	if raw := string(view.Extra["gemini_extra_fields"]); !strings.Contains(raw, testAWSKey) {
+		t.Errorf("view.Extra[gemini_extra_fields] = %q, want %q", raw, testAWSKey)
 	}
 }

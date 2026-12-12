@@ -109,7 +109,12 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 	var detections []secretMatch
 	for _, d := range g.detectors {
 		matches := d.pattern.FindAllString(text, -1)
+		seenMatch := make(map[string]struct{}, len(matches))
 		for _, m := range matches {
+			if _, dup := seenMatch[m]; dup {
+				continue
+			}
+			seenMatch[m] = struct{}{}
 			detections = append(detections, secretMatch{
 				SecretType: d.secretType,
 				Redacted:   redact(m),
@@ -271,19 +276,36 @@ func appendContentText(parts *[]string, raw json.RawMessage) {
 		appendTextOrJSONStrings(parts, s)
 		return
 	}
-	var contentParts []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL *struct {
-			URL string `json:"url"`
-		} `json:"image_url"`
+	var contentParts []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &contentParts); err != nil {
+		return
 	}
-	if err := json.Unmarshal(raw, &contentParts); err == nil {
-		for _, p := range contentParts {
-			if p.Type == "text" && p.Text != "" {
-				appendTextOrJSONStrings(parts, p.Text)
-			} else if p.Type == "image_url" && p.ImageURL != nil && p.ImageURL.URL != "" {
-				*parts = append(*parts, p.ImageURL.URL)
+	for _, p := range contentParts {
+		var partType string
+		_ = json.Unmarshal(p["type"], &partType)
+		switch partType {
+		case "text":
+			var text string
+			if err := json.Unmarshal(p["text"], &text); err == nil && text != "" {
+				appendTextOrJSONStrings(parts, text)
+			}
+		case "image_url":
+			rawURL := p["image_url"]
+			if len(rawURL) == 0 {
+				continue
+			}
+			var urlStr string
+			if err := json.Unmarshal(rawURL, &urlStr); err == nil {
+				if urlStr != "" {
+					*parts = append(*parts, urlStr)
+				}
+				continue
+			}
+			var imgObj struct {
+				URL string `json:"url"`
+			}
+			if err := json.Unmarshal(rawURL, &imgObj); err == nil && imgObj.URL != "" {
+				*parts = append(*parts, imgObj.URL)
 			}
 		}
 	}
@@ -294,37 +316,21 @@ func appendTextOrJSONStrings(parts *[]string, s string) {
 	if trimmed == "" {
 		return
 	}
-	if trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"' {
-		var v any
-		if json.Unmarshal([]byte(trimmed), &v) == nil {
-			appendJSONValueStrings(parts, v)
-			return
-		}
-	}
 	*parts = append(*parts, s)
+	if trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"' {
+		appendJSONTokenStrings(parts, trimmed)
+	}
 }
 
-func appendJSONValueStrings(parts *[]string, v any) {
-	switch x := v.(type) {
-	case string:
-		if x != "" {
-			*parts = append(*parts, x)
+func appendJSONTokenStrings(parts *[]string, raw string) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return
 		}
-	case []any:
-		for _, item := range x {
-			appendJSONValueStrings(parts, item)
-		}
-	case map[string]any:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if k != "" {
-				*parts = append(*parts, k)
-			}
-			appendJSONValueStrings(parts, x[k])
+		if str, ok := tok.(string); ok && str != "" {
+			*parts = append(*parts, str)
 		}
 	}
 }

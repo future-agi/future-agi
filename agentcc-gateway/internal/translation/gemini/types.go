@@ -77,14 +77,35 @@ type geminiFuncResponse struct {
 	Parts    []geminiPart    `json:"parts,omitempty"`
 }
 
+// protoEnumValue accepts a ProtoJSON enum encoded as either a string name or
+// an integer number (or null).
+type protoEnumValue string
+
+func (v *protoEnumValue) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || string(data) == "null" {
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*v = protoEnumValue(s)
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(data, &n); err == nil {
+		*v = protoEnumValue(n.String())
+		return nil
+	}
+	return fmt.Errorf("gemini inbound: enum value must be a string or number")
+}
+
 type geminiExecutableCode struct {
-	Language string `json:"language,omitempty"`
-	Code     string `json:"code,omitempty"`
+	Language protoEnumValue `json:"language,omitempty"`
+	Code     string         `json:"code,omitempty"`
 }
 
 type geminiCodeExecutionResult struct {
-	Outcome string `json:"outcome,omitempty"`
-	Output  string `json:"output,omitempty"`
+	Outcome protoEnumValue `json:"outcome,omitempty"`
+	Output  string         `json:"output,omitempty"`
 }
 
 type geminiGenerationConfig struct {
