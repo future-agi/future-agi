@@ -140055,6 +140055,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           minLength: 1,
         },
+        entry_options: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FoundAgentEntryOption",
+          },
+          readOnly: true,
+          default: [],
+        },
         framework: {
           $ref: "#/definitions/FoundAgentFramework",
         },
@@ -159192,6 +159200,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 512,
           "x-nullable": true,
         },
+        entry: {
+          title: "Entry",
+          type: "string",
+          pattern:
+            "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+          maxLength: 512,
+          "x-nullable": true,
+        },
         archive_artifact_id: {
           title: "Archive artifact id",
           type: "string",
@@ -159950,6 +159966,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Whether the agent version is already this environment's default.",
           type: "boolean",
+        },
+        first_build: {
+          title: "First build",
+          description:
+            "An offer to try a stopped first build again on a newer version.",
+          type: "boolean",
+        },
+        reuse: {
+          $ref: "#/definitions/HarnessNudgeReuse",
         },
         environment_diff: {
           title: "Environment diff",
@@ -189221,6 +189246,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    FoundAgentEntryOption: {
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["start_command", "serves", "picked", "runnable"],
+          readOnly: true,
+        },
+      },
+      default: {},
+    },
     FoundAgentEstimates: {
       type: "object",
       properties: {
@@ -199152,6 +199195,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessNudgeReuse: {
+      description:
+        "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
+      required: ["status", "runs_again_from", "steps_again", "reason"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["checking", "keep", "start_over"],
+        },
+        runs_again_from: {
+          title: "Runs again from",
+          type: "string",
+          enum: ["start", "world", "scenarios", "validation", "checks"],
+          "x-nullable": true,
+        },
+        steps_again: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
         },
       },
     },

@@ -228,9 +228,24 @@ def read_harness_agent_version_contract(
                 code=outcome.code,
                 retryable=outcome.retryable,
             )
+        _tell_first_builds(version_id, outcome)
         return outcome.status
     finally:
         close_old_connections()
+
+
+def _tell_first_builds(version_id: str, outcome: ReadOutcome) -> None:
+    from simulate.services.harness_versioning.first_build import after_version_read
+
+    read = outcome.status != "failed" and outcome.code != "not_found"
+    try:
+        after_version_read(version_id, read=read)
+    except Exception:  # noqa: BLE001 - the next reconcile reads the version again
+        logger.warning(
+            "first_build_offer_not_refreshed",
+            agent_version_id=version_id,
+            exc_info=True,
+        )
 
 
 def schedule_agent_contract_reading(
