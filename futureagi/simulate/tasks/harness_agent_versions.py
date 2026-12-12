@@ -67,13 +67,18 @@ def read_harness_agent_version_document(version_id: str) -> str:
     workflow run, which its retry and any request while it runs share. The
     reading's charge is keyed by that run, as a check's is by its own."""
     from simulate.services.agent_reading_sandbox import read_version
-    from simulate.services.agent_version_steps import reuse_parent_reading
+    from simulate.services.agent_version_steps import (
+        reuse_parent_reading,
+        skips_unread_credentials_reading,
+    )
     from tfc.logging.temporal.context import try_activity_info
 
     close_old_connections()
     try:
         if reuse_parent_reading(version_id) is not None:
             return "reused"
+        if skips_unread_credentials_reading(version_id):
+            return "skipped"
         info = try_activity_info()
         return read_version(
             version_id,
