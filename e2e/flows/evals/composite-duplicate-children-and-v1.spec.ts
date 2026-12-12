@@ -206,7 +206,7 @@ test('EVAL-E2E-026: duplicating a V2 composite clones its children, pins and wei
     await expect(description).toHaveValue(v2Desc, { timeout: UI_READY });
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
-    await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v2', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
   });
@@ -255,7 +255,7 @@ test('EVAL-E2E-026: duplicating a V2 composite clones its children, pins and wei
 
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
-    await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v2', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
 
@@ -294,7 +294,7 @@ test('EVAL-E2E-026: duplicating a V2 composite clones its children, pins and wei
 
     const card1 = childCard(page, child1Name, [child2Name]);
     const card2 = childCard(page, child2Name, [child1Name]);
-    await expect(card1.getByText('llm · v2', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(card1.getByText('llm · recorded v2', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(card1.getByLabel('Weight')).toHaveValue('2', { timeout: UI_READY });
     await expect(card2.getByLabel('Weight')).toHaveValue('3', { timeout: UI_READY });
 
