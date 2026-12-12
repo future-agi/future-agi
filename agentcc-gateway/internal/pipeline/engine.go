@@ -13,6 +13,12 @@ import (
 // ProviderFunc is the function that calls the LLM provider.
 type ProviderFunc func(ctx context.Context, rc *models.RequestContext) error
 
+// ResponseCommit makes a response durable once the response-side checks have
+// accepted it, for example by storing it for later retrieval. See
+// ProcessWithResponseCommit. The error it returns is written to the caller as
+// it is, so it carries a fixed message.
+type ResponseCommit func(ctx context.Context, rc *models.RequestContext) *models.APIError
+
 // Engine orchestrates the plugin pipeline.
 //
 // Performance optimizations over a naive sequential loop:
@@ -27,6 +33,7 @@ type Engine struct {
 
 	// Partitioned post-plugin lists for parallel execution.
 	postSequential []Plugin // Must run sequentially (write shared state)
+	postCommit     []Plugin // Publish an accepted response (the cache)
 	postParallel   []Plugin // Safe to run concurrently (read-only observers)
 }
 
@@ -44,10 +51,12 @@ func NewEngine(plugins ...Plugin) *Engine {
 	}
 	slog.Info("pipeline initialized", "plugins", names)
 
-	// Partition post-plugins into sequential and parallel groups.
-	var seq, par []Plugin
+	// Partition post-plugins into sequential, publishing and parallel groups.
+	var seq, pub, par []Plugin
 	for _, p := range sorted {
-		if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
+		if pc, ok := p.(PostCommit); ok && pc.IsPostCommit() {
+			pub = append(pub, p)
+		} else if pp, ok := p.(PostParallel); ok && pp.IsPostParallel() {
 			par = append(par, p)
 		} else {
 			seq = append(seq, p)
@@ -69,12 +78,32 @@ func NewEngine(plugins ...Plugin) *Engine {
 	return &Engine{
 		plugins:        sorted,
 		postSequential: seq,
+		postCommit:     pub,
 		postParallel:   par,
 	}
 }
 
 // Process executes the plugin pipeline: pre-plugins → provider call → post-plugins.
 func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc) error {
+	return e.process(ctx, rc, providerCall, nil)
+}
+
+// ProcessWithResponseCommit is Process for a handler that makes the response
+// durable, such as storing it for later retrieval. commit runs at most once,
+// after the provider has answered and every sequential post-plugin has
+// accepted the response, and before the publishers (the cache) and the
+// parallel observers (logging, tracing). A commit that fails refuses the
+// response: its content is dropped and its usage kept, nothing publishes it,
+// the observers see the error, and Process returns it for the handler to
+// write. The provider is not called again.
+//
+// A refused, short-circuited or streamed request has no accepted response
+// here, so commit does not run for it.
+func (e *Engine) ProcessWithResponseCommit(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit ResponseCommit) error {
+	return e.process(ctx, rc, providerCall, commit)
+}
+
+func (e *Engine) process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc, commit ResponseCommit) error {
 	attachInspection(ctx, rc)
 	// Make the authoritative request context available to plugins without
 	// copying correlation fields into client-visible metadata or changing the
@@ -215,7 +244,7 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 	// Post-plugins — skip for streaming requests; the stream handler
 	// will call RunPostPlugins after the stream completes with final usage.
 	if !rc.IsStream {
-		if err := e.RunPostPlugins(ctx, rc); err != nil {
+		if err := e.runPostPlugins(ctx, rc, commit); err != nil {
 			return err
 		}
 	}
@@ -326,25 +355,33 @@ func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestCon
 }
 
 // RunPostPlugins runs post-processing plugins with optimized execution:
-//  1. Sequential plugins run first (in priority order).
-//  2. Parallel-safe plugins run concurrently after sequential ones complete.
-//  3. Plugins implementing SkipOnCacheHit are skipped on cache hits.
+//  1. Sequential plugins run first (in PostPriority order).
+//  2. PostCommit plugins (the cache) publish the response, only when every
+//     sequential plugin accepted it and the request recorded no error.
+//  3. Parallel-safe plugins run concurrently after the others complete.
+//  4. Plugins implementing SkipOnCacheHit are skipped on cache hits.
 //
 // Exported so that streaming handlers can call it after the stream completes,
 // when rc.Response and usage data are populated.
 //
-// It returns the first error a sequential plugin reported: an output
-// guardrail's block, which Process hands to the handler so a non-streamed
+// It returns the first error a sequential or publishing plugin reported: an
+// output guardrail's block, which Process hands to the handler so a non-streamed
 // response is refused instead of sent. The error is also recorded on rc, so
 // the plugins after it, logging among them, see the request as refused. A
 // streamed response is already sent, so its caller has nothing to refuse.
 func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	return e.runPostPlugins(ctx, rc, nil)
+}
+
+// runPostPlugins is RunPostPlugins with the handler's optional response
+// commit, which runs between the sequential plugins and the publishers.
+func (e *Engine) runPostPlugins(ctx context.Context, rc *models.RequestContext, commit ResponseCommit) *models.APIError {
 	attachInspection(ctx, rc)
 	// Streaming handlers can invoke RunPostPlugins directly after Process returns,
 	// so reattach RequestContext here as well.
 	ctx = models.WithRequestContext(ctx, rc)
 
-	isCacheHit := rc.Flags.ShortCircuited && rc.Metadata["cache_status"] == "hit_exact"
+	isCacheHit := rc.Flags.CacheHit
 	var blocked *models.APIError
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).
@@ -372,7 +409,18 @@ func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) 
 		}
 	}
 
-	// Phase 2: Parallel post-plugins (logging, audit, metrics, alerting, otel).
+	// Phase 2: commit and publish a response every sequential plugin accepted.
+	// A publisher such as the cache serves the response to later requests, so
+	// it runs only after all the response-side checks, accounting included,
+	// and after the handler's commit has succeeded.
+	if commit != nil && blocked == nil && len(rc.Errors) == 0 {
+		blocked = commitResponse(ctx, rc, commit)
+	}
+	if blocked == nil && len(rc.Errors) == 0 {
+		blocked = e.publish(ctx, rc, isCacheHit)
+	}
+
+	// Phase 3: Parallel post-plugins (logging, audit, metrics, alerting, otel).
 	//
 	// All of them read the same RequestContext, whose Metadata and Timings are
 	// plain maps. Nothing may write to rc inside this window: a concurrent map
@@ -421,6 +469,58 @@ func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) 
 
 	for i, p := range toRun {
 		rc.RecordTiming("post_"+p.Name(), durations[i])
+	}
+	return blocked
+}
+
+// commitResponse runs the handler's commit once. When it fails, the response
+// is refused the way an output guardrail's block refuses it: the content goes
+// and the usage stays, since the provider billed the request and the
+// sequential plugins have already counted it.
+func commitResponse(ctx context.Context, rc *models.RequestContext, commit ResponseCommit) *models.APIError {
+	start := time.Now()
+	err := commit(ctx, rc)
+	rc.RecordTiming("response_commit", time.Since(start))
+	if err == nil {
+		return nil
+	}
+	slog.Warn("response commit failed",
+		"code", err.Code,
+		"request_id", rc.RequestID,
+	)
+	rc.AddError(err)
+	if rc.Response != nil {
+		rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
+	}
+	return err
+}
+
+// publish runs the PostCommit plugins in order. Their errors are handled as a
+// sequential plugin's are: recorded on rc, and the first one returned.
+func (e *Engine) publish(ctx context.Context, rc *models.RequestContext, isCacheHit bool) *models.APIError {
+	var blocked *models.APIError
+	for _, p := range e.postCommit {
+		if isCacheHit {
+			if skipper, ok := p.(SkipOnCacheHit); ok && skipper.ShouldSkipOnCacheHit() {
+				continue
+			}
+		}
+
+		start := time.Now()
+		result := p.ProcessResponse(ctx, rc)
+		rc.RecordTiming("post_"+p.Name(), time.Since(start))
+
+		if result.Error != nil {
+			slog.Warn("post-plugin error",
+				"plugin", p.Name(),
+				"error", result.Error.Message,
+				"request_id", rc.RequestID,
+			)
+			rc.AddError(result.Error)
+			if blocked == nil {
+				blocked = result.Error
+			}
+		}
 	}
 	return blocked
 }

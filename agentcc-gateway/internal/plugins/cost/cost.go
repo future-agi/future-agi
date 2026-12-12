@@ -400,10 +400,8 @@ func embeddingStatedFree(db *modeldb.ModelDB, rc *models.RequestContext, orgPric
 // reportedVendor is the vendor whose stated cost the plugin may record for
 // rc, or "" when rc is priced from the catalogue.
 //
-// A cache hit never has one. Its response still carries the usage the vendor
-// reported for the request that filled the cache, but no vendor served this
-// one, so it is priced as cache hits were before vendor costs were read: from
-// the catalogue, on the cached usage (an exact hit skips this plugin).
+// The engine skips this plugin on cache hits. Even when called directly,
+// don't attribute the original response's vendor cost to this request.
 func (p *Plugin) reportedVendor(rc *models.RequestContext) string {
 	if p.reportedVendors == nil || rc.Provider == "" || servedFromCache(rc) {
 		return ""
