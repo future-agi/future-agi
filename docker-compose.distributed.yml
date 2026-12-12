@@ -634,6 +634,7 @@ services:
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
       AGENTCC_CONTROL_PLANE_URL: http://backend
+      FI_BASE_URL: http://backend
       AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       AGENTCC_SYNC_ON_STARTUP: "true"
       # Re-read keys and org settings every minute too, so a gateway that

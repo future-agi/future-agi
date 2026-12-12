@@ -243,6 +243,11 @@ export function runPromptOverSocket({
   onError,
   onClose,
 }) {
+  if (typeof url !== "string" || !url.trim()) {
+    throw new TypeError(
+      "runPromptOverSocket requires a resolved WebSocket URL string",
+    );
+  }
   const socket = new WebSocket(url);
 
   socket.onopen = () => {
