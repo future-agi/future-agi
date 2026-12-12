@@ -481,10 +481,11 @@ def _still_checking(label: str) -> HostedHarnessError:
 
 def _forget_frozen_build(locked: HostedHarnessJob) -> None:
     metadata = dict((locked.payload or {}).get("metadata") or {})
-    if not any(
+    removed = [
         metadata.pop(key, None)
         for key in ("authoring_object_key", "authoring_revision")
-    ):
+    ]
+    if not any(removed):
         return
     locked.payload = {**(locked.payload or {}), "metadata": metadata}
     locked.save(update_fields=["payload", "updated_at"])
@@ -500,7 +501,8 @@ def _label(version: AgentVersion) -> str:
 
 def _settle(locked: HostedHarnessJob) -> None:
     metadata = dict((locked.payload or {}).get("metadata") or {})
-    if not any(metadata.pop(key, None) for key in (BASE_KEY, UNREAD_KEY)):
+    removed = [metadata.pop(key, None) for key in (BASE_KEY, UNREAD_KEY)]
+    if not any(removed):
         return
     locked.payload = {**(locked.payload or {}), "metadata": metadata}
     locked.save(update_fields=["payload", "updated_at"])
