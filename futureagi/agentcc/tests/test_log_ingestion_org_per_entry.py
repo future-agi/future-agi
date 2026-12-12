@@ -11,7 +11,11 @@ from structlog.testing import capture_logs
 from accounts.models import Organization
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
-from agentcc.services.log_ingestion import ingest_request_logs
+from agentcc.services.log_ingestion import (
+    _gateway_log_storage_mode,
+    _ingest_org_logs,
+    ingest_request_logs,
+)
 
 
 def _entry(request_id, key_id=None, **fields):
@@ -331,3 +335,38 @@ class TestKeyIdsThatAreNotText:
         events = [log["event"] for log in logs]
         assert "log_ingestion_skipped_malformed_key_id" in events
         assert "log_ingestion_skipped_no_org" not in events
+
+
+@pytest.fixture
+def owner_storage_off(organization):
+    """The owner organization's gateway log storage is switched off."""
+    from ee.usage.models.usage import PlanChoices, PlanEntitlement
+
+    PlanEntitlement.objects.create(
+        organization=organization,
+        plan=PlanChoices.FREE,
+        feature="gateway_log_storage_mode",
+        value_bool=False,
+        value_int=0,
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("org_keys", "owner_storage_off")
+class TestKeyUseWhenStorageIsOff:
+    def test_an_unstored_entry_marks_only_its_own_orgs_key_used(self, organization):
+        """An organization that stores no logs still marks the key each entry
+        was served with as used, but only when that key is its own."""
+        assert _gateway_log_storage_mode(organization) == "off"
+
+        # The second entry sits in the owner's group but was served with the
+        # other organization's key.
+        count = _ingest_org_logs(
+            organization,
+            [_entry("owner-off", "key-owner"), _entry("misplaced", "key-other")],
+        )
+
+        assert count == 0
+        assert _stored_orgs() == {}
+        assert _last_used("key-owner") is not None
+        assert _last_used("key-other") is None
