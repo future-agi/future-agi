@@ -168,9 +168,9 @@ class TestFindClientCall:
                 self._make_input(sample_our_call_data)
             )
 
-        # Should still return a match even with low score (no alert sent)
-        if result:
-            assert isinstance(result, str)
+        # Low-score candidates are refused and trigger an alert
+        assert result is None
+        mock_slack.assert_called_once()
 
     @pytest.mark.unit
     @patch("ee.voice.services.vapi_service.send_critical_slack_notification")
@@ -200,8 +200,9 @@ class TestFindClientCall:
                 min_match_score_threshold=999.0,  # Impossibly high threshold
             )
 
-        # Should return a match regardless of threshold (alerting disabled)
-        assert result is not None
+        # Candidate scoring below the custom threshold is refused
+        assert result is None
+        mock_slack.assert_called_once()
 
     @pytest.mark.unit
     def test_no_matching_calls_returns_none(
@@ -230,7 +231,7 @@ class TestFindClientCall:
         sample_our_call_data,
         sample_customer_call_high_score,
     ):
-        """Test that single match returns immediately without scoring."""
+        """Test that a single high-score candidate with a matching pair attaches."""
         mock_inner_service = MagicMock()
         mock_inner_service.list_calls.return_value = [sample_customer_call_high_score]
 

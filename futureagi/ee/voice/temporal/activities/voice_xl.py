@@ -14,6 +14,12 @@ from django.db import close_old_connections
 from temporalio import activity
 
 from simulate.models.test_execution import CallExecution
+from simulate.services.customer_call_claim import (
+    DUPLICATE_CUSTOMER_CALL_ID_ERROR,
+    claimed_customer_call_ids,
+    is_customer_call_id_claimed,
+    persist_claimed_customer_call,
+)
 from simulate.temporal.types.activities import (
     CalculateVoiceCSATInput,
     CalculateVoiceCSATOutput,
@@ -151,6 +157,9 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                         our_call_data=our_call_data,
                         customer_voice_service_provider=input.client_provider,
                         time_window_seconds=10,
+                        claimed_call_ids_lookup=lambda ids: claimed_customer_call_ids(
+                            ids, exclude_call_execution_id=call.id
+                        ),
                     )
                 )
 
@@ -161,6 +170,20 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                 return FetchClientCallOutput(
                     success=False,
                     error="Could not find matching client call",
+                )
+
+            already_claimed = await sync_to_async(
+                is_customer_call_id_claimed, thread_sensitive=False
+            )(client_call_id, exclude_call_execution_id=call.id)
+            if already_claimed:
+                activity.logger.warning(
+                    "Refusing duplicate customer_call_id=%s for call_id=%s",
+                    client_call_id,
+                    input.call_id,
+                )
+                return FetchClientCallOutput(
+                    success=False,
+                    error=DUPLICATE_CUSTOMER_CALL_ID_ERROR,
                 )
 
             activity.logger.info(
@@ -200,83 +223,110 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
             # ========================================
             heartbeater.details = ("persisting_client_data", input.call_id)
 
-            update_fields = [
-                "customer_call_id",
-                "customer_cost_breakdown",
-                "customer_latency_metrics",
-                "provider_call_data",
-            ]
+            client_log_url = client_call_data.log_url
 
-            call.customer_call_id = client_call_id
+            def _apply_client_updates(locked_call: CallExecution) -> list[str]:
+                update_fields = [
+                    "customer_call_id",
+                    "customer_cost_breakdown",
+                    "customer_latency_metrics",
+                    "provider_call_data",
+                ]
+                if client_cost_breakdown:
+                    locked_call.customer_cost_breakdown = client_cost_breakdown
 
-            if client_cost_breakdown:
-                call.customer_cost_breakdown = client_cost_breakdown
+                if client_metrics:
+                    turn_latencies = []
+                    if client_call_data.performance_metrics:
+                        provider_perf_metrics = (
+                            client_call_data.performance_metrics.get(
+                                input.client_provider, {}
+                            )
+                        )
+                        if isinstance(provider_perf_metrics, dict):
+                            turn_latencies = provider_perf_metrics.get(
+                                "turnLatencies", []
+                            )
 
-            if client_metrics:
-                turn_latencies = []
-                if client_call_data.performance_metrics:
-                    provider_perf_metrics = client_call_data.performance_metrics.get(
+                    locked_call.customer_latency_metrics = {
+                        "systemMetrics": client_metrics,
+                        "turnLatencies": turn_latencies,
+                    }
+
+                if client_raw_data:
+                    provider_data = dict(locked_call.provider_call_data or {})
+                    existing_recording = provider_data.get(
+                        input.client_provider, {}
+                    ).get("recording")
+                    updated_raw = dict(client_raw_data)
+                    if existing_recording:
+                        updated_raw["recording"] = existing_recording
+                    provider_data[input.client_provider] = updated_raw
+                    locked_call.provider_call_data = provider_data
+
+                if client_call_data.analysis_data and not locked_call.analysis_data:
+                    client_analysis = client_call_data.analysis_data.get(
                         input.client_provider, {}
                     )
-                    if isinstance(provider_perf_metrics, dict):
-                        turn_latencies = provider_perf_metrics.get("turnLatencies", [])
+                    if client_analysis:
+                        locked_call.analysis_data = client_analysis
+                        update_fields.append("analysis_data")
 
-                call.customer_latency_metrics = {
-                    "systemMetrics": client_metrics,
-                    "turnLatencies": turn_latencies,
-                }
+                if client_call_data.summary and not locked_call.call_summary:
+                    locked_call.call_summary = client_call_data.summary
+                    update_fields.append("call_summary")
 
-            if client_raw_data:
-                if not call.provider_call_data:
-                    call.provider_call_data = {}
-                existing_recording = call.provider_call_data.get(
-                    input.client_provider, {}
-                ).get("recording")
-                call.provider_call_data[input.client_provider] = client_raw_data
-                if existing_recording:
-                    call.provider_call_data[input.client_provider]["recording"] = (
-                        existing_recording
+                if client_call_data.recording_url and not locked_call.recording_url:
+                    locked_call.recording_url = client_call_data.recording_url
+                    update_fields.append("recording_url")
+
+                stereo_url = recording_urls.get("stereo")
+                if stereo_url and not locked_call.stereo_recording_url:
+                    locked_call.stereo_recording_url = stereo_url
+                    update_fields.append("stereo_recording_url")
+
+                if client_call_data.ended_reason and not locked_call.ended_reason:
+                    locked_call.ended_reason = client_call_data.ended_reason
+                    update_fields.append("ended_reason")
+
+                if (
+                    client_call_data.recording_available
+                    and not locked_call.recording_available
+                ):
+                    locked_call.recording_available = (
+                        client_call_data.recording_available
                     )
+                    update_fields.append("recording_available")
 
-            if client_call_data.analysis_data and not call.analysis_data:
-                client_analysis = client_call_data.analysis_data.get(
-                    input.client_provider, {}
+                if (
+                    client_call_data.transcript_available
+                    and not locked_call.transcript_available
+                ):
+                    locked_call.transcript_available = (
+                        client_call_data.transcript_available
+                    )
+                    update_fields.append("transcript_available")
+
+                if client_log_url and not locked_call.customer_log_url:
+                    locked_call.customer_log_url = client_log_url
+                    update_fields.append("customer_log_url")
+
+                return update_fields
+
+            saved_call = await sync_to_async(
+                persist_claimed_customer_call, thread_sensitive=False
+            )(call.id, client_call_id, _apply_client_updates)
+            if saved_call is None:
+                activity.logger.warning(
+                    "Refusing duplicate customer_call_id=%s for call_id=%s",
+                    client_call_id,
+                    input.call_id,
                 )
-                if client_analysis:
-                    call.analysis_data = client_analysis
-                    update_fields.append("analysis_data")
-
-            if client_call_data.summary and not call.call_summary:
-                call.call_summary = client_call_data.summary
-                update_fields.append("call_summary")
-
-            if client_call_data.recording_url and not call.recording_url:
-                call.recording_url = client_call_data.recording_url
-                update_fields.append("recording_url")
-
-            stereo_url = recording_urls.get("stereo")
-            if stereo_url and not call.stereo_recording_url:
-                call.stereo_recording_url = stereo_url
-                update_fields.append("stereo_recording_url")
-
-            if client_call_data.ended_reason and not call.ended_reason:
-                call.ended_reason = client_call_data.ended_reason
-                update_fields.append("ended_reason")
-
-            if client_call_data.recording_available and not call.recording_available:
-                call.recording_available = client_call_data.recording_available
-                update_fields.append("recording_available")
-
-            if client_call_data.transcript_available and not call.transcript_available:
-                call.transcript_available = client_call_data.transcript_available
-                update_fields.append("transcript_available")
-
-            client_log_url = client_call_data.log_url
-            if client_log_url and not call.customer_log_url:
-                call.customer_log_url = client_log_url
-                update_fields.append("customer_log_url")
-
-            await call.asave(update_fields=update_fields)
+                return FetchClientCallOutput(
+                    success=False,
+                    error=DUPLICATE_CUSTOMER_CALL_ID_ERROR,
+                )
+            call = saved_call
 
             activity.logger.info(
                 f"Persisted client call data for call_id={input.call_id} "
@@ -461,7 +511,15 @@ async def fetch_verified_client_call_data(
                         call.updated_at.isoformat() if call.updated_at else None
                     ),
                     started_at=started_at,
-                    ended_at=call.ended_at.isoformat() if call.ended_at else None,
+                    ended_at=(
+                        call.ended_at.isoformat()
+                        if call.ended_at
+                        else (
+                            stored_primary.get("endedAt")
+                            if isinstance(stored_primary.get("endedAt"), str)
+                            else None
+                        )
+                    ),
                     duration_seconds=call.duration_seconds or 0.0,
                     cost=call.cost_cents / 100.0 if call.cost_cents else 0.0,
                     raw_log={vapi_key: stored_primary},
@@ -475,6 +533,9 @@ async def fetch_verified_client_call_data(
                         our_call_data=our_call_data,
                         customer_voice_service_provider=input.client_provider,
                         time_window_seconds=10,
+                        claimed_call_ids_lookup=lambda ids: claimed_customer_call_ids(
+                            ids, exclude_call_execution_id=call.id
+                        ),
                     )
                 )
                 customer_leg_only = True
@@ -482,6 +543,19 @@ async def fetch_verified_client_call_data(
             if not client_call_id:
                 return FetchClientCallOutput(
                     success=False, error="Could not find matching client call"
+                )
+
+            already_claimed = await sync_to_async(
+                is_customer_call_id_claimed, thread_sensitive=False
+            )(client_call_id, exclude_call_execution_id=call.id)
+            if already_claimed:
+                activity.logger.warning(
+                    "Refusing duplicate customer_call_id=%s for call_id=%s",
+                    client_call_id,
+                    input.call_id,
+                )
+                return FetchClientCallOutput(
+                    success=False, error=DUPLICATE_CUSTOMER_CALL_ID_ERROR
                 )
 
             heartbeater.details = ("fetching_call_details", input.call_id)
@@ -526,79 +600,104 @@ async def fetch_verified_client_call_data(
             recording_urls = customer_service.get_recording_urls(client_raw_data)
 
             heartbeater.details = ("persisting_client_data", input.call_id)
-            update_fields = [
-                "customer_call_id",
-                "customer_cost_breakdown",
-                "customer_latency_metrics",
-                "provider_call_data",
-            ]
-            call.customer_call_id = client_call_id
-            if client_cost_breakdown:
-                call.customer_cost_breakdown = client_cost_breakdown
-            if client_metrics:
-                turn_latencies = []
-                if client_call_data.performance_metrics:
-                    provider_perf_metrics = client_call_data.performance_metrics.get(
-                        vapi_key, {}
-                    )
-                    if isinstance(provider_perf_metrics, dict):
-                        turn_latencies = provider_perf_metrics.get("turnLatencies", [])
-                call.customer_latency_metrics = {
-                    "systemMetrics": client_metrics,
-                    "turnLatencies": turn_latencies,
-                }
-            if client_raw_data:
-                provider_call_data = call.provider_call_data or {}
-                # The rehosted recording carries over only from the initiated
-                # call's own payload.
-                if (
-                    primary_is_initiated
-                    and isinstance(stored_primary, dict)
-                    and stored_primary.get("recording")
-                ):
-                    client_raw_data["recording"] = stored_primary["recording"]
-                provider_call_data[vapi_key] = client_raw_data
-                call.provider_call_data = provider_call_data
-
-            if not customer_leg_only:
-                # The initiated call's own fields, filled only where empty.
-                if client_call_data.analysis_data and not call.analysis_data:
-                    client_analysis = client_call_data.analysis_data.get(vapi_key, {})
-                    if client_analysis:
-                        call.analysis_data = client_analysis
-                        update_fields.append("analysis_data")
-                if client_call_data.summary and not call.call_summary:
-                    call.call_summary = client_call_data.summary
-                    update_fields.append("call_summary")
-                if client_call_data.recording_url and not call.recording_url:
-                    call.recording_url = client_call_data.recording_url
-                    update_fields.append("recording_url")
-                stereo_url = recording_urls.get("stereo")
-                if stereo_url and not call.stereo_recording_url:
-                    call.stereo_recording_url = stereo_url
-                    update_fields.append("stereo_recording_url")
-                if client_call_data.ended_reason and not call.ended_reason:
-                    call.ended_reason = client_call_data.ended_reason
-                    update_fields.append("ended_reason")
-                if (
-                    client_call_data.recording_available
-                    and not call.recording_available
-                ):
-                    call.recording_available = client_call_data.recording_available
-                    update_fields.append("recording_available")
-                if (
-                    client_call_data.transcript_available
-                    and not call.transcript_available
-                ):
-                    call.transcript_available = client_call_data.transcript_available
-                    update_fields.append("transcript_available")
-
             client_log_url = client_call_data.log_url
-            if client_log_url and not call.customer_log_url:
-                call.customer_log_url = client_log_url
-                update_fields.append("customer_log_url")
 
-            await call.asave(update_fields=update_fields)
+            def _apply_verified_updates(locked_call: CallExecution) -> list[str]:
+                update_fields = [
+                    "customer_call_id",
+                    "customer_cost_breakdown",
+                    "customer_latency_metrics",
+                    "provider_call_data",
+                ]
+                if client_cost_breakdown:
+                    locked_call.customer_cost_breakdown = client_cost_breakdown
+                if client_metrics:
+                    turn_latencies = []
+                    if client_call_data.performance_metrics:
+                        provider_perf_metrics = (
+                            client_call_data.performance_metrics.get(vapi_key, {})
+                        )
+                        if isinstance(provider_perf_metrics, dict):
+                            turn_latencies = provider_perf_metrics.get(
+                                "turnLatencies", []
+                            )
+                    locked_call.customer_latency_metrics = {
+                        "systemMetrics": client_metrics,
+                        "turnLatencies": turn_latencies,
+                    }
+                if client_raw_data:
+                    provider_call_data = dict(locked_call.provider_call_data or {})
+                    locked_primary = provider_call_data.get(vapi_key)
+                    updated_raw = dict(client_raw_data)
+                    # The rehosted recording carries over only from the initiated
+                    # call's own payload.
+                    if (
+                        isinstance(locked_primary, dict)
+                        and locked_primary.get("id") == expected_id
+                        and locked_primary.get("recording")
+                    ):
+                        updated_raw["recording"] = locked_primary["recording"]
+                    provider_call_data[vapi_key] = updated_raw
+                    locked_call.provider_call_data = provider_call_data
+
+                if not customer_leg_only:
+                    # The initiated call's own fields, filled only where empty.
+                    if client_call_data.analysis_data and not locked_call.analysis_data:
+                        client_analysis = client_call_data.analysis_data.get(
+                            vapi_key, {}
+                        )
+                        if client_analysis:
+                            locked_call.analysis_data = client_analysis
+                            update_fields.append("analysis_data")
+                    if client_call_data.summary and not locked_call.call_summary:
+                        locked_call.call_summary = client_call_data.summary
+                        update_fields.append("call_summary")
+                    if client_call_data.recording_url and not locked_call.recording_url:
+                        locked_call.recording_url = client_call_data.recording_url
+                        update_fields.append("recording_url")
+                    stereo_url = recording_urls.get("stereo")
+                    if stereo_url and not locked_call.stereo_recording_url:
+                        locked_call.stereo_recording_url = stereo_url
+                        update_fields.append("stereo_recording_url")
+                    if client_call_data.ended_reason and not locked_call.ended_reason:
+                        locked_call.ended_reason = client_call_data.ended_reason
+                        update_fields.append("ended_reason")
+                    if (
+                        client_call_data.recording_available
+                        and not locked_call.recording_available
+                    ):
+                        locked_call.recording_available = (
+                            client_call_data.recording_available
+                        )
+                        update_fields.append("recording_available")
+                    if (
+                        client_call_data.transcript_available
+                        and not locked_call.transcript_available
+                    ):
+                        locked_call.transcript_available = (
+                            client_call_data.transcript_available
+                        )
+                        update_fields.append("transcript_available")
+
+                if client_log_url and not locked_call.customer_log_url:
+                    locked_call.customer_log_url = client_log_url
+                    update_fields.append("customer_log_url")
+
+                return update_fields
+
+            saved_call = await sync_to_async(
+                persist_claimed_customer_call, thread_sensitive=False
+            )(call.id, client_call_id, _apply_verified_updates)
+            if saved_call is None:
+                activity.logger.warning(
+                    "Refusing duplicate customer_call_id=%s for call_id=%s",
+                    client_call_id,
+                    input.call_id,
+                )
+                return FetchClientCallOutput(
+                    success=False, error=DUPLICATE_CUSTOMER_CALL_ID_ERROR
+                )
+            call = saved_call
 
             # The customer's tool calls join the transcript for tool evaluation.
             from simulate.temporal.activities.xl import _inject_client_tool_calls

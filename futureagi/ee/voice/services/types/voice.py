@@ -4,6 +4,7 @@ These types define the structured interface between VoiceServiceManager
 (thin router) and the engine implementations (VapiService, LivekitService, etc.).
 """
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -112,6 +113,8 @@ class FindClientCallInput(BaseModel):
     our_call_data: Any = Field(..., description="FAGICallData instance")
     customer_voice_service_provider: Optional[str] = None
     time_window_seconds: int = 10
+    excluded_call_ids: list[str] | None = None
+    claimed_call_ids_lookup: Callable[[Iterable[str]], set[str]] | None = None
 
 
 # ---------------------------------------------------------------------------
