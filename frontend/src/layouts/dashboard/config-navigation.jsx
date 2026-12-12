@@ -295,7 +295,7 @@ export function useNavData() {
         ],
       },
       {
-        subheader: "Simulate",
+        subheader: "RL Environments",
         items: [
           {
             title: "Environment",
