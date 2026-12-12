@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "drift"
+version: "1.0.0"
+name: "Drift"
+description: "Conversational buyer and customer chat platform with interactive playbooks and live routing."
+vendor:
+  name: "Salesloft"
+  domains:
+    - "drift.com"
+    - "driftapi.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "conversational-chat"
+  - "live-chat"
+  - "cx"
+tags:
+  - "chat"
+  - "playbooks"
+  - "conversational"
+  - "routing"
+docsUrl: "https://devdocs.drift.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://devdocs.drift.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

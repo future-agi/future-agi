@@ -1,0 +1,73 @@
+schema: "connector-manifest/v1#provider"
+app: "elasticsearch"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/elasticsearch/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      prefix: "ApiKey "
+      label: "Elasticsearch API credential"
+      help: "Credential from your Elasticsearch developer dashboard."
+      helpUrl: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+    - in: "header"
+      name: "X-Elasticsearch-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "es.io"
+        - "elastic.co"
+      hostMatch: "subdomain"
+      placeholder: "https://your-cluster.es.io"
+      label: "Elasticsearch cluster URL"
+      help: "Your Elastic Cloud cluster URL under es.io or elastic.co, e.g. https://your-cluster.es.io."
+      helpUrl: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+  verify:
+    tool: "get_cluster_health"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+    format: "openapi-3"
+    sha256: "dfe095b813d9c16da9c56f27808cdd9c01993f4b335f29b6b411e68d05ab3d31"
+    licence: "Vendor API specification at elastic.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

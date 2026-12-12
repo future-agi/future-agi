@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dotdigital"
+version: "1.0.0"
+name: "Dotdigital"
+description: "Omnichannel marketing automation platform for address books, programs, email, and SMS campaigns."
+vendor:
+  name: "Dotdigital"
+  domains:
+    - "dotdigital.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketing-automation"
+  - "email-marketing"
+  - "sms-marketing"
+tags:
+  - "address-books"
+  - "programs"
+  - "campaigns"
+  - "cxda"
+docsUrl: "https://developer.dotdigital.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dotdigital.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,44 @@
+# Scrapfly's hosted MCP server with a Scrapfly API key as a bearer token, as
+# the vendor's README lists it (OAuth sign-in is also offered; this record is
+# the key path).
+# Pages cited (saved bytes):
+#   https://raw.githubusercontent.com/scrapfly/scrapfly-mcp/main/README.md  sha256 1be1b9f4bc2dd60913b87d80228ef35afaab28b90c4a9a21eac245f88d40e4ba  (2026-11-21)
+#   https://scrapfly.io/docs/mcp  sha256 b0982196173db6595c96c277120bd487299bbcca75c1dc7f8b890d017005cb3f  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: scrapfly
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.scrapfly.io/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Scrapfly API key
+      help: "A Scrapfly API key from your Scrapfly dashboard. Calls spend API credits from your plan."
+      helpUrl: https://scrapfly.io/docs/mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_metered }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://raw.githubusercontent.com/scrapfly/scrapfly-mcp/main/README.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://raw.githubusercontent.com/scrapfly/scrapfly-mcp/main/README.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://raw.githubusercontent.com/scrapfly/scrapfly-mcp/main/README.md
+    fetchedAt: 2026-11-21

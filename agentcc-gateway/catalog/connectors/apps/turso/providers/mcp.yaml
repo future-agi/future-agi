@@ -1,0 +1,65 @@
+# Turso's hosted MCP server (streamable HTTP), signed in through Turso's authorization server with dynamic client registration and PKCE. The vendor lists no scopes, so none are requested. Pages cited (saved under /tmp/b19pages/turso/):
+#   https://docs.turso.tech/integrations/mcp.md
+#     sha256 efa744e346745bde7853d813212a0fd503bed16e866046dee7efa08e43bab3fa  (2026-11-21)
+#   https://mcp.turso.ai/.well-known/oauth-protected-resource/mcp
+#     sha256 4d5cf9cabbd0ccedf0833e27d2950238e7b02c3d5216257819e996e912cbca3b  (2026-11-21)
+#   https://api.turso.tech/.well-known/oauth-authorization-server
+#     sha256 e7355914b0672fa1a0d04aeb2c46145062bbba259d7387678782a8b32fb2f604  (2026-11-21)
+# EE reads a pre-registered client from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: turso
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.turso.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.turso.tech/oauth/mcp/authorize
+    tokenUrl: https://api.turso.tech/v1/oauth/token
+    scopes: []
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.turso.tech/integrations/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.turso.ai/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.turso.tech/integrations/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://api.turso.tech/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api.turso.tech/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://api.turso.tech/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://api.turso.tech/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://api.turso.tech/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://api.turso.tech/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.mosaic.tech/",
+    "sha256": "fc9ed6594a5821fb2c267653c0d518660a470abc7291b5369fc6ef5a0271e4d1"
+  },
+  "tools": [
+    {
+      "name": "list_mosaic_metrics",
+      "title": "List Mosaic Strategic Finance mosaic metrics",
+      "description": "Retrieve a paginated list of mosaic metrics from Mosaic Strategic Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "granularity": {
+            "type": "string",
+            "description": "month/quarter/year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mosaic metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mosaic_metric",
+      "title": "Get Mosaic Strategic Finance mosaic metric",
+      "description": "Fetch full details for one Mosaic Strategic Finance mosaic metric by mosaic_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics/{mosaic_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "granularity": {
+            "type": "string",
+            "description": "month/quarter/year"
+          },
+          "mosaic_metric_id": {
+            "type": "string",
+            "description": "Mosaic Strategic Finance mosaic metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "mosaic_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mosaic_metrics",
+      "title": "Search Mosaic Strategic Finance mosaic metrics",
+      "description": "Search and filter Mosaic Strategic Finance mosaic metrics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/metrics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "granularity": {
+            "type": "string",
+            "description": "month/quarter/year"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mosaic metrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mosaic_plans",
+      "title": "List Mosaic Strategic Finance mosaic plans",
+      "description": "Retrieve a paginated list of mosaic plans from Mosaic Strategic Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active board plan"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mosaic plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mosaic_plan",
+      "title": "Get Mosaic Strategic Finance mosaic plan",
+      "description": "Fetch full details for one Mosaic Strategic Finance mosaic plan by mosaic_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans/{mosaic_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active board plan"
+          },
+          "mosaic_plan_id": {
+            "type": "string",
+            "description": "Mosaic Strategic Finance mosaic plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "mosaic_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mosaic_plan",
+      "title": "Create Mosaic Strategic Finance mosaic plan",
+      "description": "Create a new mosaic plan record in Mosaic Strategic Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active board plan"
+          },
+          "name": {
+            "type": "string",
+            "description": "Financial plan name"
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Target fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "name",
+          "fiscal_year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mosaic_plan",
+      "title": "Delete Mosaic Strategic Finance mosaic plan",
+      "description": "Permanently delete a mosaic plan from Mosaic Strategic Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/plans/{mosaic_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_active": {
+            "type": "boolean",
+            "description": "Filter active board plan"
+          },
+          "mosaic_plan_id": {
+            "type": "string",
+            "description": "Mosaic Strategic Finance mosaic plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "mosaic_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mosaic_actuals",
+      "title": "List Mosaic Strategic Finance mosaic actuals",
+      "description": "Retrieve a paginated list of mosaic actuals from Mosaic Strategic Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/actuals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Filter by department"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mosaic actuals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mosaic_actual",
+      "title": "Get Mosaic Strategic Finance mosaic actual",
+      "description": "Fetch full details for one Mosaic Strategic Finance mosaic actual by mosaic_actual_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/actuals/{mosaic_actual_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Filter by department"
+          },
+          "mosaic_actual_id": {
+            "type": "string",
+            "description": "Mosaic Strategic Finance mosaic actual identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "mosaic_actual_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mosaic_actual",
+      "title": "Create Mosaic Strategic Finance mosaic actual",
+      "description": "Create a new mosaic actual record in Mosaic Strategic Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/actuals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Filter by department"
+          },
+          "account_code": {
+            "type": "string",
+            "description": "Mapped COA code"
+          },
+          "period": {
+            "type": "string",
+            "description": "Period YYYY-MM"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Actual USD amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "account_code",
+          "period",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mosaic_actual",
+      "title": "Update Mosaic Strategic Finance mosaic actual",
+      "description": "Update fields on an existing Mosaic Strategic Finance mosaic actual.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/actuals/{mosaic_actual_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Filter by department"
+          },
+          "mosaic_actual_id": {
+            "type": "string",
+            "description": "Mosaic Strategic Finance mosaic actual identifier"
+          },
+          "account_code": {
+            "type": "string",
+            "description": "Mapped COA code"
+          },
+          "period": {
+            "type": "string",
+            "description": "Period YYYY-MM"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Actual USD amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "mosaic_actual_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mosaic_canvases",
+      "title": "List Mosaic Strategic Finance mosaic canvases",
+      "description": "Retrieve a paginated list of mosaic canvases from Mosaic Strategic Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/canvases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "description": "Filter by owner"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mosaic canvases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mosaic_canvas",
+      "title": "Get Mosaic Strategic Finance mosaic canvas",
+      "description": "Fetch full details for one Mosaic Strategic Finance mosaic canvas by mosaic_canvas_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/canvases/{mosaic_canvas_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "description": "Filter by owner"
+          },
+          "mosaic_canvas_id": {
+            "type": "string",
+            "description": "Mosaic Strategic Finance mosaic canvas identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "mosaic_canvas_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mosaic_canvas",
+      "title": "Create Mosaic Strategic Finance mosaic canvas",
+      "description": "Create a new mosaic canvas record in Mosaic Strategic Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/canvases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "description": "Filter by owner"
+          },
+          "title": {
+            "type": "string",
+            "description": "Board canvas title"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Linked plan UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "title",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mosaic_canvas",
+      "title": "Update Mosaic Strategic Finance mosaic canvas",
+      "description": "Update fields on an existing Mosaic Strategic Finance mosaic canvas.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/canvases/{mosaic_canvas_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "description": "Filter by owner"
+          },
+          "mosaic_canvas_id": {
+            "type": "string",
+            "description": "Mosaic Strategic Finance mosaic canvas identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Board canvas title"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Linked plan UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "mosaic_canvas_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_mosaic_bva",
+      "title": "Fetch Mosaic Budget vs Actuals",
+      "description": "Calculate department-level Budget vs Actuals variance across GL lines.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans/{plan_id}/variance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Plan UUID"
+          },
+          "start_period": {
+            "type": "string",
+            "description": "Start YYYY-MM"
+          },
+          "end_period": {
+            "type": "string",
+            "description": "End YYYY-MM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "plan_id",
+          "start_period",
+          "end_period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_mosaic_erp_feed",
+      "title": "Trigger Mosaic Data Refresh",
+      "description": "Initiate incremental sync from connected ERP, CRM, and billing feeds.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/integrations/{integration_id}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Connector UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mosaic.tech",
+        "required": [
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: mintlify
+version: 1.0.0
+name: Mintlify
+description: "Edit and publish Mintlify docs and manage project settings through its admin MCP server."
+vendor:
+  name: Mintlify
+  domains: [mintlify.com]
+eeCategory: developer
+group: other
+categories: [developer]
+tags: [docs, site-management]
+docsUrl: https://www.mintlify.com/docs/ai/mintlify-mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.mintlify.com/docs/ai/mintlify-mcp
+    fetchedAt: 2026-11-21

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: mercury
+version: 1.0.0
+name: Mercury
+description: "Accounts, transactions and payment requests in Mercury business banking."
+vendor:
+  name: Mercury
+  domains: [mercury.com]
+eeCategory: data
+group: other
+categories: [data, finance]
+tags: [banking, transactions]
+docsUrl: https://docs.mercury.com/docs/connecting-mercury-mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.mercury.com/docs/connecting-mercury-mcp
+    fetchedAt: 2026-11-20

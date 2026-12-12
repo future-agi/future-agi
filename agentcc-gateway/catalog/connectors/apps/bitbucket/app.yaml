@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: bitbucket
+version: 1.0.1
+name: Bitbucket
+description: "Repositories, pull requests and pipelines through Atlassian's hosted MCP server."
+vendor:
+  name: Atlassian
+  domains: [atlassian.com]
+eeCategory: developer
+group: other
+categories: [developer, code-hosting]
+tags: [git, pull-requests, ci]
+docsUrl: https://support.atlassian.com/atlassian-rovo-mcp-server/docs/supported-tools/
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#0052CC" d="M.778 1.213a.768.768 0 00-.768.892l3.263 19.81c.084.5.515.868 1.022.873H19.95a.772.772 0 00.77-.646l3.27-20.03a.768.768 0 00-.768-.891zM14.52 15.53H9.522L8.17 8.466h7.561z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M.778 1.213a.768.768 0 00-.768.892l3.263 19.81c.084.5.515.868 1.022.873H19.95a.772.772 0 00.77-.646l3.27-20.03a.768.768 0 00-.768-.891zM14.52 15.53H9.522L8.17 8.466h7.561z"/></svg>'
+  color: '#0052CC'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/bitbucket.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://support.atlassian.com/atlassian-rovo-mcp-server/docs/configuring-authentication-via-api-token/
+    fetchedAt: 2026-11-09

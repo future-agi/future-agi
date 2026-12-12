@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "withings"
+version: "1.0.0"
+name: "Withings"
+description: "Collect cellular RPM blood pressure, 6-lead ECG, scale weight, and sleep mat telemetry via Withings."
+vendor:
+  name: "Withings"
+  domains:
+    - "withings.com"
+    - "withings.net"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "rpm"
+  - "medical-devices"
+tags:
+  - "withings"
+  - "ecg"
+  - "blood-pressure"
+  - "cellular-scale"
+docsUrl: "https://developer.withings.com/api-reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.withings.com/api-reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

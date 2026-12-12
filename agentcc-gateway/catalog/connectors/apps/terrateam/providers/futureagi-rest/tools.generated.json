@@ -1,0 +1,621 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.terrateam.io/reference/api/",
+    "sha256": "36e1dbfca451f63b07988d16908ef26d95ce04d6156468c4998bc64791fd2919"
+  },
+  "tools": [
+    {
+      "name": "list_tteam_work_manifests",
+      "title": "List Terrateam tteam work manifests",
+      "description": "Retrieve a paginated list of tteam work manifests from Terrateam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/work-manifests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "GitHub installation ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tteam work manifests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tteam_work_manifest",
+      "title": "Get Terrateam tteam work manifest",
+      "description": "Fetch full details for one Terrateam tteam work manifest by manifest_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/work-manifests/{manifest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "GitHub installation ID"
+          },
+          "manifest_id": {
+            "type": "string",
+            "description": "Terrateam tteam work manifest identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "manifest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tteam_dirspaces",
+      "title": "List Terrateam tteam dirspaces",
+      "description": "Retrieve a paginated list of tteam dirspaces from Terrateam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/dirspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tteam dirspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tteam_dirspace",
+      "title": "Get Terrateam tteam dirspace",
+      "description": "Fetch full details for one Terrateam tteam dirspace by dirspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/dirspaces/{dirspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "dirspace_id": {
+            "type": "string",
+            "description": "Terrateam tteam dirspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "dirspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tteam_repos",
+      "title": "List Terrateam tteam repos",
+      "description": "Retrieve a paginated list of tteam repos from Terrateam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tteam repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tteam_repo",
+      "title": "Get Terrateam tteam repo",
+      "description": "Fetch full details for one Terrateam tteam repo by repo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/repos/{repo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "repo_id": {
+            "type": "string",
+            "description": "Terrateam tteam repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tteam_locks",
+      "title": "List Terrateam tteam locks",
+      "description": "Retrieve a paginated list of tteam locks from Terrateam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/locks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tteam locks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tteam_lock",
+      "title": "Get Terrateam tteam lock",
+      "description": "Fetch full details for one Terrateam tteam lock by lock_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/locks/{lock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "lock_id": {
+            "type": "string",
+            "description": "Terrateam tteam lock identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tteam_lock",
+      "title": "Delete Terrateam tteam lock",
+      "description": "Permanently delete a tteam lock from Terrateam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/installations/{inst_id}/locks/{lock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "lock_id": {
+            "type": "string",
+            "description": "Terrateam tteam lock identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "lock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tteam_manifest_out",
+      "title": "Fetch Terrateam plan/apply output",
+      "description": "Retrieve stdout logs and plan summaries for a Terrateam work manifest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/work-manifests/{manifest_id}/outputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "manifest_id": {
+            "type": "string",
+            "description": "Work manifest UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "manifest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_tteam_drift",
+      "title": "Trigger Terrateam drift check",
+      "description": "Run an on-demand Terraform drift plan across a repository dirspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/installations/{inst_id}/repos/{repo_id}/drift"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "repo_id": {
+            "type": "string",
+            "description": "Repo ID"
+          },
+          "dir": {
+            "type": "string",
+            "description": "Directory path"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "repo_id",
+          "dir",
+          "workspace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unlock_tteam_pull",
+      "title": "Force unlock Terrateam PR locks",
+      "description": "Release stale directory locks held by a closed or conflicted Terraform PR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/installations/{inst_id}/repos/{repo_id}/pulls/{pr_num}/unlock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "repo_id": {
+            "type": "string",
+            "description": "Repo ID"
+          },
+          "pr_num": {
+            "type": "integer",
+            "description": "PR number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "repo_id",
+          "pr_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tteam_config",
+      "title": "Fetch Terrateam repository config",
+      "description": "Inspect active .terrateam/config.yml workflow and access control rules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/repos/{repo_id}/config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          },
+          "repo_id": {
+            "type": "string",
+            "description": "Repo ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id",
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tteam_drift_runs",
+      "title": "List Terrateam drift detections",
+      "description": "Retrieve recent scheduled drift check findings across all dirspaces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/drift"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_tteam_repos",
+      "title": "Refresh Terrateam synced repos",
+      "description": "Synchronize GitHub repository permissions and webhooks in Terrateam.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/installations/{inst_id}/repos/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tteam_audit_trail",
+      "title": "Fetch Terrateam audit trail",
+      "description": "Retrieve Terraform apply approvals and policy check events for an org.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/installations/{inst_id}/audit-trail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inst_id": {
+            "type": "string",
+            "description": "Installation ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.terrateam.io",
+        "required": [
+          "inst_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

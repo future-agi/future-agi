@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "agile-crm"
+version: "1.0.0"
+name: "Agile CRM"
+description: "SMB CRM combining contact lead scoring, deal tracks, and sales task automation."
+vendor:
+  name: "Agile CRM"
+  domains:
+    - "agilecrm.com"
+    - "github.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "sales"
+  - "smb"
+tags:
+  - "crm"
+  - "lead-scoring"
+  - "milestones"
+  - "smb"
+docsUrl: "https://github.com/agilecrm/rest-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/agilecrm/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

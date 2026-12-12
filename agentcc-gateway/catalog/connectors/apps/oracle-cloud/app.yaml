@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "oracle-cloud"
+version: "1.0.0"
+name: "Oracle Cloud Infrastructure"
+description: "Provision OCI compute instances, Virtual Cloud Networks, OKE clusters, and block volumes."
+vendor:
+  name: "Oracle"
+  domains:
+    - "oracle.com"
+    - "oraclecloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "enterprise-cloud"
+  - "networking"
+tags:
+  - "oci"
+  - "oracle"
+  - "vcn"
+  - "compute"
+docsUrl: "https://docs.oracle.com/en-us/iaas/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.oracle.com/en-us/iaas/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "factset"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/factset/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "FactSet Open:FactSet API key"
+      help: "API credential from your FactSet Open:FactSet developer settings."
+      helpUrl: "https://developer.factset.com/api-catalog"
+  verify:
+    tool: "list_fs_fundamentals"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.factset.com/api-catalog"
+    format: "openapi-3"
+    sha256: "0b38a85a33f74c48ff76d847392b51303e25b9336a3ac70d2eba23c2539a189c"
+    licence: "Vendor API specification at factset.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.factset.com/api-catalog"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

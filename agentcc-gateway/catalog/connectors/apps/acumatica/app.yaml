@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "acumatica"
+version: "1.0.0"
+name: "Acumatica Cloud ERP"
+description: "Adaptable cloud ERP for mid-market financials, project accounting, distribution, and manufacturing."
+vendor:
+  name: "Acumatica"
+  domains:
+    - "acumatica.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "distribution"
+tags:
+  - "acumatica"
+  - "mid-market-erp"
+  - "ap"
+  - "inventory"
+docsUrl: "https://help.acumatica.com/Help?ScreenId=ShowWiki&pageid=c5e2f30f-6034-43c5-a5d5-1d687b59e6a0"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.acumatica.com/Help?ScreenId=ShowWiki&pageid=c5e2f30f-6034-43c5-a5d5-1d687b59e6a0"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

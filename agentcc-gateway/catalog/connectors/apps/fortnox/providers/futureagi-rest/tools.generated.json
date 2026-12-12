@@ -1,0 +1,737 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.fortnox.se/apidocs",
+    "sha256": "e7f303452bac05b1868a2e153573e2398e138889550912a77293cdb35977eb41"
+  },
+  "tools": [
+    {
+      "name": "list_fnx_invoices",
+      "title": "List Fortnox fnx invoices",
+      "description": "Retrieve a paginated list of fnx invoices from Fortnox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "unpaid/unpaidoverdue/cancelled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fnx invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fnx_invoice",
+      "title": "Get Fortnox fnx invoice",
+      "description": "Fetch full details for one Fortnox fnx invoice by fnx_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/invoices/{fnx_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "unpaid/unpaidoverdue/cancelled"
+          },
+          "fnx_invoice_id": {
+            "type": "string",
+            "description": "Fortnox fnx invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "fnx_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fnx_invoice",
+      "title": "Create Fortnox fnx invoice",
+      "description": "Create a new fnx invoice record in Fortnox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "unpaid/unpaidoverdue/cancelled"
+          },
+          "customer_number": {
+            "type": "string",
+            "description": "Fortnox customer code"
+          },
+          "invoice_rows": {
+            "type": "array",
+            "description": "SEK invoice rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "customer_number",
+          "invoice_rows"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fnx_invoice",
+      "title": "Update Fortnox fnx invoice",
+      "description": "Update fields on an existing Fortnox fnx invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3/invoices/{fnx_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "unpaid/unpaidoverdue/cancelled"
+          },
+          "fnx_invoice_id": {
+            "type": "string",
+            "description": "Fortnox fnx invoice identifier"
+          },
+          "customer_number": {
+            "type": "string",
+            "description": "Fortnox customer code"
+          },
+          "invoice_rows": {
+            "type": "array",
+            "description": "SEK invoice rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "fnx_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fnx_supp_invoices",
+      "title": "List Fortnox fnx supp invoices",
+      "description": "Retrieve a paginated list of fnx supp invoices from Fortnox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/supplierinvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "unbooked/unpaid/fullypaid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fnx supp invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fnx_supp_invoice",
+      "title": "Get Fortnox fnx supp invoice",
+      "description": "Fetch full details for one Fortnox fnx supp invoice by fnx_supp_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/supplierinvoices/{fnx_supp_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "unbooked/unpaid/fullypaid"
+          },
+          "fnx_supp_invoice_id": {
+            "type": "string",
+            "description": "Fortnox fnx supp invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "fnx_supp_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fnx_supp_invoice",
+      "title": "Create Fortnox fnx supp invoice",
+      "description": "Create a new fnx supp invoice record in Fortnox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/supplierinvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "unbooked/unpaid/fullypaid"
+          },
+          "supplier_number": {
+            "type": "string",
+            "description": "Supplier code"
+          },
+          "total": {
+            "type": "number",
+            "description": "Gross invoice amount"
+          },
+          "invoice_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "supplier_number",
+          "total",
+          "invoice_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fnx_supp_invoice",
+      "title": "Update Fortnox fnx supp invoice",
+      "description": "Update fields on an existing Fortnox fnx supp invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3/supplierinvoices/{fnx_supp_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "unbooked/unpaid/fullypaid"
+          },
+          "fnx_supp_invoice_id": {
+            "type": "string",
+            "description": "Fortnox fnx supp invoice identifier"
+          },
+          "supplier_number": {
+            "type": "string",
+            "description": "Supplier code"
+          },
+          "total": {
+            "type": "number",
+            "description": "Gross invoice amount"
+          },
+          "invoice_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "fnx_supp_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fnx_vouchers",
+      "title": "List Fortnox fnx vouchers",
+      "description": "Retrieve a paginated list of fnx vouchers from Fortnox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/vouchers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "financialyear": {
+            "type": "integer",
+            "description": "Fiscal year ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fnx vouchers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fnx_voucher",
+      "title": "Get Fortnox fnx voucher",
+      "description": "Fetch full details for one Fortnox fnx voucher by fnx_voucher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/vouchers/{fnx_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "financialyear": {
+            "type": "integer",
+            "description": "Fiscal year ID"
+          },
+          "fnx_voucher_id": {
+            "type": "string",
+            "description": "Fortnox fnx voucher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "fnx_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fnx_voucher",
+      "title": "Create Fortnox fnx voucher",
+      "description": "Create a new fnx voucher record in Fortnox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/vouchers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "financialyear": {
+            "type": "integer",
+            "description": "Fiscal year ID"
+          },
+          "voucher_series": {
+            "type": "string",
+            "description": "Series letter A/B/C"
+          },
+          "transaction_date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "voucher_rows": {
+            "type": "array",
+            "description": "BAS account lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "voucher_series",
+          "transaction_date",
+          "voucher_rows"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fnx_voucher",
+      "title": "Update Fortnox fnx voucher",
+      "description": "Update fields on an existing Fortnox fnx voucher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3/vouchers/{fnx_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "financialyear": {
+            "type": "integer",
+            "description": "Fiscal year ID"
+          },
+          "fnx_voucher_id": {
+            "type": "string",
+            "description": "Fortnox fnx voucher identifier"
+          },
+          "voucher_series": {
+            "type": "string",
+            "description": "Series letter A/B/C"
+          },
+          "transaction_date": {
+            "type": "string",
+            "description": "Posting date"
+          },
+          "voucher_rows": {
+            "type": "array",
+            "description": "BAS account lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "fnx_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fnx_accounts",
+      "title": "List Fortnox fnx accounts",
+      "description": "Retrieve a paginated list of fnx accounts from Fortnox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fnx accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fnx_account",
+      "title": "Get Fortnox fnx account",
+      "description": "Fetch full details for one Fortnox fnx account by fnx_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3/accounts/{fnx_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "fnx_account_id": {
+            "type": "string",
+            "description": "Fortnox fnx account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "fnx_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fnx_account",
+      "title": "Create Fortnox fnx account",
+      "description": "Create a new fnx account record in Fortnox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "number": {
+            "type": "integer",
+            "description": "Swedish BAS account code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Account title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "number",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fnx_account",
+      "title": "Delete Fortnox fnx account",
+      "description": "Permanently delete a fnx account from Fortnox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/3/accounts/{fnx_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active accounts"
+          },
+          "fnx_account_id": {
+            "type": "string",
+            "description": "Fortnox fnx account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "fnx_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bookkeep_fnx_invoice",
+      "title": "Bookkeep Fortnox Invoice",
+      "description": "Post a finalized Fortnox customer invoice to Swedish BAS ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/3/invoices/{doc_no}/bookkeep"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_no": {
+            "type": "string",
+            "description": "Fortnox invoice document number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "doc_no"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_fnx_invoice",
+      "title": "Cancel Fortnox Invoice",
+      "description": "Cancel an unbooked Fortnox invoice before bookkeeping.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/3/invoices/{doc_no}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_no": {
+            "type": "string",
+            "description": "Fortnox invoice document number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fortnox.se",
+        "required": [
+          "doc_no"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
