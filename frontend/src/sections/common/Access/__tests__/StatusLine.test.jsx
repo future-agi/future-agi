@@ -18,6 +18,13 @@ vi.mock("src/api/develop/dataset-access", () => ({
 }));
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
   useOrgMembers: () => ({ data: [] }),
+  useOrgMembersInfinite: () => ({
+    data: [],
+    isLoading: false,
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
+    isFetchingNextPage: false,
+  }),
 }));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ currentOrganizationId: "org-1" }),

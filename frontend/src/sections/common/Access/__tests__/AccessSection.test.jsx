@@ -14,6 +14,9 @@ const state = vi.hoisted(() => ({
   put: vi.fn(),
   post: vi.fn(),
   members: [],
+  hasNextPage: false,
+  fetchNextPage: vi.fn(),
+  lastSearch: "",
 }));
 vi.mock("src/api/develop/dataset-access", () => ({
   useDatasetAccessQuery: () => ({ data: state.view, isLoading: false }),
@@ -21,7 +24,16 @@ vi.mock("src/api/develop/dataset-access", () => ({
   useRequestDatasetAccess: () => ({ mutate: state.post, isPending: false }),
 }));
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
-  useOrgMembers: () => ({ data: state.members }),
+  useOrgMembersInfinite: (_orgId, search = "") => {
+    state.lastSearch = search;
+    return {
+      data: state.members,
+      isLoading: false,
+      hasNextPage: state.hasNextPage,
+      fetchNextPage: state.fetchNextPage,
+      isFetchingNextPage: false,
+    };
+  },
 }));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ currentOrganizationId: "org-1" }),
@@ -75,7 +87,10 @@ const adminView = (over = {}) => ({
 beforeEach(() => {
   state.put.mockReset();
   state.post.mockReset();
+  state.fetchNextPage.mockReset();
   state.members = [ALICE, ASHA];
+  state.hasNextPage = false;
+  state.lastSearch = "";
 });
 afterEach(cleanup);
 
@@ -228,5 +243,45 @@ describe("AccessSection", () => {
       screen.getByText("Requested · an admin sees it under Access"),
     ).toBeTruthy();
     expect(screen.queryByText("Request download access")).toBeNull();
+  });
+
+  it("supports paginated and server-searchable org members beyond page 1 and distinguishes no-matches from all-granted (OME-1855)", () => {
+    const PAGE2_USER = {
+      id: "u-zara",
+      name: "Zara Lin",
+      email: "zara.lin@acme.test",
+    };
+    state.view = adminView();
+    state.members = [ALICE];
+    state.hasNextPage = true;
+    const { rerender } = render(<AccessSection datasetId="ds" />);
+
+    fireEvent.click(screen.getByText("Add people"));
+    const input = screen.getByPlaceholderText(
+      "Search people in this organization",
+    );
+
+    // Clicking "Load more people" fetches page 2 (>30 members).
+    fireEvent.click(screen.getByRole("button", { name: "Load more people" }));
+    expect(state.fetchNextPage).toHaveBeenCalledTimes(1);
+
+    // Search passes the query to the server-searchable hook and distinguishes no matches.
+    state.members = [];
+    state.hasNextPage = false;
+    rerender(<AccessSection datasetId="ds" />);
+    fireEvent.change(input, { target: { value: "nonexistent" } });
+    expect(state.lastSearch).toBe("nonexistent");
+    expect(screen.getByText("No matching people found")).toBeTruthy();
+
+    // Server returns page-2 match and admin grants View access.
+    state.members = [PAGE2_USER];
+    rerender(<AccessSection datasetId="ds" />);
+    fireEvent.change(input, { target: { value: "Zara" } });
+    expect(state.lastSearch).toBe("Zara");
+    fireEvent.click(screen.getByRole("option", { name: /Zara Lin/ }));
+    expect(state.put).toHaveBeenCalledWith(
+      { grants: [{ user_id: "u-zara", level: "view" }] },
+      expect.any(Object),
+    );
   });
 });

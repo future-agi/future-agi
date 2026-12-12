@@ -449,6 +449,11 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
+    tools = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField()),
+        required=False,
+    )
+    tool_choice = JsonValueField(required=False, allow_null=True)
 
 
 class GatewayBudgetSetRequestSerializer(serializers.Serializer):

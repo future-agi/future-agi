@@ -55,6 +55,21 @@ export function gatewayConfigRefreshFailed(queryClient) {
     .some((query) => query.state.status === "error");
 }
 
+export class SavedButNotAppliedError extends Error {
+  constructor(result) {
+    const warning =
+      result?.gateway_warning || "the gateway did not confirm the change.";
+    super(`Saved, but the gateway did not apply it: ${warning}`);
+    this.name = "SavedButNotAppliedError";
+    this.savedButNotApplied = true;
+    this.response = result;
+  }
+}
+
+export function isSavedButNotApplied(error) {
+  return Boolean(error?.savedButNotApplied);
+}
+
 export function useGatewayConfig(gatewayId) {
   return useQuery({
     queryKey: [GATEWAY_CONFIG_QUERY_KEY, gatewayId],

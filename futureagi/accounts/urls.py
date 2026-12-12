@@ -12,6 +12,7 @@ from accounts.views.gcp_marketplace import (
     gcp_marketplace_signup,
     gcp_marketplace_verify_token,
 )
+from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
@@ -38,6 +39,7 @@ from accounts.views.rbac_views import (
 from accounts.views.signup import (
     accept_invitation_mail,
     activate_account,
+    change_password,
     delete_users,
     get_user_profile_details,
     initiate_password_reset,
@@ -96,6 +98,8 @@ router.register("key", SecretKeyAPIViewSet, basename="user-secret-keys")
 auth_urls = [
     path("token/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("token/refresh/", CustomTokenRefreshView.as_view(), name="token_refresh"),
+    path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
+    path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
 ]
 
 signup_urls = [
@@ -111,6 +115,11 @@ signup_urls = [
         "password-reset-confirm/<uidb64>/<token>/",
         reset_password_confirm,
         name="reset-password-confirm",
+    ),
+    path(
+        "change-password/",
+        change_password,
+        name="change-password",
     ),
     path(
         "resend-invitation-emails/",

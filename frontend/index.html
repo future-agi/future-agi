@@ -2,6 +2,98 @@
 <html lang="en" style="max-height: 100vh;">
   <head>
     <meta charset="utf-8" />
+    <!-- Omega connect intake. Keep this the FIRST script on the page.
+         `omega dev` prints links such as /dashboard/studio#connect=<url>&t=<token>.
+         Take connect and t out of the address bar before GTM or any analytics
+         SDK can read the URL, and hold them in memory only:
+         window.__omegaConnect is non-enumerable and returns its value once.
+         Nothing is written to storage. A link opened while a Future AGI page
+         is already showing arrives as a fragment navigation, not a page load,
+         so the same intake runs on popstate and hashchange; its listeners are
+         registered before any other script's. A connect link without a usable
+         key holds nothing; window.__omegaConnectKeyless (true, no key, no
+         address) tells the Studio connect screen to say so. See
+         src/sections/omega/embed and src/sections/omega/studio. -->
+    <script data-omega-connect-intake>
+      (function () {
+        // The browser's own replaceState, saved before GTM or any SDK can wrap
+        // it, so no wrapper ever sees the URL that still holds the token.
+        const replaceState = window.history.replaceState;
+        function take() {
+          const hash = window.location.hash;
+          if (!hash || hash.indexOf("connect=") === -1) return false;
+          let rawUrl = null;
+          let rawToken = null;
+          const keep = [];
+          const parts = hash.slice(1).split("&");
+          for (let i = 0; i < parts.length; i++) {
+            const cut = parts[i].indexOf("=");
+            const key = cut === -1 ? parts[i] : parts[i].slice(0, cut);
+            const value = cut === -1 ? "" : parts[i].slice(cut + 1);
+            if (key === "connect") rawUrl = value;
+            else if (key === "t") rawToken = value;
+            else if (parts[i]) keep.push(parts[i]);
+          }
+          if (rawUrl === null) return false;
+          // Remove the secret from the address bar before anything else.
+          replaceState.call(
+            window.history,
+            window.history.state,
+            "",
+            window.location.pathname +
+              window.location.search +
+              (keep.length ? "#" + keep.join("&") : ""),
+          );
+          let held = null;
+          try {
+            if (rawToken) {
+              held = {
+                url: decodeURIComponent(rawUrl),
+                token: decodeURIComponent(rawToken),
+              };
+            }
+          } catch (e) {
+            held = null;
+          }
+          Object.defineProperty(window, "__omegaConnect", {
+            configurable: true,
+            enumerable: false,
+            get: function () {
+              const value = held;
+              held = null;
+              return value;
+            },
+          });
+          if (held) {
+            delete window.__omegaConnectKeyless;
+          } else {
+            Object.defineProperty(window, "__omegaConnectKeyless", {
+              configurable: true,
+              enumerable: false,
+              value: true,
+            });
+          }
+          return true;
+        }
+        function onNavigation() {
+          try {
+            if (take()) {
+              window.dispatchEvent(new Event("omega:connect"));
+              delete window.__omegaConnectKeyless;
+            }
+          } catch (e) {
+            /* never break navigation */
+          }
+        }
+        try {
+          take();
+        } catch (e) {
+          /* A malformed link must never stop the app from starting. */
+        }
+        window.addEventListener("popstate", onNavigation);
+        window.addEventListener("hashchange", onNavigation);
+      })();
+    </script>
     <!-- Normalize sign-in callback URLs before other resources or analytics load.
          Only the address changes; nothing is captured or stored here.
          Callbacks without a saml_code parameter keep their existing flow. -->

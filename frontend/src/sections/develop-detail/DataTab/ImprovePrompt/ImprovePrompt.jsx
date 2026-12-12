@@ -114,7 +114,7 @@ const LeftSection = ({
   const [edit, setEdit] = useState(false);
   const controllerRef = useRef(null);
   const websocketRef = useRef(null);
-  const getPromptStreamUrl = usePromptStreamUrl();
+  const promptStreamUrl = usePromptStreamUrl();
 
   // Helper function to update streamed text
   const setStreamedText = (updater) => {
@@ -172,20 +172,27 @@ const LeftSection = ({
   const { mutate: submitImprovePrompt, isPending: isPendingSubmittedPrompt } =
     useMutation({
       mutationFn: async (formData) => {
-        const resetImprovementState = () => {
+        let resolvedUrl;
+        try {
+          resolvedUrl =
+            typeof promptStreamUrl === "function"
+              ? await promptStreamUrl()
+              : promptStreamUrl;
+        } catch (err) {
           setIsGenerateVisible(false);
           setStreamedText("");
-        };
-        let url;
-        try {
-          url = await getPromptStreamUrl();
-        } catch (err) {
-          resetImprovementState();
-          if (err?.name !== "AbortError") {
-            enqueueSnackbar("Failed to connect. Please try again.", {
-              variant: "error",
-            });
-          }
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
+          throw err;
+        }
+        if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+          const err = new Error("Prompt stream WebSocket URL is unavailable");
+          enqueueSnackbar("Failed to connect. Please try again.", {
+            variant: "error",
+          });
           throw err;
         }
 
@@ -195,6 +202,10 @@ const LeftSection = ({
           const isSettled = () => settled;
           const markSettled = () => {
             settled = true;
+          };
+          const resetImprovementState = () => {
+            setIsGenerateVisible(false);
+            setStreamedText("");
           };
 
           // Close any existing WebSocket connection
@@ -207,7 +218,7 @@ const LeftSection = ({
 
           // Create WebSocket connection
           const socket = runPromptOverSocket({
-            url,
+            url: resolvedUrl,
             payload: {
               existing_prompt: formData.existing_prompt,
               improvement_requirements: formData.improvement_requirements,
