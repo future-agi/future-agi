@@ -20,6 +20,7 @@ import pytest
 import requests
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -32,11 +33,13 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
 from model_hub.utils.custom_model_credentials import API_KEY_REQUIRED
+from model_hub.views import custom_model as custom_model_views
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+from tfc.utils.error_codes import get_error_message
 
 # Base URL prefix for model_hub endpoints
 BASE_URL = "/model-hub"
@@ -600,6 +603,175 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_duplicate_name_in_other_workspace(self, mock_validate):
+        """A name registered in another workspace of the org returns a clear 400."""
+        mock_validate.return_value = True
+        self.create_custom_model(
+            user_model_id="shared-model",
+            provider="openai",
+            workspace=self.workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        data = {
+            "model_provider": "openai",
+            "model_name": "shared-model",
+            "input_token_cost": 0.01,
+            "output_token_cost": 0.03,
+            "config_json": {"key": "sk-test-key"},
+        }
+
+        with capture_logs() as logs:
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/", data, format="json"
+            )
+
+        expected = get_error_message("MODEL_NAME_ALREADY_EXISTS")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        self.assertEqual(response.data["result"], expected)
+        error_logs = [e for e in logs if e.get("log_level") in {"error", "critical"}]
+        self.assertEqual(error_logs, [])
+        count = CustomAIModel.no_workspace_objects.filter(
+            organization=self.organization,
+            user_model_id="shared-model",
+        ).count()
+        self.assertEqual(count, 1)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_duplicate_name_different_provider(self, mock_validate):
+        """Duplicate org model names fail cleanly even when the provider differs."""
+        mock_validate.return_value = True
+        self.create_custom_model(
+            user_model_id="shared-model",
+            provider="openai",
+            workspace=self.workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        data = {
+            "model_provider": "custom",
+            "model_name": "shared-model",
+            "input_token_cost": 0.0,
+            "output_token_cost": 0.0,
+            "config_json": {
+                "api_base": "https://llm.example.test/v1",
+                "api_key": "sk-custom",
+            },
+        }
+
+        with capture_logs() as logs:
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/", data, format="json"
+            )
+
+        expected = get_error_message("MODEL_NAME_ALREADY_EXISTS")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        error_logs = [e for e in logs if e.get("log_level") in {"error", "critical"}]
+        self.assertEqual(error_logs, [])
+        count = CustomAIModel.no_workspace_objects.filter(
+            organization=self.organization,
+            user_model_id="shared-model",
+        ).count()
+        self.assertEqual(count, 1)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_duplicate_name_integrity_error_race(self, mock_validate):
+        """A concurrent unique-constraint hit returns the duplicate-name 400."""
+        mock_validate.return_value = True
+        self.create_custom_model(
+            user_model_id="race-model",
+            provider="openai",
+            workspace=self.workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        original_exists = custom_model_views._org_model_name_exists
+        calls = 0
+
+        def stale_then_real(request, model_name, *, exclude_id=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return False
+            return original_exists(request, model_name, exclude_id=exclude_id)
+
+        data = {
+            "model_provider": "openai",
+            "model_name": "race-model",
+            "input_token_cost": 0.01,
+            "output_token_cost": 0.03,
+            "config_json": {"key": "sk-test-key"},
+        }
+
+        with (
+            capture_logs() as logs,
+            patch.object(
+                custom_model_views,
+                "_org_model_name_exists",
+                side_effect=stale_then_real,
+            ),
+        ):
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/", data, format="json"
+            )
+
+        expected = get_error_message("MODEL_NAME_ALREADY_EXISTS")
+        self.assertEqual(calls, 2)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        error_logs = [e for e in logs if e.get("log_level") in {"error", "critical"}]
+        self.assertEqual(error_logs, [])
+        count = CustomAIModel.no_workspace_objects.filter(
+            organization=self.organization,
+            user_model_id="race-model",
+        ).count()
+        self.assertEqual(count, 1)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_allows_other_org_and_deleted_names(self, mock_validate):
+        """Names from another org or soft-deleted rows remain available."""
+        mock_validate.return_value = True
+        self.create_custom_model(
+            user_model_id="other-org-shared",
+            organization=self.other_organization,
+            user=self.other_user,
+            workspace=self.other_workspace,
+        )
+        self.create_custom_model(
+            user_model_id="deleted-shared",
+            workspace=self.same_org_other_workspace,
+            deleted=True,
+        )
+
+        for model_name in ("other-org-shared", "deleted-shared"):
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/",
+                {
+                    "model_provider": "openai",
+                    "model_name": model_name,
+                    "input_token_cost": 0.01,
+                    "output_token_cost": 0.03,
+                    "config_json": {"key": "sk-test-key"},
+                },
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
     def test_create_model_validation_failure(self, mock_validate):
         """Test model creation fails when validation fails."""
         mock_validate.return_value = Exception("Invalid API key")
@@ -1089,6 +1261,34 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_update_model_details_duplicate_name_in_other_workspace(self):
+        """Renaming to a name used in another workspace returns a clear 400."""
+        self.create_custom_model(
+            user_model_id="existing-name",
+            workspace=self.workspace,
+        )
+        model = self.create_custom_model(
+            user_model_id="other-ws-model",
+            workspace=self.same_org_other_workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        response = self.client.post(
+            f"{BASE_URL}/custom-models/{model.id}/",
+            {"model_name": "existing-name"},
+            format="json",
+        )
+
+        expected = get_error_message("MODEL_NAME_IS_USED")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        saved = CustomAIModel.no_workspace_objects.get(id=model.id)
+        self.assertEqual(saved.user_model_id, "other-ws-model")
+
 
 # =============================================================================
 # Update Baseline Endpoint Tests
@@ -1558,6 +1758,34 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         hidden_model = CustomAIModel.no_workspace_objects.get(id=hidden_model.id)
         self.assertEqual(hidden_model.user_model_id, "hidden-edit-model")
+
+    def test_patch_edit_model_duplicate_name_in_other_workspace(self):
+        """Patching to a name used in another workspace returns a clear 400."""
+        self.create_custom_model(
+            user_model_id="existing-name",
+            workspace=self.workspace,
+        )
+        model = self.create_custom_model(
+            user_model_id="other-ws-model",
+            workspace=self.same_org_other_workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {"id": str(model.id), "model_name": "existing-name"},
+            format="json",
+        )
+
+        expected = get_error_message("MODEL_NAME_ALREADY_EXISTS")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        saved = CustomAIModel.no_workspace_objects.get(id=model.id)
+        self.assertEqual(saved.user_model_id, "other-ws-model")
 
 
 # =============================================================================
