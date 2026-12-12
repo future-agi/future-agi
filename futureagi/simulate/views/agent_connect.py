@@ -31,6 +31,7 @@ from simulate.serializers.response.agent_definition import (
 from simulate.services import agent_connect
 from simulate.services.agent_reading_sandbox import expire_stale_scan
 from simulate.services.agent_version_steps import reading_enabled
+from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.production_project import (
     ProductionProjectConflict,
@@ -38,6 +39,7 @@ from simulate.services.production_project import (
     conflict_body,
     extract_project_selection,
 )
+from simulate.views.scoping import request_read_scope
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope, error_details
 from tfc.utils.api_serializers import (
@@ -70,13 +72,14 @@ class _ConnectView(APIView):
 
     @staticmethod
     def _scope(request):
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
-        workspace = getattr(request, "workspace", None) or getattr(
-            request.user, "workspace", None
-        )
-        return organization, workspace
+        """The organization and workspace the request resolved for the caller;
+        never the ones stored on the account."""
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            raise HostedHarnessError(
+                "organization_not_found", "Organization not found", status_code=404
+            )
+        return organization, request_workspace(request)
 
 
 def _with_connected(scan: AgentScan, agents: list) -> list:
@@ -168,10 +171,13 @@ class AgentScanDetailView(_ConnectView):
         },
     )
     def get(self, request, scan_id, *args, **kwargs):
-        organization, workspace = self._scope(request)
-        scan = AgentScan.no_workspace_objects.filter(
-            id=scan_id, organization=organization, workspace=workspace
-        ).first()
+        scope = request_read_scope(request)
+        scan = None
+        if scope is not None:
+            organization, in_workspace = scope
+            scan = AgentScan.no_workspace_objects.filter(
+                in_workspace, id=scan_id, organization=organization
+            ).first()
         if scan is None:
             raise HostedHarnessError(
                 "scan_not_found", "Scan not found", status_code=404

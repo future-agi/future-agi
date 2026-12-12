@@ -6,7 +6,6 @@ import re
 from typing import Any
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.models import Q
 from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -19,7 +18,6 @@ from simulate.serializers.sandbox_logs import (
     SandboxLogQuerySerializer,
     SandboxLogResponseSerializer,
 )
-from simulate.services.harness_provider import request_organization, request_workspace
 from simulate.services.sandbox_logs import (
     DEFAULT_LOG_LIMIT,
     MAX_DOWNLOAD_LINES,
@@ -35,6 +33,7 @@ from simulate.services.sandbox_logs import (
     resolve_execution_host,
 )
 from simulate.views.run_results_v3 import _call_for_request, _execution_for_request
+from simulate.views.scoping import request_read_scope
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
@@ -205,25 +204,6 @@ class CallSandboxLogsV3View(APIView):
         )
 
 
-def _effective_workspace(request: Any) -> Any:
-    workspace = request_workspace(request)
-    if workspace is not None:
-        return workspace
-    return getattr(request.user, "workspace", None)
-
-
-def _agent_workspace_q(workspace: Any) -> Q:
-    if workspace is None:
-        return Q(workspace__isnull=True)
-    workspace_q = Q(workspace=workspace)
-    if getattr(workspace, "is_default", False):
-        workspace_q |= Q(
-            workspace__is_default=True,
-            workspace__organization_id=workspace.organization_id,
-        ) | Q(workspace__isnull=True)
-    return workspace_q
-
-
 class AgentScanLogsView(APIView):
     """GET /simulate/agents/scan/<scan_id>/logs/."""
 
@@ -243,14 +223,14 @@ class AgentScanLogsView(APIView):
         refused = refuse_coding_agent_logs(request)
         if refused is not None:
             return refused
-        organization = request_organization(request)
-        if organization is None:
+        scope = request_read_scope(request)
+        if scope is None:
             return _not_found_response("Scan not found")
-        workspace = _effective_workspace(request)
+        organization, in_workspace = scope
         scan = AgentScan.no_workspace_objects.filter(
+            in_workspace,
             id=scan_id,
             organization=organization,
-            workspace=workspace,
         ).first()
         if scan is None:
             return _not_found_response("Scan not found")
@@ -283,12 +263,12 @@ class AgentVersionPreflightLogsView(APIView):
         refused = refuse_coding_agent_logs(request)
         if refused is not None:
             return refused
-        organization = request_organization(request)
-        if organization is None:
-            return _not_found_response("Agent version not found")
-        workspace = _effective_workspace(request)
+        scope = request_read_scope(request, model=AgentDefinition)
+        if scope is None:
+            return _not_found_response("Agent definition not found")
+        organization, in_workspace = scope
         agent = AgentDefinition.no_workspace_objects.filter(
-            _agent_workspace_q(workspace),
+            in_workspace,
             id=agent_id,
             organization=organization,
             deleted=False,
