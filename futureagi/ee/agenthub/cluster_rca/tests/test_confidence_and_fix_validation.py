@@ -821,8 +821,7 @@ class TestPropagatedValueFixExpressibility:
                     "The intake span receives orderId but drops it before the call."
                 ),
                 "fix": (
-                    "Pass the active order_id from the intake span into "
-                    "lookup_order."
+                    "Pass the active order_id from the intake span into lookup_order."
                 ),
                 "confidence": "M",
             },
