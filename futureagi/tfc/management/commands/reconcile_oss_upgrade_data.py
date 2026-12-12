@@ -28,7 +28,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db import DEFAULT_DB_ALIAS, DatabaseError, transaction
 
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 BATCH_SIZE = 500
@@ -197,7 +197,7 @@ def reconcile_prompts(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
         if hasattr(PromptBaseTemplate, "create_default_sample_templates"):
             created_tpls = PromptBaseTemplate.create_default_sample_templates()
             templates_created = len(created_tpls) if created_tpls else 0
-    except Exception:
+    except (ImportError, DatabaseError):
         templates_created = 0
 
     return {
@@ -210,7 +210,7 @@ def reconcile_guardrails(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     """Ensure legacy __ui_guardrails__ rows do not keep stale encrypted_check_configs."""
     try:
         from agentcc.models import AgentccGuardrailPolicy
-    except Exception:
+    except ImportError:
         return {"stuck_guardrail_configs_cleared": 0}
 
     with transaction.atomic(using=using):
@@ -248,13 +248,18 @@ def reconcile_monitor_delivery_credentials(
         return {"monitor_rows_encrypted": 0, "status": "field_not_encrypted_yet"}
 
     from django.db import connections
+    from psycopg import sql
 
     qs = UserAlertMonitor._base_manager.using(using)
     conn = connections[using]
-    table = conn.ops.quote_name(UserAlertMonitor._meta.db_table)
-    pk_col = conn.ops.quote_name(UserAlertMonitor._meta.pk.column)
+    tbl_ident = sql.Identifier(UserAlertMonitor._meta.db_table)
+    pk_ident = sql.Identifier(UserAlertMonitor._meta.pk.column)
     with conn.cursor() as cursor:
-        cursor.execute(f"SELECT {pk_col}, slack_webhook_url, webhook_url FROM {table}")
+        cursor.execute(
+            sql.SQL("SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl}").format(
+                pk=pk_ident, tbl=tbl_ident
+            )
+        )
         raw_rows = cursor.fetchall()
     pending: list[tuple[Any, dict[str, str]]] = []
     for pk, slack_raw, webhook_raw in raw_rows:
@@ -290,11 +295,12 @@ def reconcile_monitor_delivery_credentials(
         with transaction.atomic(using=using):
             pks = [pk for pk, _ in chunk]
             with conn.cursor() as cursor:
-                placeholders = ", ".join(["%s"] * len(pks))
                 cursor.execute(
-                    f"SELECT {pk_col}, slack_webhook_url, webhook_url FROM {table} "
-                    f"WHERE {pk_col} IN ({placeholders}) FOR UPDATE",
-                    pks,
+                    sql.SQL(
+                        "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
+                        "WHERE {pk} = ANY(%s) FOR UPDATE"
+                    ).format(pk=pk_ident, tbl=tbl_ident),
+                    [pks],
                 )
                 locked = {
                     r[0]: {"slack_webhook_url": r[1], "webhook_url": r[2]}
