@@ -29,7 +29,7 @@ import FixVerdict from "./FixVerdict";
 import FixDecisionDrawer from "./FixDecisionDrawer";
 import KeepAsMustPassBar from "./KeepAsMustPassBar";
 import LaunchFixDialog from "./LaunchFixDialog";
-import RaiseBudgetBar from "./RaiseBudgetBar";
+import ExtendEpochBar from "./ExtendEpochBar";
 import RetryButton from "./RetryButton";
 import ShipButton from "./ShipButton";
 import StaleRecheckBanner from "./StaleRecheckBanner";
@@ -92,11 +92,16 @@ FinishedActions.propTypes = {
   onReview: PropTypes.func.isRequired,
 };
 
-// The run page's tab strip (RunDetail), so a fix's tabs read the same.
+// The run page's tab strip (RunDetail), so a fix's tabs read the same. It stays
+// pinned while a long tab scrolls, so the open tab is always in view.
 const TABS_SX = {
   borderBottom: "1px solid",
   borderColor: "divider",
   mb: 1.5,
+  position: "sticky",
+  top: 0,
+  zIndex: 2,
+  bgcolor: "background.paper",
 };
 
 const TABS = [
@@ -239,8 +244,13 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
   if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
-  // Raise budget and continue lives in RaiseBudgetBar below the ending.
-  if (fix.state === "out_of_budget" && fix.continuable) return null;
+  // Extending budget or time to continue lives in ExtendEpochBar.
+  if (
+    (fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+    fix.continuable
+  ) {
+    return null;
+  }
   const again = {
     size: "small",
     variant: "contained",
@@ -354,7 +364,8 @@ export default function FixFinishedView({
     fix.state === "no_improvement" && !isOutsideAttempt(fix) && !verify;
   const ending = !ready && headline(fix);
   const hasDiagnosis = Boolean(
-    fix.diagnosis && ((fix.diagnosis.causes?.length ?? 0) > 0 || fix.state !== "failed"),
+    fix.diagnosis &&
+      ((fix.diagnosis.causes?.length ?? 0) > 0 || fix.state !== "failed"),
   );
   const infraEnded =
     fix.state === "failed" &&
@@ -383,9 +394,8 @@ export default function FixFinishedView({
       {isStaleForShip(fix) && <StaleRecheckBanner fix={fix} />}
       {ready && <FixVerdict fix={fix} />}
       {ready && <KeepAsMustPassBar fix={fix} />}
-      {fix.state === "out_of_budget" && fix.continuable && (
-        <RaiseBudgetBar fix={fix} />
-      )}
+      {(fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+        fix.continuable && <ExtendEpochBar fix={fix} />}
       {ending && (
         <EpochEnding
           label={endingLabel(fix)}
@@ -395,7 +405,9 @@ export default function FixFinishedView({
           primary={endingPrimary(fix, launch, openVerify, canRun)}
           fixLog={infraEnded ? resolvedLog : null}
           onOpenLogs={onOpenLogs ?? (() => onTab?.("logs"))}
-          diagnosis={hasDiagnosis ? <FinishedDiagnosis fix={fix} embedded /> : null}
+          diagnosis={
+            hasDiagnosis ? <FinishedDiagnosis fix={fix} embedded /> : null
+          }
         >
           {noSafe ? (
             <>
@@ -438,7 +450,7 @@ export default function FixFinishedView({
             <CandidatesTable key={fix.id} fix={fix} />
             {/* Every candidate's target pass rate, until the design's
                 All measurements view replaces it. */}
-            <Box sx={{ mt: 3 }}>
+            <Box sx={{ mt: 2 }}>
               <TrialChart candidates={trials} finished />
             </Box>
           </>

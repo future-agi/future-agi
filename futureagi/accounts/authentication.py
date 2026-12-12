@@ -18,7 +18,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
-from django.http import JsonResponse
+from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -37,6 +37,7 @@ from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
+    SOS_ORIGIN,
     AuthToken,
     AuthTokenOrigin,
     AuthTokenType,
@@ -245,10 +246,17 @@ def viewer_denied(action, *, advice=None):
     return mark
 
 
+def _is_simulation_route(request: HttpRequest) -> bool:
+    return (
+        request.path.startswith(_VIEWER_REASON_PREFIX)
+        or getattr(request, "urlconf", None) == "simulate.rl_root_urls"
+    )
+
+
 def workspace_write_denied(request) -> PermissionDenied:
     """The refusal of a write the user's role doesn't allow: simulation routes say
     what a Viewer tried; every other route keeps its original response."""
-    if request.path.startswith(_VIEWER_REASON_PREFIX):
+    if _is_simulation_route(request):
         handler = _write_handler(request)
         return ViewerReadOnly(
             _handler_text(handler, "_viewer_denied_action"),
@@ -348,6 +356,40 @@ def is_browser_session(request) -> bool:
         and bool(request.auth)
         and getattr(request, "org_api_key", None) is None
     )
+
+
+def is_support_session(request) -> bool:
+    """Whether ``request``'s bearer is a session support started for the user.
+
+    Its access row carries ``SOS_ORIGIN``. A cached session does not say how it
+    began, so the row is read here. A bearer whose row is not the user's own
+    counts as one too. A request with no bearer, such as an API key or a call
+    forced in, is not one."""
+    authenticator = getattr(request, "successful_authenticator", None)
+    token = getattr(request, "auth", None)
+    if not isinstance(authenticator, APIKeyAuthentication):
+        return False
+    if not isinstance(token, str) or not token:
+        return False
+    return bearer_is_support_session(request.user, token)
+
+
+def bearer_is_support_session(user, token: str) -> bool:
+    """Whether ``token``, a bearer already accepted for ``user``, is a session
+    support started for the user, read from its access row. A bearer that
+    cannot be read or whose row is not the user's own counts as one."""
+    try:
+        token_id = decrypt_message(token).get("id")
+    except AuthenticationFailed:
+        return True
+    if token_id is None:
+        return True
+    own_sign_in = (
+        AuthToken.objects.filter(id=token_id, user_id=user.pk)
+        .exclude(auth_origin=SOS_ORIGIN)
+        .exists()
+    )
+    return not own_sign_in
 
 
 class APIKeyAuthentication(BaseAuthentication):
@@ -1507,7 +1549,7 @@ class _AccessTokenCache:
             return None
 
 
-def decode_token(token: str, *, transport: str = "http"):
+def decode_token(token: str, *, transport: str = "http", touch: bool = True):
     token_cache = _AccessTokenCache()
     outcome = "credential_rejected"
     try:
@@ -1540,7 +1582,9 @@ def decode_token(token: str, *, transport: str = "http"):
 
         now = timezone.now()
         cache_key = f"access_token_{token_id}"
-        cache_data = token_cache.call("get", cache_key)
+        # Even a cache read may evict an expired entry, so bypass it entirely
+        # in no-touch mode rather than just suppressing set/delete calls.
+        cache_data = token_cache.call("get", cache_key) if touch else None
         # Older pods may cache SAML as ordinary. Only this code writes the
         # versioned marker, after authoritative classification and validation.
         # Keep the existing cache key so all revocation paths still evict it.
@@ -1593,7 +1637,7 @@ def decode_token(token: str, *, transport: str = "http"):
                 token_row, user_id, now=now, transport=transport
             )
             user = User.objects.select_related("organization").get(id=user_id)
-            if (
+            if touch and (
                 AuthToken.objects.filter(id=token_id, is_active=True).update(
                     last_used_at=now
                 )
@@ -1617,10 +1661,12 @@ def decode_token(token: str, *, transport: str = "http"):
             token_row["last_used_at"] is None
             or token_row["last_used_at"] < expiration_threshold
         ):
-            # Do not deactivate a token concurrently touched by a live request.
-            AuthToken.objects.filter(
-                id=token_id, last_used_at=token_row["last_used_at"]
-            ).update(is_active=False)
+            # Do not deactivate a token concurrently touched by a live request,
+            # or perform any cleanup from a read-only no-touch check.
+            if touch:
+                AuthToken.objects.filter(
+                    id=token_id, last_used_at=token_row["last_used_at"]
+                ).update(is_active=False)
             raise AuthenticationFailed(
                 f"Access token expired due to inactivity since {AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES} minutes"
             )
@@ -1628,15 +1674,16 @@ def decode_token(token: str, *, transport: str = "http"):
         user = User.objects.select_related("organization").get(
             id=user_id, is_active=True
         )
-        if not _touch_non_saml_access_token(token_id, user_id, now):
-            raise AuthenticationFailed("Invalid auth token")
+        if touch:
+            if not _touch_non_saml_access_token(token_id, user_id, now):
+                raise AuthenticationFailed("Invalid auth token")
 
-        token_cache.call(
-            "set",
-            cache_key,
-            {"token": token, "user": user, "non_saml_v1": True},
-            timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-        )
+            token_cache.call(
+                "set",
+                cache_key,
+                {"token": token, "user": user, "non_saml_v1": True},
+                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+            )
 
         outcome = "authenticated"
         return user, token, None

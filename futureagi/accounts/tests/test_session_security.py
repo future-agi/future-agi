@@ -251,6 +251,42 @@ class TestLogoutInvalidatesTokens:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestRefreshKeepsSessionKind:
+    """A refresh issues an access token of the same kind as the session."""
+
+    def test_refreshed_support_session_is_still_one(self, api_client, user):
+        """The access token a support session's refresh issues is still turned
+        away where the user's own sign-in is needed; a refresh of the user's
+        own session issues an ordinary access token."""
+        from accounts.models.auth_token import SOS_ORIGIN
+        from accounts.services.sos_service import start_sos_session
+
+        own_tokens = _login(api_client, user.email).json()
+        sos_tokens = start_sos_session(user, source="test")
+
+        own_resp = _refresh(api_client, own_tokens["refresh"])
+        sos_resp = _refresh(api_client, sos_tokens["refresh"])
+        assert own_resp.status_code == status.HTTP_200_OK
+        assert sos_resp.status_code == status.HTTP_200_OK
+        sos_access = sos_resp.json()["access"]
+
+        own_row = AuthToken.objects.get(id=_token_id(own_resp.json()["access"]))
+        sos_row = AuthToken.objects.get(id=_token_id(sos_access))
+        assert own_row.auth_origin is None
+        assert sos_row.auth_origin == SOS_ORIGIN
+
+        refused = api_client.post(
+            "/accounts/key/generate_secret_key/",
+            {"key_name": "refreshed-support-session"},
+            format="json",
+            **_auth_header(sos_access),
+        )
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        assert refused.json()["code"] == "support_session"
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestPasswordResetRetiresSessions:
     """A completed password reset ends every session the account had."""
 
@@ -1074,6 +1110,7 @@ class TestLoginRateLimiting:
             assert resp.status_code == status.HTTP_400_BAD_REQUEST
             data = resp.json()
             result = data.get("result", data)
-            # Should contain error, remaining_attempts, and structured error_code
-            assert "error" in result or "remaining_attempts" in result
+            # Should contain error and structured error_code without remaining_attempts
+            assert "error" in result
+            assert "remaining_attempts" not in result
             assert result.get("error_code") == "LOGIN_INVALID_CREDENTIALS"

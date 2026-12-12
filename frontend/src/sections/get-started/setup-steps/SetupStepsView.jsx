@@ -16,11 +16,17 @@ const SetupStepsView = ({
       sx={{
         width: "100%",
         minHeight: "480px",
+        // The page is a column of fixed height: without this the step box is
+        // squeezed to its minimum and a step's own button falls below it.
+        flexShrink: 0,
         // mt:'24px',
         borderRadius: "8px",
         border: "1px solid",
         borderColor: "background.neutral",
         display: "flex",
+        // On a phone the step list sits above the open step, each the full
+        // width; side by side the open step was squeezed to a word a line.
+        flexDirection: { xs: "column", md: "row" },
         // gap: "5px",
       }}
     >
@@ -30,10 +36,18 @@ const SetupStepsView = ({
         setShowDemoModal={setShowDemoModal}
         data={data}
       />
-      <Divider orientation="vertical" flexItem />
+      <Divider
+        orientation="vertical"
+        flexItem
+        sx={{
+          borderBottomWidth: { xs: "thin", md: 0 },
+          borderRightWidth: { xs: 0, md: "thin" },
+        }}
+      />
       <InitialSetupOptions
         currentLabel={currentLabel}
         setCurrentLabel={setCurrentLabel}
+        data={data}
       />
     </Box>
   );

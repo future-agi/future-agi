@@ -173,7 +173,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             {
                 "error": "Invalid credentials",
                 "error_code": "LOGIN_INVALID_CREDENTIALS",
-                "remaining_attempts": remaining,
             }
         )
 
@@ -327,11 +326,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 OrganizationInvite,
             )
 
-            OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=_login_org,
-                status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
+            OrganizationInvite.pending_for(user).filter(organization=_login_org).update(
+                status=InviteStatus.ACCEPTED, accepted_by=user
+            )
 
             response = Response(tokens, status=status.HTTP_200_OK)
 
@@ -490,10 +487,12 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                # Create new access token
+                # Create new access token. It keeps the refresh token's
+                # origin, so a support session stays one after a refresh.
                 new_access_token = AuthToken.objects.create(
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
+                    auth_origin=refresh_token_obj.auth_origin,
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
@@ -886,6 +885,15 @@ def get_user_checks(user, *, organization=None, workspace=None):
     keys_qs = _workspace_scope_queryset(
         keys_qs, workspace, organization_id=organization_id
     )
+    has_provider_key = keys_qs.exists()
+    if not has_provider_key and organization_id:
+        from agentcc.models.provider_credential import AgentccProviderCredential
+
+        has_provider_key = AgentccProviderCredential.no_workspace_objects.filter(
+            organization_id=organization_id,
+            is_active=True,
+            deleted=False,
+        ).exists()
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )
@@ -918,7 +926,7 @@ def get_user_checks(user, *, organization=None, workspace=None):
         invite_exists = invite_qs.exists()
 
     return {
-        "keys": keys_qs.exists(),
+        "keys": has_provider_key,
         "dataset": datasets_qs.exists(),
         "evaluation": evaluations_qs.exists(),
         "experiment": experiments_qs.exists(),

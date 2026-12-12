@@ -99,6 +99,7 @@ from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
+    _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import can_invite_at_level
@@ -262,6 +263,12 @@ class WorkspaceListAPIView(APIView):
                 workspaces = Workspace.objects.filter(
                     id__in=user_workspace_ids, organization=organization, is_active=True
                 )
+
+            # A bound key lists only its own workspace.
+            if _is_workspace_bound_key(request):
+                if bound_key_names_other_workspace(request, None):
+                    return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
+                workspaces = workspaces.filter(id=request.org_api_key.workspace_id)
 
             # Apply search filter
             if search_query:
@@ -2273,7 +2280,9 @@ class ManageTeamView(APIView):
             # Handle organization name update
             org_display_name = validated_data.get("org_name")
             if org_display_name:
+                organization.name = org_display_name
                 organization.display_name = org_display_name
+                organization.name = org_display_name
                 # Subscription tracking requires ee — skip the lookup and report
                 # the org as unmanaged when absent.
                 if OrganizationSubscription is not None:
@@ -2692,6 +2701,20 @@ class ManageTeamView(APIView):
                     existing_deleted_membership.role = role
                     existing_deleted_membership.invited_by = invited_by
                     existing_deleted_membership.save()
+                    from accounts.models.audit_log import AuditAction, AuditScope
+                    from tfc.utils.audit import log_audit
+
+                    log_audit(
+                        organization=workspace.organization,
+                        action=AuditAction.WS_MEMBER_REACTIVATED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=user.id,
+                        changes={
+                            "workspace_id": str(workspace.id),
+                            "role": role,
+                        },
+                        actor=invited_by,
+                    )
                 else:
                     # Create new workspace membership
                     create_workspace_membership(
@@ -2700,6 +2723,20 @@ class ManageTeamView(APIView):
                         role=role,
                         invited_by=invited_by,
                         is_active=True,
+                    )
+                    from accounts.models.audit_log import AuditAction, AuditScope
+                    from tfc.utils.audit import log_audit
+
+                    log_audit(
+                        organization=workspace.organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=user.id,
+                        changes={
+                            "workspace_id": str(workspace.id),
+                            "role": role,
+                        },
+                        actor=invited_by,
                     )
         except Exception as e:
             logger.error(

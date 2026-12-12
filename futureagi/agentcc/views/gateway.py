@@ -28,6 +28,8 @@ from agentcc.guardrail_settings import (
     normalize_saved_guardrail_settings,
 )
 from agentcc.mcp_settings import (
+    MCPCredentialNotKept,
+    MCPTextRefused,
     masked_mcp_settings,
     mcp_server_with_saved_credentials,
     mcp_with_saved_credentials,
@@ -105,6 +107,7 @@ from agentcc.serializers.provider_credential import (
     unencodable_text_error,
     validated_service_account_json,
 )
+from agentcc.services.budget_validation import budget_keys_validation_error
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
@@ -127,6 +130,15 @@ from agentcc.services.gateway_client import (
     GatewayClientError,
     get_gateway_client,
 )
+from agentcc.services.org_config_secrets import (
+    MASKED_SECTIONS,
+    contains_plaintext_guardrail_secret,
+    mask_org_config_secrets,
+    refuse_control_characters,
+    restore_mcp_secrets,
+    restore_mcp_server_secrets,
+    restore_org_config_secrets,
+)
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
     Lookups,
@@ -134,8 +146,17 @@ from agentcc.services.outbound_settings import (
     guardrail_secret_reference_error,
     guardrail_settings_error,
 )
+from agentcc.services.settings_errors import (
+    GATEWAY_FAILED,
+    READ_FAILED,
+    SAVE_FAILED,
+    SettingsRefused,
+    failure_response,
+    log_failure,
+)
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import _reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -162,6 +183,18 @@ SAVED_CREDENTIALS_UNREADABLE = (
     "Send the full key (for AWS, the access key ID and secret access key) "
     "to replace them."
 )
+
+# What update-config answers when a guardrails patch leaves fail_open or
+# pipeline_mode ambiguous or of the wrong kind.
+GUARDRAIL_SETTINGS_REFUSED = (
+    "guardrails: fail_open must be true or false and pipeline_mode parallel "
+    "or sequential, each sent under one spelling."
+)
+
+
+class _ServerNotFound(SettingsRefused):
+    """remove-mcp-server names a server the active config does not hold."""
+
 
 # Each AWS credential's names in the encrypted credentials, contract name
 # first.
@@ -353,6 +386,85 @@ def _guardrail_checks_map(guardrails):
     return None
 
 
+class _GuardrailRuleNotFound(Exception):
+    """Raised when a guardrail rule removal targets a check that is not stored."""
+
+
+def _remove_guardrail_rule(org, cfg: AgentccOrgConfig, guardrail_name: str) -> None:
+    """Remove ``guardrail_name`` (and any alias) from every stored guardrail shape.
+
+    Handles all three stored representations:
+    - ``guardrails["rules"]`` (list, written by Add check / POST update-guardrail)
+    - ``guardrails["checks"]`` (dict map, written by the Settings editor)
+    - ``guardrails["checks"]`` (list, written by global policy sync — also
+      removes matching checks from active SCOPE_GLOBAL policies so the next
+      sync cannot restore the deleted rule)
+
+    Raises ``_GuardrailRuleNotFound`` when the rule is absent from all shapes so
+    callers never falsely report ``"removed"`` without actually changing config.
+    """
+    from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+
+    guardrails = dict(cfg.guardrails) if isinstance(cfg.guardrails, dict) else {}
+    canonical = canonical_check_name(guardrail_name)
+    removed = False
+
+    def _entry_matches(entry: Any) -> bool:
+        return (
+            isinstance(entry, dict)
+            and isinstance(entry.get("name"), str)
+            and canonical_check_name(entry["name"]) == canonical
+        )
+
+    # 1. Remove from guardrails["rules"] list (Add check / update-guardrail).
+    rules = guardrails.get("rules")
+    if isinstance(rules, list):
+        remaining_rules = [entry for entry in rules if not _entry_matches(entry)]
+        if len(remaining_rules) != len(rules):
+            guardrails["rules"] = remaining_rules
+            removed = True
+
+    # 2. Remove from guardrails["checks"] dict map.
+    checks = guardrails.get("checks")
+    if isinstance(checks, dict):
+        next_checks = {
+            key: value
+            for key, value in checks.items()
+            if canonical_check_name(key) != canonical
+        }
+        if len(next_checks) != len(checks):
+            guardrails["checks"] = next_checks
+            removed = True
+
+    # 3. Remove from guardrails["checks"] list and backing SCOPE_GLOBAL policies.
+    elif isinstance(checks, list):
+        remaining_checks = [entry for entry in checks if not _entry_matches(entry)]
+        if len(remaining_checks) != len(checks):
+            policies = (
+                AgentccGuardrailPolicy.no_workspace_objects.select_for_update().filter(
+                    organization=org,
+                    deleted=False,
+                    is_active=True,
+                    scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+                )
+            )
+            for policy in policies:
+                policy_checks = policy.checks or []
+                kept = [c for c in policy_checks if not _entry_matches(c)]
+                if len(kept) != len(policy_checks):
+                    policy.checks = kept
+                    policy.save(update_fields=["checks", "updated_at"])
+            guardrails["checks"] = remaining_checks
+            if not remaining_checks and not guardrails.get("rules"):
+                guardrails.pop("enabled", None)
+            removed = True
+
+    if not removed:
+        raise _GuardrailRuleNotFound(f"Guardrail rule '{guardrail_name}' not found")
+
+    cfg.guardrails = guardrails
+
+
 def _guardrail_check_key(checks, name):
     """
     The checks{} key that `name` refers to. A rule name and its registry name
@@ -398,7 +510,7 @@ def _guardrail_check_fields(guardrail_config):
 
 
 def _require_runnable_check(entry, path, name, lookups=None):
-    """Raise ValueError if a check left enabled has settings writes refuse.
+    """Raise SettingsRefused if a check left enabled has settings writes refuse.
 
     A stored check can predate the outbound address checks, so a change that
     keeps or turns it on checks the merged entry, not only the payload.
@@ -410,7 +522,7 @@ def _require_runnable_check(entry, path, name, lookups=None):
     if reason := guardrail_settings_error(
         entry, path=path, check_name=name, lookups=lookups
     ):
-        raise ValueError(reason)
+        raise SettingsRefused(reason)
 
 
 # User-facing health-check failure text. The raw GatewayClientError carries the
@@ -461,6 +573,24 @@ def _normalize_circuit_state(value):
     return "_".join(value.strip().lower().replace("-", " ").replace("_", " ").split())
 
 
+def _providers_in_scope(request, providers):
+    """``providers`` narrowed to the ones ``request`` may look up by name.
+
+    With a workspace: the organization-level providers and that workspace's.
+    With none: every provider of the organization when the shared rule for
+    reads without a workspace allows it (an organization Admin or Owner),
+    else none. A provider out of scope is answered as not found.
+    """
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        return providers.filter(
+            Q(workspace__isnull=True) | Q(workspace_id=workspace.id)
+        )
+    if _reads_every_workspace(request):
+        return providers
+    return providers.none()
+
+
 class AgentccGatewayViewSet(ViewSet):
     """
     Stateless proxy to the Go gateway (configured via env vars).
@@ -479,6 +609,15 @@ class AgentccGatewayViewSet(ViewSet):
     def _current_org_id(self, request):
         organization = self._current_org(request)
         return str(organization.id) if organization else ""
+
+    def _failed(self, event, error, message=SAVE_FAILED):
+        """The 400 answer to an action that raised ``error``.
+
+        A refusal worded from the request's own fields keeps its message. Any
+        other error's text can repeat a stored value, so it gets ``message``
+        and only its class is logged.
+        """
+        return failure_response(self._gm, logger, event, error, message)
 
     # ------------------------------------------------------------------
     # list / retrieve — virtual gateway with live health
@@ -507,9 +646,8 @@ class AgentccGatewayViewSet(ViewSet):
             if org:
                 self._enrich_with_org_provider_counts(data, org)
             return self._gm.success_response([data])
-        except Exception as e:
-            logger.exception("gateway_list_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("gateway_list_error", e, READ_FAILED)
 
     @swagger_auto_schema(
         responses={
@@ -535,8 +673,8 @@ class AgentccGatewayViewSet(ViewSet):
             if org:
                 self._enrich_with_org_provider_counts(data, org)
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("gateway_retrieve_error", error=str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            log_failure(logger, "gateway_retrieve_error", e)
             return self._gm.not_found("Gateway not found")
 
     def _enrich_with_org_provider_counts(self, data, org):
@@ -621,8 +759,8 @@ class AgentccGatewayViewSet(ViewSet):
                         logger.info(
                             "gateway_auto_sync_dispatched", reason="first_health_check"
                         )
-                except Exception:
-                    logger.warning("gateway_auto_sync_dispatch_failed", exc_info=True)
+                except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+                    log_failure(logger, "gateway_auto_sync_dispatch_failed", e)
 
                 data = {
                     "status": "healthy",
@@ -635,10 +773,8 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.success_response(data)
             except GatewayClientError as e:
                 last_health_check = timezone.now().isoformat()
-                logger.warning(
-                    "gateway_health_check_failed",
-                    error=str(e),
-                    status_code=e.status_code,
+                log_failure(
+                    logger, "gateway_health_check_failed", e, status_code=e.status_code
                 )
                 return self._gm.bad_request(
                     {
@@ -647,8 +783,8 @@ class AgentccGatewayViewSet(ViewSet):
                         "error": _health_check_failure_message(e),
                     }
                 )
-        except Exception as e:
-            logger.exception("health_check_error", error=str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            log_failure(logger, "health_check_error", e)
             return self._gm.bad_request(HEALTH_CHECK_UNEXPECTED)
 
     # ------------------------------------------------------------------
@@ -675,11 +811,15 @@ class AgentccGatewayViewSet(ViewSet):
 
                 org_data = AgentccOrgConfigSerializer(org_config).data
 
+            # The providers update-provider and remove-provider find by name.
             providers = list(
-                AgentccProviderCredential.no_workspace_objects.filter(
-                    organization=org,
-                    deleted=False,
-                    is_active=True,
+                _providers_in_scope(
+                    request,
+                    AgentccProviderCredential.no_workspace_objects.filter(
+                        organization=org,
+                        deleted=False,
+                        is_active=True,
+                    ),
                 ).values(
                     "id",
                     "provider_name",
@@ -715,20 +855,56 @@ class AgentccGatewayViewSet(ViewSet):
                 }
 
             gateway_status = "unreachable"
+            gateway_cache_enabled = None
+            gateway_org_sections_enforced = None
             try:
                 client = get_gateway_client()
-                client.health_check()
+                health = client.health_check()
                 gateway_status = "healthy"
+                probe_sources = []
+                try:
+                    gw_cfg = client.get_config()
+                    if isinstance(gw_cfg, dict):
+                        probe_sources.append(gw_cfg)
+                except GatewayClientError:
+                    pass
+                if isinstance(health, dict):
+                    probe_sources.append(health)
+                for src in probe_sources:
+                    enforced = src.get("org_sections_enforced")
+                    if gateway_org_sections_enforced is None and isinstance(
+                        enforced, list
+                    ):
+                        gateway_org_sections_enforced = list(enforced)
+                    not_enforced = src.get("org_sections_not_enforced")
+                    if isinstance(not_enforced, dict) and "cache" in not_enforced:
+                        gateway_cache_enabled = False
+                        break
+                    if isinstance(enforced, list):
+                        gateway_cache_enabled = "cache" in enforced
+                        break
+                    if isinstance(src.get("cache_enabled"), bool):
+                        gateway_cache_enabled = src["cache_enabled"]
+                        break
+                    if isinstance(src.get("cache"), dict) and isinstance(
+                        src["cache"].get("enabled"), bool
+                    ):
+                        gateway_cache_enabled = src["cache"]["enabled"]
+                        break
             except GatewayClientError:
                 pass
 
             result = {**org_data}
             result["providers"] = providers_map
-            result["gateway"] = {"status": gateway_status}
+            gateway_info: dict[str, Any] = {"status": gateway_status}
+            if gateway_cache_enabled is not None:
+                gateway_info["cache_enabled"] = gateway_cache_enabled
+            if gateway_org_sections_enforced is not None:
+                gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
+            result["gateway"] = gateway_info
             return self._gm.success_response(result)
-        except Exception as e:
-            logger.exception("config_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("config_error", e, READ_FAILED)
 
     @validated_request(
         request_serializer=AgentccEmptyRequestSerializer,
@@ -748,9 +924,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("reload_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("reload_error", e)
 
     @validated_request(
         request_serializer=GatewayConfigPatchRequestSerializer,
@@ -791,6 +966,10 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request(
                     f"Unknown config fields: {', '.join(sorted(invalid))}"
                 )
+            # Checked as sent, before stored credentials are put back in.
+            for field in MASKED_SECTIONS:
+                if field in config_patch:
+                    refuse_control_characters(field, config_patch[field])
 
             def _deep_merge(base, patch):
                 """Recursively merge patch into base. None values = delete."""
@@ -819,7 +998,7 @@ class AgentccGatewayViewSet(ViewSet):
                         # "${NAME}" in any entry, turned off or not.
                         reason = guardrail_secret_reference_error(value)
                         if reason:
-                            raise ValueError(reason)
+                            raise SettingsRefused(reason)
                     # The merged section holds everything the request sends,
                     # and is checked whole, as a stored value: an entry it
                     # leaves turned off is not checked, so nothing stored in
@@ -830,28 +1009,50 @@ class AgentccGatewayViewSet(ViewSet):
                         # rule as one sent back.
                         base = existing
                         if field == "mcp":
-                            base = masked_mcp_settings(existing)
+                            # Server URL credentials and header values too.
+                            base = mask_org_config_secrets(
+                                field, masked_mcp_settings(existing)
+                            )
+                        elif field in MASKED_SECTIONS:
+                            # Likewise a stored A2A, cache, alerting or audit
+                            # credential the patch leaves out.
+                            base = mask_org_config_secrets(field, existing)
                         value = _deep_merge(base, value)
                     if field == "mcp":
-                        value = mcp_with_saved_credentials(value, existing)
+                        # URLs and headers first: the token and key rule
+                        # compares the URL as saved.
+                        value = mcp_with_saved_credentials(
+                            restore_mcp_secrets(value, existing), existing
+                        )
+                    elif field in MASKED_SECTIONS:
+                        # A placeholder, sent back or merged in, keeps its
+                        # stored value only while the entry's address and auth
+                        # settings stay as stored. One with nothing stored, or
+                        # in an entry that moves, raises, and nothing is saved.
+                        value = restore_org_config_secrets(field, value, existing)
                     if field == "guardrails" and isinstance(value, dict):
                         # A patched value is a new write: refuse ambiguous settings.
-                        value = normalize_guardrail_settings(value)
+                        try:
+                            value = normalize_guardrail_settings(value)
+                        except ValueError:
+                            raise SettingsRefused(GUARDRAIL_SETTINGS_REFUSED) from None
                     if field == "guardrails":
                         # The merged section, so a patch that removes one of
                         # two spellings (a null value) repairs a stored config.
                         reason = check_collision_error(value)
                         if reason:
-                            raise ValueError(reason)
+                            raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
                             value, lookups=lookups, submitted=False
                         )
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
+                    elif field == "budgets":
+                        reason = budget_keys_validation_error(org, value)
                     else:
                         reason = None
                     if reason:
-                        raise ValueError(reason)
+                        raise SettingsRefused(reason)
                     setattr(cfg, field, value)
 
             new_config, synced = self._update_org_config(
@@ -866,13 +1067,15 @@ class AgentccGatewayViewSet(ViewSet):
             return self._gm.success_response(data)
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
+        except (MCPCredentialNotKept, MCPTextRefused) as e:
+            # Worded from field paths only, never a value.
+            return self._gm.bad_request(str(e))
         except DatabaseError as e:
             # Its text quotes the saved JSON around the value it refused.
             logger.error("update_config_error", **error_log_fields(e))
             return self._gm.bad_request(SAVE_FAILED_MESSAGE)
-        except Exception as e:
-            logger.exception("update_config_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("update_config_error", e)
 
     # ------------------------------------------------------------------
     # update-provider / remove-provider
@@ -881,8 +1084,11 @@ class AgentccGatewayViewSet(ViewSet):
     @validated_request(
         request_serializer=GatewayProviderUpdateRequestSerializer,
         serializer_context=lambda request: {
-            "active_providers": AgentccProviderCredential.no_workspace_objects.filter(
-                organization=getattr(request, "organization", None), deleted=False
+            "active_providers": _providers_in_scope(
+                request,
+                AgentccProviderCredential.no_workspace_objects.filter(
+                    organization=getattr(request, "organization", None), deleted=False
+                ),
             ).only("default_timeout_seconds", "max_concurrent", "conn_pool_size")
         },
         responses={
@@ -896,6 +1102,8 @@ class AgentccGatewayViewSet(ViewSet):
         """Add or update a provider credential for the org, then push config."""
         try:
             org = self._current_org(request)
+            if org is None:
+                return self._gm.bad_request("Organization context is required")
             provider_name = request.validated_data.get("name")
             provider_config = request.validated_data.get("config")
             if not provider_name or not provider_config:
@@ -923,7 +1131,13 @@ class AgentccGatewayViewSet(ViewSet):
                 "provider_name": provider_name,
                 "deleted": False,
             }
-            providers = AgentccProviderCredential.no_workspace_objects.filter(**lookup)
+            org_rows = AgentccProviderCredential.no_workspace_objects.filter(**lookup)
+            providers = _providers_in_scope(request, org_rows)
+            # A provider saved for a workspace this request is not in is
+            # answered as not found, and nothing changes. The name is unique
+            # in the organization, so no second provider is made for it.
+            if not providers.exists() and org_rows.exists():
+                return self._gm.not_found(f"Provider '{provider_name}' not found")
             existing = providers.only(
                 "base_url",
                 "default_timeout_seconds",
@@ -1314,15 +1528,23 @@ class AgentccGatewayViewSet(ViewSet):
         """Soft-delete a provider credential and push config."""
         try:
             org = self._current_org(request)
+            if org is None:
+                return self._gm.bad_request("Organization context is required")
             provider_name = request.validated_data.get("name")
             if not provider_name:
                 return self._gm.bad_request("name is required")
 
-            deleted_count = AgentccProviderCredential.no_workspace_objects.filter(
-                organization=org,
-                provider_name=provider_name,
-                deleted=False,
-            ).update(deleted=True, deleted_at=timezone.now())
+            # A provider saved for a workspace this request is not in is
+            # answered as not found, and stays as it is.
+            providers = _providers_in_scope(
+                request,
+                AgentccProviderCredential.no_workspace_objects.filter(
+                    organization=org,
+                    provider_name=provider_name,
+                    deleted=False,
+                ),
+            )
+            deleted_count = providers.update(deleted=True, deleted_at=timezone.now())
 
             if not deleted_count:
                 return self._gm.not_found(f"Provider '{provider_name}' not found")
@@ -1337,9 +1559,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("remove_provider_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("remove_provider_error", e)
 
     # ------------------------------------------------------------------
     # guardrails
@@ -1425,9 +1646,8 @@ class AgentccGatewayViewSet(ViewSet):
             return self._gm.success_response(data)
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
-        except Exception as e:
-            logger.exception("toggle_guardrail_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("toggle_guardrail_error", e)
 
     @swagger_auto_schema(
         responses={
@@ -1469,9 +1689,8 @@ class AgentccGatewayViewSet(ViewSet):
             ]
 
             return self._gm.success_response(result)
-        except Exception as e:
-            logger.exception("protect_templates_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("protect_templates_error", e, READ_FAILED)
 
     @validated_request(
         request_serializer=GatewayNamedConfigRequestSerializer,
@@ -1503,6 +1722,12 @@ class AgentccGatewayViewSet(ViewSet):
             )
             if reason:
                 return self._gm.bad_request(reason)
+            if contains_plaintext_guardrail_secret(guardrail_config):
+                return self._gm.bad_request(
+                    "Plaintext guardrail credentials cannot be saved via "
+                    "update-guardrail; save through org-configs or "
+                    "guardrail-policies so credentials are encrypted."
+                )
 
             @_validate_guardrail_edit
             def updater(cfg: AgentccOrgConfig) -> None:
@@ -1569,9 +1794,48 @@ class AgentccGatewayViewSet(ViewSet):
             return self._gm.success_response(data)
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
-        except Exception as e:
-            logger.exception("update_guardrail_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("update_guardrail_error", e)
+
+    @update_guardrail.mapping.delete
+    @validated_request(
+        request_serializer=GatewayNameRequestSerializer,
+        responses={
+            200: GatewayMutationResponseSerializer,
+            **GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    def remove_guardrail(self, request, pk=None):
+        """Remove an org-wide guardrail rule from all stored shapes and push."""
+        try:
+            org = self._current_org(request)
+            guardrail_name = (request.validated_data.get("name") or "").strip()
+            if not guardrail_name:
+                return self._gm.bad_request("name is required")
+
+            def updater(cfg: AgentccOrgConfig) -> None:
+                _remove_guardrail_rule(org, cfg, guardrail_name)
+
+            new_config, synced = self._update_org_config(
+                org,
+                updater,
+                user=request.user,
+                desc=f"Remove guardrail {guardrail_name}",
+            )
+            data = {
+                "guardrail": guardrail_name,
+                "action": "removed",
+                "version": new_config.version,
+                "gateway_synced": synced,
+            }
+            if not synced:
+                data["gateway_warning"] = _GATEWAY_SYNC_WARNING
+            return self._gm.success_response(data)
+        except _GuardrailRuleNotFound as e:
+            return self._gm.not_found(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("remove_guardrail_error", e)
 
     # ------------------------------------------------------------------
     # test-playground
@@ -1596,6 +1860,8 @@ class AgentccGatewayViewSet(ViewSet):
 
             model = request.validated_data.get("model", "")
             system_prompt = request.validated_data.get("system_prompt", "")
+            tools = request.validated_data.get("tools")
+            tool_choice = request.validated_data.get("tool_choice")
             client = get_gateway_client()
             # Ensure the org's active config is pushed to the gateway
             org_id = self._current_org_id(request)
@@ -1629,6 +1895,8 @@ class AgentccGatewayViewSet(ViewSet):
                 api_key=api_key,
                 system_prompt=system_prompt or None,
                 cache_control="no-store",
+                tools=tools,
+                tool_choice=tool_choice,
             )
 
             # Extract guardrail info from response
@@ -1655,20 +1923,18 @@ class AgentccGatewayViewSet(ViewSet):
                     or (triggered and not blocked and status_code < 400),
                 }
             )
-        except GatewayClientError as e:
-            return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:
-            logger.exception("test_playground_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("test_playground_error", e, GATEWAY_FAILED)
         finally:
             if playground_key_id:
                 try:
                     client.revoke_key(playground_key_id)
                 except GatewayClientError as e:
-                    logger.warning(
+                    log_failure(
+                        logger,
                         "playground_key_revoke_failed",
+                        e,
                         key_id=playground_key_id,
-                        error=str(e),
                     )
 
     def _ensure_org_config_pushed(self, client, org_id):
@@ -1688,8 +1954,8 @@ class AgentccGatewayViewSet(ViewSet):
 
             client.get_org_config(org_id)
             return True
-        except Exception as e:
-            logger.warning("playground_config_push_failed", org_id=org_id, error=str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            log_failure(logger, "playground_config_push_failed", e, org_id=org_id)
             return False
 
     def _create_playground_api_key(self, client, org_id):
@@ -1706,7 +1972,7 @@ class AgentccGatewayViewSet(ViewSet):
             )
             return result.get("id", ""), result.get("key", "")
         except GatewayClientError as e:
-            logger.warning("playground_key_create_failed", org_id=org_id, error=str(e))
+            log_failure(logger, "playground_key_create_failed", e, org_id=org_id)
             return None, None
 
     def _pick_default_model(self, client, org_id=None):
@@ -1747,11 +2013,15 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request("level and config are required")
 
             def updater(cfg):
-                cfg.budgets = _set_budget_level_config(
+                updated_budgets = _set_budget_level_config(
                     cfg.budgets,
                     level,
                     budget_config,
                 )
+                key_error = budget_keys_validation_error(org, updated_budgets)
+                if key_error:
+                    raise SettingsRefused(key_error)
+                cfg.budgets = updated_budgets
 
             new_config, synced = self._update_org_config(
                 org,
@@ -1768,9 +2038,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("set_budget_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("set_budget_error", e)
 
     @validated_request(
         request_serializer=GatewayBudgetRemoveRequestSerializer,
@@ -1806,9 +2075,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("remove_budget_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("remove_budget_error", e)
 
     # --- Batch API proxy ---
 
@@ -1852,10 +2120,9 @@ class AgentccGatewayViewSet(ViewSet):
         except GatewayClientError as e:
             if e.status_code == 503:
                 return self._gm.bad_request(BATCH_NOT_CONFIRMED)
-            return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:  # noqa: BLE001 - request boundary: answered and logged by type
-            logger.warning("submit_batch_error", error_type=type(e).__name__)
-            return self._gm.bad_request(str(e))
+            return self._failed("submit_batch_error", e, GATEWAY_FAILED)
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("submit_batch_error", e, GATEWAY_FAILED)
 
     @swagger_auto_schema(
         responses={
@@ -1877,11 +2144,8 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.not_found("Batch not found")
             result = client.get_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
-        except GatewayClientError as e:
-            return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:
-            logger.exception("get_batch_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("get_batch_error", e, GATEWAY_FAILED)
 
     @validated_request(
         request_serializer=GatewayBatchRequestSerializer,
@@ -1905,11 +2169,8 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.not_found("Batch not found")
             result = client.cancel_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
-        except GatewayClientError as e:
-            return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:
-            logger.exception("cancel_batch_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("cancel_batch_error", e, GATEWAY_FAILED)
 
     @swagger_auto_schema(
         responses={
@@ -2013,12 +2274,8 @@ class AgentccGatewayViewSet(ViewSet):
                 )
 
             return self._gm.success_response({"providers": merged})
-        except GatewayClientError as e:
-            logger.exception("providers_gateway_error", error=str(e))
-            return self._gm.bad_request(str(e))
-        except Exception as e:
-            logger.exception("providers_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("providers_error", e, READ_FAILED)
 
     # --- MCP ---
 
@@ -2078,8 +2335,13 @@ class AgentccGatewayViewSet(ViewSet):
                 mcp_cfg = cfg.mcp or {}
                 servers = mcp_cfg.get("servers", {})
                 # The edit dialog sends back the placeholder a read shows.
+                # URL credentials and header values are put back first: the
+                # token and key rule compares the URL as saved.
+                saved = servers.get(server_id)
                 servers[server_id] = mcp_server_with_saved_credentials(
-                    server_id, server_config, servers.get(server_id)
+                    server_id,
+                    restore_mcp_server_secrets(server_id, server_config, saved),
+                    saved,
                 )
                 mcp_cfg["servers"] = servers
                 cfg.mcp = mcp_cfg
@@ -2101,12 +2363,14 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except (MCPCredentialNotKept, MCPTextRefused) as e:
+            # Worded from field paths only, never a value.
+            return self._gm.bad_request(str(e))
         except DatabaseError as e:
             logger.error("update_mcp_server_error", **error_log_fields(e))
             return self._gm.bad_request(SAVE_FAILED_MESSAGE)
-        except Exception as e:
-            logger.exception("update_mcp_server_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("update_mcp_server_error", e)
 
     @validated_request(
         request_serializer=GatewayMCPServerRemoveRequestSerializer,
@@ -2128,7 +2392,7 @@ class AgentccGatewayViewSet(ViewSet):
                 mcp_cfg = cfg.mcp or {}
                 servers = mcp_cfg.get("servers", {})
                 if server_id not in servers:
-                    raise ValueError(f"MCP server '{server_id}' not found")
+                    raise _ServerNotFound(f"MCP server '{server_id}' not found")
                 del servers[server_id]
                 mcp_cfg["servers"] = servers
                 cfg.mcp = mcp_cfg
@@ -2140,8 +2404,8 @@ class AgentccGatewayViewSet(ViewSet):
                     user=request.user,
                     desc=f"Remove MCP server {server_id}",
                 )
-            except ValueError as ve:
-                return self._gm.not_found(str(ve))
+            except _ServerNotFound as missing:
+                return self._gm.not_found(str(missing))
             data = {
                 "server": server_id,
                 "action": "removed",
@@ -2151,9 +2415,8 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("remove_mcp_server_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("remove_mcp_server_error", e)
 
     @validated_request(
         request_serializer=GatewayMCPGuardrailsUpdateRequestSerializer,
@@ -2206,9 +2469,8 @@ class AgentccGatewayViewSet(ViewSet):
         except DatabaseError as e:
             logger.error("update_mcp_guardrails_error", **error_log_fields(e))
             return self._gm.bad_request(SAVE_FAILED_MESSAGE)
-        except Exception as e:
-            logger.exception("update_mcp_guardrails_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("update_mcp_guardrails_error", e)
 
     @validated_request(
         request_serializer=GatewayMCPToolTestRequestSerializer,

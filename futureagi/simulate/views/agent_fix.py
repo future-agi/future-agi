@@ -59,6 +59,8 @@ from simulate.serializers.agent_fix import (
     AgentFixAttemptVerdictSerializer,
     AgentFixCandidateCreatedSerializer,
     AgentFixCandidateUploadSerializer,
+    AgentFixCheckRunCancelRequestSerializer,
+    AgentFixCheckRunCancelResponseSerializer,
     AgentFixCheckRunCreatedSerializer,
     AgentFixCheckRunRequestSerializer,
     AgentFixCodingAgentAttemptSerializer,
@@ -134,7 +136,11 @@ from tfc.utils.pagination import ExtendedPageNumberPagination
 
 def _error_response(exc):
     if isinstance(exc, HostedHarnessError):
-        return Response(exc.as_dict(), status=exc.status_code)
+        headers = None
+        retry_after = (exc.details or {}).get("retry_after_seconds")
+        if exc.status_code == 429 and retry_after is not None:
+            headers = {"Retry-After": str(retry_after)}
+        return Response(exc.as_dict(), status=exc.status_code, headers=headers)
     if isinstance(exc, PydanticValidationError):
         # The fields stay in the details for a machine; the message is for a person.
         return _error_response(
@@ -667,14 +673,15 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="continue")
     def continue_run(self, request, pk=None):
-        """Continue an out-of-budget Epoch with a higher total lineage budget."""
+        """Resume a paused Epoch in place with added credits or time."""
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return _not_found()
         data = request.validated_data
         continued = continue_fix_run(
             fix_run,
-            budget_credits=data["budget_credits"],
+            budget_credits=data.get("budget_credits"),
+            extra_minutes=data.get("extra_minutes"),
             user=request.user,
             notify_me=bool(data.get("notify_me")),
         )
@@ -819,6 +826,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         response["Content-Disposition"] = (
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'
         )
+        response["X-Content-Type-Options"] = "nosniff"
         return response
 
     @validated_request(
@@ -934,6 +942,27 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
         if run is None:
             return _not_found()
         return Response(check_run_status(run, self._fix_run).model_dump(mode="json"))
+
+    @validated_request(
+        request_serializer=AgentFixCheckRunCancelRequestSerializer,
+        responses={200: AgentFixCheckRunCancelResponseSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"check-runs/(?P<run_id>[0-9a-f-]{36})/cancel",
+    )
+    def cancel_check_run(self, request, pk=None, run_id=None):
+        run = agent_fix_engine.cancel_check_run(
+            self._fix_run,
+            run_id,
+            reason=request.validated_data.get("reason") or "",
+        )
+        return Response(
+            AgentFixCheckRunCancelResponseSerializer(
+                {"run_id": run.id, "state": run.state}
+            ).data
+        )
 
     @validated_request(
         request_serializer=AgentFixEngineReportSerializer,

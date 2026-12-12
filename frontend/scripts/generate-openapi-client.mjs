@@ -57,15 +57,19 @@ function collectDefinitionRefs(obj, refs = new Set()) {
   return refs;
 }
 
-function resolveTransitiveDefinitions(allDefinitions, refs) {
+export function resolveTransitiveDefinitions(allDefinitions, refs) {
   const allRefs = new Set(refs);
+  const missingRefs = new Set();
   let changed = true;
   while (changed) {
     changed = false;
     for (const ref of [...allRefs]) {
       const name = ref.replace("#/definitions/", "");
       const definition = allDefinitions[name];
-      if (!definition) continue;
+      if (!definition) {
+        missingRefs.add(ref);
+        continue;
+      }
       const nestedRefs = collectDefinitionRefs(definition);
       for (const nestedRef of nestedRefs) {
         if (!allRefs.has(nestedRef)) {
@@ -74,6 +78,12 @@ function resolveTransitiveDefinitions(allDefinitions, refs) {
         }
       }
     }
+  }
+  if (missingRefs.size > 0) {
+    const missingList = [...missingRefs].sort().join(", ");
+    throw new Error(
+      `Dangling OpenAPI $ref definition(s) in swagger.json: ${missingList}`,
+    );
   }
   return allRefs;
 }
@@ -210,8 +220,11 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
     "variations_blocked",
     "agent",
     "ship",
+    "quotas",
     "must_pass_summary",
   ],
+  // Unlimited monthly spend sends remaining_spend_credits as null.
+  AgentFixOrgQuotas: [],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
@@ -243,6 +256,8 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // has no agent. An attempt's verdict has no ending or failure before it ends.
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
+  AgentFixContinue: [],
+  AgentFixEngineReport: ["plan", "diagnosis", "failure", "stopped_at_budget"],
   AgentFixQueue: [],
 };
 // A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,

@@ -172,6 +172,7 @@ from tracer.services.clickhouse.v2.span_selectors import (
     merged_row_span_attributes,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
+    TRACE_DETAIL_DEADLINE_MS,
     TraceDetailNotFound,
     TraceDetailReadUnavailable,
     read_trace_detail,
@@ -337,8 +338,8 @@ TRACE_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 TRACE_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # The wall of the voice call detail's reads: the detail read and, where a span
 # of the call has stored rows the detail does not serve, its recording
-# evidence read.
-VOICE_CALL_DETAIL_DEADLINE_MS = 6000
+# evidence read. They share the trace detail's wall, which runs the same reads.
+VOICE_CALL_DETAIL_DEADLINE_MS = TRACE_DETAIL_DEADLINE_MS
 _CLICKHOUSE_ERROR_CODE_RE = re.compile(r"\bcode:\s*(\d+)\b", re.IGNORECASE)
 _OPTIONAL_USER_ENRICHMENT_ERROR_CODES = frozenset({497})
 
@@ -438,6 +439,19 @@ class _TraceRowGate:
         return self._gate.payload(payload, span_attributes, trace_key)
 
 
+def _resource_mark_flag(value: Any) -> bool:
+    """Whether a row's ``has_resource_mark`` value is set.
+
+    The store returns a number; a missing value, ``None`` or a non-numeric
+    text reads as not set.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return False
+
+
 def _trace_row_gate(
     request: Any,
     span_attributes: list[Any],
@@ -445,13 +459,17 @@ def _trace_row_gate(
     trace_keys: list[TraceRowKey | None],
     *,
     read_deadline: ReadDeadline,
+    resource_marks: list[Any] | None = None,
 ) -> _TraceRowGate:
     """The recording gate of a page of trace rows read from the trace store.
 
     ``span_attributes`` and ``span_metadata`` are each row's, and
     ``trace_keys`` each row's trace (``_trace_row_key``), in page order.
-    Where a row names a call or a simulation mark, or the organization has
-    any simulation call or is unknown (``spans_may_link_a_call``), every
+    ``resource_marks`` is each row's ``has_resource_mark`` flag, read with the
+    row: whether a resource path of the span is a simulation mark or link key.
+    Where a row names a call or a simulation mark, or has that flag set, or
+    the organization has any simulation call or is unknown
+    (``spans_may_link_a_call``), every
     trace of the page is decided by every physical row of it with the
     evidence read (``read_trace_evidence``), each statement sent with
     ``_trace_evidence_execute`` under what is left of ``read_deadline``;
@@ -471,8 +489,11 @@ def _trace_row_gate(
 
     organization = request_organization(request)
     memo = request_recording_memo(request)
-    read = bool(span_attributes) and spans_may_link_a_call(
-        organization, list(zip(span_attributes, span_metadata, strict=True)), memo
+    read = bool(span_attributes) and (
+        any(_resource_mark_flag(flag) for flag in resource_marks or ())
+        or spans_may_link_a_call(
+            organization, list(zip(span_attributes, span_metadata, strict=True)), memo
+        )
     )
     keys = list(dict.fromkeys(key for key in trace_keys if key is not None))
     evidence = (
@@ -2373,7 +2394,17 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         query = getattr(request, "validated_query_data", {})
         try:
-            trace_id = kwargs.get("pk")
+            raw_trace_id = kwargs.get("pk")
+            trace_id = raw_trace_id
+            if isinstance(raw_trace_id, str):
+                candidate = raw_trace_id.strip()
+                if len(candidate) == 32 and all(
+                    ch in "0123456789abcdefABCDEF" for ch in candidate
+                ):
+                    try:
+                        trace_id = str(UUID(hex=candidate))
+                    except ValueError:
+                        trace_id = candidate
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 TraceDetailHandlerV2,
             )
@@ -2386,6 +2417,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 project_id=query.get("project_id"),
                 test_execution_id=query.get("test_execution_id"),
                 call_execution_id=query.get("call_execution_id"),
+                cluster_id=query.get("cluster_id"),
             )
             return self._gm.success_response(handler.fetch())
         except Trace.DoesNotExist as exc:
@@ -2412,6 +2444,15 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="unavailable",
                 error_code=exc.code,
             )
+            if exc.code == "project_scope_too_large":
+                # A fixed scope limit never clears on retry, so do not signal
+                # a transient outage; tell the caller how to narrow the read.
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST,
+                    "Too many readable projects to search for this trace. "
+                    "Pass project_id to look it up.",
+                    code="project_scope_too_large",
+                )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Trace details are temporarily unavailable. Please retry.",
@@ -2438,7 +2479,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 outcome="server_error",
                 error_type=type(exc).__name__,
             )
-            return self._gm.bad_request("Trace details could not be loaded")
+            return self._gm.custom_error_response(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "Trace details could not be loaded",
+                code="internal_server_error",
+            )
 
     # Keys to strip from the list response (heavy / detail-only fields).
     _VOICE_CALL_HEAVY_KEYS = frozenset(
@@ -4870,7 +4915,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # detail does. A read that fails leaves the detail unavailable.
         span_evidence: tuple[simulation_recordings.SpanEvidence, ...] = ()
         evidence_strict = False
-        if getattr(detail, "has_unserved_span_rows", False):
+        if (
+            not hasattr(detail, "has_unserved_span_rows")
+            or detail.has_unserved_span_rows
+        ):
             key = simulation_recordings.trace_evidence_key(project_id, trace_id)
             if read_deadline is None:
                 read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
@@ -5430,6 +5478,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
         # Phase 1: Paginated traces (light columns only — no input/output)
         bounded_page = None
+        count_result = None
         bounded_error_code = builder.bounded_filter_degraded_error_code()
         if bounded_error_code == "unsupported_filter_shape":
             raise UnsupportedFilterShapeError(
@@ -5495,23 +5544,32 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     )
                 result.data = [by_trace[row["trace_id"]] for row in ranked]
         elif list_sort:
-            query, params = builder.build_usage_sorted_query(list_sort)
+            query, params = builder.build_usage_sorted_query(
+                list_sort, include_total=True
+            )
             result = analytics.execute_ch_query(
                 query,
                 params,
                 timeout_ms=read_deadline.remaining_ms(),
                 settings=page_read_settings,
             )
-            count_query, count_params = builder.build_usage_sorted_query(
-                list_sort, count_only=True
-            )
-            count_result = analytics.execute_ch_query(
-                count_query,
-                count_params,
-                timeout_ms=read_deadline.remaining_ms(),
-                settings=page_read_settings,
-            )
-            total_count = count_result.data[0]["total"]
+            if result.data and "_total_rows" in result.data[0]:
+                total_count = int(result.data[0]["_total_rows"])
+                for row in result.data:
+                    row.pop("_total_rows", None)
+            elif not result.data and page_number == 0:
+                total_count = 0
+            else:
+                count_query, count_params = builder.build_usage_sorted_query(
+                    list_sort, count_only=True
+                )
+                count_result = analytics.execute_ch_query(
+                    count_query,
+                    count_params,
+                    timeout_ms=read_deadline.remaining_ms(),
+                    settings=page_read_settings,
+                )
+                total_count = count_result.data[0]["total"]
         elif builder.supports_bounded_filter_scan():
             from tracer.selectors.trace_filter_reads import read_bounded_filter_page
             from tracer.services.clickhouse.query_service import QueryResult
@@ -5693,18 +5751,23 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 count_result.data[0].get("total", 0) if count_result.data else 0
             )
 
-        query_count = bounded_page.query_count if bounded_page is not None else 2
+        count_rows = count_result.data if count_result is not None else []
+        query_count = (
+            bounded_page.query_count
+            if bounded_page is not None
+            else (1 if count_result is None else 2)
+        )
         query_rows_returned = (
             bounded_page.rows_returned
             if bounded_page is not None
-            else len(result.data) + len(count_result.data or [])
+            else len(result.data) + len(count_rows or [])
         )
         query_result_payload_bytes = (
             bounded_page.result_payload_bytes
             if bounded_page is not None
             else len(
                 json.dumps(
-                    [result.data, count_result.data],
+                    [result.data, count_rows],
                     default=str,
                     ensure_ascii=False,
                     separators=(",", ":"),
@@ -6116,6 +6179,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "attrs_bool",
                 "attributes_extra",
                 "trace_tags",
+                "has_resource_mark",
             ),
         )
 
@@ -6325,6 +6389,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             _trace_row_key(row.get("project_id") or project_id, row.get("trace_id"))
             for row in result.data
         ]
+        # The resource-mark flag only starts the evidence read; it is taken
+        # off the rows so it is never served.
+        page_marks = [row.pop("has_resource_mark", None) for row in result.data]
         try:
             recording_gate = _trace_row_gate(
                 request,
@@ -6332,6 +6399,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 [row.get("metadata") for row in result.data],
                 page_traces,
                 read_deadline=read_deadline,
+                resource_marks=page_marks,
             )
         except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
             # No recording verdict for the page (its evidence read or a
@@ -6678,6 +6746,48 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             if filter_evidence["query_applied_filter_count"]:
                 metadata.update(filter_evidence)
+        if table_data:
+            try:
+                from tracer.queries.trace_error_feed import (
+                    is_error_feed_entitled,
+                    list_issues_for_traces,
+                )
+
+                entitlement_org = org or _get_request_organization(request)
+                entitlement_org_id = getattr(entitlement_org, "id", None)
+                if is_error_feed_entitled(organization_id=entitlement_org_id):
+                    row_project_ids = {
+                        str(row["project_id"])
+                        for row in table_data
+                        if row.get("project_id")
+                    }
+                    if project_id:
+                        row_project_ids.add(str(project_id))
+                    row_trace_ids = [
+                        str(row["trace_id"])
+                        for row in table_data
+                        if row.get("trace_id")
+                    ]
+                    issues_by_trace = list_issues_for_traces(
+                        project_ids=row_project_ids,
+                        trace_ids=row_trace_ids,
+                    )
+                    for row in table_data:
+                        row["issues"] = issues_by_trace.get(
+                            str(row.get("trace_id") or ""), []
+                        )
+            except (
+                DatabaseError,
+                LookupError,
+                ValueError,
+                TypeError,
+                RuntimeError,
+            ) as exc:
+                logger.warning(
+                    "trace_list_error_feed_enrichment_failed",
+                    project_id=str(project_id) if project_id else None,
+                    error=str(exc),
+                )
         response = {
             "metadata": metadata,
             "table": _sanitize_nonfinite_floats(table_data),
@@ -7121,6 +7231,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     # voice-call detail reads the span metadata for it
                     # (``span_call_links`` decodes it the same way).
                     "metadata": _span_metadata_object(arow.get("metadata")),
+                    # Only starts the evidence read; never served.
+                    "has_resource_mark": arow.get("has_resource_mark"),
                 }
 
         cursor_seen_before = cursor_state.seen_rows if cursor_state is not None else 0
@@ -7240,6 +7352,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # (entry, span attributes, own call link, provider call id) of each
         # row, for the recording gate asked once for the page below.
         gated_rows = []
+        # Each gated row's resource-mark flag, in the same order.
+        gated_resource_marks: list[Any] = []
         for row in page_rows:
             trace_id = str(row.get("trace_id", ""))
             span_id = str(row.get("root_span_id") or row.get("span_id") or "")
@@ -7458,6 +7572,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             gated_rows.append(
                 (entry, span_attrs, own_call_ids, provider_call_id, row_metadata)
             )
+            gated_resource_marks.append(attr_row.get("has_resource_mark"))
             results.append(entry)
 
         # Calls linked to a simulation call whose run keeps no recordings are
@@ -7487,6 +7602,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 [row_metadata for *_, row_metadata in gated_rows],
                 page_traces,
                 read_deadline=read_deadline,
+                resource_marks=gated_resource_marks,
             )
             recording_gate = PageRecordingGate(
                 request_organization(request),
@@ -8032,6 +8148,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 # Read only for the simulation call link the recording gate
                 # below reads; not served.
                 "metadata",
+                # Only starts the evidence read; taken off the rows before
+                # they are served.
+                "has_resource_mark",
             ),
         )
 
@@ -8098,6 +8217,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             _trace_row_key(row.get("project_id") or project_id, row.get("trace_id"))
             for row in result.data
         ]
+        page_marks = [row.pop("has_resource_mark", None) for row in result.data]
         try:
             recording_gate = _trace_row_gate(
                 request,
@@ -8105,6 +8225,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 [row.get("metadata") for row in result.data],
                 page_traces,
                 read_deadline=read_deadline,
+                resource_marks=page_marks,
             )
         except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
             # No recording verdict for the page (its evidence read or a

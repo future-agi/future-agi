@@ -2788,6 +2788,656 @@ def test_setting_off_does_not_log_unisolated_when_per_user(
     assert not any(entry["event"] == "rl_session_unisolated" for entry in logged)
 
 
+def test_runs_pinning_accepts_matching_lock_and_digest(trainer, chat_agent, started):
+    from simulate.services.rl_sessions import Playable
+
+    record = Playable.of(chat_agent).release_record
+    env_digest = record["environment"]["digest"]
+    suite_digest = record["suite"]["digest"]
+
+    assert _start(trainer, {"lock_id": str(chat_agent.id)}).status_code == 201
+    assert _start(trainer, {"lock_id": str(chat_agent.id).upper()}).status_code == 201
+    assert _start(trainer, HTTP_X_LOCK_ID=str(chat_agent.id)).status_code == 201
+    assert _start(trainer, HTTP_X_LOCK_ID=str(chat_agent.id).upper()).status_code == 201
+    assert (
+        _start(
+            trainer,
+            {"lock_id": str(chat_agent.id)},
+            HTTP_X_LOCK_ID=str(chat_agent.id).upper(),
+        ).status_code
+        == 201
+    )
+    assert _start(trainer, {"lock_id": None, "release_digest": None}).status_code == 201
+    assert _start(trainer, {"lock_id": "", "release_digest": ""}).status_code == 201
+    for digest in (env_digest, suite_digest, f"{env_digest}:{suite_digest}"):
+        assert _start(trainer, {"release_digest": digest}).status_code == 201
+    assert _start(trainer, HTTP_X_RELEASE_DIGEST=env_digest).status_code == 201
+    assert (
+        _start(
+            trainer,
+            {"lock_id": str(chat_agent.id), "release_digest": env_digest},
+            HTTP_X_LOCK_ID=str(chat_agent.id).upper(),
+            HTTP_X_RELEASE_DIGEST=env_digest,
+        ).status_code
+        == 201
+    )
+
+
+def test_runs_pinning_refuses_malformed_and_mismatched_pins(
+    trainer, chat_agent, started
+):
+    bad_header = _start(trainer, HTTP_X_LOCK_ID="not-a-uuid")
+    assert bad_header.status_code == 400
+    assert bad_header.json()["error"] == "invalid_lock_id"
+    assert "Invalid lock id" in bad_header.json()["message"]
+
+    bad_body = _start(trainer, {"lock_id": "not-a-uuid"})
+    assert bad_body.status_code == 400
+    assert bad_body.json()["error"] == "invalid_lock_id"
+    assert "Invalid lock id" in bad_body.json()["message"]
+
+    other_id = str(uuid.uuid4())
+    cases = [
+        ({"lock_id": other_id}, {}),
+        ({}, {"HTTP_X_LOCK_ID": other_id}),
+        ({"release_digest": "sha256:" + "0" * 64}, {}),
+        ({}, {"HTTP_X_RELEASE_DIGEST": "sha256:" + "0" * 64}),
+        ({"lock_id": other_id}, {"HTTP_X_LOCK_ID": str(chat_agent.id)}),
+        ({"lock_id": str(chat_agent.id)}, {"HTTP_X_LOCK_ID": other_id}),
+        (
+            {"release_digest": "sha256:" + "1" * 64},
+            {"HTTP_X_RELEASE_DIGEST": "sha256:" + "2" * 64},
+        ),
+    ]
+    for body, headers in cases:
+        response = _start(trainer, body, **headers)
+        assert response.status_code == 409, (body, headers, response.content)
+        assert response.json()["error"] == "lock_mismatch"
+
+    assert not started
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        payload__metadata__has_key="policy_endpoint"
+    ).exists()
+    assert not _stored_keys().exists()
+
+
+def test_runs_pinning_targets_older_active_lock(
+    trainer, chat_agent, started, user, monkeypatch
+):
+    from simulate.models import HarnessEnvironmentVersion
+    from simulate.services.rl_sessions import Playable
+
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.bundle_ready",
+        lambda *args: True,
+    )
+
+    environment = chat_agent.environment
+    older_lock = chat_agent
+    older_record = Playable.of(older_lock).release_record
+    older_env_digest = older_record["environment"]["digest"]
+    older_suite_digest = older_record["suite"]["digest"]
+
+    old_env_version = older_lock.environment_version
+    new_env_version = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=environment,
+        organization=environment.organization,
+        workspace=environment.workspace,
+        version_number=2,
+        status="active",
+        origin="manual",
+        hash="sha256:" + "f" * 64,
+        hash_kind=HashKind.TREE_V1,
+        archive_object_key=f"{old_env_version.archive_object_key}-v2",
+        archive_sha256="f" * 64,
+        archive_size=old_env_version.archive_size,
+        parent=old_env_version,
+    )
+    environment.environment_version = new_env_version
+    environment.save(update_fields=["environment_version", "updated_at"])
+    _suite(environment, _scenarios(20))
+    lock_version(
+        environment,
+        environment_version_id=new_env_version.id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    newer_lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(environment=environment)
+        .order_by("-locked_at")
+        .first()
+    )
+    assert newer_lock is not None and newer_lock.id != older_lock.id
+    assert older_lock.unlocked_at is None
+    assert newer_lock.unlocked_at is None
+    assert newer_lock.locked_at > older_lock.locked_at
+
+    # Without a pin, the newest active lock is used.
+    unpinned = _start(trainer)
+    assert unpinned.status_code == 201
+    unpinned_run = HostedHarnessJob.no_workspace_objects.get(
+        id=unpinned.json()["run_id"]
+    )
+    assert unpinned_run.locked_version_id == newer_lock.id
+
+    # Pinning the older active lock by body lock_id or X-Lock-Id targets that older lock.
+    for body, headers in (
+        ({"lock_id": str(older_lock.id)}, {}),
+        ({}, {"HTTP_X_LOCK_ID": str(older_lock.id).upper()}),
+        (
+            {
+                "lock_id": str(older_lock.id),
+                "release_digest": f"{older_env_digest}:{older_suite_digest}",
+            },
+            {},
+        ),
+        (
+            {"release_digest": f"{older_env_digest}:{older_suite_digest}"},
+            {},
+        ),
+    ):
+        response = _start(trainer, body, **headers)
+        assert response.status_code == 201, (body, headers, response.content)
+        run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+        assert run.locked_version_id == older_lock.id
+        assert run.environment_version_id == older_lock.environment_version_id
+        assert run.suite_version_id == older_lock.suite_version_id
+
+    # Pinning older lock_id with newer lock's digest must still be refused with 409.
+    newer_digest = Playable.of(newer_lock).release_record["environment"]["digest"]
+    mismatch = _start(
+        trainer,
+        {"lock_id": str(older_lock.id), "release_digest": newer_digest},
+    )
+    assert mismatch.status_code == 409
+    assert mismatch.json()["error"] == "lock_mismatch"
+
+
+def test_runs_pinning_release_digest_when_scenarios_changed(
+    trainer, chat_agent, started, user, monkeypatch
+):
+    from simulate.services.rl_sessions import Playable
+
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.bundle_ready",
+        lambda *args: True,
+    )
+
+    environment = chat_agent.environment
+    older_lock = chat_agent
+    older_record = Playable.of(older_lock).release_record
+    env_digest = older_record["environment"]["digest"]
+    older_suite_digest = older_record["suite"]["digest"]
+
+    # New lock shares the same environment_version (same env_digest) with changed scenarios.
+    _suite(environment, _scenarios(22))
+    lock_version(
+        environment,
+        environment_version_id=older_lock.environment_version_id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    newer_lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(environment=environment)
+        .order_by("-locked_at")
+        .first()
+    )
+    assert newer_lock is not None and newer_lock.id != older_lock.id
+    newer_suite_digest = Playable.of(newer_lock).release_record["suite"]["digest"]
+    assert newer_suite_digest != older_suite_digest
+
+    # Pinning the full env:suite digest (or suite digest) selects the older lock.
+    for digest in (older_suite_digest, f"{env_digest}:{older_suite_digest}"):
+        response = _start(trainer, {"release_digest": digest})
+        assert response.status_code == 201, (digest, response.content)
+        run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+        assert run.locked_version_id == older_lock.id
+        assert run.suite_version_id == older_lock.suite_version_id
+
+    # Env-only release_digest is ambiguous when active locks have different suites: refuse 409.
+    env_only = _start(trainer, {"release_digest": env_digest})
+    assert env_only.status_code == 409
+    assert env_only.json()["error"] == "lock_mismatch"
+    assert "lock_id" in env_only.json()["message"]
+
+    from simulate.services import rl_sessions
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        rl_sessions.verify_playable_pin(
+            Playable.of(newer_lock),
+            release_digest=env_digest,
+            check_ambiguous=True,
+        )
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "lock_mismatch"
+
+
+def test_open_session_env_only_pin_survives_new_suite_lock(
+    trainer, lock, monkeypatch, user
+):
+    from types import SimpleNamespace
+
+    from simulate.models import RlSession
+    from simulate.services import hosted_sandbox, rl_sessions
+    from simulate.tests.test_rl_front_door import (
+        STREAM,
+        FakeProvider,
+        FakeSandbox,
+        _content,
+        _events,
+    )
+
+    provider = FakeProvider()
+    monkeypatch.setattr(hosted_sandbox, "get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr(rl_sessions, "_PREVIEWS", {})
+
+    def _sandbox_call(method, url, headers=None, data=b"", json=None, **_kwargs):
+        body = data if json is None else __import__("json").dumps(json)
+        return provider.server.handle(method, url, headers or {}, body or b"")
+
+    monkeypatch.setattr(
+        rl_sessions.requests, "request", lambda m, u, **kw: _sandbox_call(m, u, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "get", lambda u, **kw: _sandbox_call("GET", u, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "post", lambda u, **kw: _sandbox_call("POST", u, **kw)
+    )
+
+    environment = lock.environment
+    env_digest = lock.environment_version.hash
+
+    # Open a session with an environment-only pin while only one active lock exists.
+    opened = trainer.post(
+        f"{BASE}/create_session",
+        {},
+        format="json",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_RELEASE_DIGEST=env_digest,
+        **STREAM,
+    )
+    assert opened.status_code == 200, _content(opened)
+    sid = dict(_events(_content(opened)))["task_id"]
+
+    session_obj = RlSession.no_workspace_objects.get(id=sid)
+    server = FakeSandbox(session_obj.bearer())
+    server.served = {"environment": ENV}
+    server.sessions[session_obj.sandbox_session_id] = {"finished": False}
+    provider.server = server
+    RlSession.no_workspace_objects.filter(id=sid).update(
+        state=RlSession.State.READY,
+        provider_ref="sbx-live-pin",
+    )
+    rl_sessions._PREVIEWS["sbx-live-pin"] = (
+        SimpleNamespace(url=server.URL, headers={}),
+        __import__("time").monotonic(),
+    )
+
+    # Lock a second suite on the same environment version while the session is open.
+    _suite(environment, _scenarios(22))
+    lock_version(
+        environment,
+        environment_version_id=lock.environment_version_id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+
+    # The already-open session must still succeed on /ping and /call with the env-only pin.
+    ping_resp = trainer.post(
+        f"{BASE}/ping",
+        {},
+        format="json",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_RELEASE_DIGEST=env_digest,
+    )
+    assert ping_resp.status_code == 200, ping_resp.content
+    assert ping_resp.json() == {"status": "ok"}
+
+    call_resp = trainer.post(
+        f"{BASE}/call",
+        {"name": "lookup_order", "input": {}},
+        format="json",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_RELEASE_DIGEST=env_digest,
+    )
+    assert call_resp.status_code == 200, call_resp.content
+
+    # Opening a NEW session with the now-ambiguous env-only pin must be refused with 409.
+    new_opened = trainer.post(
+        f"{BASE}/create_session",
+        {},
+        format="json",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_RELEASE_DIGEST=env_digest,
+        **STREAM,
+    )
+    assert new_opened.status_code == 409, _content(new_opened)
+    assert new_opened.json()["error"] == "lock_mismatch"
+
+
+def test_x_lock_id_selects_older_active_lock_across_all_rl_endpoints(
+    trainer, chat_agent, started, user, monkeypatch, settings
+):
+    from simulate.models import HarnessEnvironmentVersion, RlEvaluation, RlSession
+    from simulate.services import hosted_sandbox, rl_built, rl_sessions
+    from simulate.tests.test_rl_front_door import (
+        STREAM,
+        FakeProvider,
+        FakeSandbox,
+        _content,
+        _events,
+    )
+
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.bundle_ready",
+        lambda *args: True,
+    )
+    monkeypatch.setattr(rl_built, "refusal", lambda _lock: None)
+    monkeypatch.setattr(
+        rl_built,
+        "published_tools",
+        lambda lock: (
+            {
+                "tools": [
+                    {
+                        "name": "older_tool",
+                        "description": "older",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                ],
+                "speech_tool": None,
+                "terminal_tool": None,
+            }
+            if lock is not None and lock.id == older_lock.id
+            else {
+                "tools": [
+                    {
+                        "name": "newer_tool",
+                        "description": "newer",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                ],
+                "speech_tool": None,
+                "terminal_tool": None,
+            }
+        ),
+    )
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+
+    provider = FakeProvider()
+    server = FakeSandbox("tok-older-pin")
+    provider.server = server
+    monkeypatch.setattr(hosted_sandbox, "get_sandbox_provider", lambda: provider)
+    monkeypatch.setattr(rl_sessions, "_PREVIEWS", {})
+
+    def _sandbox_call(method, url, headers=None, data=b"", json=None, **_kwargs):
+        body = data if json is None else __import__("json").dumps(json)
+        return provider.server.handle(method, url, headers or {}, body or b"")
+
+    monkeypatch.setattr(
+        rl_sessions.requests, "request", lambda m, u, **kw: _sandbox_call(m, u, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "get", lambda u, **kw: _sandbox_call("GET", u, **kw)
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests, "post", lambda u, **kw: _sandbox_call("POST", u, **kw)
+    )
+
+    environment = chat_agent.environment
+    older_lock = chat_agent
+    older_train_tasks = sorted(rl_sessions.Playable.of(older_lock).train_tasks())
+
+    old_env_version = older_lock.environment_version
+    new_env_version = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=environment,
+        organization=environment.organization,
+        workspace=environment.workspace,
+        version_number=2,
+        status="active",
+        origin="manual",
+        hash="sha256:" + "b" * 64,
+        hash_kind=HashKind.TREE_V1,
+        archive_object_key=f"{old_env_version.archive_object_key}-v2",
+        archive_sha256="b" * 64,
+        archive_size=old_env_version.archive_size,
+        parent=old_env_version,
+    )
+    environment.environment_version = new_env_version
+    environment.save(update_fields=["environment_version", "updated_at"])
+    _suite(environment, _scenarios(22))
+    lock_version(
+        environment,
+        environment_version_id=new_env_version.id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    newer_lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(environment=environment)
+        .order_by("-locked_at")
+        .first()
+    )
+    assert newer_lock is not None and newer_lock.id != older_lock.id
+    newer_train_tasks = sorted(rl_sessions.Playable.of(newer_lock).train_tasks())
+    assert len(newer_train_tasks) > len(older_train_tasks)
+
+    pin_header = {"HTTP_X_LOCK_ID": str(older_lock.id).upper()}
+
+    # 1. POST /runs
+    run_resp = _start(trainer, {}, **pin_header)
+    assert run_resp.status_code == 201, run_resp.content
+    assert (
+        HostedHarnessJob.no_workspace_objects.get(
+            id=run_resp.json()["run_id"]
+        ).locked_version_id
+        == older_lock.id
+    )
+
+    # 2. hosted_agent evaluation
+    hosted_eval_resp = trainer.post(
+        f"{BASE}/evaluations",
+        {
+            "env_name": ENV,
+            "checkpoint_id": "ckpt-older",
+            "mode": "hosted_agent",
+            "policy": {
+                "base_url": "https://checkpoint.example.com/v1",
+                "api_key": "sk-test",
+            },
+        },
+        format="json",
+        **pin_header,
+    )
+    assert hosted_eval_resp.status_code == 202, hosted_eval_resp.content
+    hosted_eval = RlEvaluation.no_workspace_objects.get(
+        id=hosted_eval_resp.json()["evaluation_id"]
+    )
+    assert hosted_eval.run.locked_version_id == older_lock.id
+
+    # 3. create_session
+    session_resp = trainer.post(
+        f"{BASE}/create_session",
+        {},
+        format="json",
+        HTTP_X_DEPLOYMENT=ENV,
+        **pin_header,
+        **STREAM,
+    )
+    assert session_resp.status_code == 200, _content(session_resp)
+    sid = dict(_events(_content(session_resp)))["task_id"]
+    assert RlSession.no_workspace_objects.get(id=sid).locked_version_id == older_lock.id
+
+    # 4. tasks
+    tasks_resp = trainer.post(
+        f"{BASE}/tasks",
+        {"split": "train"},
+        format="json",
+        HTTP_X_DEPLOYMENT=ENV,
+        **pin_header,
+    )
+    assert tasks_resp.status_code == 200, tasks_resp.content
+    assert sorted(tasks_resp.json()["tasks"]) == older_train_tasks
+
+    # 5. splits
+    splits_resp = trainer.get(
+        f"{BASE}/splits",
+        HTTP_X_DEPLOYMENT=ENV,
+        **pin_header,
+    )
+    assert splits_resp.status_code == 200, splits_resp.content
+    assert splits_resp.json() == [{"name": "train", "type": "train"}]
+
+    # 6. tools
+    tools_resp = trainer.get(
+        f"{BASE}/tools",
+        HTTP_X_DEPLOYMENT=ENV,
+        **pin_header,
+    )
+    assert tools_resp.status_code == 200, tools_resp.content
+    assert [t["name"] for t in tools_resp.json()["tools"]] == ["older_tool"]
+
+    # 7. policy_only evaluation
+    policy_eval_resp = trainer.post(
+        f"{BASE}/evaluations",
+        {
+            "env_name": ENV,
+            "checkpoint_id": "ckpt-older-policy",
+            "mode": "policy_only",
+            "policy": {
+                "base_url": "https://checkpoint.example.com/v1",
+                "api_key": "sk-test",
+                "model": "gpt-4o-mini",
+            },
+        },
+        format="json",
+        **pin_header,
+    )
+    assert policy_eval_resp.status_code == 202, policy_eval_resp.content
+    policy_eval = RlEvaluation.no_workspace_objects.get(
+        id=policy_eval_resp.json()["evaluation_id"]
+    )
+    assert policy_eval.target_key == f"lock:{older_lock.id}"
+
+    # Unknown X-Lock-Id must still refuse 409 lock_mismatch across session endpoints.
+    bad_pin = {"HTTP_X_LOCK_ID": str(uuid.uuid4())}
+    for resp in (
+        trainer.post(
+            f"{BASE}/create_session",
+            {},
+            format="json",
+            HTTP_X_DEPLOYMENT=ENV,
+            **bad_pin,
+            **STREAM,
+        ),
+        trainer.post(
+            f"{BASE}/tasks",
+            {"split": "train"},
+            format="json",
+            HTTP_X_DEPLOYMENT=ENV,
+            **bad_pin,
+        ),
+        trainer.get(f"{BASE}/splits", HTTP_X_DEPLOYMENT=ENV, **bad_pin),
+        trainer.get(f"{BASE}/tools", HTTP_X_DEPLOYMENT=ENV, **bad_pin),
+        trainer.post(
+            f"{BASE}/evaluations",
+            {
+                "env_name": ENV,
+                "checkpoint_id": "ckpt-bad",
+                "mode": "policy_only",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": "sk-test",
+                    "model": "gpt-4o-mini",
+                },
+            },
+            format="json",
+            **bad_pin,
+        ),
+    ):
+        assert resp.status_code == 409, resp.content
+        assert resp.json()["error"] == "lock_mismatch"
+
+
+def test_runs_pinning_refuses_ambiguous_suite_only_release_digest(
+    trainer, chat_agent, started, user, monkeypatch
+):
+    from simulate.models import HarnessEnvironmentVersion
+    from simulate.services import rl_sessions
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.rl_sessions import Playable
+
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.bundle_ready",
+        lambda *args: True,
+    )
+
+    environment = chat_agent.environment
+    older_lock = chat_agent
+    older_record = Playable.of(older_lock).release_record
+    older_env_digest = older_record["environment"]["digest"]
+    suite_digest = older_record["suite"]["digest"]
+
+    # Lock a new environment version with the SAME suite_version_id (same suite_digest).
+    old_env_version = older_lock.environment_version
+    new_env_version = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=environment,
+        organization=environment.organization,
+        workspace=environment.workspace,
+        version_number=2,
+        status="active",
+        origin="manual",
+        hash="sha256:" + "d" * 64,
+        hash_kind=HashKind.TREE_V1,
+        archive_object_key=f"{old_env_version.archive_object_key}-v2-suite",
+        archive_sha256="d" * 64,
+        archive_size=old_env_version.archive_size,
+        parent=old_env_version,
+    )
+    environment.environment_version = new_env_version
+    environment.save(update_fields=["environment_version", "updated_at"])
+    lock_version(
+        environment,
+        environment_version_id=new_env_version.id,
+        suite_version_id=older_lock.suite_version_id,
+        user=user,
+    )
+    newer_lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(environment=environment)
+        .order_by("-locked_at")
+        .first()
+    )
+    assert newer_lock is not None and newer_lock.id != older_lock.id
+    assert newer_lock.suite_version_id == older_lock.suite_version_id
+
+    # Suite-only release_digest is ambiguous across different environment versions: refuse 409.
+    suite_only = _start(trainer, {"release_digest": suite_digest})
+    assert suite_only.status_code == 409, suite_only.content
+    assert suite_only.json()["error"] == "lock_mismatch"
+    assert "lock_id" in suite_only.json()["message"]
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        rl_sessions.verify_playable_pin(
+            Playable.of(newer_lock),
+            release_digest=suite_digest,
+            check_ambiguous=True,
+        )
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "lock_mismatch"
+
+    # Full env:suite digest or lock_id disambiguates to the older active lock.
+    for body in (
+        {"release_digest": f"{older_env_digest}:{suite_digest}"},
+        {"lock_id": str(older_lock.id), "release_digest": suite_digest},
+    ):
+        resp = _start(trainer, body)
+        assert resp.status_code == 201, (body, resp.content)
+        run = HostedHarnessJob.no_workspace_objects.get(id=resp.json()["run_id"])
+        assert run.locked_version_id == older_lock.id
+
+
 def test_path_b_preserves_non_model_target_provider_secrets_while_stripping_model_aliases(
     trainer, chat_agent, started, monkeypatch, settings
 ):
@@ -3358,7 +4008,7 @@ def test_fail_fast_ignores_non_agent_failures_and_single_trainer_failure(
             scenario=executions[idx].source_scenario,
             attempt=attempt,
             attempt_number=1,
-            digest=f"sha256:{idx}" + "a" * 63,
+            digest=f"sha256:{idx:064x}",
             status=status_val,
             body={"status": status_val, "call": call_val, "failure": failure_val},
         )
@@ -3471,3 +4121,66 @@ def test_runs_of_filters_env_name_and_slices_in_sql(
     limited = rl_runs.runs_of(object(), env_name=target_name, limit=1)
     assert len(limited) == 1
     assert len(seen_ids) == 1
+
+
+def test_episodes_page_transcript_uses_prefetch_without_n_plus_one(
+    trainer, chat_agent, started, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.models import CallExecution, CallTranscript, ChatMessageModel
+    from simulate.services.hosted_harness import register_attempt
+
+    run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
+    attempt = register_attempt(
+        run.id, endpoint_base_url="https://platform.example.com"
+    ).attempt
+    execs = list(
+        run.scenario_executions.select_related("call_execution").order_by("id")
+    )
+    assert len(execs) >= 2
+    for idx, ex in enumerate(execs):
+        call = ex.call_execution
+        if call is None:
+            call = CallExecution.objects.create(
+                organization=run.organization,
+                workspace=run.workspace,
+            )
+            ex.call_execution = call
+            ex.save(update_fields=["call_execution", "updated_at"])
+        CallTranscript.objects.create(
+            call_execution=call,
+            speaker_role="user",
+            content=f"hello {idx}",
+            start_time_ms=100,
+        )
+        ChatMessageModel.objects.create(
+            organization=run.organization,
+            workspace=run.workspace,
+            call_execution=call,
+            role="assistant",
+            content=[{"role": "assistant", "content": f"reply {idx}"}],
+        )
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=run,
+            execution=ex,
+            scenario=ex.source_scenario,
+            attempt=attempt,
+            attempt_number=1,
+            digest=f"sha256:{idx:064x}",
+            status="passed",
+            body={"status": "passed", "call": {"policy_calls": 1}},
+        )
+
+    # Warm up run-level FK caches so q_one and q_many measure only episode queries.
+    rl_runs.episodes_page(run, limit=1, offset=0)
+    with CaptureQueriesContext(connection) as q_one:
+        page_one = rl_runs.episodes_page(run, limit=1, offset=0)
+    with CaptureQueriesContext(connection) as q_many:
+        page_many = rl_runs.episodes_page(run, limit=len(execs), offset=0)
+
+    assert len(page_one["episodes"]) == 1
+    assert len(page_many["episodes"]) == len(execs)
+    assert all(ep["transcript"] for ep in page_many["episodes"])
+    assert len(q_many) == len(q_one)
