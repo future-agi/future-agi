@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  within,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 
@@ -17,7 +23,11 @@ const lastChart = () => chartProps.mock.calls.at(-1)[0];
 // useRunsSummary reads scores directly and makes no kpis fetch.
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, useEnvironmentRuns: vi.fn() };
+  return {
+    ...actual,
+    useEnvironmentRuns: vi.fn(),
+    useRunFilterIndex: vi.fn(),
+  };
 });
 
 const navigate = vi.fn();
@@ -26,7 +36,7 @@ vi.mock("react-router-dom", async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 
-const { useEnvironmentRuns } = await import(
+const { useEnvironmentRuns, useRunFilterIndex } = await import(
   "src/api/simulate-environments/runs"
 );
 const { default: RunsSummary } = await import("../RunsSummary");
@@ -77,6 +87,7 @@ function renderSummary(
   runs = RUNS,
   isLoading = false,
   totals = {},
+  filterIndex = null,
 ) {
   useEnvironmentRuns.mockReturnValue({
     runs,
@@ -84,6 +95,13 @@ function renderSummary(
     isLoading,
     ...totals,
   });
+  useRunFilterIndex.mockReturnValue(
+    filterIndex ?? {
+      runs,
+      count: totals.count ?? runs.length,
+      isLoading: false,
+    },
+  );
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -113,12 +131,70 @@ function closestCommon(a, b) {
 }
 
 describe("RunsSummary", () => {
-  beforeEach(() => useEnvironmentRuns.mockReset());
+  beforeEach(() => {
+    useEnvironmentRuns.mockReset();
+    useRunFilterIndex.mockReset();
+    useRunFilterIndex.mockReturnValue({ runs: [], count: 0, isLoading: false });
+  });
 
   it("shows a loading skeleton, not an empty summary, while the runs load", () => {
     renderSummary({}, [], true);
     expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
     expect(screen.queryByText(/^Runs \(/)).toBeNull();
+  });
+
+  it("keeps adaptation in the existing table and restores result controls on execution handoff", () => {
+    const pending = {
+      id: "adapt-1",
+      adaptationJobId: "adapt-1",
+      executionId: null,
+      label: "Selected scenarios",
+      runState: "booting",
+      statusLabel: "Adapting",
+      canCancel: true,
+      scores: {},
+    };
+    chartProps.mockClear();
+    const view = renderSummary({}, [pending]);
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByText("Selected scenarios")).toBeInTheDocument();
+    expect(screen.getByText("Adapting")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "View adaptation" }),
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/adapt-1?view=adaptation",
+    );
+    expect(
+      screen.getByText(/Your run starts automatically/),
+    ).toBeInTheDocument();
+    expect(chartProps).not.toHaveBeenCalled();
+    expect(screen.queryByText(/across 0 scenarios/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Compare" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add evals" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+
+    useEnvironmentRuns.mockReturnValue({
+      runs: RUNS,
+      count: RUNS.length,
+      isLoading: false,
+    });
+    useRunFilterIndex.mockReturnValue({
+      runs: RUNS,
+      count: RUNS.length,
+      isLoading: false,
+    });
+    view.rerender();
+    expect(chartProps).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Compare" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add evals" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Selected scenarios")).not.toBeInTheDocument();
   });
 
   it("titles the runs table with the run and scenario counts, with no heading repeating the tab", () => {
@@ -472,6 +548,8 @@ describe("RunsSummary compare", () => {
 
   beforeEach(() => {
     useEnvironmentRuns.mockReset();
+    useRunFilterIndex.mockReset();
+    useRunFilterIndex.mockReturnValue({ runs: [], count: 0, isLoading: false });
     navigate.mockReset();
   });
 
@@ -580,5 +658,459 @@ describe("RunsSummary compare", () => {
     expect(navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments/env-1/compare?runs=ex4,ex1,ex2",
     );
+  });
+
+  it("lets a single selected run be set as baseline and cleared back to the default", () => {
+    const defaultBaseline = {
+      id: "ex1",
+      executionId: "ex1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 50,
+      scenarioPassRate: null,
+      scenarioCounts: { flaky: 0 },
+    };
+    const versioned = [
+      run(3, {
+        passRate: 80,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+        defaultBaseline,
+      }),
+      run(2, {
+        passRate: 70,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+        defaultBaseline,
+      }),
+      run(1, {
+        passRate: 50,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+        defaultBaseline,
+      }),
+    ];
+    renderSummary({}, versioned);
+
+    expect(
+      screen.getByText("changes vs the first run on each version"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("+30 pts vs Run 1")).toBeInTheDocument();
+
+    fireEvent.click(box("Run 2"));
+    fireEvent.click(screen.getByRole("button", { name: "Set as baseline" }));
+
+    expect(screen.getByText("changes vs Run 2 (baseline)")).toBeInTheDocument();
+    expect(screen.getByLabelText("+10 pts vs Run 2")).toBeInTheDocument();
+    expect(screen.getByLabelText("−20 pts vs Run 2")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove baseline" }));
+    expect(
+      screen.getByText("changes vs the first run on each version"),
+    ).toBeInTheDocument();
+  });
+
+  it("compare puts the picked baseline first", () => {
+    const versioned = [
+      run(3, {
+        passRate: 80,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+      }),
+      run(2, {
+        passRate: 70,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+      }),
+      run(1, {
+        passRate: 50,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+      }),
+    ];
+    renderSummary({}, versioned);
+
+    fireEvent.click(box("Run 2"));
+    fireEvent.click(screen.getByRole("button", { name: "Set as baseline" }));
+
+    fireEvent.click(box("Run 3"));
+    fireEvent.click(box("Run 2"));
+    fireEvent.click(compare());
+
+    expect(navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/env-1/compare?runs=ex2,ex3",
+    );
+  });
+
+  it("re-graded picked baseline falls back", () => {
+    const defaultBaseline = {
+      id: "ex1",
+      executionId: "ex1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 50,
+      scenarioPassRate: null,
+      scenarioCounts: { flaky: 0 },
+    };
+    const versioned = [
+      run(3, {
+        passRate: 80,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+        defaultBaseline,
+      }),
+      run(2, {
+        passRate: 70,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+        defaultBaseline,
+      }),
+      run(1, {
+        passRate: 50,
+        environmentVersion: { id: "e1", label: "v1" },
+        suiteVersion: { id: "s1", label: "v1" },
+        defaultBaseline,
+      }),
+    ];
+    const { rerender } = renderSummary({}, versioned);
+
+    fireEvent.click(box("Run 2"));
+    fireEvent.click(screen.getByRole("button", { name: "Set as baseline" }));
+    expect(screen.getByText("changes vs Run 2 (baseline)")).toBeInTheDocument();
+
+    const regraded = [
+      versioned[0],
+      { ...versioned[1], runState: "grading" },
+      versioned[2],
+    ];
+    useEnvironmentRuns.mockReturnValue({
+      runs: regraded,
+      count: 3,
+      isLoading: false,
+    });
+    rerender();
+
+    expect(
+      screen.getByText("changes vs the first run on each version"),
+    ).toBeInTheDocument();
+    const run2Row = screen.getByText(/^Run 2/).closest("tr");
+    expect(within(run2Row).queryByText("Baseline")).toBeNull();
+  });
+
+  const closeFilterPanel = () => {
+    const addBtn = screen.queryByRole("button", { name: /add filter/i });
+    if (addBtn) {
+      fireEvent.keyDown(addBtn, { key: "Escape" });
+    }
+  };
+
+  const pickFilterChoice = async (propertyLabel, valueLabel) => {
+    const propButtons = await screen.findAllByRole("button", {
+      name: /^property/i,
+    });
+    fireEvent.click(propButtons.at(-1));
+    const propMatches = await screen.findAllByText(propertyLabel);
+    fireEvent.click(propMatches.at(-1));
+    const valuePickers = await screen.findAllByText("Select values...");
+    fireEvent.click(valuePickers.at(-1));
+    const checkboxes = await screen.findAllByRole("checkbox");
+    const match = checkboxes.find(
+      (cb) => cb.getAttribute("data-filter-value-option") === valueLabel,
+    );
+    const target = match ?? (await screen.findAllByText(valueLabel)).at(-1);
+    fireEvent.click(target);
+    fireEvent.keyDown(target, { key: "Escape" });
+  };
+
+  it("opens the Filter panel without Ask AI", async () => {
+    renderSummary();
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await screen.findByRole("button", { name: /^property/i });
+    expect(screen.queryByPlaceholderText(/Ask AI/)).toBeNull();
+  });
+
+  it("applies a filter across all runs", async () => {
+    const allTwelve = Array.from({ length: 12 }, (_, idx) => {
+      const ordinal = 12 - idx;
+      return run(ordinal, {
+        agentVersion: ordinal % 3 === 0 ? "v2" : "v1",
+      });
+    });
+    const v2Ids = allTwelve
+      .filter((r) => r.agentVersion === "v2")
+      .map((r) => r.id);
+    expect(v2Ids).toHaveLength(4);
+
+    useRunFilterIndex.mockReturnValue({
+      runs: allTwelve,
+      count: 12,
+      isLoading: false,
+    });
+    useEnvironmentRuns.mockImplementation(
+      (_e, _s, { page = 0, pageSize = 10, ids } = {}) => {
+        const list = ids
+          ? allTwelve.filter((r) => ids.includes(r.id))
+          : allTwelve;
+        return {
+          runs: list.slice(page * pageSize, (page + 1) * pageSize),
+          count: list.length,
+          isLoading: false,
+        };
+      },
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <RunsSummary
+            env={env}
+            envState={envState}
+            onStart={vi.fn()}
+            onOpenRun={vi.fn()}
+            onGo={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    // Move to page 2 first so we prove filtering resets pagination to page 1.
+    const pager = screen.getByText("1–10 of 12").parentElement;
+    fireEvent.click(within(pager).getAllByRole("button").at(-1));
+    expect(screen.getByText("11–12 of 12")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await pickFilterChoice("Agent version", "v2");
+    closeFilterPanel();
+
+    await waitFor(() => {
+      expect(screen.getByText("Runs (4 of 12)")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("button", { name: "Filter (1)" }),
+    ).toBeInTheDocument();
+    const filteredCalls = useEnvironmentRuns.mock.calls
+      .map((c) => c[2])
+      .filter((p) => p?.ids);
+    expect(filteredCalls.at(-1)).toEqual({
+      page: 0,
+      pageSize: 10,
+      ids: v2Ids,
+    });
+  });
+
+  it("clears filters from the empty state", async () => {
+    const allTwelve = Array.from({ length: 12 }, (_, idx) => {
+      const ordinal = 12 - idx;
+      return run(ordinal, {
+        agentVersion: ordinal <= 4 ? "v2" : "v1",
+        runState: ordinal <= 4 ? "finished" : "timed_out",
+      });
+    });
+
+    useRunFilterIndex.mockReturnValue({
+      runs: allTwelve,
+      count: 12,
+      isLoading: false,
+    });
+    useEnvironmentRuns.mockImplementation(
+      (_e, _s, { page = 0, pageSize = 10, ids } = {}) => {
+        const list = ids
+          ? allTwelve.filter((r) => ids.includes(r.id))
+          : allTwelve;
+        return {
+          runs: list.slice(page * pageSize, (page + 1) * pageSize),
+          count: list.length,
+          isLoading: false,
+        };
+      },
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <RunsSummary
+            env={env}
+            envState={envState}
+            onStart={vi.fn()}
+            onOpenRun={vi.fn()}
+            onGo={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await pickFilterChoice("Agent version", "v2");
+    fireEvent.click(await screen.findByRole("button", { name: /add filter/i }));
+    await pickFilterChoice("Status", "Timed out");
+    closeFilterPanel();
+
+    expect(
+      await screen.findByText("No runs match these filters."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => {
+      expect(screen.getByText("Runs (12)")).toBeInTheDocument();
+    });
+  });
+
+  it("prunes the selection on filter change", async () => {
+    const mixed = [
+      run(2, { agentVersion: "v2" }),
+      run(1, { agentVersion: "v1" }),
+    ];
+
+    useRunFilterIndex.mockReturnValue({
+      runs: mixed,
+      count: 2,
+      isLoading: false,
+    });
+    useEnvironmentRuns.mockImplementation(
+      (_e, _s, { page = 0, pageSize = 10, ids } = {}) => {
+        const list = ids ? mixed.filter((r) => ids.includes(r.id)) : mixed;
+        return {
+          runs: list.slice(page * pageSize, (page + 1) * pageSize),
+          count: list.length,
+          isLoading: false,
+        };
+      },
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <RunsSummary
+            env={env}
+            envState={envState}
+            onStart={vi.fn()}
+            onOpenRun={vi.fn()}
+            onGo={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(box("Run 1"));
+    expect(screen.getByText("1 of 8 selected")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Set as baseline" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await pickFilterChoice("Agent version", "v2");
+    closeFilterPanel();
+
+    await waitFor(() => {
+      expect(screen.queryByText("1 of 8 selected")).toBeNull();
+    });
+    expect(
+      screen.queryByRole("button", { name: "Set as baseline" }),
+    ).toBeNull();
+  });
+
+  it("clamps back to page 1 with rows and no false empty banner when matches shrink from 11 to 10", async () => {
+    let currentAll = Array.from({ length: 12 }, (_, idx) => {
+      const ordinal = 12 - idx;
+      return run(ordinal, {
+        runState: ordinal >= 2 ? "running" : "finished",
+      });
+    });
+
+    useRunFilterIndex.mockImplementation(() => ({
+      runs: currentAll,
+      count: currentAll.length,
+      isLoading: false,
+      error: null,
+    }));
+    useEnvironmentRuns.mockImplementation(
+      (_e, _s, { page = 0, pageSize = 10, ids } = {}) => {
+        const list = ids
+          ? currentAll.filter((r) => ids.includes(r.id))
+          : currentAll;
+        return {
+          runs: list.slice(page * pageSize, (page + 1) * pageSize),
+          count: list.length,
+          isLoading: false,
+        };
+      },
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const ui = () => (
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <RunsSummary
+            env={env}
+            envState={envState}
+            onStart={vi.fn()}
+            onOpenRun={vi.fn()}
+            onGo={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(ui());
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    await pickFilterChoice("Status", "Running");
+    closeFilterPanel();
+
+    await waitFor(() => {
+      expect(screen.getByText("Runs (11 of 12)")).toBeInTheDocument();
+    });
+    const pager = screen.getByText("1–10 of 11").parentElement;
+    fireEvent.click(within(pager).getAllByRole("button").at(-1));
+    expect(screen.getByText("11–11 of 11")).toBeInTheDocument();
+    expect(screen.getByText(/^Run 2/)).toBeInTheDocument();
+
+    // One running run settles so only 10 match "Running" now.
+    currentAll = currentAll.map((r) =>
+      r.ordinal === 2 ? { ...r, runState: "finished" } : r,
+    );
+    rerender(ui());
+
+    await waitFor(() => {
+      expect(screen.getByText("Runs (10 of 12)")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/^Run 12/)).toBeInTheDocument();
+    expect(screen.getByText(/^Run 3/)).toBeInTheDocument();
+    expect(screen.queryByText("No runs match these filters.")).toBeNull();
+  });
+
+  it("shows an inline retry error in the Filter popover when the filter index fails", async () => {
+    const retry = vi.fn();
+    renderSummary(
+      {},
+      RUNS,
+      false,
+      {},
+      {
+        runs: [],
+        count: null,
+        isLoading: false,
+        error: new Error("index failed"),
+        refetch: retry,
+      },
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(
+      await screen.findByText("Couldn't load filters."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No properties found/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });
