@@ -242,8 +242,10 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
       await testInfo.attach('unpriced-tooltip', { contentType: 'image/png', body: await page.screenshot() });
     }, { timeout: UI_READY });
 
-    const drawerCost = (p: Page): Locator => p.locator('.MuiDrawer-paper')
-      .getByText('Cost', { exact: true }).locator('xpath=..');
+    // The drawer's summary Cost item (RequestDetailDrawer.jsx SummaryItem, an <li>). The
+    // Billing section's own "Cost" row (RequestRoutingDetails.jsx DetailRow) is not an <li>.
+    const drawerCost = (p: Page): Locator => p.locator('.MuiDrawer-paper li')
+      .filter({ has: p.getByText('Cost', { exact: true }) });
     const openDrawer = async (model: string) => {
       const detail = page.waitForResponse(r => new URL(r.url()).pathname === `${REQUEST_LOGS}${apiRows[model].id}/` &&
         r.ok(), { timeout: UI_READY });
