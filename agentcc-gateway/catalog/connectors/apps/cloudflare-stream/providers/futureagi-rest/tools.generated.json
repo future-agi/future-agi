@@ -1,0 +1,815 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.cloudflare.com/stream/",
+    "sha256": "c5154cbaf2083c40349fc7eb18fc32b79673e37f44156e95deeb716ec4e563ff"
+  },
+  "tools": [
+    {
+      "name": "list_stream_videos",
+      "title": "List Cloudflare Stream stream videos",
+      "description": "Retrieve a paginated list of stream videos from Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/stream"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_video",
+      "title": "Get Cloudflare Stream stream video",
+      "description": "Fetch full details for one Cloudflare Stream stream video by video_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/stream/{video_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "video_uid": {
+            "type": "string",
+            "description": "Cloudflare Stream stream video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "video_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_video",
+      "title": "Create Cloudflare Stream stream video",
+      "description": "Create a new stream video record in Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/stream"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "url": {
+            "type": "string",
+            "description": "Source video URL to copy"
+          },
+          "require_signed_urls": {
+            "type": "boolean",
+            "description": "Enforce signed playback tokens"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stream_video",
+      "title": "Update Cloudflare Stream stream video",
+      "description": "Update fields on an existing Cloudflare Stream stream video.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/client/v4/accounts/{account_id}/stream/{video_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "video_uid": {
+            "type": "string",
+            "description": "Cloudflare Stream stream video identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Source video URL to copy"
+          },
+          "require_signed_urls": {
+            "type": "boolean",
+            "description": "Enforce signed playback tokens"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "video_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stream_video",
+      "title": "Delete Cloudflare Stream stream video",
+      "description": "Permanently delete a stream video from Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/stream/{video_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "video_uid": {
+            "type": "string",
+            "description": "Cloudflare Stream stream video identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "video_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_live_inputs",
+      "title": "List Cloudflare Stream live inputs",
+      "description": "Retrieve a paginated list of live inputs from Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/stream/live_inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum live inputs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_live_input",
+      "title": "Get Cloudflare Stream live input",
+      "description": "Fetch full details for one Cloudflare Stream live input by live_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/stream/live_inputs/{live_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "live_uid": {
+            "type": "string",
+            "description": "Cloudflare Stream live input identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "live_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_live_input",
+      "title": "Create Cloudflare Stream live input",
+      "description": "Create a new live input record in Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/stream/live_inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "meta_name": {
+            "type": "string",
+            "description": "Live input channel name"
+          },
+          "recording_mode": {
+            "type": "string",
+            "description": "automatic or off recording mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "meta_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_live_input",
+      "title": "Update Cloudflare Stream live input",
+      "description": "Update fields on an existing Cloudflare Stream live input.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/client/v4/accounts/{account_id}/stream/live_inputs/{live_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "live_uid": {
+            "type": "string",
+            "description": "Cloudflare Stream live input identifier"
+          },
+          "meta_name": {
+            "type": "string",
+            "description": "Live input channel name"
+          },
+          "recording_mode": {
+            "type": "string",
+            "description": "automatic or off recording mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "live_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_live_input",
+      "title": "Delete Cloudflare Stream live input",
+      "description": "Permanently delete a live input from Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/stream/live_inputs/{live_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "live_uid": {
+            "type": "string",
+            "description": "Cloudflare Stream live input identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "live_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_signing_keys",
+      "title": "List Cloudflare Stream signing keys",
+      "description": "Retrieve a paginated list of signing keys from Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/stream/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum signing keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_signing_key",
+      "title": "Get Cloudflare Stream signing key",
+      "description": "Fetch full details for one Cloudflare Stream signing key by key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/stream/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "key_id": {
+            "type": "string",
+            "description": "Cloudflare Stream signing key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_signing_key",
+      "title": "Create Cloudflare Stream signing key",
+      "description": "Create a new signing key record in Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/stream/keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "RSA signing key label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_signing_key",
+      "title": "Delete Cloudflare Stream signing key",
+      "description": "Permanently delete a signing key from Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/stream/keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "key_id": {
+            "type": "string",
+            "description": "Cloudflare Stream signing key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_watermark_profiles",
+      "title": "List Cloudflare Stream watermark profiles",
+      "description": "Retrieve a paginated list of watermark profiles from Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/stream/watermarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum watermark profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_watermark_profile",
+      "title": "Get Cloudflare Stream watermark profile",
+      "description": "Fetch full details for one Cloudflare Stream watermark profile by watermark_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/client/v4/accounts/{account_id}/stream/watermarks/{watermark_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "watermark_uid": {
+            "type": "string",
+            "description": "Cloudflare Stream watermark profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "watermark_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_watermark_profile",
+      "title": "Create Cloudflare Stream watermark profile",
+      "description": "Create a new watermark profile record in Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/stream/watermarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Overlay watermark profile name"
+          },
+          "position": {
+            "type": "string",
+            "description": "Overlay corner position"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "name",
+          "position"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_watermark_profile",
+      "title": "Delete Cloudflare Stream watermark profile",
+      "description": "Permanently delete a watermark profile from Cloudflare Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/client/v4/accounts/{account_id}/stream/watermarks/{watermark_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "watermark_uid": {
+            "type": "string",
+            "description": "Cloudflare Stream watermark profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "watermark_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mint_playback_token",
+      "title": "Mint Stream signed playback token",
+      "description": "Generate a short-lived JWT playback token for a private Stream video.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/stream/{video_uid}/token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "video_uid": {
+            "type": "string",
+            "description": "Stream video UID"
+          },
+          "exp_seconds": {
+            "type": "integer",
+            "description": "Token TTL in seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "video_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clip_stream_video",
+      "title": "Clip Cloudflare Stream video",
+      "description": "Extract a clipped MP4 segment between start and end timestamps.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/client/v4/accounts/{account_id}/stream/clip"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cloudflare account ID"
+          },
+          "clipped_from_uid": {
+            "type": "string",
+            "description": "Source video UID"
+          },
+          "start_time_seconds": {
+            "type": "integer",
+            "description": "Start offset"
+          },
+          "end_time_seconds": {
+            "type": "integer",
+            "description": "End offset"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudflare.com",
+        "required": [
+          "account_id",
+          "clipped_from_uid",
+          "start_time_seconds",
+          "end_time_seconds"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

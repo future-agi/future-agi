@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.growave.io/",
+    "sha256": "a798bba235af86a1bc4db22905f8173331383dacef95311afe6589b4ee868267"
+  },
+  "tools": [
+    {
+      "name": "list_gw_customers",
+      "title": "List Growave gw customers",
+      "description": "Retrieve a paginated list of gw customers from Growave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gw customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gw_customer",
+      "title": "Get Growave gw customer",
+      "description": "Fetch full details for one Growave gw customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Growave gw customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gw_customer",
+      "title": "Create Growave gw customer",
+      "description": "Create a new gw customer record in Growave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gw_customer",
+      "title": "Update Growave gw customer",
+      "description": "Update fields on an existing Growave gw customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Growave gw customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wishlist_items",
+      "title": "List Growave wishlist items",
+      "description": "Retrieve a paginated list of wishlist items from Growave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/wishlists/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wishlist items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wishlist_item",
+      "title": "Get Growave wishlist item",
+      "description": "Fetch full details for one Growave wishlist item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/wishlists/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Growave wishlist item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wishlist_item",
+      "title": "Create Growave wishlist item",
+      "description": "Create a new wishlist item record in Growave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/wishlists/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Saved product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "customer_email",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wishlist_item",
+      "title": "Delete Growave wishlist item",
+      "description": "Permanently delete a wishlist item from Growave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/wishlists/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Growave wishlist item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gw_reviews",
+      "title": "List Growave gw reviews",
+      "description": "Retrieve a paginated list of gw reviews from Growave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gw reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gw_review",
+      "title": "Get Growave gw review",
+      "description": "Fetch full details for one Growave gw review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Growave gw review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gw_review",
+      "title": "Create Growave gw review",
+      "description": "Create a new gw review record in Growave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "rate": {
+            "type": "integer",
+            "description": "1-5 star score"
+          },
+          "body": {
+            "type": "string",
+            "description": "Review body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "product_id",
+          "rate",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gw_review",
+      "title": "Update Growave gw review",
+      "description": "Update fields on an existing Growave gw review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Growave gw review identifier"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "rate": {
+            "type": "integer",
+            "description": "1-5 star score"
+          },
+          "body": {
+            "type": "string",
+            "description": "Review body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gw_review",
+      "title": "Delete Growave gw review",
+      "description": "Permanently delete a gw review from Growave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Growave gw review identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gw_discounts",
+      "title": "List Growave gw discounts",
+      "description": "Retrieve a paginated list of gw discounts from Growave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rewards/discounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gw discounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gw_discount",
+      "title": "Get Growave gw discount",
+      "description": "Fetch full details for one Growave gw discount by discount_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rewards/discounts/{discount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discount_id": {
+            "type": "string",
+            "description": "Growave gw discount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "discount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gw_discount",
+      "title": "Create Growave gw discount",
+      "description": "Create a new gw discount record in Growave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/rewards/discounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Loyalty discount offer title"
+          },
+          "points_cost": {
+            "type": "integer",
+            "description": "Required points"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "title",
+          "points_cost"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gw_discount",
+      "title": "Delete Growave gw discount",
+      "description": "Permanently delete a gw discount from Growave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/rewards/discounts/{discount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discount_id": {
+            "type": "string",
+            "description": "Growave gw discount identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "discount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "adjust_growave_points",
+      "title": "Adjust Growave loyalty points",
+      "description": "Credit or deduct shopper loyalty points on a Growave customer profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/customers/{customer_id}/points"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "points": {
+            "type": "integer",
+            "description": "Signed points amount"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Ledger comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io",
+        "required": [
+          "customer_id",
+          "points"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_growave_wishlist_stats",
+      "title": "Get Growave top wishlisted products",
+      "description": "Fetch most-saved wishlist products to guide inventory restock and email alerts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/wishlists/top-products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Max products",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growave.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

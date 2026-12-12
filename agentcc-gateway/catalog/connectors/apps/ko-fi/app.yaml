@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ko-fi"
+version: "1.0.0"
+name: "Ko-fi"
+description: "Creator patronage and direct-support platform for supporter memberships, commissions, and posts."
+vendor:
+  name: "Ko-fi Labs"
+  domains:
+    - "ko-fi.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "creator-support"
+  - "memberships"
+  - "publishing"
+tags:
+  - "creators"
+  - "tips"
+  - "memberships"
+  - "commissions"
+docsUrl: "https://ko-fi.com/manage/webhooks"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ko-fi.com/manage/webhooks"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "smartlead"
+version: "1.0.0"
+name: "Smartlead"
+description: "High-scale cold email infrastructure with multi-inbox rotation, warmup, and master inbox."
+vendor:
+  name: "Smartlead"
+  domains:
+    - "smartlead.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-engagement"
+  - "cold-email"
+  - "outbound"
+tags:
+  - "cold-email"
+  - "warmup"
+  - "master-inbox"
+  - "outbound"
+docsUrl: "https://api.smartlead.ai/reference/welcome"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.smartlead.ai/reference/welcome"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

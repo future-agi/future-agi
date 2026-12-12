@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "code-climate"
+version: "1.0.0"
+name: "Code Climate"
+description: "Query Code Climate Quality maintainability grades, code duplication snapshots, and test coverage."
+vendor:
+  name: "Code Climate"
+  domains:
+    - "codeclimate.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-quality"
+  - "static-analysis"
+  - "code-coverage"
+tags:
+  - "code-climate"
+  - "maintainability"
+  - "gpa"
+  - "coverage"
+docsUrl: "https://developer.codeclimate.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.codeclimate.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

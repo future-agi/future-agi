@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rome2rio-mcp"
+version: "1.0.0"
+name: "Rome2Rio Multimodal MCP"
+description: "Plan door-to-door multimodal flight, rail, ferry, and coach transit routes via Rome2Rio MCP."
+vendor:
+  name: "Omio Rome2Rio"
+  domains:
+    - "rome2rio.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "travel"
+  - "transit"
+  - "multimodal"
+tags:
+  - "rome2rio"
+  - "rail"
+  - "ferry"
+  - "mcp"
+docsUrl: "https://www.rome2rio.com/documentation/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.rome2rio.com/documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

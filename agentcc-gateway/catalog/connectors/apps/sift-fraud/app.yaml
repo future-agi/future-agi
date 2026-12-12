@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sift-fraud"
+version: "1.0.0"
+name: "Sift"
+description: "Digital trust and safety platform preventing payment fraud, chargebacks, and account takeover."
+vendor:
+  name: "Sift"
+  domains:
+    - "sift.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "fraud-prevention"
+  - "payments"
+  - "risk"
+tags:
+  - "sift"
+  - "chargebacks"
+  - "ato"
+  - "decisions"
+docsUrl: "https://developers.sift.com/docs/curl/apis-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.sift.com/docs/curl/apis-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

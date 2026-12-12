@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "contextual-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/contextual-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Contextual AI API key"
+      help: "API credential from your Contextual AI developer settings."
+      helpUrl: "https://docs.contextual.ai"
+  verify:
+    tool: "list_rag_datastores"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.contextual.ai"
+    format: "openapi-3"
+    sha256: "59a9d347d6e71b262f1278a84200c9a555bb71c7208e848c2f14f0ec3032bbdd"
+    licence: "Vendor API specification at contextual.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.contextual.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

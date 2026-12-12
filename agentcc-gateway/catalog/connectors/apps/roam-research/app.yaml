@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "roam-research"
+version: "1.0.0"
+name: "Roam Research"
+description: "Bidirectional networked-thought note graph with daily pages and block backlinks."
+vendor:
+  name: "Roam Research"
+  domains:
+    - "roamresearch.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "notes"
+  - "knowledge-graph"
+  - "pkm"
+tags:
+  - "roam"
+  - "networked-thought"
+  - "daily-notes"
+  - "blocks"
+docsUrl: "https://roamresearch.com/help"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://roamresearch.com/help"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

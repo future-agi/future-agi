@@ -780,6 +780,8 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
           passed_guards: false,
           cdp_blocked_count: 1,
           egress_blocked_count: 1,
+          write_blocked_count: 1,
+          ssrf_blocked_count: 1,
           cua_sublayers: ["cdp_guard", "egress_policy"],
         },
       },
@@ -793,7 +795,7 @@ describe("ChatCallDrawer visual replay (Browser / CUA)", () => {
     expect(screen.getByText("Browser (Page)")).toBeInTheDocument();
     const browserGrid = screen.getByTestId("cua-telemetry-grid");
     expect(browserGrid).toHaveTextContent("Violated");
-    expect(browserGrid).toHaveTextContent("2");
+    expect(browserGrid).toHaveTextContent("4");
     expect(browserGrid).toHaveTextContent("Failure sublayers");
     expect(browserGrid).toHaveTextContent("cdp_guard, egress_policy");
     mocks.callDetail = null;

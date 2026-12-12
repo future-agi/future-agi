@@ -2634,8 +2634,31 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "X-Frame-Options",
                 "Referrer-Policy",
                 "Permissions-Policy",
+                "Content-Security-Policy",
             ],
         )
+
+    def test_content_security_policy_directives(self):
+        text = SECURITY_HEADERS.read_text(encoding="utf-8")
+        helm_text = (
+            ROOT / "deploy/helm/futureagi/files/frontend/security-headers.conf"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(text, helm_text)
+        match = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', text)
+        self.assertIsNotNone(match, "Content-Security-Policy header must be present")
+        csp = match.group(1)
+        for directive in (
+            "default-src 'self'",
+            "base-uri 'self'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+        ):
+            self.assertIn(directive, csp)
+        # Never permit arbitrary third-party script origins.
+        script_src = re.search(r"script-src ([^;]+)", csp)
+        self.assertIsNotNone(script_src)
+        self.assertNotIn("https:", script_src.group(1).split())
+        self.assertNotIn("*", script_src.group(1).split())
 
 
 class NginxAccessLog(unittest.TestCase):
@@ -2643,9 +2666,7 @@ class NginxAccessLog(unittest.TestCase):
 
     def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
         text = nginx_config("frontend/nginx.conf")
-        formats = dict(
-            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
-        )
+        formats = dict(re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text))
         servers = nginx_blocks(text, "server")
         self.assertEqual(len(servers), 1)
         used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])

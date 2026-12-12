@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "imagekit"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/imagekit/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "ImageKit API key"
+      help: "API credential from your ImageKit developer settings."
+      helpUrl: "https://imagekit.io/docs/api-reference/api-introduction"
+  verify:
+    tool: "list_ik_files"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://imagekit.io/docs/api-reference/api-introduction"
+    format: "openapi-3"
+    sha256: "5f09906deb927a1eb2f6310e2cd584deef485fe473fd5077e267c18858df49fe"
+    licence: "Vendor API specification at imagekit.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://imagekit.io/docs/api-reference/api-introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

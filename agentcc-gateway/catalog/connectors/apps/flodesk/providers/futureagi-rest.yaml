@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "flodesk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/flodesk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Flodesk API key"
+      help: "API credential from your Flodesk developer settings."
+      helpUrl: "https://developers.flodesk.com/"
+  verify:
+    tool: "list_flodesk_subscribers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.flodesk.com/"
+    format: "openapi-3"
+    sha256: "5bdc7e7c760dcbdbe1db83fbb816f395b50e039922dd690dc38e668cdb499ce3"
+    licence: "Vendor API specification at flodesk.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.flodesk.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

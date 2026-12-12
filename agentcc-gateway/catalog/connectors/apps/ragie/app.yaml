@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ragie"
+version: "1.0.0"
+name: "Ragie"
+description: "Managed RAG-as-a-service for multimodal ingestion, partitioning, and retrieval."
+vendor:
+  name: "Ragie"
+  domains:
+    - "ragie.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "rag-as-a-service"
+  - "retrieval"
+  - "document-indexing"
+tags:
+  - "ragie"
+  - "rag"
+  - "chunks"
+  - "partitions"
+docsUrl: "https://docs.ragie.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ragie.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

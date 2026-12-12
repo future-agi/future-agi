@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "braze"
+version: "1.0.0"
+name: "Braze"
+description: "Track customer attributes and events, export user profiles, and trigger omnichannel lifecycle."
+vendor:
+  name: "Braze"
+  domains:
+    - "braze.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "marketing"
+  - "messaging"
+tags:
+  - "marketing"
+  - "messaging"
+docsUrl: "https://www.braze.com/docs/api/basics/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.braze.com/docs/api/basics/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://www.braze.com/docs/api/basics/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

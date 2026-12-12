@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "observe-ai"
+version: "1.0.0"
+name: "Observe.AI"
+description: "Contact center conversation intelligence platform automating QA scoring and live agent coaching."
+vendor:
+  name: "Observe.AI"
+  domains:
+    - "observe.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "contact-center-ai"
+  - "support-qa"
+  - "cx"
+tags:
+  - "conversation-ai"
+  - "auto-qa"
+  - "coaching"
+  - "voice"
+docsUrl: "https://docs.observe.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.observe.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

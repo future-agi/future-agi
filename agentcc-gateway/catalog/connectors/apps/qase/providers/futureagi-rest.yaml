@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "qase"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/qase/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Token"
+      secret: true
+      label: "Qase API key"
+      help: "API credential from your Qase developer settings."
+      helpUrl: "https://developers.qase.io/reference/introduction-to-the-qase-api"
+  verify:
+    tool: "list_qase_cases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.qase.io/reference/introduction-to-the-qase-api"
+    format: "openapi-3"
+    sha256: "7cf7c71e3e09bb1eddf6928e47449bd1303819d67ff79ffcef5a37eee935980c"
+    licence: "Vendor API specification at qase.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.qase.io/reference/introduction-to-the-qase-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

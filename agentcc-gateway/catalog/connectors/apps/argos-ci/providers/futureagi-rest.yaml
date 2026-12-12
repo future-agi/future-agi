@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "argos-ci"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/argos-ci/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Argos CI API key"
+      help: "API credential from your Argos CI developer settings."
+      helpUrl: "https://argos-ci.com/docs/api"
+  verify:
+    tool: "list_argos_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://argos-ci.com/docs/api"
+    format: "openapi-3"
+    sha256: "2ffa3be2c4c769c959e62bb6495e43766f73e23dd2116dee030c77a310b66bd3"
+    licence: "Vendor API specification at argos-ci.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://argos-ci.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,656 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.nilus.com/",
+    "sha256": "0c444aeb242b9f2eec9f4c0d4d914dceacad4d39252dc836026a2517ac562b4c"
+  },
+  "tools": [
+    {
+      "name": "list_nilus_bank_feeds",
+      "title": "List Nilus AI Treasury nilus bank feeds",
+      "description": "Retrieve a paginated list of nilus bank feeds from Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nilus bank feeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nilus_bank_feed",
+      "title": "Get Nilus AI Treasury nilus bank feed",
+      "description": "Fetch full details for one Nilus AI Treasury nilus bank feed by nilus_bank_feed_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{nilus_bank_feed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "nilus_bank_feed_id": {
+            "type": "string",
+            "description": "Nilus AI Treasury nilus bank feed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "nilus_bank_feed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nilus_bank_feeds",
+      "title": "Search Nilus AI Treasury nilus bank feeds",
+      "description": "Search and filter Nilus AI Treasury nilus bank feeds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for nilus bank feeds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nilus_cash_tags",
+      "title": "List Nilus AI Treasury nilus cash tags",
+      "description": "Retrieve a paginated list of nilus cash tags from Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tagging-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nilus cash tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nilus_cash_tag",
+      "title": "Get Nilus AI Treasury nilus cash tag",
+      "description": "Fetch full details for one Nilus AI Treasury nilus cash tag by nilus_cash_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tagging-rules/{nilus_cash_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "nilus_cash_tag_id": {
+            "type": "string",
+            "description": "Nilus AI Treasury nilus cash tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "nilus_cash_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nilus_cash_tag",
+      "title": "Create Nilus AI Treasury nilus cash tag",
+      "description": "Create a new nilus cash tag record in Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tagging-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "name": {
+            "type": "string",
+            "description": "Auto-tagging rule name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Cash flow category"
+          },
+          "pattern": {
+            "type": "string",
+            "description": "Match expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "name",
+          "category",
+          "pattern"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nilus_cash_tag",
+      "title": "Delete Nilus AI Treasury nilus cash tag",
+      "description": "Permanently delete a nilus cash tag from Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tagging-rules/{nilus_cash_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "nilus_cash_tag_id": {
+            "type": "string",
+            "description": "Nilus AI Treasury nilus cash tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "nilus_cash_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nilus_recon_matches",
+      "title": "List Nilus AI Treasury nilus recon matches",
+      "description": "Retrieve a paginated list of nilus recon matches from Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reconciliations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "MATCHED/EXCEPTION/PENDING"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nilus recon matches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nilus_recon_match",
+      "title": "Get Nilus AI Treasury nilus recon match",
+      "description": "Fetch full details for one Nilus AI Treasury nilus recon match by nilus_recon_match_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reconciliations/{nilus_recon_match_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "MATCHED/EXCEPTION/PENDING"
+          },
+          "nilus_recon_match_id": {
+            "type": "string",
+            "description": "Nilus AI Treasury nilus recon match identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "nilus_recon_match_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nilus_recon_match",
+      "title": "Create Nilus AI Treasury nilus recon match",
+      "description": "Create a new nilus recon match record in Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reconciliations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "MATCHED/EXCEPTION/PENDING"
+          },
+          "bank_tx_id": {
+            "type": "string",
+            "description": "Bank transaction UUID"
+          },
+          "erp_doc_id": {
+            "type": "string",
+            "description": "Matched ERP entry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "bank_tx_id",
+          "erp_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nilus_recon_match",
+      "title": "Update Nilus AI Treasury nilus recon match",
+      "description": "Update fields on an existing Nilus AI Treasury nilus recon match.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/reconciliations/{nilus_recon_match_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "MATCHED/EXCEPTION/PENDING"
+          },
+          "nilus_recon_match_id": {
+            "type": "string",
+            "description": "Nilus AI Treasury nilus recon match identifier"
+          },
+          "bank_tx_id": {
+            "type": "string",
+            "description": "Bank transaction UUID"
+          },
+          "erp_doc_id": {
+            "type": "string",
+            "description": "Matched ERP entry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "nilus_recon_match_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nilus_cash_plans",
+      "title": "List Nilus AI Treasury nilus cash plans",
+      "description": "Retrieve a paginated list of nilus cash plans from Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cash-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active plan"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nilus cash plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nilus_cash_plan",
+      "title": "Get Nilus AI Treasury nilus cash plan",
+      "description": "Fetch full details for one Nilus AI Treasury nilus cash plan by nilus_cash_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cash-plans/{nilus_cash_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active plan"
+          },
+          "nilus_cash_plan_id": {
+            "type": "string",
+            "description": "Nilus AI Treasury nilus cash plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "nilus_cash_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nilus_cash_plan",
+      "title": "Create Nilus AI Treasury nilus cash plan",
+      "description": "Create a new nilus cash plan record in Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cash-plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active plan"
+          },
+          "name": {
+            "type": "string",
+            "description": "Liquidity scenario name"
+          },
+          "weeks": {
+            "type": "integer",
+            "description": "Rolling forecast weeks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "name",
+          "weeks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nilus_cash_plan",
+      "title": "Delete Nilus AI Treasury nilus cash plan",
+      "description": "Permanently delete a nilus cash plan from Nilus AI Treasury.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cash-plans/{nilus_cash_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active plan"
+          },
+          "nilus_cash_plan_id": {
+            "type": "string",
+            "description": "Nilus AI Treasury nilus cash plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "nilus_cash_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_nilus_liquidity",
+      "title": "Fetch Nilus Consolidated Liquidity",
+      "description": "Aggregate real-time cash across banks, MMFs, and PSP reserves.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/liquidity/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reporting_currency": {
+            "type": "string",
+            "description": "Target ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_nilus_auto_recon",
+      "title": "Run Nilus AI Cash Reconciliation",
+      "description": "Match unsettled PSP payouts against bank deposits automatically.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reconciliations/auto-run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nilus.com",
+        "required": [
+          "from_date",
+          "to_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

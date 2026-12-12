@@ -1,0 +1,729 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.mambu.com/",
+    "sha256": "589771ada39d05cce8cbe2565c0181b1e5a1f1089518ca18e7bc2b48cfb4f3fc"
+  },
+  "tools": [
+    {
+      "name": "list_mambu_clients",
+      "title": "List Mambu Core Banking mambu clients",
+      "description": "Retrieve a paginated list of mambu clients from Mambu Core Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/PENDING_APPROVAL/EXITED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mambu clients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mambu_client",
+      "title": "Get Mambu Core Banking mambu client",
+      "description": "Fetch full details for one Mambu Core Banking mambu client by mambu_client_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/clients/{mambu_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/PENDING_APPROVAL/EXITED"
+          },
+          "mambu_client_id": {
+            "type": "string",
+            "description": "Mambu Core Banking mambu client identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "mambu_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mambu_clients",
+      "title": "Search Mambu Core Banking mambu clients",
+      "description": "Search and filter Mambu Core Banking mambu clients by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/clients/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/PENDING_APPROVAL/EXITED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mambu clients"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mambu_client",
+      "title": "Create Mambu Core Banking mambu client",
+      "description": "Create a new mambu client record in Mambu Core Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/PENDING_APPROVAL/EXITED"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Client first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Client last name"
+          },
+          "branch_key": {
+            "type": "string",
+            "description": "Assigned branch key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mambu_client",
+      "title": "Update Mambu Core Banking mambu client",
+      "description": "Update fields on an existing Mambu Core Banking mambu client.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/clients/{mambu_client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/PENDING_APPROVAL/EXITED"
+          },
+          "mambu_client_id": {
+            "type": "string",
+            "description": "Mambu Core Banking mambu client identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Client first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Client last name"
+          },
+          "branch_key": {
+            "type": "string",
+            "description": "Assigned branch key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "mambu_client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mambu_loan_accts",
+      "title": "List Mambu Core Banking mambu loan accts",
+      "description": "Retrieve a paginated list of mambu loan accts from Mambu Core Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/loans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_state": {
+            "type": "string",
+            "description": "APPROVED/ACTIVE/ACTIVE_IN_ARREARS/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mambu loan accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mambu_loan_acct",
+      "title": "Get Mambu Core Banking mambu loan acct",
+      "description": "Fetch full details for one Mambu Core Banking mambu loan acct by mambu_loan_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/loans/{mambu_loan_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_state": {
+            "type": "string",
+            "description": "APPROVED/ACTIVE/ACTIVE_IN_ARREARS/CLOSED"
+          },
+          "mambu_loan_acct_id": {
+            "type": "string",
+            "description": "Mambu Core Banking mambu loan acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "mambu_loan_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mambu_loan_acct",
+      "title": "Create Mambu Core Banking mambu loan acct",
+      "description": "Create a new mambu loan acct record in Mambu Core Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/loans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_state": {
+            "type": "string",
+            "description": "APPROVED/ACTIVE/ACTIVE_IN_ARREARS/CLOSED"
+          },
+          "account_holder_key": {
+            "type": "string",
+            "description": "Client encoded key"
+          },
+          "product_type_key": {
+            "type": "string",
+            "description": "Loan product key"
+          },
+          "loan_amount": {
+            "type": "number",
+            "description": "Principal amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "account_holder_key",
+          "product_type_key",
+          "loan_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mambu_loan_acct",
+      "title": "Update Mambu Core Banking mambu loan acct",
+      "description": "Update fields on an existing Mambu Core Banking mambu loan acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/loans/{mambu_loan_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_state": {
+            "type": "string",
+            "description": "APPROVED/ACTIVE/ACTIVE_IN_ARREARS/CLOSED"
+          },
+          "mambu_loan_acct_id": {
+            "type": "string",
+            "description": "Mambu Core Banking mambu loan acct identifier"
+          },
+          "account_holder_key": {
+            "type": "string",
+            "description": "Client encoded key"
+          },
+          "product_type_key": {
+            "type": "string",
+            "description": "Loan product key"
+          },
+          "loan_amount": {
+            "type": "number",
+            "description": "Principal amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "mambu_loan_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mambu_deposit_accts",
+      "title": "List Mambu Core Banking mambu deposit accts",
+      "description": "Retrieve a paginated list of mambu deposit accts from Mambu Core Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/deposits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_state": {
+            "type": "string",
+            "description": "ACTIVE/LOCKED/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mambu deposit accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mambu_deposit_acct",
+      "title": "Get Mambu Core Banking mambu deposit acct",
+      "description": "Fetch full details for one Mambu Core Banking mambu deposit acct by mambu_deposit_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/deposits/{mambu_deposit_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_state": {
+            "type": "string",
+            "description": "ACTIVE/LOCKED/CLOSED"
+          },
+          "mambu_deposit_acct_id": {
+            "type": "string",
+            "description": "Mambu Core Banking mambu deposit acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "mambu_deposit_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mambu_deposit_acct",
+      "title": "Create Mambu Core Banking mambu deposit acct",
+      "description": "Create a new mambu deposit acct record in Mambu Core Banking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/deposits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_state": {
+            "type": "string",
+            "description": "ACTIVE/LOCKED/CLOSED"
+          },
+          "account_holder_key": {
+            "type": "string",
+            "description": "Client encoded key"
+          },
+          "product_type_key": {
+            "type": "string",
+            "description": "Deposit product key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "account_holder_key",
+          "product_type_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mambu_deposit_acct",
+      "title": "Update Mambu Core Banking mambu deposit acct",
+      "description": "Update fields on an existing Mambu Core Banking mambu deposit acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/deposits/{mambu_deposit_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_state": {
+            "type": "string",
+            "description": "ACTIVE/LOCKED/CLOSED"
+          },
+          "mambu_deposit_acct_id": {
+            "type": "string",
+            "description": "Mambu Core Banking mambu deposit acct identifier"
+          },
+          "account_holder_key": {
+            "type": "string",
+            "description": "Client encoded key"
+          },
+          "product_type_key": {
+            "type": "string",
+            "description": "Deposit product key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "mambu_deposit_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mambu_gl_entries",
+      "title": "List Mambu Core Banking mambu gl entries",
+      "description": "Retrieve a paginated list of mambu gl entries from Mambu Core Banking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gljournalentries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mambu gl entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mambu_gl_entry",
+      "title": "Get Mambu Core Banking mambu gl entry",
+      "description": "Fetch full details for one Mambu Core Banking mambu gl entry by mambu_gl_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gljournalentries/{mambu_gl_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "mambu_gl_entry_id": {
+            "type": "string",
+            "description": "Mambu Core Banking mambu gl entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "mambu_gl_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mambu_gl_entries",
+      "title": "Search Mambu Core Banking mambu gl entries",
+      "description": "Search and filter Mambu Core Banking mambu gl entries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gljournalentries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for mambu gl entries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "disburse_mambu_loan",
+      "title": "Disburse Mambu Loan Principal",
+      "description": "Post loan disbursement funds and activate amortization schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/loans/{loan_id}/disbursement-transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "loan_id": {
+            "type": "string",
+            "description": "Mambu loan account ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Disbursed amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "loan_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "writeoff_mambu_loan",
+      "title": "Write Off Mambu Delinquent Loan",
+      "description": "Write off an uncollectible Mambu loan account to bad debt GL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/loans/{loan_id}/writeoff-transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "loan_id": {
+            "type": "string",
+            "description": "Mambu loan account ID"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Write-off audit note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mambu.com",
+        "required": [
+          "loan_id",
+          "notes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "buildbuddy"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/buildbuddy/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-buildbuddy-api-key"
+      secret: true
+      label: "BuildBuddy API key"
+      help: "API credential from your BuildBuddy developer settings."
+      helpUrl: "https://www.buildbuddy.io/docs/api/"
+  verify:
+    tool: "list_bb_invocations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.buildbuddy.io/docs/api/"
+    format: "openapi-3"
+    sha256: "43798ccc8748302a799c2a104468db491693da8edf11cbeae2bdb9821df2462c"
+    licence: "Vendor API specification at buildbuddy.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.buildbuddy.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

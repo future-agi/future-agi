@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useId, useState } from "react";
-import { Box, ButtonBase, Stack, Typography } from "@mui/material";
+import { Box, ButtonBase, Collapse, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import ComingSoonChip from "src/sections/simulate/environments/components/ComingSoonChip";
 import LogoTile from "src/sections/simulate/environments/buildDrawer/LogoTile";
 import {
@@ -11,7 +12,6 @@ import { SegmentedToggle } from "src/sections/simulate/environments/buildDrawer/
 import CodeSnippet from "src/sections/simulate/environments/buildDrawer/forms/shared/CodeSnippet";
 import {
   BUILD_FROM_CODE_NEEDS,
-  CLI_ENV_LOCATION,
   CLI_STEPS,
   PYTHON_BUILD_AND_RUN,
   PYTHON_BUILD_HELPER,
@@ -22,7 +22,11 @@ const MODE_OPTIONS = [
   { value: "python", label: "Python SDK" },
 ];
 
-const CLI_ENV_NOTE = `${CLI_ENV_LOCATION} Builds and runs are billed to your workspace (create keys in Build → Keys as Owner or Admin; set FI_BASE_URL for self-hosted installs).`;
+// Shorter than the Build environment drawer's copy; same facts.
+const CLI_BUILD_NOTE =
+  "Builds in the cloud from your agent folder; nothing runs locally. Add --dry-run to check readiness and secrets first.";
+const CLI_ENV_NOTE =
+  "Results land in My environments, billed to your workspace. Keys: Build → Keys (Owner or Admin). Self-hosted: set FI_BASE_URL.";
 
 const GRID_SX = (t) => ({
   display: "grid",
@@ -97,11 +101,14 @@ export default function SdkFrameworks({
   comingSoonItems,
   onPick,
   readingNote = null,
+  disabled = false,
 }) {
   const [mode, setMode] = useState("cli");
   const supportedId = useId();
   const noteId = useId();
   const soonId = useId();
+  const soonListId = useId();
+  const [soonOpen, setSoonOpen] = useState(false);
   const readingAvailable = !readingNote;
 
   return (
@@ -141,7 +148,7 @@ export default function SdkFrameworks({
               copyLabel="Copy environment create command"
             />
             <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {CLI_STEPS[1].body} {CLI_STEPS[1].hint}
+              {CLI_BUILD_NOTE}
             </Typography>
             <Typography sx={{ ...T12, color: "text.secondary" }}>
               {CLI_ENV_NOTE}
@@ -196,7 +203,7 @@ export default function SdkFrameworks({
               key={item.id}
               item={item}
               onPick={onPick}
-              disabled={!readingAvailable}
+              disabled={!readingAvailable || disabled}
             />
           ))}
         </Box>
@@ -211,23 +218,48 @@ export default function SdkFrameworks({
           borderColor: "divider",
         }}
       >
-        <Typography
+        {/* Closed by default: what's not live yet shouldn't compete with what is. */}
+        <ButtonBase
           id={soonId}
+          aria-expanded={soonOpen}
+          aria-controls={soonListId}
+          onClick={() => setSoonOpen((o) => !o)}
           sx={{
+            gap: 0.5,
             px: 1,
-            pb: 0.75,
+            py: 0.25,
+            borderRadius: "4px",
             ...T12,
             fontWeight: 600,
             color: "text.secondary",
+            "&:hover": { color: "text.primary" },
+            "&.Mui-focusVisible": focusRing,
           }}
         >
+          <Iconify
+            icon={
+              soonOpen
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
+            }
+            width={12}
+          />
           Coming soon
-        </Typography>
-        <Box role="group" aria-labelledby={soonId} sx={GRID_SX}>
-          {comingSoonItems.map((item) => (
-            <FrameworkRow key={item.id} item={item} soon />
-          ))}
-        </Box>
+          <Box component="span" sx={{ fontWeight: 400 }}>
+            {comingSoonItems.length}
+          </Box>
+        </ButtonBase>
+        <Collapse in={soonOpen} id={soonListId}>
+          <Box
+            role="group"
+            aria-label="Coming soon"
+            sx={[GRID_SX, { pt: 0.75 }]}
+          >
+            {comingSoonItems.map((item) => (
+              <FrameworkRow key={item.id} item={item} soon />
+            ))}
+          </Box>
+        </Collapse>
       </Box>
     </Box>
   );
@@ -237,4 +269,5 @@ SdkFrameworks.propTypes = {
   comingSoonItems: PropTypes.array.isRequired,
   onPick: PropTypes.func.isRequired,
   readingNote: PropTypes.string,
+  disabled: PropTypes.bool,
 };

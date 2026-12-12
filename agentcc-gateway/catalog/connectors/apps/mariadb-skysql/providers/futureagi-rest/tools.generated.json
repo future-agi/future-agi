@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://skysql.com/docs/api/",
+    "sha256": "952d4deda431c8d9fd7245f3c031e6ac4aab784839639d00c2f9ab6c51ff459e"
+  },
+  "tools": [
+    {
+      "name": "list_skysql_services",
+      "title": "List MariaDB SkySQL skysql services",
+      "description": "Retrieve a paginated list of skysql services from MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/provisioning/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skysql services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skysql_service",
+      "title": "Get MariaDB SkySQL skysql service",
+      "description": "Fetch full details for one MariaDB SkySQL skysql service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/provisioning/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "MariaDB SkySQL skysql service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skysql_service",
+      "title": "Create MariaDB SkySQL skysql service",
+      "description": "Create a new skysql service record in MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/provisioning/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "topology": {
+            "type": "string",
+            "description": "es-single, es-replica, or xpand"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "aws or gcp"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "size": {
+            "type": "string",
+            "description": "Instance SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "name",
+          "topology",
+          "cloud_provider",
+          "region",
+          "size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_skysql_service",
+      "title": "Update MariaDB SkySQL skysql service",
+      "description": "Update fields on an existing MariaDB SkySQL skysql service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/provisioning/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "MariaDB SkySQL skysql service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "topology": {
+            "type": "string",
+            "description": "es-single, es-replica, or xpand"
+          },
+          "cloud_provider": {
+            "type": "string",
+            "description": "aws or gcp"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "size": {
+            "type": "string",
+            "description": "Instance SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skysql_service",
+      "title": "Delete MariaDB SkySQL skysql service",
+      "description": "Permanently delete a skysql service from MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/provisioning/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "MariaDB SkySQL skysql service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skysql_allowlists",
+      "title": "List MariaDB SkySQL skysql allowlists",
+      "description": "Retrieve a paginated list of skysql allowlists from MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/provisioning/v1/services/{service_id}/security/allowlist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "SkySQL service ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skysql allowlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skysql_allowlist",
+      "title": "Create MariaDB SkySQL skysql allowlist",
+      "description": "Create a new skysql allowlist record in MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/provisioning/v1/services/{service_id}/security/allowlist"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "SkySQL service ID"
+          },
+          "ip_address": {
+            "type": "string",
+            "description": "Allowed CIDR block"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Rule note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id",
+          "ip_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skysql_allowlist",
+      "title": "Delete MariaDB SkySQL skysql allowlist",
+      "description": "Permanently delete a skysql allowlist from MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/provisioning/v1/services/{service_id}/security/allowlist/{ip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "SkySQL service ID"
+          },
+          "ip_id": {
+            "type": "string",
+            "description": "MariaDB SkySQL skysql allowlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id",
+          "ip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skysql_backups",
+      "title": "List MariaDB SkySQL skysql backups",
+      "description": "Retrieve a paginated list of skysql backups from MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/provisioning/v1/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skysql backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skysql_backup",
+      "title": "Get MariaDB SkySQL skysql backup",
+      "description": "Fetch full details for one MariaDB SkySQL skysql backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/provisioning/v1/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backup_id": {
+            "type": "string",
+            "description": "MariaDB SkySQL skysql backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skysql_backup",
+      "title": "Create MariaDB SkySQL skysql backup",
+      "description": "Create a new skysql backup record in MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/provisioning/v1/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Source service ID"
+          },
+          "backup_type": {
+            "type": "string",
+            "description": "snapshot or logical"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skysql_backup",
+      "title": "Delete MariaDB SkySQL skysql backup",
+      "description": "Permanently delete a skysql backup from MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/provisioning/v1/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backup_id": {
+            "type": "string",
+            "description": "MariaDB SkySQL skysql backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_skysql_configs",
+      "title": "List MariaDB SkySQL skysql configs",
+      "description": "Retrieve a paginated list of skysql configs from MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/provisioning/v1/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum skysql configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_skysql_config",
+      "title": "Get MariaDB SkySQL skysql config",
+      "description": "Fetch full details for one MariaDB SkySQL skysql config by config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/provisioning/v1/configs/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "MariaDB SkySQL skysql config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_skysql_config",
+      "title": "Create MariaDB SkySQL skysql config",
+      "description": "Create a new skysql config record in MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/provisioning/v1/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Parameter group name"
+          },
+          "topology": {
+            "type": "string",
+            "description": "Target topology"
+          },
+          "values": {
+            "type": "object",
+            "description": "MariaDB sysvar overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "name",
+          "topology",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_skysql_config",
+      "title": "Delete MariaDB SkySQL skysql config",
+      "description": "Permanently delete a skysql config from MariaDB SkySQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/provisioning/v1/configs/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "MariaDB SkySQL skysql config identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "power_skysql_service",
+      "title": "Toggle SkySQL service power",
+      "description": "Start or stop compute instances on a MariaDB SkySQL service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/provisioning/v1/services/{service_id}/power"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "SkySQL service ID"
+          },
+          "is_active": {
+            "type": "boolean",
+            "description": "Desired active state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id",
+          "is_active"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restore_skysql_backup",
+      "title": "Restore SkySQL database backup",
+      "description": "Restore a SkySQL service from an encrypted backup or PITR timestamp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/provisioning/v1/restores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Target service ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Source backup ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skysql.com",
+        "required": [
+          "service_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

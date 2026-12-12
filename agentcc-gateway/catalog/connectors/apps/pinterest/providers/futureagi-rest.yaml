@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "pinterest"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/pinterest/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Pinterest API key"
+      help: "API credential from your Pinterest developer settings."
+      helpUrl: "https://developers.pinterest.com/docs/api/v5/"
+  verify:
+    tool: "list_pinterest_pins"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.pinterest.com/docs/api/v5/"
+    format: "openapi-3"
+    sha256: "25561024d230965e6a15fc4cd38a36c7c8492220b33c360dab161d05c52d9ca2"
+    licence: "Vendor API specification at pinterest.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.pinterest.com/docs/api/v5/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

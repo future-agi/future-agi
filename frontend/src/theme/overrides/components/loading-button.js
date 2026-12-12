@@ -72,7 +72,7 @@ export function loadingButton(theme) {
                 backgroundColor: lightMode
                   ? theme.palette.whiteScale[50]
                   : theme.palette.background.neutral,
-                color: theme.palette.text.disabled,
+                color: theme.palette.text.tertiary,
               },
             });
           }
