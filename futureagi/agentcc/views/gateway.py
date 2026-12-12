@@ -1694,6 +1694,8 @@ class AgentccGatewayViewSet(ViewSet):
 
             model = request.validated_data.get("model", "")
             system_prompt = request.validated_data.get("system_prompt", "")
+            tools = request.validated_data.get("tools")
+            tool_choice = request.validated_data.get("tool_choice")
             client = get_gateway_client()
             # Ensure the org's active config is pushed to the gateway
             org_id = self._current_org_id(request)
@@ -1727,6 +1729,8 @@ class AgentccGatewayViewSet(ViewSet):
                 api_key=api_key,
                 system_prompt=system_prompt or None,
                 cache_control="no-store",
+                tools=tools,
+                tool_choice=tool_choice,
             )
 
             # Extract guardrail info from response

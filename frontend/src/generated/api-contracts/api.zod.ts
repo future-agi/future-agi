@@ -5718,6 +5718,19 @@ export const AgentccGatewaysTestPlaygroundBody = zod.object({
   prompt: zod.string().min(1),
   model: zod.string().optional(),
   system_prompt: zod.string().optional(),
+  tools: zod
+    .array(
+      zod.record(
+        zod.string(),
+        zod.object({}).passthrough().describe("Any valid JSON value."),
+      ),
+    )
+    .optional(),
+  tool_choice: zod
+    .object({})
+    .passthrough()
+    .optional()
+    .describe("Any valid JSON value."),
 });
 
 export const AgentccGatewaysTestPlaygroundResponse = zod.object({
@@ -13847,6 +13860,8 @@ export const IntegrationsSyncLogsReadResponse = zod.object({
  * Usage summary (total calls, sessions, latency).
  */
 export const mcpAnalyticsSummaryListResponseStatusDefault = true;
+export const mcpAnalyticsSummaryListResponseResultBucketsItemErrorCountDefault = 0;
+export const mcpAnalyticsSummaryListResponseResultBucketsItemAvgLatencyMsDefault = 0;
 
 export const McpAnalyticsSummaryListResponse = zod.object({
   status: zod.boolean().default(mcpAnalyticsSummaryListResponseStatusDefault),
@@ -13854,8 +13869,27 @@ export const McpAnalyticsSummaryListResponse = zod.object({
     total_calls: zod.number(),
     total_sessions: zod.number(),
     avg_latency_ms: zod.number(),
+    p50_latency_ms: zod.number(),
+    p95_latency_ms: zod.number(),
+    error_count: zod.number(),
     error_rate: zod.number(),
     active_sessions: zod.number(),
+    buckets: zod.array(
+      zod.object({
+        timestamp: zod.string().datetime({ offset: true }),
+        call_count: zod.number(),
+        error_count: zod
+          .number()
+          .default(
+            mcpAnalyticsSummaryListResponseResultBucketsItemErrorCountDefault,
+          ),
+        avg_latency_ms: zod
+          .number()
+          .default(
+            mcpAnalyticsSummaryListResponseResultBucketsItemAvgLatencyMsDefault,
+          ),
+      }),
+    ),
   }),
 });
 
@@ -13863,6 +13897,8 @@ export const McpAnalyticsSummaryListResponse = zod.object({
  * Tool calls over time (hourly buckets).
  */
 export const mcpAnalyticsTimelineListResponseStatusDefault = true;
+export const mcpAnalyticsTimelineListResponseResultItemErrorCountDefault = 0;
+export const mcpAnalyticsTimelineListResponseResultItemAvgLatencyMsDefault = 0;
 
 export const McpAnalyticsTimelineListResponse = zod.object({
   status: zod.boolean().default(mcpAnalyticsTimelineListResponseStatusDefault),
@@ -13870,6 +13906,12 @@ export const McpAnalyticsTimelineListResponse = zod.object({
     zod.object({
       timestamp: zod.string().datetime({ offset: true }),
       call_count: zod.number(),
+      error_count: zod
+        .number()
+        .default(mcpAnalyticsTimelineListResponseResultItemErrorCountDefault),
+      avg_latency_ms: zod
+        .number()
+        .default(mcpAnalyticsTimelineListResponseResultItemAvgLatencyMsDefault),
     }),
   ),
 });

@@ -17,11 +17,18 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable"
+OAUTH_NOT_BUILT_REASON = "oauth_not_built"
+OAUTH_OWN_APP_REQUIRED_REASON = "registration_required"
 
 _URL_HOST_RE = re.compile(r"^https?://([^/?#]+)", re.IGNORECASE)
 _VERIFIED_TIERS = frozenset({"verified", "optimized"})
 _OAUTH_AUTH_KINDS = frozenset({"oauth", "oauth2", "mcp_oauth"})
 _MANAGED_AUTH_KINDS = frozenset({"managed", "none", "instant"})
+_REST_PROVIDER_KINDS = frozenset({"rest", "rest_mcp", "openapi_rest"})
+_OAUTH_NOT_BUILT_STATES = frozenset({"oauth_not_built", "not_built", "unsupported"})
+_OWN_APP_REQUIRED_STATES = frozenset(
+    {"registration_required", "own_app_required", "client_required"}
+)
 
 # Representative audited hosts known to fail DNS resolution (NXDOMAIN/NODATA)
 # or point at dead vendor origins. Callers can also extend via extra_hosts.
@@ -195,6 +202,92 @@ def has_unreachable_host(
     return False
 
 
+def _provider_transport_kind(provider: Mapping[str, Any] | None) -> str:
+    if not isinstance(provider, Mapping):
+        return ""
+    transport = provider.get("transport")
+    raw = (
+        provider.get("kind")
+        or provider.get("provider_kind")
+        or (transport.get("kind") if isinstance(transport, Mapping) else None)
+        or ""
+    )
+    return str(raw).strip().lower()
+
+
+def is_rest_oauth_unsupported(provider: Mapping[str, Any] | None) -> bool:
+    """Return True when a provider declares OAuth but has no runnable OAuth flow.
+
+    REST-kind OAuth2 providers do not have an interactive OAuth flow unless
+    explicitly flagged ``oauth_supported=True`` or ``oauth_flow_built=True``.
+    """
+    if not isinstance(provider, Mapping):
+        return False
+    if _provider_auth_kind(provider) not in _OAUTH_AUTH_KINDS:
+        return False
+    if (
+        provider.get("oauth_supported") is False
+        or provider.get("oauth_flow_built") is False
+    ):
+        return True
+    for key in ("oauth_readiness", "availability_state", "unavailable_reason", "state"):
+        val = str(provider.get(key) or "").strip().lower()
+        if val in _OAUTH_NOT_BUILT_STATES:
+            return True
+    if _provider_transport_kind(provider) in _REST_PROVIDER_KINDS:
+        return not (
+            provider.get("oauth_supported") is True
+            or provider.get("oauth_flow_built") is True
+        )
+    return False
+
+
+def classify_oauth_readiness(provider: Mapping[str, Any] | None) -> str:
+    """Return honest OAuth readiness for ``provider``.
+
+    One of: ``"ready"``, ``"own_app_required"``, ``"oauth_not_built"``, or
+    ``"not_oauth"``.
+    """
+    if not isinstance(provider, Mapping):
+        return "not_oauth"
+    if _provider_auth_kind(provider) not in _OAUTH_AUTH_KINDS:
+        return "not_oauth"
+    if is_rest_oauth_unsupported(provider):
+        return "oauth_not_built"
+
+    own_app = provider.get("own_app")
+    if isinstance(own_app, Mapping) and own_app.get("required") is True:
+        return "own_app_required"
+
+    for key in ("oauth_readiness", "readiness", "availability_state", "state"):
+        val = str(provider.get(key) or "").strip().lower()
+        if val in _OWN_APP_REQUIRED_STATES:
+            return "own_app_required"
+
+    if (
+        provider.get("client_configured") is False
+        or provider.get("platform_client_configured") is False
+    ):
+        return "own_app_required"
+
+    auth = provider.get("auth")
+    if isinstance(auth, Mapping):
+        if (
+            auth.get("client_configured") is False
+            or auth.get("platform_client_configured") is False
+        ):
+            return "own_app_required"
+        client_source = (
+            str(auth.get("client_source") or provider.get("client_source") or "")
+            .strip()
+            .lower()
+        )
+        if client_source == "org" and provider.get("client_configured") is not True:
+            return "own_app_required"
+
+    return "ready"
+
+
 def classify_auth_mode(provider: Mapping[str, Any] | None) -> str:
     """Classify a connector provider into `oauth`, `managed`, or `api_key`."""
     kind = _provider_auth_kind(provider)
@@ -207,24 +300,36 @@ def classify_auth_mode(provider: Mapping[str, Any] | None) -> str:
 
 def is_oauth_first_provider(provider: Mapping[str, Any] | None) -> bool:
     """Return True if the provider supports one-click OAuth sign-in."""
-    return classify_auth_mode(provider) == "oauth"
+    return classify_oauth_readiness(provider) == "ready"
 
 
 def rank_providers_oauth_first(
     providers: Sequence[Mapping[str, Any]],
 ) -> list[Mapping[str, Any]]:
-    """Order providers OAuth-first, then managed/instant, then manual API key.
+    """Order providers ready OAuth first, then managed, own-app OAuth, API key,
+    and unbuilt OAuth last.
 
     Within the same auth class, verified/optimized tiers sort ahead of listed.
     """
-    auth_rank = {"oauth": 0, "managed": 1, "api_key": 2}
+
+    def _auth_rank(prov: Mapping[str, Any]) -> int:
+        mode = classify_auth_mode(prov)
+        if mode == "oauth":
+            readiness = classify_oauth_readiness(prov)
+            if readiness == "ready":
+                return 0
+            if readiness == "own_app_required":
+                return 2
+            return 4  # oauth_not_built sorts behind runnable providers
+        if mode == "managed":
+            return 1
+        return 3  # api_key
 
     def _sort_key(item: tuple[int, Mapping[str, Any]]) -> tuple[int, int, int]:
         idx, prov = item
-        mode = classify_auth_mode(prov)
         tier = str(prov.get("tier") or "").strip().lower()
         tier_rank = 0 if tier in _VERIFIED_TIERS else 1
-        return (auth_rank.get(mode, 2), tier_rank, idx)
+        return (_auth_rank(prov), tier_rank, idx)
 
     return [prov for _, prov in sorted(enumerate(providers), key=_sort_key)]
 
@@ -249,21 +354,34 @@ def filter_app_providers(
         result["default_provider"] = None
         result["unavailable_reason"] = ENDPOINT_UNREACHABLE_REASON
     elif ranked:
-        result["default_provider"] = ranked[0].get("id")
-        result["auth_mode"] = classify_auth_mode(ranked[0])
+        if all(classify_oauth_readiness(p) == "oauth_not_built" for p in ranked):
+            result["status"] = "coming_soon"
+            result["default_provider"] = None
+            result["unavailable_reason"] = OAUTH_NOT_BUILT_REASON
+            result["auth_mode"] = "oauth"
+            result["oauth_readiness"] = "oauth_not_built"
+        else:
+            primary = ranked[0]
+            result["default_provider"] = primary.get("id")
+            result["auth_mode"] = classify_auth_mode(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(primary)
     return result
 
 
 def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
     """Compute honest dynamic catalog counts directly from live catalog records.
 
-    Never fabricates verified counts for unreviewed ("listed") entries.
+    Never fabricates verified counts for unreviewed ("listed") entries and never
+    counts unbuilt REST OAuth or unconfigured own-app OAuth entries as
+    ``oauth_ready``.
     """
     connectable = 0
     coming_soon = 0
     verified = 0
     inline_tools = 0
     oauth_ready = 0
+    oauth_own_app_required = 0
+    oauth_not_built = 0
 
     for app in apps:
         if not isinstance(app, Mapping):
@@ -279,8 +397,16 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
         tier = str((primary or {}).get("tier") or app.get("tier") or "").lower()
         if not is_held and tier in _VERIFIED_TIERS:
             verified += 1
-        if not is_held and primary is not None and is_oauth_first_provider(primary):
+        readiness = classify_oauth_readiness(primary) if primary is not None else ""
+        if not is_held and readiness == "ready":
             oauth_ready += 1
+        elif not is_held and readiness == "own_app_required":
+            oauth_own_app_required += 1
+        elif (
+            app.get("unavailable_reason") == OAUTH_NOT_BUILT_REASON
+            or readiness == "oauth_not_built"
+        ):
+            oauth_not_built += 1
 
         for prov in providers:
             tools = prov.get("tools")
@@ -295,6 +421,8 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
         "verified": verified,
         "listed": max(0, total - verified),
         "oauth_ready": oauth_ready,
+        "oauth_own_app_required": oauth_own_app_required,
+        "oauth_not_built": oauth_not_built,
         "inline_tools": inline_tools,
     }
 

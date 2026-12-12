@@ -127690,6 +127690,24 @@
                 "system_prompt": {
                     "title": "System prompt",
                     "type": "string"
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    }
+                },
+                "tool_choice": {
+                    "title": "Tool choice",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
                 }
             }
         },
@@ -142915,13 +142933,45 @@
                 }
             }
         },
+        "MCPUsageTimeline": {
+            "required": [
+                "timestamp",
+                "call_count"
+            ],
+            "type": "object",
+            "properties": {
+                "timestamp": {
+                    "title": "Timestamp",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "call_count": {
+                    "title": "Call count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer",
+                    "default": 0
+                },
+                "avg_latency_ms": {
+                    "title": "Avg latency ms",
+                    "type": "number",
+                    "default": 0.0
+                }
+            }
+        },
         "MCPUsageSummary": {
             "required": [
                 "total_calls",
                 "total_sessions",
                 "avg_latency_ms",
+                "p50_latency_ms",
+                "p95_latency_ms",
+                "error_count",
                 "error_rate",
-                "active_sessions"
+                "active_sessions",
+                "buckets"
             ],
             "type": "object",
             "properties": {
@@ -142937,6 +142987,18 @@
                     "title": "Avg latency ms",
                     "type": "number"
                 },
+                "p50_latency_ms": {
+                    "title": "P50 latency ms",
+                    "type": "number"
+                },
+                "p95_latency_ms": {
+                    "title": "P95 latency ms",
+                    "type": "number"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer"
+                },
                 "error_rate": {
                     "title": "Error rate",
                     "type": "number"
@@ -142944,6 +143006,12 @@
                 "active_sessions": {
                     "title": "Active sessions",
                     "type": "integer"
+                },
+                "buckets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MCPUsageTimeline"
+                    }
                 }
             }
         },
@@ -143034,24 +143102,6 @@
                 },
                 "retry_after": {
                     "title": "Retry after",
-                    "type": "integer"
-                }
-            }
-        },
-        "MCPUsageTimeline": {
-            "required": [
-                "timestamp",
-                "call_count"
-            ],
-            "type": "object",
-            "properties": {
-                "timestamp": {
-                    "title": "Timestamp",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "call_count": {
-                    "title": "Call count",
                     "type": "integer"
                 }
             }

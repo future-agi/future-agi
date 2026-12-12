@@ -196,8 +196,13 @@ class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
     def attribution(self, request):
         """Per-user and per-API-key usage attribution with org-scoped enrichment."""
         from django.db.models import Avg, Count, Max, Q, Sum  # noqa: PLC0415
+        from django.db.models.functions import TruncDay, TruncHour  # noqa: PLC0415
         from django.utils import timezone  # noqa: PLC0415
 
+        from agentcc.services.analytics import (  # noqa: PLC0415
+            MAX_PERCENTILE_SAMPLE,
+            _compute_percentiles,
+        )
         from agentcc.services.attribution_enrichment import (  # noqa: PLC0415
             api_key_info_for,
             format_iso_utc,
@@ -217,6 +222,9 @@ class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
         account_pool_id = (request.query_params.get("account_pool_id") or "").strip()
         if account_pool_id:
             qs = qs.filter(metadata__account_pool_id=account_pool_id)
+        gateway_id = (request.query_params.get("gateway_id") or "").strip()
+        if gateway_id:
+            qs = qs.filter(metadata__gateway_id=gateway_id)
         if scope_key == "personal" and getattr(request.user, "id", None):
             qs = qs.filter(user_id=str(request.user.id))
 
@@ -229,9 +237,47 @@ class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
             total_cost=Sum("cost"),
             total_tokens=Sum("total_tokens"),
             avg_latency_ms=Avg("latency_ms"),
+            unique_users=Count("user_id", distinct=True, filter=~Q(user_id="")),
+            unique_api_keys=Count(
+                "api_key_id", distinct=True, filter=~Q(api_key_id="")
+            ),
         )
         total_requests = totals["total_requests"] or 0
         error_count = totals["error_count"] or 0
+
+        latency_samples = list(
+            qs.order_by("latency_ms").values_list("latency_ms", flat=True)[
+                :MAX_PERCENTILE_SAMPLE
+            ]
+        )
+        p95_latency_ms = round(
+            float(_compute_percentiles(latency_samples, (0.95,))[0.95]), 2
+        )
+
+        trunc_expr = (
+            TruncHour("started_at") if range_key == "24h" else TruncDay("started_at")
+        )
+        bucket_rows = (
+            qs.annotate(bucket=trunc_expr)
+            .values("bucket")
+            .annotate(
+                request_count=Count("id"),
+                error_count=Count("id", filter=Q(is_error=True)),
+                total_cost=Sum("cost"),
+                avg_latency_ms=Avg("latency_ms"),
+            )
+            .order_by("bucket")
+        )
+        buckets = [
+            {
+                "timestamp": format_iso_utc(row["bucket"]),
+                "request_count": row["request_count"],
+                "error_count": row["error_count"],
+                "total_cost": float(row["total_cost"] or 0),
+                "avg_latency_ms": round(float(row["avg_latency_ms"] or 0), 2),
+            }
+            for row in bucket_rows
+        ]
 
         user_rows = list(
             qs.exclude(user_id="")
@@ -312,9 +358,11 @@ class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
                     "total_cost": float(totals["total_cost"] or 0),
                     "total_tokens": int(totals["total_tokens"] or 0),
                     "avg_latency_ms": round(float(totals["avg_latency_ms"] or 0), 2),
-                    "unique_users": len(by_user),
-                    "unique_api_keys": len(by_api_key),
+                    "p95_latency_ms": p95_latency_ms,
+                    "unique_users": int(totals["unique_users"] or 0),
+                    "unique_api_keys": int(totals["unique_api_keys"] or 0),
                 },
+                "buckets": buckets,
                 "by_user": by_user,
                 "by_api_key": by_api_key,
             }

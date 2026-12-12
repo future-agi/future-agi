@@ -16,12 +16,15 @@ from agentcc.services.attribution_enrichment import (
 )
 from agentcc.services.connector_catalog_filter import (
     ENDPOINT_UNREACHABLE_REASON,
+    OAUTH_NOT_BUILT_REASON,
     classify_auth_mode,
+    classify_oauth_readiness,
     extract_provider_host,
     filter_app_providers,
     has_unreachable_host,
     is_oauth_first_provider,
     is_placeholder_or_demo_host,
+    is_rest_oauth_unsupported,
     rank_providers_oauth_first,
     search_and_paginate_catalog,
     summarize_catalog_counts,
@@ -279,3 +282,248 @@ def test_resolve_api_keys_scopes_to_organization():
             organization_id="org-1", gateway_key_id__in={"gw_1"}
         )
         assert result["gw_1"] == {"key_name": "Prod Key", "key_prefix": "fa_live_"}
+
+
+def test_rest_oauth_and_unconfigured_client_readiness_honesty():
+    rest_oauth = {
+        "id": "jira-rest-oauth",
+        "kind": "rest",
+        "tier": "verified",
+        "auth": {"kind": "oauth2"},
+    }
+    rest_oauth_built = {
+        "id": "custom-rest-oauth",
+        "kind": "rest",
+        "tier": "verified",
+        "auth": {"kind": "oauth2"},
+        "oauth_flow_built": True,
+    }
+    own_app_oauth = {
+        "id": "hubspot-oauth",
+        "tier": "verified",
+        "auth": {"kind": "oauth2"},
+        "own_app": {"required": True},
+    }
+    missing_platform_client = {
+        "id": "slack-preregistered",
+        "tier": "verified",
+        "auth": {"kind": "oauth2", "platform_client_configured": False},
+    }
+    ready_oauth = {
+        "id": "linear-mcp-oauth",
+        "kind": "vendor_mcp",
+        "tier": "verified",
+        "auth": {"kind": "mcp_oauth"},
+    }
+    api_key_prov = {
+        "id": "jira-api-key",
+        "tier": "listed",
+        "auth": {"kind": "api_key"},
+    }
+    managed_prov = {
+        "id": "jira-managed",
+        "tier": "listed",
+        "auth": {"kind": "managed"},
+    }
+
+    assert is_rest_oauth_unsupported(rest_oauth) is True
+    assert classify_oauth_readiness(rest_oauth) == "oauth_not_built"
+    assert is_oauth_first_provider(rest_oauth) is False
+
+    assert is_rest_oauth_unsupported(rest_oauth_built) is False
+    assert classify_oauth_readiness(rest_oauth_built) == "ready"
+    assert is_oauth_first_provider(rest_oauth_built) is True
+
+    assert classify_oauth_readiness(own_app_oauth) == "own_app_required"
+    assert classify_oauth_readiness(missing_platform_client) == "own_app_required"
+    assert is_oauth_first_provider(own_app_oauth) is False
+
+    assert classify_oauth_readiness(ready_oauth) == "ready"
+    assert is_oauth_first_provider(ready_oauth) is True
+    assert classify_oauth_readiness(api_key_prov) == "not_oauth"
+
+    # Unbuilt REST OAuth must NEVER sort ahead of working managed/API-key providers
+    ranked = rank_providers_oauth_first(
+        [rest_oauth, api_key_prov, own_app_oauth, managed_prov, ready_oauth]
+    )
+    assert [p["id"] for p in ranked] == [
+        "linear-mcp-oauth",
+        "jira-managed",
+        "hubspot-oauth",
+        "jira-api-key",
+        "jira-rest-oauth",
+    ]
+
+
+def test_filter_and_summarize_honest_oauth_readiness_counts():
+    rest_only_app = filter_app_providers(
+        {
+            "id": "reddit",
+            "name": "Reddit",
+            "providers": [
+                {
+                    "id": "reddit-rest-oauth",
+                    "kind": "rest",
+                    "tier": "verified",
+                    "auth": {"kind": "oauth2"},
+                }
+            ],
+        }
+    )
+    assert rest_only_app["status"] == "coming_soon"
+    assert rest_only_app["default_provider"] is None
+    assert rest_only_app["unavailable_reason"] == OAUTH_NOT_BUILT_REASON
+    assert rest_only_app["oauth_readiness"] == "oauth_not_built"
+
+    fallback_app = filter_app_providers(
+        {
+            "id": "shopify",
+            "name": "Shopify",
+            "providers": [
+                {
+                    "id": "shopify-rest-oauth",
+                    "kind": "rest",
+                    "tier": "verified",
+                    "auth": {"kind": "oauth2"},
+                },
+                {
+                    "id": "shopify-key",
+                    "kind": "rest",
+                    "tier": "listed",
+                    "auth": {"kind": "api_key"},
+                },
+            ],
+        }
+    )
+    assert fallback_app.get("status") != "coming_soon"
+    assert fallback_app["default_provider"] == "shopify-key"
+    assert fallback_app["auth_mode"] == "api_key"
+
+    own_app = filter_app_providers(
+        {
+            "id": "zendesk",
+            "name": "Zendesk",
+            "providers": [
+                {
+                    "id": "zendesk-oauth",
+                    "tier": "verified",
+                    "auth": {"kind": "oauth2"},
+                    "state": "registration_required",
+                }
+            ],
+        }
+    )
+    assert own_app["oauth_readiness"] == "own_app_required"
+
+    ready_app = filter_app_providers(
+        {
+            "id": "notion",
+            "name": "Notion",
+            "providers": [
+                {
+                    "id": "notion-mcp",
+                    "kind": "vendor_mcp",
+                    "tier": "verified",
+                    "auth": {"kind": "mcp_oauth"},
+                }
+            ],
+        }
+    )
+
+    counts = summarize_catalog_counts([rest_only_app, fallback_app, own_app, ready_app])
+    assert counts["total"] == 4
+    assert counts["connectable"] == 3
+    assert counts["coming_soon"] == 1
+    assert counts["oauth_ready"] == 1
+    assert counts["oauth_own_app_required"] == 1
+    assert counts["oauth_not_built"] == 1
+
+
+def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
+    from types import SimpleNamespace
+
+    from agentcc.views.analytics import AgentccAnalyticsViewSet
+
+    bucket_ts = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
+    qs = MagicMock()
+    qs.filter.return_value = qs
+    qs.aggregate.return_value = {
+        "total_requests": 200,
+        "error_count": 10,
+        "total_cost": 4.25,
+        "total_tokens": 50_000,
+        "avg_latency_ms": 180.5,
+        "unique_users": 75,
+        "unique_api_keys": 62,
+    }
+
+    # Bounded latency sample slice (1..100 ms -> nearest-rank p95 = 96.0)
+    latency_slice_qs = MagicMock()
+    latency_slice_qs.__getitem__.return_value = list(range(1, 101))
+    qs.order_by.return_value.values_list.return_value = latency_slice_qs
+
+    # SQL time-series buckets
+    qs.annotate.return_value.values.return_value.annotate.return_value.order_by.return_value = [
+        {
+            "bucket": bucket_ts,
+            "request_count": 200,
+            "error_count": 10,
+            "total_cost": 4.25,
+            "avg_latency_ms": 180.5,
+        }
+    ]
+
+    # Top-50 user/key grouped rows (distinct counts remain 75 and 62 from SQL!)
+    grouped_qs = MagicMock()
+    grouped_qs.__getitem__.return_value = [
+        {
+            "user_id": "u-1",
+            "api_key_id": "k-1",
+            "request_count": 120,
+            "error_count": 4,
+            "total_cost": 2.5,
+            "total_tokens": 30_000,
+            "avg_latency_ms": 150.0,
+            "last_seen": bucket_ts,
+        }
+    ]
+    qs.exclude.return_value.values.return_value.annotate.return_value.order_by.return_value = grouped_qs
+
+    view = AgentccAnalyticsViewSet()
+    request = SimpleNamespace(
+        query_params={
+            "range": "24h",
+            "scope": "all",
+            "gateway_id": "gw-prod-1",
+            "account_pool_id": "pool-1",
+        },
+        user=SimpleNamespace(id="u-1", organization_id="org-1"),
+    )
+
+    with (
+        patch.object(view, "get_queryset", return_value=qs),
+        patch("agentcc.services.attribution_enrichment.resolve_users", return_value={}),
+        patch(
+            "agentcc.services.attribution_enrichment.resolve_api_keys", return_value={}
+        ),
+    ):
+        resp = view.attribution(request)
+
+    assert resp.status_code == 200
+    payload = resp.data["result"]
+    assert payload["summary"]["total_requests"] == 200
+    assert payload["summary"]["unique_users"] == 75
+    assert payload["summary"]["unique_api_keys"] == 62
+    assert payload["summary"]["p95_latency_ms"] == 96.0
+    assert payload["buckets"] == [
+        {
+            "timestamp": "2026-12-11T10:00:00Z",
+            "request_count": 200,
+            "error_count": 10,
+            "total_cost": 4.25,
+            "avg_latency_ms": 180.5,
+        }
+    ]
+    filter_kwargs = [call.kwargs for call in qs.filter.call_args_list]
+    assert {"metadata__account_pool_id": "pool-1"} in filter_kwargs
+    assert {"metadata__gateway_id": "gw-prod-1"} in filter_kwargs
