@@ -31,10 +31,10 @@ type Tenant = { actor: ScopeActor; tag: string; datasetId: string; rows: [string
 type TemplateRow = { name: string; output_type_normalized: string; pass_threshold: number | null;
   choice_scores: unknown; visible_ui: boolean; organization_id: string; workspace_id: string };
 
-test('EVAL-E2E-015: each create form offers Pass/fail, Scoring and Choices, and the Pass/fail and Scoring types chosen there reach judged dataset cells', {
+test('EVAL-E2E-085: each create form offers Pass/fail, Scoring and Choices, and the Pass/fail and Scoring types chosen there reach judged dataset cells', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'EVAL-E2E-015', area: 'evals',
+    id: 'EVAL-E2E-085', area: 'evals',
     userGoal: 'Choose an evaluation\'s output type (Pass/fail, Scoring or Choices) and pass threshold when I create it on the Create page or from a dataset\'s Create New Eval, run it on a dataset and read each row\'s judged result, for my organization only',
     steps: [
       'in each of two organizations, register the loopback judge STANDIN model and a dataset with verdict and score inputs on two rows',

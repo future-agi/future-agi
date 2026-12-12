@@ -1145,6 +1145,17 @@ def _attempt_status(
     return "running", None, None
 
 
+def receipt_failure_reason(execution) -> str | None:
+    """Why an episode's receipt carries no reward: its failure's code only. The failure's
+    message is built from exception text and is never shown to the person."""
+
+    receipt = getattr(execution, "receipt", None)
+    failure = (receipt.body or {}).get("failure") if receipt is not None else None
+    if not isinstance(failure, dict):
+        return None
+    return str(failure.get("code") or "").strip() or None
+
+
 def attempt_rows(
     environment: HostedHarnessJob, *, limit: int = 50
 ) -> list[dict[str, Any]]:

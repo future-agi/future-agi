@@ -5,6 +5,7 @@ Tests for Phase 5: Eval Template Versioning.
 import pytest
 
 from model_hub.models.choices import OwnerChoices
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
 
@@ -1236,9 +1237,19 @@ class TestAgentFieldsRoundTrip:
     """Agent evals: agent_mode, tools (internet, connectors), knowledge_bases,
     data_injection, summary."""
 
-    def _publish_agent(self, auth_client):
+    def _publish_agent(self, auth_client, organization, workspace):
         tools_v1 = {"internet": True, "connectors": ["slack", "github"]}
-        kbs_v1 = ["kb-id-1", "kb-id-2"]
+        kb_1 = KnowledgeBaseFile.objects.create(
+            name="Agent roundtrip KB 1",
+            organization=organization,
+            workspace=workspace,
+        )
+        kb_2 = KnowledgeBaseFile.objects.create(
+            name="Agent roundtrip KB 2",
+            organization=organization,
+            workspace=workspace,
+        )
+        kbs_v1 = [str(kb_1.id), str(kb_2.id)]
         data_injection_v1 = {"variables_only": False, "full_row": True}
         summary_v1 = {"type": "long"}
         response = auth_client.post(
@@ -1263,14 +1274,16 @@ class TestAgentFieldsRoundTrip:
             summary_v1,
         )
 
-    def test_v1_snapshot_captures_agent_fields(self, auth_client):
+    def test_v1_snapshot_captures_agent_fields(
+        self, auth_client, organization, workspace
+    ):
         (
             template_id,
             tools_v1,
             kbs_v1,
             data_injection_v1,
             summary_v1,
-        ) = self._publish_agent(auth_client)
+        ) = self._publish_agent(auth_client, organization, workspace)
         v1 = EvalTemplateVersion.objects.get(eval_template_id=template_id)
         snap = v1.config_snapshot
         assert snap["agent_mode"] == "agent"
@@ -1281,14 +1294,14 @@ class TestAgentFieldsRoundTrip:
         assert snap["summary"] == summary_v1
         assert snap["eval_type_id"] == "AgentEvaluator"
 
-    def test_restore_recovers_agent_fields(self, auth_client):
+    def test_restore_recovers_agent_fields(self, auth_client, organization, workspace):
         (
             template_id,
             tools_v1,
             kbs_v1,
             data_injection_v1,
             summary_v1,
-        ) = self._publish_agent(auth_client)
+        ) = self._publish_agent(auth_client, organization, workspace)
         # Mutate every agent-specific field
         auth_client.put(
             _update_url(template_id),

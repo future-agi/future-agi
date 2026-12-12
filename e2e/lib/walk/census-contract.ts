@@ -53,7 +53,7 @@ export const CAT2_IDS = [
  * :90-93 (no write unless declared, fresh AND offered) and :98-103 (one write).
  * All current default-off gateway profiles expect zero. A declared-on profile
  * must also offer credits to the fresh org; one is then expected, not <=1.
- * W00 remains default-OFF; GW-E2E-020 covers the default-on contract. */
+ * W00 remains default-OFF; GW-E2E-046 covers the default-on contract. */
 export const expectedFirstConfigVersions = (declared: boolean): 0 | 1 => declared ? 1 : 0;
 
 // catalog_admin.go:23-34,75-97: unavailable models deliberately remain visible
