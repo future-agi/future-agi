@@ -13,6 +13,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+// upstreamFailureDetail is all a caller is told when an upstream MCP server
+// fails; the upstream's own text is only logged, after redaction.
+const upstreamFailureDetail = "upstream server error"
+
 // ToolCallGuard validates MCP tool calls before and after execution.
 type ToolCallGuard interface {
 	// CheckPre validates a tool call before forwarding to upstream.
@@ -434,7 +438,7 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, msg *Me
 			"duration", duration,
 			"error", models.RedactSecrets(err.Error()),
 		)
-		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "tool call failed: "+models.RedactForCaller(err.Error()))
+		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "tool call failed: "+upstreamFailureDetail)
 		return
 	}
 
@@ -518,7 +522,11 @@ func (s *Server) handleResourcesRead(w http.ResponseWriter, r *http.Request, msg
 
 	result, err := client.ReadResource(ctx, params.URI)
 	if err != nil {
-		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "resources/read failed: "+models.RedactForCaller(err.Error()))
+		slog.Error("mcp resources/read failed",
+			"server", regRes.Server,
+			"error", models.RedactSecrets(err.Error()),
+		)
+		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "resources/read failed: "+upstreamFailureDetail)
 		return
 	}
 	writeJSONRPCResult(w, msg.ID, result)
@@ -573,7 +581,11 @@ func (s *Server) handlePromptsGet(w http.ResponseWriter, r *http.Request, msg *M
 
 	result, err := client.GetPrompt(ctx, origName, params.Arguments)
 	if err != nil {
-		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "prompts/get failed: "+models.RedactForCaller(err.Error()))
+		slog.Error("mcp prompts/get failed",
+			"server", regPrompt.Server,
+			"error", models.RedactSecrets(err.Error()),
+		)
+		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "prompts/get failed: "+upstreamFailureDetail)
 		return
 	}
 	writeJSONRPCResult(w, msg.ID, result)
@@ -720,7 +732,12 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 	result.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0
 
 	if err != nil {
-		result.Error = "tool call failed: " + models.RedactForCaller(err.Error())
+		slog.Error("mcp test tool call failed",
+			"tool", toolName,
+			"server", regTool.Server,
+			"error", models.RedactSecrets(err.Error()),
+		)
+		result.Error = "tool call failed: " + upstreamFailureDetail
 		result.IsError = true
 		return result
 	}
