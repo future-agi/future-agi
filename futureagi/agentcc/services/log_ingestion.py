@@ -448,14 +448,17 @@ def _gateway_log_storage_mode(org) -> str:
     if org is None:
         return "off"
     try:
+        retention_policy_cls: Any = None
         try:
             from ee.usage.models.retention_policy import OrganizationRetentionPolicy
-        except ImportError:
-            OrganizationRetentionPolicy = None
 
-        if OrganizationRetentionPolicy is not None:
+            retention_policy_cls = OrganizationRetentionPolicy
+        except ImportError:
+            retention_policy_cls = None
+
+        if retention_policy_cls is not None:
             mode = (
-                OrganizationRetentionPolicy.objects.filter(
+                retention_policy_cls.objects.filter(
                     organization=org,
                     data_type="gateway_logs",
                     deleted=False,
@@ -699,29 +702,41 @@ def _ingest_org_logs(org, logs):
 
     metered_entries = list(entries) + list(skipped_entries)
     try:
+        deployment_mode_cls: Any = None
         try:
             from ee.usage.deployment import DeploymentMode
-        except ImportError:
-            DeploymentMode = None
 
-        if DeploymentMode is not None and not DeploymentMode.is_oss():
+            deployment_mode_cls = DeploymentMode
+        except ImportError:
+            deployment_mode_cls = None
+
+        if deployment_mode_cls is not None and not deployment_mode_cls.is_oss():
+            billing_event_type_cls: Any = None
+            usage_event_cls: Any = None
+            emit_fn: Any = None
             try:
                 from ee.usage.schemas.event_types import BillingEventType
+
+                billing_event_type_cls = BillingEventType
             except ImportError:
-                BillingEventType = None
+                billing_event_type_cls = None
             try:
                 from ee.usage.schemas.events import UsageEvent
+
+                usage_event_cls = UsageEvent
             except ImportError:
-                UsageEvent = None
+                usage_event_cls = None
             try:
                 from ee.usage.services.emitter import emit
+
+                emit_fn = emit
             except ImportError:
-                emit = None
+                emit_fn = None
 
             if (
-                BillingEventType is not None
-                and UsageEvent is not None
-                and emit is not None
+                billing_event_type_cls is not None
+                and usage_event_cls is not None
+                and emit_fn is not None
             ):
                 semantic_hits = sum(
                     1 for e in metered_entries if _is_semantic_cache_hit(e)
@@ -740,19 +755,19 @@ def _ingest_org_logs(org, logs):
                         props["exact_or_conditional_cache_hits"] = exact_or_cond_hits
                     if stored_bytes > 0:
                         props["stored_payload_bytes"] = stored_bytes
-                    emit(
-                        UsageEvent(
+                    emit_fn(
+                        usage_event_cls(
                             org_id=str(org.id),
-                            event_type=BillingEventType.GATEWAY_REQUEST,
+                            event_type=billing_event_type_cls.GATEWAY_REQUEST,
                             amount=regular_requests,
                             properties=props,
                         )
                     )
                 if semantic_hits > 0:
-                    emit(
-                        UsageEvent(
+                    emit_fn(
+                        usage_event_cls(
                             org_id=str(org.id),
-                            event_type=BillingEventType.GATEWAY_CACHE_HIT,
+                            event_type=billing_event_type_cls.GATEWAY_CACHE_HIT,
                             amount=semantic_hits,
                             properties={"cache_status": "hit_semantic"},
                         )
