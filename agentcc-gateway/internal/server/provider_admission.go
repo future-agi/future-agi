@@ -58,13 +58,34 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 }
 
 func (h *Handlers) modelFallbackChain(rc *models.RequestContext) []string {
+	return h.modelFallbackChainFor(rc, rc.Model)
+}
+
+func (h *Handlers) modelFallbackChainFor(rc *models.RequestContext, model string) []string {
+	var base []string
 	if len(rc.OrgModelFallbacks) > 0 {
-		return rc.OrgModelFallbacks[rc.Model]
+		base = rc.OrgModelFallbacks[model]
+	} else if mf := h.modelFallbacks.Load(); mf != nil {
+		base = mf.GetChain(model)
 	}
-	if mf := h.modelFallbacks.Load(); mf != nil {
-		return mf.GetChain(rc.Model)
+	if len(rc.CallerFallbacks) == 0 || model != rc.Model {
+		return base
 	}
-	return nil
+	seen := make(map[string]bool, len(rc.CallerFallbacks)+len(base))
+	chain := make([]string, 0, len(rc.CallerFallbacks)+len(base))
+	for _, m := range rc.CallerFallbacks {
+		if m != "" && !seen[m] {
+			seen[m] = true
+			chain = append(chain, m)
+		}
+	}
+	for _, m := range base {
+		if m != "" && !seen[m] {
+			seen[m] = true
+			chain = append(chain, m)
+		}
+	}
+	return chain
 }
 
 // isGatewayToolRequestError reports a 400 the gateway raised itself, before any

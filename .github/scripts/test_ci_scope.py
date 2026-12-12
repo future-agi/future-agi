@@ -92,6 +92,7 @@ UPDATE_CI_NAMES = {
     "frontend",
     "futureagi",
     "futureagi/code-executor",
+    "services",
 }
 # Glob literals that are workflow text a test pins, not files it reads.
 UPDATE_CI_PINNED_TEXT = {

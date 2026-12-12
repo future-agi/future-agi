@@ -628,4 +628,451 @@ describe("evalUpdatePayload", () => {
       ).toEqual({});
     }
   });
+
+  it("prefers non-NULL V1 snapshot columns over a stale V2 row and avoids config-held field bleed", () => {
+    const staleV2Row = baseLlmRow({
+      current_version: "V2",
+      has_unsaved_changes: false,
+      instructions: "Saved V2: check {{input}}",
+      template_format: "jinja",
+      output_type: "pass_fail",
+      pass_threshold: 0.9,
+      multi_choice: true,
+      error_localizer_enabled: true,
+      config: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V2: check {{input}}",
+        template_format: "jinja",
+        multi_choice: true,
+        error_localizer_enabled: true,
+      },
+    });
+    const v1AsNewDefault = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "turing_large",
+      criteria: "Saved V1: check {{input}}",
+      output_type_normalized: "percentage",
+      pass_threshold: 0.4,
+      multi_choice: false,
+      error_localizer_enabled: false,
+      config_snapshot: {
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+      },
+    };
+
+    const form = deriveEvalFormStateFromVersion(v1AsNewDefault, staleV2Row);
+    expect(form.passThreshold).toBe(0.4);
+    expect(form.multiChoice).toBe(false);
+    expect(form.errorLocalizerEnabled).toBe(false);
+    expect(form.outputType).toBe("percentage");
+    expect(form.templateFormat).toBe("mustache");
+
+    const refetchedV1Row = baseLlmRow({
+      current_version: "V1",
+      has_unsaved_changes: false,
+      instructions: "Saved V1: check {{input}}",
+      template_format: "mustache",
+      output_type: "percentage",
+      pass_threshold: 0.4,
+      multi_choice: false,
+      error_localizer_enabled: false,
+      config: {
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+      },
+    });
+    const flags = { errorLocalizerAvailable: true, agentEvalLocked: false };
+    expect(
+      diffEvalUpdatePayload(
+        buildEvalUpdatePayload(
+          deriveEvalFormStateFromRow(refetchedV1Row),
+          flags,
+        ),
+        buildEvalUpdatePayload(form, flags),
+        "llm",
+      ),
+    ).toEqual({});
+  });
+
+  it("inherits stale V2 row snapshot columns when a pre-snapshot V1 has NULL columns", () => {
+    const staleV2Row = baseLlmRow({
+      current_version: "V2",
+      has_unsaved_changes: false,
+      instructions: "Saved V2: check {{input}}",
+      template_format: "jinja",
+      pass_threshold: 0.9,
+      multi_choice: true,
+      error_localizer_enabled: true,
+      config: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V2: check {{input}}",
+        template_format: "jinja",
+      },
+    });
+    const legacyV1NullCols = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "turing_large",
+      criteria: "Saved V1: check {{input}}",
+      output_type_normalized: null,
+      pass_threshold: null,
+      multi_choice: null,
+      error_localizer_enabled: null,
+      config_snapshot: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+      },
+    };
+
+    const form = deriveEvalFormStateFromVersion(legacyV1NullCols, staleV2Row);
+    expect(form.passThreshold).toBe(0.9);
+    expect(form.multiChoice).toBe(true);
+    expect(form.errorLocalizerEnabled).toBe(true);
+    expect(form.templateFormat).toBe("mustache");
+  });
+
+  it("preserves legacy V1 row columns and config fields when current_version already matches V1", () => {
+    const cleanV1Row = baseLlmRow({
+      current_version: "V1",
+      has_unsaved_changes: false,
+      instructions: "Classify {{input}}",
+      template_format: "jinja",
+      output_type: "deterministic",
+      choices: ["Positive", "Negative"],
+      choice_scores: null,
+      error_localizer_enabled: true,
+      config: {
+        output: "choices",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Classify {{input}}",
+        template_format: "jinja",
+      },
+    });
+    const legacyV1 = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "turing_large",
+      criteria: "Classify {{input}}",
+      error_localizer_enabled: null,
+      config_snapshot: {
+        output: "choices",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Classify {{input}}",
+      },
+    };
+
+    const flags = { errorLocalizerAvailable: true, agentEvalLocked: false };
+    const baselineForm = deriveEvalFormStateFromRow(cleanV1Row);
+    const currentForm = deriveEvalFormStateFromVersion(legacyV1, cleanV1Row);
+    expect(currentForm.templateFormat).toBe("jinja");
+    expect(currentForm.errorLocalizerEnabled).toBe(true);
+    expect(currentForm.choiceScores).toEqual({ Positive: 0.5, Negative: 0.5 });
+    expect(
+      diffEvalUpdatePayload(
+        buildEvalUpdatePayload(baselineForm, flags),
+        buildEvalUpdatePayload(currentForm, flags),
+        "llm",
+      ),
+    ).toEqual({});
+  });
+
+  it("prefers row columns over conflicting config_snapshot keys when version columns are NULL", () => {
+    const staleV2Row = baseLlmRow({
+      current_version: "V2",
+      has_unsaved_changes: false,
+      instructions: "Saved V2: check {{input}}",
+      output_type: "deterministic",
+      pass_threshold: 0.9,
+      multi_choice: true,
+      error_localizer_enabled: true,
+      choices: ["Yes", "No"],
+      choice_scores: { Yes: 1, No: 0 },
+      config: {
+        output: "choices",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V2: check {{input}}",
+      },
+    });
+    const legacyV1WithConfig = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "turing_large",
+      criteria: "Saved V1: check {{input}}",
+      output_type_normalized: null,
+      pass_threshold: null,
+      multi_choice: null,
+      error_localizer_enabled: null,
+      choice_scores: null,
+      choices: [],
+      config_snapshot: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+        pass_threshold: 0.3,
+        multi_choice: false,
+        error_localizer_enabled: false,
+        choice_scores: { A: 1, B: 0 },
+      },
+    };
+
+    const form = deriveEvalFormStateFromVersion(legacyV1WithConfig, staleV2Row);
+    expect(form.outputType).toBe("deterministic");
+    expect(form.passThreshold).toBe(0.9);
+    expect(form.multiChoice).toBe(true);
+    expect(form.errorLocalizerEnabled).toBe(true);
+    expect(form.choiceScores).toEqual({ Yes: 1, No: 0 });
+
+    // Server skips NULL columns on activation and keeps live row columns.
+    const refetchedRow = baseLlmRow({
+      current_version: "V1",
+      has_unsaved_changes: false,
+      instructions: "Saved V1: check {{input}}",
+      output_type: "deterministic",
+      pass_threshold: 0.9,
+      multi_choice: true,
+      error_localizer_enabled: true,
+      choices: ["Yes", "No"],
+      choice_scores: { Yes: 1, No: 0 },
+      config: { ...legacyV1WithConfig.config_snapshot },
+    });
+    const flags = { errorLocalizerAvailable: true, agentEvalLocked: false };
+    expect(
+      diffEvalUpdatePayload(
+        buildEvalUpdatePayload(deriveEvalFormStateFromRow(refetchedRow), flags),
+        buildEvalUpdatePayload(form, flags),
+        "llm",
+      ),
+    ).toEqual({});
+  });
+
+  it("prefers non-NULL version columns over conflicting config_snapshot keys and ORs multi_choice with config", () => {
+    const staleRow = baseLlmRow({
+      current_version: "V2",
+      has_unsaved_changes: false,
+      output_type: "pass_fail",
+      pass_threshold: 0.9,
+      multi_choice: false,
+      error_localizer_enabled: true,
+      choice_scores: { Stale: 1 },
+    });
+    const versionWithConflictingConfig = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "turing_large",
+      criteria: "Saved V1: check {{input}}",
+      output_type_normalized: "percentage",
+      pass_threshold: 0.4,
+      multi_choice: true,
+      error_localizer_enabled: false,
+      choice_scores: { Good: 1, Bad: 0 },
+      config_snapshot: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+        pass_threshold: 0.8,
+        multi_choice: false,
+        error_localizer_enabled: true,
+        choice_scores: { Old: 1 },
+      },
+    };
+
+    const form = deriveEvalFormStateFromVersion(
+      versionWithConflictingConfig,
+      staleRow,
+    );
+    expect(form.outputType).toBe("percentage");
+    expect(form.passThreshold).toBe(0.4);
+    expect(form.multiChoice).toBe(true);
+    expect(form.errorLocalizerEnabled).toBe(false);
+    expect(form.choiceScores).toEqual({ Good: 1, Bad: 0 });
+
+    // Server detail & runtime OR column with config.multi_choice.
+    const configTrueMultiChoice = deriveEvalFormStateFromVersion(
+      {
+        ...versionWithConflictingConfig,
+        multi_choice: false,
+        config_snapshot: {
+          ...versionWithConflictingConfig.config_snapshot,
+          multi_choice: true,
+        },
+      },
+      staleRow,
+    );
+    expect(configTrueMultiChoice.multiChoice).toBe(true);
+  });
+
+  it("inherits snapshot columns when activating a NULL-column version over a working-copy draft without bleeding config fields", () => {
+    const draftRow = baseLlmRow({
+      current_version: "V2",
+      has_unsaved_changes: true,
+      instructions: "Draft working copy: check {{input}}",
+      template_format: "jinja",
+      model: "gpt-4o",
+      pass_threshold: 0.85,
+      multi_choice: true,
+      error_localizer_enabled: true,
+      config: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Draft working copy: check {{input}}",
+        template_format: "jinja",
+      },
+    });
+    const nullColV1 = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "",
+      criteria: "Saved V1: check {{input}}",
+      output_type_normalized: null,
+      pass_threshold: null,
+      multi_choice: null,
+      error_localizer_enabled: null,
+      config_snapshot: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+      },
+    };
+
+    const activatedForm = deriveEvalFormStateFromVersion(
+      { ...nullColV1, activated: true },
+      draftRow,
+    );
+    expect(activatedForm.passThreshold).toBe(0.85);
+    expect(activatedForm.multiChoice).toBe(true);
+    expect(activatedForm.errorLocalizerEnabled).toBe(true);
+    expect(activatedForm.model).toBe("gpt-4o");
+    expect(activatedForm.templateFormat).toBe("mustache");
+
+    // Non-activated viewing over a draft row still avoids inheriting draft columns.
+    const viewedForm = deriveEvalFormStateFromVersion(nullColV1, draftRow);
+    expect(viewedForm.passThreshold).toBe(0.5);
+    expect(viewedForm.multiChoice).toBe(false);
+    expect(viewedForm.errorLocalizerEnabled).toBe(false);
+    expect(viewedForm.model).toBe("turing_large");
+  });
+
+  it("derives evalType from config_snapshot.eval_type_id across cross-type rollbacks", () => {
+    const staleLlmRow = baseLlmRow({
+      current_version: "V2",
+      eval_type: "llm",
+      instructions: "Saved V2 LLM: {{input}}",
+    });
+    const codeV1 = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      activated: true,
+      model: "",
+      criteria: "",
+      config_snapshot: {
+        eval_type_id: "CustomCodeEval",
+        code: "def evaluate(**kwargs):\n    return 1.0",
+        language: "python",
+      },
+    };
+
+    const codeForm = deriveEvalFormStateFromVersion(codeV1, staleLlmRow);
+    expect(codeForm.evalType).toBe("code");
+    expect(codeForm.code).toBe("def evaluate(**kwargs):\n    return 1.0");
+    expect(codeForm.instructions).toBe("");
+    expect(buildEvalUpdatePayload(codeForm).code).toBe(
+      "def evaluate(**kwargs):\n    return 1.0",
+    );
+
+    const agentV1 = {
+      id: "v1-agent",
+      version_number: 1,
+      is_default: true,
+      activated: true,
+      criteria: "Inspect {{input}}",
+      config_snapshot: {
+        eval_type_id: "AgentEvaluator",
+        rule_prompt: "Inspect {{input}}",
+      },
+    };
+    expect(deriveEvalFormStateFromVersion(agentV1, staleLlmRow).evalType).toBe(
+      "agent",
+    );
+
+    const staleCodeRow = { ...staleLlmRow, eval_type: "code" };
+    const llmV1 = {
+      id: "v1-llm",
+      version_number: 1,
+      is_default: true,
+      activated: true,
+      criteria: "Check {{input}}",
+      config_snapshot: {
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Check {{input}}",
+      },
+    };
+    expect(deriveEvalFormStateFromVersion(llmV1, staleCodeRow).evalType).toBe(
+      "llm",
+    );
+  });
+
+  it("reads non-empty version choices and falls back to stale row model, outputType, choice_scores, and choices when version columns are empty", () => {
+    const staleRow = baseLlmRow({
+      current_version: "V2",
+      has_unsaved_changes: false,
+      model: "gpt-4o",
+      output_type: "deterministic",
+      choices: ["RowYes", "RowNo"],
+      choice_scores: null,
+    });
+
+    const withVersionChoices = {
+      id: "v1-choices",
+      version_number: 1,
+      is_default: true,
+      model: "",
+      criteria: "Classify {{input}}",
+      output_type_normalized: "deterministic",
+      choices: ["ColA", "ColB"],
+      choice_scores: null,
+      config_snapshot: {
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Classify {{input}}",
+        choices: ["ConfigA", "ConfigB"],
+      },
+    };
+    const colChoicesForm = deriveEvalFormStateFromVersion(
+      withVersionChoices,
+      staleRow,
+    );
+    expect(colChoicesForm.model).toBe("gpt-4o");
+    expect(colChoicesForm.choiceScores).toEqual({ ColA: 0.5, ColB: 0.5 });
+
+    const withEmptyVersionChoices = {
+      ...withVersionChoices,
+      output_type_normalized: null,
+      choices: [],
+      config_snapshot: {
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Classify {{input}}",
+      },
+    };
+    const rowFallbackForm = deriveEvalFormStateFromVersion(
+      withEmptyVersionChoices,
+      staleRow,
+    );
+    expect(rowFallbackForm.outputType).toBe("deterministic");
+    expect(rowFallbackForm.model).toBe("gpt-4o");
+    expect(rowFallbackForm.choiceScores).toEqual({
+      RowYes: 0.5,
+      RowNo: 0.5,
+    });
+  });
 });
