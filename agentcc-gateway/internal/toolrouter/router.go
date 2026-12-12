@@ -1,12 +1,12 @@
 package toolrouter
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/url"
 	"regexp"
@@ -315,7 +315,7 @@ func loadEmbeddedCatalogTruth() map[string]catalogTruth {
 				} `json:"tools"`
 			} `json:"providers"`
 		}
-		if err := json.Unmarshal(connectors.BundleJSON, &raw); err != nil || len(raw.Apps) == 0 {
+		if err := json.NewDecoder(bytes.NewReader(connectors.BundleJSON)).Decode(&raw); err != nil || len(raw.Apps) == 0 {
 			return
 		}
 		out := make(map[string]catalogTruth, len(raw.Apps))
@@ -395,22 +395,25 @@ func isDemoOrPlaceholderHost(rawURL string) bool {
 // cross-checked against the embedded connector catalog for truthful verification tiers and
 // REST runtime availability.
 func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
+	truthCh := make(chan map[string]catalogTruth, 1)
+	go func() {
+		truthCh <- loadEmbeddedCatalogTruth()
+	}()
+
 	zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
 	if err != nil {
+		<-truthCh
 		return nil, fmt.Errorf("open tool catalog gzip: %w", err)
 	}
 	defer zr.Close()
 
-	raw, err := io.ReadAll(zr)
-	if err != nil {
-		return nil, fmt.Errorf("decompress tool catalog gzip: %w", err)
-	}
 	var bundle Bundle
-	if err := json.Unmarshal(raw, &bundle); err != nil {
+	if err := json.NewDecoder(bufio.NewReaderSize(zr, 256*1024)).Decode(&bundle); err != nil {
+		<-truthCh
 		return nil, fmt.Errorf("decode tool catalog json: %w", err)
 	}
 
-	truthBySlug := loadEmbeddedCatalogTruth()
+	truthBySlug := <-truthCh
 
 	toolCap := bundle.ToolCount
 	if toolCap < 64 {
