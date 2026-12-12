@@ -43115,6 +43115,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: [
                 "reading",
+                "reading_sources",
+                "applying_sources",
+                "source_failed",
+                "needs_review",
                 "awaiting_approval",
                 "needs_input",
                 "building",
@@ -160532,6 +160536,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
@@ -160975,6 +160983,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
@@ -161064,6 +161076,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
     HarnessEnvironmentStatusCounts: {
       required: [
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
         "awaiting_approval",
         "needs_input",
         "building",
@@ -161075,6 +161091,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         reading: {
           title: "Reading",
+          type: "integer",
+        },
+        reading_sources: {
+          title: "Reading sources",
+          type: "integer",
+        },
+        applying_sources: {
+          title: "Applying sources",
+          type: "integer",
+        },
+        source_failed: {
+          title: "Source failed",
+          type: "integer",
+        },
+        needs_review: {
+          title: "Needs review",
           type: "integer",
         },
         awaiting_approval: {
@@ -164099,10 +164131,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         code: {
           title: "Code",
           description:
-            "applied (also when queued); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
+            "applied (also when queued); unchanged: the field already had that value (outcome applied); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
           type: "string",
           enum: [
             "applied",
+            "unchanged",
             "fault_invalid",
             "needs_rework",
             "not_editable",

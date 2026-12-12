@@ -58,10 +58,16 @@ type Processor struct {
 	finishReserve time.Duration
 	deadlineGrace time.Duration
 	local         sync.Map
+	callers       sync.Map // batch id → runAs, for the caller batches this replica accepted
 	admissionMu   sync.Mutex
 	idemMu        sync.Mutex
 	work          sync.WaitGroup
 	drained       chan struct{}
+	// unheldGrace is how long a caller batch whose caller this replica does not
+	// hold is left to the replica that accepted it before this one claims it;
+	// unheldSince is when this replica first found each such batch unleased.
+	unheldGrace time.Duration
+	unheldSince sync.Map
 }
 
 // Batch represents a group of requests processed together.
@@ -218,7 +224,9 @@ func (p *Processor) SubmitAs(requests []*models.ChatCompletionRequest, maxConc i
 // SubmitFor is SubmitAs that reports a batch it refused. With a shared
 // store, the batch's record and this replica's lease on it are written
 // before any item runs; when they cannot be, nothing runs and the error is
-// ErrStateUnavailable. Without one it never fails.
+// ErrStateUnavailable. Without one it never fails. A processor with only a
+// replicated store (NewSharedProcessor without WithSharedStore) submits it as
+// SubmitWithKeyAs does, with no idempotency key.
 func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (*Batch, error) {
 	return p.SubmitForWithKey(requests, maxConc, traceID, caller, "")
 }
@@ -230,6 +238,13 @@ func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc 
 // run, while reusing the same key with a different payload returns
 // ErrIdempotencyKeyReused. Different callers (API keys or orgs) are isolated.
 func (p *Processor) SubmitForWithKey(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller, idempotencyKey string) (*Batch, error) {
+	if p.KeepsUnkeyedInReplicatedStore() {
+		if idempotencyKey == "" {
+			return p.SubmitWithKeyAs(context.Background(), caller, "", traceID, requests, maxConc)
+		}
+		owner := caller.OrgID + "\x00" + caller.KeyID
+		return p.submitWithKey(context.Background(), owner, idempotencyKey, runAs{caller: caller, traceID: traceID}, requests, maxConc)
+	}
 	id, hash, owner := generateBatchID(), "", ""
 	if idempotencyKey != "" {
 		var err error
@@ -239,7 +254,6 @@ func (p *Processor) SubmitForWithKey(requests []*models.ChatCompletionRequest, m
 		owner = caller.OrgID + "\x00" + caller.KeyID
 		id = keyedBatchID(owner, idempotencyKey)
 	}
-
 	if maxConc <= 0 {
 		maxConc = 10
 	}

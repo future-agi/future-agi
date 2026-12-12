@@ -13348,6 +13348,15 @@ def _archive_parts(name: str) -> tuple[str, ...]:
     return tuple(part for part in Path(name).parts if part not in {"", "."})
 
 
+def _keys_sorted(value: Any) -> Any:
+    """``value`` with every object's keys in sorted order; lists keep their order."""
+    if isinstance(value, dict):
+        return {key: _keys_sorted(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [_keys_sorted(one) for one in value]
+    return value
+
+
 def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None:
     """The archive with the suite's edits applied, or None when the result would break a run."""
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as source:
@@ -13385,9 +13394,9 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
 
     out = io.BytesIO()
     written: set[tuple[str, ...]] = set()
-    # A fixed gzip time, and an index with sorted keys (the suite's key order is the
-    # database's): the same suite gives the same bytes, so the same content-keyed
-    # object, whenever it is written. A case's file keeps its own key order.
+    # Fix the gzip time and sort the index keys. Each case file keeps its own key
+    # order for the suite hash; fields added by an edit follow in sorted order, and
+    # so do the keys inside them.
     with (
         gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as target,
@@ -13405,16 +13414,20 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
                 edit = _edit_for(parts[1], document, suite)
                 if isinstance(document, dict) and edit is not None:
                     # The case's own fields only: the edit is its suite index entry, whose bookkeeping stays there.
+                    own = {
+                        key: value
+                        for key, value in edit.items()
+                        if key not in {"scenario_key", "scenario_id"}
+                    }
+                    merged = {
+                        **document,
+                        **{key: own[key] for key in own if key in document},
+                    }
+                    added = {key: own[key] for key in own if key not in document}
+                    merged.update(_keys_sorted(added))
                     document = {
                         key: value
-                        for key, value in {
-                            **document,
-                            **{
-                                key: value
-                                for key, value in edit.items()
-                                if key not in {"scenario_key", "scenario_id"}
-                            },
-                        }.items()
+                        for key, value in merged.items()
                         if key not in INDEX_ONLY_FIELDS
                     }
                     data = json.dumps(document, indent=2).encode("utf-8")
@@ -13715,7 +13728,67 @@ _FINGERPRINT_METADATA = "source-fingerprint"
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 
-def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
+def validate_source_links(
+    files: AbstractSet[str], links: Mapping[str, str], directories: Iterable[str] = ()
+) -> None:
+    """Check the tree in memory. No file may be unpacked at or through a link."""
+    if not links:
+        return
+    invalid = HostedHarnessError("fix_tree_invalid", "the tree has an unsafe symlink")
+    for path, target in links.items():
+        if (
+            not target
+            or target.startswith("/")
+            or re.match(r"^[A-Za-z]:", target)
+            or re.match(r"^[A-Za-z]:", path)
+            or "\\" in target
+            or "\0" in target
+            or _safe_source_member(path) != path
+            or any(part.lower() == ".git" for part in (path + "/" + target).split("/"))
+        ):
+            raise invalid
+    leaf = None
+    for path in sorted([*files, *links, *directories], key=path_order):
+        if leaf is not None and (path == leaf or path.startswith(leaf + "/")):
+            raise HostedHarnessError("fix_tree_invalid", "the tree has colliding paths")
+        leaf = path if path in files or path in links else None
+
+    # Resolve components against the link map, not the host. A '..' after a
+    # directory link climbs from its target, not from its name in the archive.
+    for path, target in links.items():
+        parent = posixpath.dirname(path)
+        pending = target.split("/")[::-1]
+        hops = 1
+        while pending:
+            part = pending.pop()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not parent:
+                    raise invalid
+                parent = posixpath.dirname(parent)
+                continue
+            child = posixpath.join(parent, part)
+            if child in links:
+                hops += 1
+                if hops > 40:
+                    raise invalid
+                pending.extend(reversed(links[child].split("/")))
+            else:
+                parent = child
+
+
+def source_link_member(path: str, target: str) -> tarfile.TarInfo:
+    member = tarfile.TarInfo(f"source/{path}")
+    member.type = tarfile.SYMTYPE
+    member.linkname = target
+    member.mode = 0o777
+    return member
+
+
+def store_source_archive(
+    organization, files, paths, name: str, *, links: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
     Returns the descriptor the caller echoes to the client, all but its
@@ -13736,9 +13809,16 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
                 status_code=400,
             )
         members[relative] = uploaded
+    links = links or {}
+    validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        for relative in sorted(members, key=path_order):
+        for relative in sorted([*members, *links], key=path_order):
+            if relative in links:
+                target = links[relative]
+                fingerprint.add_symlink(relative, target)
+                tar.addfile(source_link_member(relative, target))
+                continue
             data = members[relative].read()
             fingerprint.add(relative, data)
             total += len(data)

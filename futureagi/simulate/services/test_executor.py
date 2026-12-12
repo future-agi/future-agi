@@ -285,6 +285,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.run_test import CreateCallExecution
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.models.simulator_agent import (
     SimulatorAgent,
     run_test_simulator_agent_scope,
@@ -833,7 +834,7 @@ class TestExecutor:
             for scenario_id in scenario_ids:
                 try:
                     scenario = Scenarios.objects.get(
-                        id=scenario_id, organization=run_test.organization
+                        run_test_scenario_scope(run_test), id=scenario_id
                     )
                     scenario_objects[scenario_id] = scenario
 
@@ -5518,7 +5519,11 @@ class TestExecutor:
             # )
             scenario_ids = call_execution.test_execution.scenario_ids or []
             scenario_column_order_qs = (
-                Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+                Scenarios.objects.filter(
+                    run_test_scenario_scope(call_execution.test_execution.run_test),
+                    id__in=scenario_ids,
+                    deleted=False,
+                )
                 .select_related("dataset")
                 .values_list("dataset__column_order", flat=True)
                 if scenario_ids
@@ -5638,7 +5643,10 @@ class TestExecutor:
                                 column_dataset_name = column.dataset.name
                                 # Find which scenario uses this dataset
                                 column_scenario = Scenarios.objects.get(
-                                    dataset=column.dataset
+                                    run_test_scenario_scope(
+                                        call_execution.test_execution.run_test
+                                    ),
+                                    dataset=column.dataset,
                                 )
                                 if column_scenario:
                                     column_scenario_name = column_scenario.name
@@ -5649,7 +5657,11 @@ class TestExecutor:
                         test_scenarios = (
                             list(
                                 Scenarios.objects.filter(
-                                    id__in=scenario_ids, deleted=False
+                                    run_test_scenario_scope(
+                                        call_execution.test_execution.run_test
+                                    ),
+                                    id__in=scenario_ids,
+                                    deleted=False,
                                 ).values_list("name", flat=True)
                             )
                             if scenario_ids

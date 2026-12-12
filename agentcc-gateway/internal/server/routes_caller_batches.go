@@ -89,6 +89,9 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		})
 		return
 	}
+	if writeBatchOutcomeUnknown(w, err) {
+		return
+	}
 	if err != nil {
 		writeBatchStateUnavailable(w, "the batch could not be stored, so none of it ran; submit it again shortly")
 		return

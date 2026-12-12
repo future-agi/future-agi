@@ -280,6 +280,21 @@ describe("PricingPage", () => {
     });
   });
 
+  it("states that storage is billed monthly on the data ingested", async () => {
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    // The amount pattern accepts the real "$2" and this file's mocked "$2.0000".
+    expect(
+      await screen.findByText(
+        /^Storage is billed monthly on the data ingested\. The first 50 GB each month are included; above that, tiered rates start at \$2(\.0+)? per GB\.$/,
+      ),
+    ).toBeInTheDocument();
+    // Each of the three storage tiers shows its rate per GB ingested per month.
+    expect(screen.getAllByText("per GB/mo")).toHaveLength(3);
+    expect(screen.queryByText("per GB")).not.toBeInTheDocument();
+  });
+
   it("renders custom pricing from the v2 camelCase contract", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -315,6 +330,10 @@ describe("PricingPage", () => {
     expect(screen.getByText("Your plan features")).toBeInTheDocument();
     expect(screen.getByText("Your pricing tiers")).toBeInTheDocument();
     expect(screen.queryByText("Choose your tier")).not.toBeInTheDocument();
+    // As above: the real "$1.25" or this file's mocked "$1.2500".
+    expect(screen.getByText(/per GB\/mo/)).toHaveTextContent(
+      /^\$1\.25(0+)? per GB\/mo$/,
+    );
   });
 
   it("renders RL Environments & Simulate pricing without markup multipliers and keeps 0.0% markup scoped to AI Gateway", async () => {

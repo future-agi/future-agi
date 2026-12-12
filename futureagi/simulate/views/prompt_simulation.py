@@ -18,6 +18,7 @@ from accounts.utils import get_request_organization
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from simulate.models import RunTest, Scenarios, SimulateEvalConfig
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.serializers.prompt_simulation import (
     ExecutePromptSimulationRequestSerializer,
     ExecutePromptSimulationResponseSerializer,
@@ -603,9 +604,12 @@ class ExecutePromptSimulationView(APIView):
             ]
             select_all = validated.get("select_all", False)
 
-            # Get all available scenario IDs linked to this run test
+            # Get all available scenario IDs linked to this run test, inside the
+            # organization and workspace scope its runs load scenarios from
             all_scenario_ids = list(
-                run_test.scenarios.filter(deleted=False).values_list("id", flat=True)
+                run_test.scenarios.filter(
+                    run_test_scenario_scope(run_test), deleted=False
+                ).values_list("id", flat=True)
             )
 
             # Determine which scenarios to execute
@@ -624,6 +628,14 @@ class ExecutePromptSimulationView(APIView):
                     ]
             else:
                 if scenario_ids:
+                    # A run executes only scenarios attached to this run test.
+                    attached_ids = {
+                        str(scenario_id) for scenario_id in all_scenario_ids
+                    }
+                    if not set(scenario_ids) <= attached_ids:
+                        return self.gm.not_found(
+                            "One or more selected scenarios are not attached to this run test."
+                        )
                     final_scenario_ids = scenario_ids
                 else:
                     # Run on all linked scenarios

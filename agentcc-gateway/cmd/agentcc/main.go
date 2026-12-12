@@ -446,10 +446,16 @@ func main() {
 	// Per-concern wiring (wiring_<concern>.go), in wiringOrder. Each init may
 	// add the pipeline plugins it owns and register work for once the server
 	// is built.
+	// The state stores (files, responses, async jobs, MCP sessions, A2A
+	// tasks) share one circuit breaker of their own on redisClient's pool, so
+	// their failures do not open the breaker credits, budgets and rate limits
+	// depend on.
+	stateRedis := redisClient.WithOwnBreaker()
 	wiring := &wiringDeps{
 		cfg:            cfg,
 		registry:       registry,
 		redis:          redisClient,
+		stateRedis:     stateRedis,
 		keyStore:       keyStore,
 		catalogStore:   catalogStore,
 		catalogSources: catalogSources,
@@ -587,7 +593,7 @@ func main() {
 	// remembered until the normal shutdown path owns the connected clients.
 	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
-	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient)
+	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	if spendSeed != nil {
