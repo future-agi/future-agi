@@ -247,6 +247,9 @@ func (h *Handlers) resultNetworkAdmission(r *http.Request, caller *asyncCallerIn
 func (h *Handlers) queuedOrgProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, string, error) {
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if rc.Metadata["provider_locked"] == "true" {
+		if rc.Model == "" {
+			rc.Model = model
+		}
 		lockTarget := rc.Metadata["provider_lock_target"]
 		p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
 		if err != nil {
