@@ -91,14 +91,14 @@ describe("GuardrailCheckDialog action", () => {
   };
   const actionSelect = () => screen.getByRole("combobox", { name: "Action" });
 
-  it("offers Block, Warn, Mask, and Log for a PII rule", async () => {
+  it("offers Block, Warn, and Log for a PII rule when Mask is not active on the gateway", async () => {
     renderDialog(pii);
 
     expect(actionSelect()).toHaveTextContent("Block");
     await userEvent.click(actionSelect());
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Block", "Warn", "Mask", "Log"]);
+    ).toEqual(["Block", "Warn", "Log"]);
     expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
   });
 
