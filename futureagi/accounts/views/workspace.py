@@ -762,6 +762,26 @@ class WorkspaceManagementView(APIView):
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
 
+        # The workspace's gateway keys are revoked first, each recorded as soon as
+        # the gateway confirms it, so none keeps working once the workspace is gone.
+        # When the gateway does not confirm one, nothing below runs and the delete
+        # can be retried.
+        from agentcc.services.auth_bridge import retire_workspace_keys
+        from agentcc.services.gateway_client import GatewayClientError
+
+        try:
+            retire_workspace_keys(workspace)
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_gateway_keys_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
+            )
+            return self._gm.bad_request(
+                "The workspace's gateway keys could not be revoked, so the "
+                "workspace was not deleted. Try again."
+            )
+
         # Both writes land together or not at all, so a failure part way never
         # leaves active memberships in an inactive workspace.
         with transaction.atomic():
