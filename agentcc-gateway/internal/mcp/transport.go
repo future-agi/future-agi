@@ -32,6 +32,19 @@ type Transport interface {
 
 // --- HTTP Transport ---
 
+// httpStatusError records a non-200 HTTP response from an upstream MCP server.
+// Error preserves the caller-redacted body format for transport callers, while
+// statusCode allows operator log sites to log error class and status instead of
+// whole upstream bodies.
+type httpStatusError struct {
+	statusCode int
+	body       string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("http %d: %s", e.statusCode, e.body)
+}
+
 // HTTPTransport communicates with an MCP server over Streamable HTTP.
 type HTTPTransport struct {
 	client    *http.Client
@@ -115,7 +128,10 @@ func (t *HTTPTransport) Send(ctx context.Context, msg *Message) (*Message, error
 	// callers are told, so the gateway's configured credentials and any in a
 	// URL are removed here.
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, models.ReadForCaller(resp.Body, 4096))
+		return nil, &httpStatusError{
+			statusCode: resp.StatusCode,
+			body:       models.ReadForCaller(resp.Body, 4096),
+		}
 	}
 
 	var result Message
