@@ -80096,6 +80096,10 @@
             "type": "string",
             "enum": [
               "reading",
+              "reading_sources",
+              "applying_sources",
+              "source_failed",
+              "needs_review",
               "awaiting_approval",
               "needs_input",
               "building",
@@ -194652,6 +194656,10 @@
           "type": "string",
           "enum": [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
@@ -196909,6 +196917,10 @@
           "type": "string",
           "enum": [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
@@ -197810,6 +197822,10 @@
     "HarnessEnvironmentStatusCounts": {
       "required": [
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
         "awaiting_approval",
         "needs_input",
         "building",
@@ -197821,6 +197837,22 @@
       "properties": {
         "reading": {
           "title": "Reading",
+          "type": "integer"
+        },
+        "reading_sources": {
+          "title": "Reading sources",
+          "type": "integer"
+        },
+        "applying_sources": {
+          "title": "Applying sources",
+          "type": "integer"
+        },
+        "source_failed": {
+          "title": "Source failed",
+          "type": "integer"
+        },
+        "needs_review": {
+          "title": "Needs review",
           "type": "integer"
         },
         "awaiting_approval": {
