@@ -23,6 +23,7 @@ const CAMEL_TO_SNAKE = {
   userId: "user_id",
   sessionId: "session_id",
   apiKeyId: "api_key_id",
+  accountPoolId: "account_pool_id",
 };
 
 // Keys that are NOT content filters (excluded from active filter count).

@@ -146,17 +146,19 @@ const CacheStatusView = ({ config, gatewayId }) => {
               data-testid="gateway-cache-runtime-notice"
               sx={{ mb: 1.5 }}
             >
-              Gateway response caching requires{" "}
+              Response caching is off on this gateway. Organization cache
+              settings take effect only after an operator enables{" "}
               <code>cache.enabled: true</code> in the gateway config referenced
-              by <code>AGENTCC_CONFIG_PATH</code>.{" "}
+              by <code>AGENTCC_CONFIG_PATH</code> (see{" "}
               <Link
                 href={CACHE_SETUP_DOCS_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="gateway-cache-docs-link"
               >
-                Gateway response cache setup guide
+                INSTALLATION.md#gateway-response-cache
               </Link>
+              ).
             </Alert>
             {!cache?.enabled && (
               <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
@@ -170,8 +172,8 @@ const CacheStatusView = ({ config, gatewayId }) => {
                   color="text.secondary"
                   textAlign="center"
                 >
-                  Cache is not enabled. Configure cache to reduce latency and
-                  costs by caching repeated LLM responses.
+                  Configure your organization&apos;s cache defaults so they apply
+                  as soon as gateway caching is enabled.
                 </Typography>
                 <Button
                   variant="outlined"
@@ -179,7 +181,7 @@ const CacheStatusView = ({ config, gatewayId }) => {
                   onClick={() => setEditorOpen(true)}
                   startIcon={<Iconify icon="solar:add-linear" width={20} />}
                 >
-                  Enable Cache
+                  Configure Org Cache
                 </Button>
               </Stack>
             )}
