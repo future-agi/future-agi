@@ -27,3 +27,5 @@ declare module "react-syntax-highlighter/dist/esm/languages/prism/*" {
   const grammar: PrismGrammar;
   export default grammar;
 }
+
+// Declarations only: the build emits no code for this file.
