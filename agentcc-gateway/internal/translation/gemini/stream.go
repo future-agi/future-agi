@@ -25,6 +25,17 @@ func (t *Translator) StreamEventsFromCanonical(
 	ctx context.Context,
 	chunks <-chan models.StreamChunk,
 ) (<-chan []byte, <-chan error) {
+	return t.StreamEventsFromCanonicalWithProviderErrors(ctx, chunks, nil)
+}
+
+// StreamEventsFromCanonicalWithProviderErrors owns the provider error channel
+// while translating. Forward a failure separately so the caller can drain
+// real events, but never synthesize a function call from an interrupted stream.
+func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
+	ctx context.Context,
+	chunks <-chan models.StreamChunk,
+	providerErrors <-chan error,
+) (<-chan []byte, <-chan error) {
 	outCh := make(chan []byte, 32)
 	errCh := make(chan error, 1)
 
@@ -39,13 +50,32 @@ func (t *Translator) StreamEventsFromCanonical(
 			toolArgs: make(map[int]*toolCallAccum),
 		}
 
+		var providerErr error
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case err, ok := <-providerErrors:
+				if !ok || err != nil {
+					providerErrors = nil
+					providerErr = err
+				}
 			case chunk, ok := <-chunks:
 				if !ok {
-					// Stream ended — flush any buffered state.
+					// Providers send an error before closing chunks. Check it
+					// here too, in case this select took the close first.
+					select {
+					case providerErr = <-providerErrors:
+					default:
+					}
+					if providerErr != nil {
+						errCh <- providerErr
+						return
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					// Only a clean end can complete the buffered tool call.
 					if events := state.flush(); len(events) > 0 {
 						for _, ev := range events {
 							select {

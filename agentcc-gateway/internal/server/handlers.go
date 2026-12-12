@@ -1965,7 +1965,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// callCtx bounds an attempt only until its first chunk. The stream itself
 	// lives on the request context: failover cancels callCtx as soon as the
 	// attempt returns, which would otherwise end the stream after one chunk.
-	openStream := func(callCtx context.Context, callProvider providers.Provider) error {
+	openStream := func(callCtx context.Context, callProvider providers.Provider, routed bool) error {
 		if err := h.reAdmitChangedInspection(callCtx, rc); err != nil {
 			return routing.RejectDispatch(err)
 		}
@@ -1980,7 +1980,15 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			return err
 		}
 
-		chunk, err := waitForFirstStreamChunk(callCtx, candidateChunks, candidateErrCh)
+		// Only routed attempts can switch providers before headers. On a
+		// direct stream, deliver buffered output and then its terminal error.
+		var chunk *models.StreamChunk
+		var err error
+		if routed {
+			chunk, err = waitForFirstStreamChunk(callCtx, candidateChunks, candidateErrCh)
+		} else {
+			chunk, candidateErrCh, err = waitForFirstStreamChunkWithErrCh(callCtx, candidateChunks, candidateErrCh)
+		}
 		if err != nil {
 			h.recordProviderOutcome(callCtx, callProvider, time.Since(start), err)
 			cancelAndDrainStream(attemptCancel, candidateChunks)
@@ -2010,7 +2018,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if err != nil {
 			return err
 		}
-		err = openStream(callCtx, p)
+		err = openStream(callCtx, p, false)
 		if err != nil {
 			admitted.Complete(callCtx, err)
 		} else {
@@ -2045,7 +2053,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					rc.Request.Model = originalModel
 					rc.Flags.FallbackAccessGroupModel = originalGroupModel
 				}
-				return openStream(callCtx, p)
+				return openStream(callCtx, p, true)
 			}, &lease)
 			if err != nil {
 				return tryModelFallbacks(err)
@@ -2336,7 +2344,43 @@ func (h *Handlers) buildStreamingMetadataChunk(rc *models.RequestContext, stream
 	}
 }
 
+// Routed chat can still fail over before it commits headers. A provider that has
+// already reported failure is not a usable attempt, even with buffered text.
 func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, error) {
+	first, remaining, err := waitForFirstStreamChunkWithErrCh(ctx, chunks, errCh)
+	if err == nil {
+		if queued := pendingStreamOutcome(remaining); queued != nil {
+			return nil, queued
+		}
+	}
+	return first, err
+}
+
+// waitForFirstStreamChunkWithErrCh waits for the first chunk or a startup error.
+// If an error is observed while a chunk is already buffered on chunks, the
+// stream has produced output: it returns that chunk, an error channel still
+// carrying any saved terminal error, and a nil startup error so the caller
+// forwards and accounts for the queued output before reporting the error.
+func waitForFirstStreamChunkWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, <-chan error, error) {
+	// Handle a queued failure exactly like one selected while waiting. A
+	// provider queues its output before its terminal error.
+	onError := func(err error) (*models.StreamChunk, <-chan error, error) {
+		select {
+		case chunk, ok := <-chunks:
+			if ok {
+				saved := make(chan error, 1)
+				saved <- err
+				close(saved)
+				return &chunk, saved, nil
+			}
+		default:
+		}
+		return nil, errCh, err
+	}
+	if err := pendingStreamOutcome(errCh); err != nil {
+		return onError(err)
+	}
+
 	for {
 		select {
 		case chunk, ok := <-chunks:
@@ -2344,21 +2388,21 @@ func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChu
 				// A provider sends its error before it closes chunks, and
 				// sends none once ctx is done; see closedStreamError.
 				if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil {
-					return nil, outcome.err
+					return nil, errCh, outcome.err
 				}
-				return nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
+				return nil, errCh, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
 			}
-			return &chunk, nil
+			return &chunk, errCh, nil
 		case err, ok := <-errCh:
 			if !ok {
 				errCh = nil
 				continue
 			}
 			if err != nil {
-				return nil, err
+				return onError(err)
 			}
 		case <-ctx.Done():
-			return nil, closedStreamOutcome(ctx, errCh).err
+			return nil, errCh, closedStreamOutcome(ctx, errCh).err
 		}
 	}
 }
