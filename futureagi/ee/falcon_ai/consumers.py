@@ -1015,11 +1015,15 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         try:
             # Build ToolContext
+            organization_wide = (
+                self.workspace is None and await self._has_global_workspace_access()
+            )
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
                 support_session=bool(self.scope.get("support_session")),
+                organization_wide=organization_wide,
             )
 
             # Resolve skill from DB if skill_id provided
