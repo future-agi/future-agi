@@ -229,9 +229,20 @@ def test_monitor_delivery_credential_backfill_expand_contract_and_idempotency():
         metric_type="error_rate",
         organization=org,
         threshold_operator="greater_than",
-        slack_webhook_url="https://hooks.slack.com/services/T000/B000/legacy",
-        webhook_url="https://alerts.example.invalid/hook/legacy",
     )
+    # Current ORM writes encrypt both fields; seed the pre-upgrade values directly.
+    table = connection.ops.quote_name(UserAlertMonitor._meta.db_table)
+    pk_col = connection.ops.quote_name(UserAlertMonitor._meta.pk.column)
+    with connection.cursor() as cur:
+        cur.execute(
+            f"UPDATE {table} SET slack_webhook_url = %s, webhook_url = %s "
+            f"WHERE {pk_col} = %s",
+            [
+                "https://hooks.slack.com/services/T000/B000/legacy",
+                "https://alerts.example.invalid/hook/legacy",
+                m_plain.pk,
+            ],
+        )
     m_empty = UserAlertMonitor.objects.create(
         name="Empty Delivery Monitor",
         metric_type="latency",
@@ -271,8 +282,6 @@ def test_monitor_delivery_credential_backfill_expand_contract_and_idempotency():
     )
     assert res1 == {"monitor_rows_encrypted": 1, "status": "encrypted"}
 
-    table = connection.ops.quote_name(UserAlertMonitor._meta.db_table)
-    pk_col = connection.ops.quote_name(UserAlertMonitor._meta.pk.column)
     with connection.cursor() as cur:
         cur.execute(
             f"SELECT {pk_col}, slack_webhook_url, webhook_url FROM {table} "

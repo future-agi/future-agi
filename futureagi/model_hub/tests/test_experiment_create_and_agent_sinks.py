@@ -204,14 +204,11 @@ class TestAgentSinkAndExperimentCreateV2Integration:
         graph_version = GraphVersion.objects.create(
             graph=graph,
             version_number=1,
-            status=GraphVersionStatus.PUBLISHED,
-            created_by=user,
+            status=GraphVersionStatus.ACTIVE,
         )
         graph_execution = GraphExecution.objects.create(
             graph_version=graph_version,
             input_payload={"query": "hi"},
-            organization=org,
-            workspace=workspace,
         )
 
         register_sink("cell", CellOutputSink())
@@ -250,6 +247,7 @@ class TestAgentSinkAndExperimentCreateV2Integration:
             SourceChoices,
         )
         from model_hub.models.develop_dataset import Column, Dataset, Row
+        from model_hub.models.evals_metric import EvalTemplate
         from model_hub.models.experiments import ExperimentsTable
         from model_hub.models.run_prompt import PromptTemplate, PromptVersion
         from tfc.middleware.workspace_context import set_workspace_context
@@ -291,6 +289,16 @@ class TestAgentSinkAndExperimentCreateV2Integration:
             template_version="v1",
             prompt_config_snapshot=[{"role": "user", "content": "{{input}}"}],
         )
+        eval_template = EvalTemplate.objects.create(
+            name="structured-output-json",
+            organization=org,
+            workspace=workspace,
+            config={
+                "eval_type_id": "IsJson",
+                "required_keys": ["text"],
+                "output": "Pass/Fail",
+            },
+        )
 
         client = WorkspaceAwareAPIClient()
         client.force_authenticate(user=user)
@@ -306,6 +314,13 @@ class TestAgentSinkAndExperimentCreateV2Integration:
                         "prompt_id": str(template.id),
                         "prompt_version": str(prompt_version.id),
                         "model": "gpt-4o",
+                    }
+                ],
+                "user_eval_metrics": [
+                    {
+                        "template_id": str(eval_template.id),
+                        "name": eval_template.name,
+                        "config": {"mapping": {"text": "output"}},
                     }
                 ],
             }

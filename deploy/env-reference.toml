@@ -563,6 +563,12 @@ which Standalone's app image leaves out; see
     setups = ["S", "D", "H"]
     text = "Advanced: clock skew tolerated when checking a license's validity window."
 
+    [[part.section.row]]
+    keys = ["AUTO_START_BILLING_CONSUMER"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "Starts the singleton Temporal billing consumer workflow when the default worker boots so Redis usage events are processed automatically. Set to `false` to disable automatic startup; on OSS or deployments without EE usage billing it is a no-op."
+
   [[part.section]]
   heading = "Agent simulations in hosted sandboxes"
   body = '''
@@ -1200,7 +1206,7 @@ Distributed's `backend` read them too.
   heading = "Deployment telemetry"
   body = '''
 Deployment telemetry is **off** by default (opt-in via `FUTURE_AGI_ANALYTICS=true`).
-When enabled, it sends only version and usage counts—never traces, prompts,
+When enabled, it sends only version and usage counts, never traces, prompts,
 completions, datasets or any other content, and org/workspace identifiers are
 pseudonymized. What it sends and how to control it:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).

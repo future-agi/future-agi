@@ -187,6 +187,46 @@ CurrentPeriodSummary.propTypes = {
 
 // ── Invoice History ────────────────────────────────────────────────────────
 
+const PLAN_DISPLAY_LABELS = {
+  free: "Free",
+  developer: "Developer",
+  payg: "PAYG",
+  team: "Team",
+  boost: "Boost",
+  business: "Business",
+  scale: "Scale",
+  enterprise: "Enterprise",
+  custom: "Custom",
+};
+
+function formatPlanLabel(planKey) {
+  if (!planKey || typeof planKey !== "string") return "";
+  const trimmed = planKey.trim();
+  if (!trimmed) return "";
+  const normalized = trimmed.toLowerCase();
+  if (PLAN_DISPLAY_LABELS[normalized]) {
+    return PLAN_DISPLAY_LABELS[normalized];
+  }
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function formatInvoicePlans(inv, detail = null) {
+  const rawPlans =
+    Array.isArray(detail?.plans) && detail.plans.length > 0
+      ? detail.plans
+      : Array.isArray(inv?.plans) && inv.plans.length > 0
+        ? inv.plans
+        : null;
+  if (rawPlans) {
+    const labels = rawPlans.map(formatPlanLabel).filter(Boolean);
+    if (labels.length > 0) {
+      return labels.join(" → ");
+    }
+  }
+  const single = formatPlanLabel(detail?.plan ?? inv?.plan);
+  return single || "—";
+}
+
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
   const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
@@ -197,6 +237,14 @@ function InvoiceRow({ inv }) {
     select: (res) => res.data?.result,
     enabled: expanded,
   });
+
+  const planDisplay = formatInvoicePlans(inv, detail);
+  const effectivePlans =
+    Array.isArray(detail?.plans) && detail.plans.length > 0
+      ? detail.plans
+      : Array.isArray(inv?.plans) && inv.plans.length > 0
+        ? inv.plans
+        : [];
 
   return (
     <>
@@ -223,8 +271,12 @@ function InvoiceRow({ inv }) {
           </Typography>
         </TableCell>
         <TableCell>
-          <Typography variant="body2" color="text.primary">
-            {inv.plan}
+          <Typography
+            variant="body2"
+            color={planDisplay === "—" ? "text.secondary" : "text.primary"}
+            data-testid={`invoice-plan-${inv.id}`}
+          >
+            {planDisplay}
           </Typography>
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
@@ -263,6 +315,17 @@ function InvoiceRow({ inv }) {
         >
           <Collapse in={expanded} timeout="auto" unmountOnExit>
             <Box sx={{ py: 2, px: 1 }}>
+              {effectivePlans.length > 1 && (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  display="block"
+                  mb={1}
+                  data-testid={`invoice-proration-plans-${inv.id}`}
+                >
+                  Plan transition: {planDisplay}
+                </Typography>
+              )}
               {isFetching ? (
                 <Skeleton variant="rounded" height={60} />
               ) : detail?.line_items?.length > 0 ? (
@@ -358,6 +421,7 @@ InvoiceRow.propTypes = {
     period_start: PropTypes.string,
     period_end: PropTypes.string,
     plan: PropTypes.string,
+    plans: PropTypes.arrayOf(PropTypes.string),
     total: PropTypes.number,
     status: PropTypes.string,
     stripe_pdf_url: PropTypes.string,

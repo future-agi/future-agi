@@ -62,15 +62,28 @@ _SETTLED_EXECUTION_STATUSES = frozenset(
 logger = logging.getLogger(__name__)
 
 
+SIMULATION_CREDIT_USD = Decimal("0.01")
+SIMULATION_CREDITS_PER_USD = Decimal("100")
+
+
 def credits_decimal(usd: Decimal | int | float | None) -> Decimal:
-    """Convert list-rate US dollars to credits as an exact 2-decimal Decimal (1 credit = $0.01)."""
+    """Convert US dollars to simulation credits as an exact 2-decimal Decimal (1 simulation credit = $0.01; 100 simulation credits = $1.00)."""
     quantized_usd = Decimal(str(usd or 0)).quantize(Decimal("0.0001"))
-    return (quantized_usd * Decimal("100")).quantize(Decimal("0.01"))
+    return (quantized_usd * SIMULATION_CREDITS_PER_USD).quantize(Decimal("0.01"))
 
 
 def credits_of(usd: Decimal | int | float | None) -> float:
-    """Convert list-rate US dollars to credits at list rates (1 credit = $0.01)."""
+    """Convert US dollars to simulation credits (1 simulation credit = $0.01; 100 simulation credits = $1.00)."""
     return float(credits_decimal(usd))
+
+
+def usd_from_simulation_credits(
+    credits: Decimal | int | float | None,
+) -> Decimal:
+    """Convert simulation credits ($0.01 each) back to exact US dollars (Pricing V2 $1.00 credit scale)."""
+    return (Decimal(str(credits or 0)) * SIMULATION_CREDIT_USD).quantize(
+        Decimal("0.0001")
+    )
 
 
 def workspace_max_run_credits(workspace_id: Any) -> int | None:

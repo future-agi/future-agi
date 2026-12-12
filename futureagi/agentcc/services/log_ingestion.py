@@ -15,6 +15,21 @@ logger = structlog.get_logger(__name__)
 # The codes the gateway sets on a request a budget refused.
 BUDGET_ERROR_CODES = frozenset({"budget_exceeded", "org_budget_exceeded"})
 
+# Internal retention/control metadata keys that callers must never be able to
+# inject via x-agentcc-metadata or request body metadata.
+RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode"})
+
+
+def _sanitize_entry_metadata(metadata):
+    """Return a copy of entry metadata with reserved control keys stripped."""
+    if not isinstance(metadata, dict):
+        return {}
+    return {
+        k: v
+        for k, v in metadata.items()
+        if str(k).strip().lower() not in RESERVED_LOG_METADATA_KEYS
+    }
+
 
 def _monitor_only(entry):
     """True when every guardrail result is a Monitor-mode key-policy match.
@@ -530,12 +545,13 @@ def _gateway_log_storage_mode(org) -> str:
 
 
 def _entry_marked_zdr_off(entry) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    meta = entry.get("metadata")
-    return isinstance(meta, dict) and (
-        str(meta.get("gateway_log_storage_mode") or "").strip().lower() == "off"
-    )
+    """Deprecated untrusted metadata flag check — always returns False.
+
+    Log storage suppression is controlled strictly by the organization's
+    authoritative policy (``_gateway_log_storage_mode(org) == "off"``), never
+    by caller-supplied request metadata.
+    """
+    return False
 
 
 def _classify_cache_hit(entry) -> str:
@@ -611,7 +627,7 @@ def _ingest_org_logs(org, logs):
     entries = []
     skipped_entries = []
     for entry in logs:
-        if zdr_off or _entry_marked_zdr_off(entry):
+        if zdr_off:
             if isinstance(entry, dict):
                 skipped_entries.append(entry)
             continue
@@ -652,7 +668,7 @@ def _ingest_org_logs(org, logs):
                 user_id=entry.get("user_id", ""),
                 session_id=_sanitize_session_id(entry.get("session_id", "")),
                 routing_strategy=entry.get("routing_strategy", ""),
-                metadata=metadata,
+                metadata=_sanitize_entry_metadata(metadata),
                 request_body=_truncate_json(entry.get("request_body")),
                 response_body=_truncate_json(entry.get("response_body")),
                 request_headers=_sanitize_headers(entry.get("request_headers")),
