@@ -512,17 +512,51 @@ def check_catalog_secret(
     return _placed_problem(url, pushed)
 
 
-def host_selector_problem(value, hosts, ports):
+_BLOCKED_SELF_HOSTED_HOSTS = frozenset(
+    {
+        "moodledemo.net",
+        "ci.jenkins.io",
+        "meta.discourse.org",
+        "dev.coder.com",
+        "registry.goharbor.io",
+        "try.access.worldpay.com",
+        "codeberg.org",
+    }
+)
+
+
+def _is_blocked_self_hosted_target(host):
+    """Whether ``host`` names a public demo, sandbox, or placeholder target
+    (mirrors credtemplate.isBlockedSelfHostedTarget)."""
+    if (
+        host == "localhost"
+        or host.endswith(".test")
+        or host.endswith(".invalid")
+        or host.endswith(".localhost")
+    ):
+        return False
+    if host in _BLOCKED_SELF_HOSTED_HOSTS or host.endswith(".moodledemo.net"):
+        return True
+    for label in host.split("."):
+        if (
+            label in ("demo", "sandbox", "example")
+            or label.startswith("demo-")
+            or label.startswith("sandbox-")
+            or label.startswith("your-")
+        ):
+            return True
+    return False
+
+
+def host_selector_problem(value, hosts, ports, *, self_hosted=False):
     """Why ``value`` is not an acceptable value of a host selector, or None
-    (credtemplate's CheckHostSelector, rule for rule): the customer's own host
-    (a Weaviate cluster URL, a Saleor API URL), sent only when it is the
-    vendor's. https in lower case and nothing else; no user info, query,
-    fragment, backslash or percent escape; no port unless ``ports`` lists it;
-    a DNS name, not an IP literal, with no trailing dot or empty label,
-    compared in lower case as an A-label (a non-ASCII host is refused: an IDNA
-    name is written as its xn-- form); a host equal to one of ``hosts`` or a
-    subdomain of one on a label boundary; a path of unreserved characters
-    with no "." or ".." segment. The reason names the rule, never a part of
+    (credtemplate's CheckHostSelectorRule, rule for rule): the customer's own
+    host (a Weaviate cluster URL, a Saleor API URL, or a self-hosted Harbor /
+    Prometheus / Backstage / Orthanc / Moodle instance URL). When
+    ``self_hosted`` is True, any customer-owned multi-label lower-case ASCII
+    HTTPS DNS hostname is accepted while IP literals and public demo, sandbox,
+    or placeholder hosts are refused; otherwise the host must match one of
+    ``hosts`` on a label boundary. The reason names the rule, never a part of
     the value."""
     if not value.startswith("https://"):
         return "is not an https URL (https://, in lower case)"
@@ -549,7 +583,15 @@ def host_selector_problem(value, hosts, ports):
             "has a host that is not a lower-case DNS name (write an IDNA name "
             "as its xn-- form)"
         )
-    if not any(host == h or host.endswith("." + h) for h in hosts):
+    if self_hosted:
+        if "." not in host:
+            return "must name a fully qualified domain name for a self-hosted instance"
+        if _is_blocked_self_hosted_target(host):
+            return (
+                "targets a public demo, sandbox, or placeholder host and "
+                "cannot receive credentials"
+            )
+    elif not any(host == h or host.endswith("." + h) for h in hosts):
         return f"is not on the vendor's domains ({', '.join(hosts)})"
     if not _HOST_PATH.fullmatch(path):
         return "has a path that is not made of unreserved characters"
@@ -558,12 +600,12 @@ def host_selector_problem(value, hosts, ports):
     return None
 
 
-def rest_host_selector_problem(value, hosts, ports):
+def rest_host_selector_problem(value, hosts, ports, *, self_hosted=False):
     """Why ``value`` is not an acceptable host of a REST provider, or None:
     ``host_selector_problem``'s rules, and the value is exactly
     ``https://<host>[:port]`` in lower case, with no path (a trailing slash
     is one too). The reason names the rule, never a part of the value."""
-    reason = host_selector_problem(value, hosts, ports)
+    reason = host_selector_problem(value, hosts, ports, self_hosted=self_hosted)
     if reason:
         return reason
     if value != value.lower():
@@ -599,7 +641,9 @@ def _declaration_problem(declared, ref):
                 f"{ref} declares the customer-set part {d.where} {d.name} as a "
                 "secret, or with a value or a prefix",
             )
-        if d.kind == HOST_SELECTOR and (not customer or not d.hosts):
+        if d.kind == HOST_SELECTOR and (
+            not customer or (not d.hosts and d.host_match != "self_hosted")
+        ):
             return (
                 CATALOG_REF_FIELD,
                 f"{ref} declares the host selector {d.where} {d.name} as other "
@@ -746,7 +790,12 @@ def _resolve(pushed, declared, ref, typ=None, part_values=None):
                     "printable ASCII characters without a space",
                 )
             if d.kind == HOST_SELECTOR:
-                reason = host_selector_problem(value, d.hosts, d.ports)
+                reason = host_selector_problem(
+                    value,
+                    d.hosts,
+                    d.ports,
+                    self_hosted=(d.host_match == "self_hosted"),
+                )
                 if reason:
                     return PART_VALUES_FIELD, f"the value of {d.name} {reason}"
             bad = _check_part(d.where, d.name, value, d.prefix)
