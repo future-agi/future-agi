@@ -378,7 +378,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         return qs.order_by("-created_at")
 
-    @validated_request(query_serializer=ScoreListQuerySerializer)
+    @validated_request(
+        query_serializer=ScoreListQuerySerializer,
+        framework_query_params=("page", "limit"),
+    )
     def list(self, request, *args, **kwargs):
         self._validated_score_list_query = request.validated_query_data
         return super().list(request, *args, **kwargs)
@@ -1021,7 +1024,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             request.organization
         ) in (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
         if score.annotator_id != request.user.pk and not is_owner_or_admin:
-            return self._gm.bad_request(
+            return self._gm.forbidden_response(
                 "You do not have permission to delete this score."
             )
 

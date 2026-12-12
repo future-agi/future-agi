@@ -33,8 +33,11 @@ ANNOTATION_DIGEST = "annotation_digest"
 ANNOTATION_DISCUSSION = "annotation_discussion"
 AUTOMATION_RULE_RUNS = "automation_rule_runs"
 EPOCH_COMPLETION = "epoch_completion"
+ERROR_FEED_ALERTS = "error_feed_alerts"
 INTEGRATION_ERRORS = "integration_errors"
 MONITOR_ALERTS = "monitor_alerts"
+
+SCOPED_CATEGORIES = frozenset({MONITOR_ALERTS, ERROR_FEED_ALERTS})
 
 # Category -> the words used on the unsubscribe page ("Stop <label> to ...").
 CATEGORY_LABELS = {
@@ -42,6 +45,7 @@ CATEGORY_LABELS = {
     ANNOTATION_DISCUSSION: "annotation comment and review emails",
     AUTOMATION_RULE_RUNS: "automation rule run emails",
     EPOCH_COMPLETION: "Epoch completion emails",
+    ERROR_FEED_ALERTS: "alert emails for this Error Feed rule",
     INTEGRATION_ERRORS: "integration error emails",
     MONITOR_ALERTS: "alert emails for this monitor",
 }
@@ -98,7 +102,7 @@ def read_token(token: str) -> Link | None:
     email, category = payload.get("e"), payload.get("c")
     if not email or category not in CATEGORY_LABELS:
         return None
-    if category == MONITOR_ALERTS and not payload.get("s"):
+    if category in SCOPED_CATEGORIES and not payload.get("s"):
         return None
     return Link(email, category, payload.get("s"), payload.get("u"))
 
@@ -144,7 +148,7 @@ def recipient_links(recipients, category: str, scope: str | None = None):
         address = (recipient or "").strip()
         if address and address.lower() not in addresses:
             addresses[address.lower()] = address
-    if category == MONITOR_ALERTS:
+    if category in SCOPED_CATEGORIES:
         return [Link(a, category, scope) for a in addresses.values()]
 
     users = _users_for_emails(list(addresses.values()))
@@ -224,11 +228,15 @@ def _opted_out(user, category: str) -> bool:
 
 def describe(link: Link) -> str:
     """What the link turns off, for the page: the category, and for a
-    monitor alert the monitor's name."""
+    monitor or Error Feed alert the rule's name."""
     if link.category == MONITOR_ALERTS:
         monitor = _monitor(link.scope)
         if monitor is not None and monitor.name:
             return f"alert emails for the monitor \u201c{monitor.name}\u201d"
+    if link.category == ERROR_FEED_ALERTS:
+        rule = _feed_alert_rule(link.scope)
+        if rule is not None and rule.name:
+            return f"alert emails for the Error Feed rule \u201c{rule.name}\u201d"
     return CATEGORY_LABELS[link.category]
 
 
@@ -239,14 +247,21 @@ def is_subscribed(link: Link) -> bool:
         return monitor is not None and any(
             e.lower() == link.email for e in (monitor.notification_emails or [])
         )
+    if link.category == ERROR_FEED_ALERTS:
+        rule = _feed_alert_rule(link.scope)
+        return rule is not None and any(
+            e.lower() == link.email for e in (rule.email_recipients or [])
+        )
     user = _user_for(link)
     return user is not None and not _opted_out(user, link.category)
 
 
 def destination_exists(link: Link) -> bool:
-    """Whether the account or monitor the link was for still exists."""
+    """Whether the account, monitor, or alert rule the link was for still exists."""
     if link.category == MONITOR_ALERTS:
         return _monitor(link.scope) is not None
+    if link.category == ERROR_FEED_ALERTS:
+        return _feed_alert_rule(link.scope) is not None
     return _user_for(link) is not None
 
 
@@ -263,10 +278,25 @@ def _monitor(scope, lock: bool = False):
         return None
 
 
+def _feed_alert_rule(scope, lock: bool = False):
+    from tracer.models.feed_alert import ErrorFeedAlertRule
+
+    queryset = ErrorFeedAlertRule.no_workspace_objects.filter(id=scope, deleted=False)
+    if lock:
+        queryset = queryset.select_for_update()
+    try:
+        with force_primary():
+            return queryset.first()
+    except (ValueError, ValidationError):  # malformed rule id
+        return None
+
+
 def set_subscribed(link: Link, subscribed: bool) -> str:
     """Turn the link's category on or off; returns what happened."""
     if link.category == MONITOR_ALERTS:
         return _remove_monitor_recipient(link) if not subscribed else REFUSED
+    if link.category == ERROR_FEED_ALERTS:
+        return _remove_feed_alert_recipient(link) if not subscribed else REFUSED
 
     user = _user_for(link)
     if user is None:
@@ -327,6 +357,8 @@ def _remove_monitor_recipient(link: Link) -> str:
     """Drop the address from one monitor's recipient list, under its row lock.
     Only someone who can edit the monitor adds an address back, so a link
     never does: the owner may have removed it on purpose since."""
+    from django.utils import timezone
+
     with transaction.atomic():
         monitor = _monitor(link.scope, lock=True)
         if monitor is None:
@@ -336,5 +368,38 @@ def _remove_monitor_recipient(link: Link) -> str:
         if len(kept) == len(recipients):
             return UNCHANGED
         monitor.notification_emails = kept
-        monitor.save(update_fields=["notification_emails", "updated_at"])
+        logs = list(monitor.logs or [])
+        logs.append(
+            {
+                "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "type": "UNSUBSCRIBE",
+                "email": link.email,
+                "message": f"Recipient {link.email} unsubscribed from monitor alerts",
+            }
+        )
+        monitor.logs = logs
+        monitor.save(update_fields=["notification_emails", "logs", "updated_at"])
+    return CHANGED
+
+
+def _remove_feed_alert_recipient(link: Link) -> str:
+    """Drop the address from one Error Feed alert rule's recipient list."""
+    with transaction.atomic():
+        rule = _feed_alert_rule(link.scope, lock=True)
+        if rule is None:
+            return MISSING
+        recipients = list(rule.email_recipients or [])
+        kept = [e for e in recipients if e.lower() != link.email]
+        if len(kept) == len(recipients):
+            return UNCHANGED
+        rule.email_recipients = kept
+        update_fields = ["email_recipients", "updated_at"]
+        if not kept:
+            if rule.email_enabled:
+                rule.email_enabled = False
+                update_fields.append("email_enabled")
+            if not rule.slack_enabled and rule.enabled:
+                rule.enabled = False
+                update_fields.append("enabled")
+        rule.save(update_fields=update_fields)
     return CHANGED

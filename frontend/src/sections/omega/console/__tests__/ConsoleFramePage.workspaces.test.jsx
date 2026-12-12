@@ -1,0 +1,414 @@
+// The host half of the Console's workspace switcher (embed.workspaces.request,
+// embed.workspaces, embed.workspace.switch, embed.workspace.switch.result):
+// the Console draws the dropdown, this page lists the workspaces and performs
+// Future AGI's own switch.
+import React from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { HelmetProvider } from "react-helmet-async";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import ConsoleFramePage from "../ConsoleFramePage";
+
+const h = vi.hoisted(() => ({
+  switchWorkspace: null,
+  fetchAll: null,
+  orgRole: null,
+}));
+vi.mock("../console-chrome-link", () => ({
+  useConsoleChrome: () => ({ frameShown: false, setFrameShown: () => {} }),
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({
+    orgLevel: null,
+    currentOrganizationRole: h.orgRole,
+  }),
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    wsLevel: null,
+    currentWorkspaceRole: "workspace_admin",
+    currentWorkspaceId: "ws-a",
+    switchWorkspace: h.switchWorkspace,
+  }),
+}));
+vi.mock("src/api/workspaces/list", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchAllWorkspaces: (...args) => h.fetchAll(...args),
+}));
+
+const ORIGIN = window.location.origin;
+const DOC = "AAECAwQFBgcICQoLDA0ODw";
+const HELLO = { type: "embed.hello", protocol: "omega-embed/1", doc: DOC };
+const TOKEN = "omega_delegate_eyJ.console.sig";
+const LIST = [
+  { id: "ws-a", name: "alpha", display_name: "Alpha" },
+  { id: "ws-b", name: "beta", display_name: "" },
+  { id: "ws-c", name: "gamma", display_name: "Gamma" },
+];
+
+const renderPage = (path = "/dashboard/console/agents/a1") => {
+  render(
+    <HelmetProvider>
+      <ThemeProvider theme={createTheme()}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route
+              path="/dashboard/console/*"
+              element={
+                <ConsoleFramePage
+                  mintAssertion={vi.fn(async () => ({
+                    token: TOKEN,
+                    expiresAt: 0,
+                  }))}
+                />
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
+    </HelmetProvider>,
+  );
+  act(() => fireEvent.load(frame()));
+};
+const frame = () => screen.getByTestId("omega-embed-frame");
+const spyOnFrame = () => {
+  const posted = [];
+  vi.spyOn(frame().contentWindow, "postMessage").mockImplementation(
+    (message, targetOrigin) => posted.push({ message, targetOrigin }),
+  );
+  return posted;
+};
+const post = (data, { origin = ORIGIN, source } = {}) =>
+  act(async () => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data,
+        origin,
+        source: source === undefined ? frame().contentWindow : source,
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+const connect = async () => {
+  const posted = spyOnFrame();
+  await post(HELLO);
+  await post({ type: "embed.gate", state: "ready", doc: DOC });
+  return posted;
+};
+const workspaceReplies = (posted) =>
+  posted.filter(({ message }) => message.type.startsWith("embed.workspace"));
+
+const REQUEST = { type: "embed.workspaces.request", version: 1 };
+const SWITCH = {
+  type: "embed.workspace.switch",
+  version: 1,
+  workspaceId: "ws-b",
+  path: "/agents/a1",
+};
+const HOME = "/dashboard/console";
+
+beforeEach(() => {
+  h.orgRole = null;
+  h.switchWorkspace = vi.fn(async () => {});
+  h.fetchAll = vi.fn(async () => LIST);
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("Console frame: workspace list", () => {
+  it("lists the workspaces, names as the switcher shows them, one current", async () => {
+    renderPage();
+    const posted = await connect();
+
+    await post(REQUEST);
+
+    const replies = workspaceReplies(posted);
+    expect(replies).toEqual([
+      {
+        message: {
+          type: "embed.workspaces",
+          version: 1,
+          items: [
+            {
+              id: "ws-a",
+              name: "Alpha",
+              role: "workspace_admin",
+              current: true,
+            },
+            { id: "ws-b", name: "beta", role: "", current: false },
+            { id: "ws-c", name: "Gamma", role: "", current: false },
+          ],
+        },
+        targetOrigin: ORIGIN,
+      },
+    ]);
+    expect(
+      replies[0].message.items.filter((item) => item.current),
+    ).toHaveLength(1);
+  });
+
+  it("gives an organization owner or admin that role in every workspace", async () => {
+    h.orgRole = "Owner";
+    renderPage();
+    const posted = await connect();
+
+    await post(REQUEST);
+
+    expect(
+      workspaceReplies(posted)[0].message.items.map((item) => item.role),
+    ).toEqual(["workspace_admin", "Owner", "Owner"]);
+  });
+
+  it("sends no list when the current workspace is not in it, or the list cannot be read", async () => {
+    renderPage();
+    const posted = await connect();
+
+    h.fetchAll = vi.fn(async () => LIST.slice(1));
+    await post(REQUEST);
+    h.fetchAll = vi.fn(async () => {
+      throw new Error("down");
+    });
+    await post(REQUEST);
+
+    expect(workspaceReplies(posted)).toEqual([]);
+  });
+});
+
+describe("Console frame: workspace switch", () => {
+  it("switches through the context and lands the page on the same Console route", async () => {
+    renderPage();
+    const posted = await connect();
+
+    await post(SWITCH);
+
+    expect(h.switchWorkspace).toHaveBeenCalledTimes(1);
+    expect(h.switchWorkspace).toHaveBeenCalledWith("ws-b", "ws-a", {
+      redirectTo: `${HOME}/agents/a1`,
+    });
+    expect(workspaceReplies(posted)).toEqual([]);
+  });
+
+  it("keeps the query on the path", async () => {
+    renderPage();
+    await connect();
+
+    await post({ ...SWITCH, path: "/chat?agent=a1" });
+
+    expect(h.switchWorkspace).toHaveBeenCalledWith("ws-b", "ws-a", {
+      redirectTo: `${HOME}/chat?agent=a1`,
+    });
+  });
+
+  it.each([["//x"], ["https://x"], ["/a\\b"], ["agents"], [""]])(
+    "lands on the Console home for the path %j",
+    async (path) => {
+      renderPage();
+      await connect();
+
+      await post({ ...SWITCH, path });
+
+      expect(h.switchWorkspace).toHaveBeenCalledWith("ws-b", "ws-a", {
+        redirectTo: HOME,
+      });
+    },
+  );
+
+  it.each([
+    ["/.."],
+    ["/../develop"],
+    ["/agents/../../develop"],
+    ["/./agents"],
+    ["/agents/.."],
+    ["/..?tab=1"],
+    ["/%2e%2e/develop"],
+    ["/%2E%2E/develop"],
+    ["/.%2e/develop"],
+    ["/agents/%2e%2E"],
+  ])(
+    "lands on the Console home for the dot-segment path %j, never outside the Console",
+    async (path) => {
+      renderPage();
+      await connect();
+
+      await post({ ...SWITCH, path });
+
+      expect(h.switchWorkspace).toHaveBeenCalledWith("ws-b", "ws-a", {
+        redirectTo: HOME,
+      });
+    },
+  );
+
+  it("keeps dots that are not whole segments, and dots in the query", async () => {
+    renderPage();
+    await connect();
+
+    await post({ ...SWITCH, path: "/runs/v1.2..3/.trace?q=../x" });
+
+    expect(h.switchWorkspace).toHaveBeenCalledWith("ws-b", "ws-a", {
+      redirectTo: `${HOME}/runs/v1.2..3/.trace?q=../x`,
+    });
+  });
+
+  it("lands on the Console home for the root path", async () => {
+    renderPage();
+    await connect();
+
+    await post({ ...SWITCH, path: "/" });
+
+    expect(h.switchWorkspace).toHaveBeenCalledWith("ws-b", "ws-a", {
+      redirectTo: HOME,
+    });
+  });
+
+  it("refuses a workspace the person is not a member of, and does not switch", async () => {
+    renderPage();
+    const posted = await connect();
+
+    await post({ ...SWITCH, workspaceId: "ws-other-org" });
+
+    expect(h.switchWorkspace).not.toHaveBeenCalled();
+    expect(workspaceReplies(posted)).toEqual([
+      {
+        message: {
+          type: "embed.workspace.switch.result",
+          version: 1,
+          ok: false,
+          reason: "not_allowed",
+        },
+        targetOrigin: ORIGIN,
+      },
+    ]);
+  });
+
+  it("answers not_allowed when the switch itself is forbidden", async () => {
+    h.switchWorkspace = vi.fn(async () => {
+      throw { statusCode: 403 };
+    });
+    renderPage();
+    const posted = await connect();
+
+    await post(SWITCH);
+
+    expect(workspaceReplies(posted).map(({ message }) => message)).toEqual([
+      {
+        type: "embed.workspace.switch.result",
+        version: 1,
+        ok: false,
+        reason: "not_allowed",
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      "the switch fails",
+      () =>
+        (h.switchWorkspace = vi.fn(async () => {
+          throw new Error("boom");
+        })),
+    ],
+    [
+      "the switch fails with a server error",
+      () =>
+        (h.switchWorkspace = vi.fn(async () => {
+          throw { statusCode: 500 };
+        })),
+    ],
+    [
+      "the workspace list cannot be read",
+      () =>
+        (h.fetchAll = vi.fn(async () => {
+          throw new Error("down");
+        })),
+    ],
+  ])("answers unavailable when %s", async (_name, arrange) => {
+    arrange();
+    renderPage();
+    const posted = await connect();
+
+    await post(SWITCH);
+
+    expect(workspaceReplies(posted).map(({ message }) => message)).toEqual([
+      {
+        type: "embed.workspace.switch.result",
+        version: 1,
+        ok: false,
+        reason: "unavailable",
+      },
+    ]);
+  });
+});
+
+describe("Console frame: workspace messages are held to the bridge's rules", () => {
+  it("ignores both requests before the Console confirms its key", async () => {
+    renderPage();
+    const posted = spyOnFrame();
+    await post(HELLO);
+
+    await post(REQUEST);
+    await post(SWITCH);
+
+    expect(h.fetchAll).not.toHaveBeenCalled();
+    expect(h.switchWorkspace).not.toHaveBeenCalled();
+    expect(workspaceReplies(posted)).toEqual([]);
+  });
+
+  it("ignores messages from another origin or another window", async () => {
+    renderPage();
+    const posted = await connect();
+
+    for (const message of [REQUEST, SWITCH]) {
+      await post(message, { origin: "http://127.0.0.1:4192" });
+      await post(message, { source: window });
+    }
+
+    expect(h.switchWorkspace).not.toHaveBeenCalled();
+    expect(workspaceReplies(posted)).toEqual([]);
+  });
+
+  it.each([
+    ["an extra field", { extra: 1 }],
+    ["a string version", { version: "1" }],
+    ["another version", { version: 2 }],
+    ["no version", { version: undefined }],
+  ])("ignores a request with %s", async (_name, change) => {
+    renderPage();
+    const posted = await connect();
+
+    await post({ ...REQUEST, ...change });
+
+    expect(workspaceReplies(posted)).toEqual([]);
+  });
+
+  it.each([
+    ["an extra field", { extra: 1 }],
+    ["a string version", { version: "1" }],
+    ["another version", { version: 2 }],
+    ["a numeric workspaceId", { workspaceId: 7 }],
+    ["an empty workspaceId", { workspaceId: "" }],
+    ["a missing workspaceId", { workspaceId: undefined }],
+    ["a missing path", { path: undefined }],
+    ["a non-string path", { path: 5 }],
+    ["a null path", { path: null }],
+  ])("ignores a switch with %s", async (_name, change) => {
+    renderPage();
+    const posted = await connect();
+
+    await post({ ...SWITCH, ...change });
+
+    expect(h.switchWorkspace).not.toHaveBeenCalled();
+    expect(workspaceReplies(posted)).toEqual([]);
+  });
+
+  it("stores nothing in the frame and never puts workspace data in its URL", async () => {
+    renderPage();
+    await connect();
+    const before = frame().getAttribute("src");
+
+    await post(REQUEST);
+    await post(SWITCH);
+
+    expect(frame().getAttribute("src")).toBe(before);
+  });
+});
