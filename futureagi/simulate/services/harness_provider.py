@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
@@ -57,6 +57,11 @@ from simulate.services.connected_agent_config import (
     configured_runtime,
 )
 from simulate.services.hosted_harness_conversation import serialize_conversation
+from simulate.services.prebuild_gate import (
+    PREBUILD_MAX_BYTES,
+    PREBUILD_MAX_FILES,
+    PREBUILD_SKIP_DIRS,
+)
 from tfc.utils.api_errors import build_error_envelope
 
 if TYPE_CHECKING:
@@ -113,8 +118,8 @@ _SOURCE_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".rar", ".7z")
 _SOURCE_ARCHIVE_DETAIL = (
     "upload the expanded project folder; archives are not supported"
 )
-_SOURCE_UPLOAD_MAX_BYTES = 200 * 1024 * 1024
-# Multipart framing and one `paths` field per file, on top of the files themselves.
+_SOURCE_UPLOAD_MAX_BYTES = PREBUILD_MAX_BYTES
+_SOURCE_UPLOAD_MAX_FILES = PREBUILD_MAX_FILES
 _SOURCE_UPLOAD_FRAMING_BYTES = 8 * 1024 * 1024
 
 
@@ -130,11 +135,15 @@ def _receive_source_zip(request, store) -> Response:
             ),
             status=400,
         )
+    max_files = max(
+        int(getattr(settings, "DATA_UPLOAD_MAX_NUMBER_FILES", 0) or 0),
+        _SOURCE_UPLOAD_MAX_FILES,
+    )
     try:
         with unpack_source_zip(
             archives[0],
             _SOURCE_UPLOAD_MAX_BYTES,
-            settings.DATA_UPLOAD_MAX_NUMBER_FILES or 1000,
+            max_files,
         ) as source:
             return Response(store(*source), status=status.HTTP_201_CREATED)
     except HostedHarnessError as exc:
@@ -165,26 +174,22 @@ def declared_length_over(request, max_bytes: int) -> bool:
 
 
 def _oversized_upload(request) -> Response | None:
-    """Refuse on the declared length, before Django reads the body."""
     if declared_length_over(
         request, _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
     ):
         return Response(
-            {"detail": "source may not exceed 200 MiB"},
+            {"detail": "source may not exceed 256 MiB"},
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
     return None
 
 
-# The code the frontend matches to name the file-count limit.
 _SOURCE_FILE_LIMIT_CODE = "source_file_limit_exceeded"
 
 
 def _unparsable_upload(request) -> Response | None:
-    """Parse the multipart body here, so a request over Django's part limits gets
-    the API's JSON error instead of Django's HTML 400."""
     try:
-        _ = request.FILES  # parses the whole body, its fields included
+        _ = request.FILES
     except (TooManyFilesSent, TooManyFieldsSent):
         return Response(
             build_error_envelope(
@@ -198,7 +203,7 @@ def _unparsable_upload(request) -> Response | None:
     except RequestDataTooBig:
         return Response(
             build_error_envelope(
-                "source may not exceed 200 MiB",
+                "source may not exceed 256 MiB",
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             ),
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -1358,6 +1363,57 @@ def _key_requirement(name, *, required, status):
     }
 
 
+class _SourceAnalysis(tuple):
+    prebuild_gate: dict[str, Any] | None
+    gate_required_envs: list[str]
+    gate_optional_envs: list[str]
+    gate_either_or_groups: list[list[str]]
+
+    def __new__(
+        cls,
+        parts: tuple[list[str], list[str], int, list[str], list[str], list[str]],
+        *,
+        prebuild_gate: dict[str, Any] | None = None,
+        gate_required_envs: Iterable[str] = (),
+        gate_optional_envs: Iterable[str] = (),
+        gate_either_or_groups: Iterable[Iterable[str]] = (),
+    ):
+        obj = super().__new__(cls, parts)
+        obj.prebuild_gate = prebuild_gate
+        obj.gate_required_envs = list(gate_required_envs)
+        obj.gate_optional_envs = list(gate_optional_envs)
+        obj.gate_either_or_groups = [list(grp) for grp in gate_either_or_groups]
+        return obj
+
+
+def _public_prebuild_gate(gate: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(gate, Mapping):
+        return None
+    return {
+        "verdict": str(gate.get("verdict") or "warn"),
+        "should_start_sandbox": bool(gate.get("should_start_sandbox", True)),
+        "agent_found": bool(gate.get("agent_found")),
+        "entrypoints": list(gate.get("entrypoints") or []),
+        "framework": str(gate.get("framework") or "none"),
+        "framework_version": gate.get("framework_version"),
+        "secondary_frameworks": list(gate.get("secondary_frameworks") or []),
+        "tools": list(gate.get("tools") or []),
+        "tool_names": list(gate.get("tool_names") or []),
+        "prompt": dict(gate.get("prompt") or {}),
+        "env_vars": dict(gate.get("env_vars") or {}),
+        "run_mode": str(gate.get("run_mode") or ""),
+        "install_command": str(gate.get("install_command") or ""),
+        "install_family": str(gate.get("install_family") or "none"),
+        "start_command": str(gate.get("start_command") or ""),
+        "confidence": dict(gate.get("confidence") or {}),
+        "evidence": gate.get("evidence") or [],
+        "suggested_subfolders": list(gate.get("suggested_subfolders") or []),
+        "source_stats": dict(gate.get("source_stats") or {}),
+        "estimated_compute_saved": dict(gate.get("estimated_compute_saved") or {}),
+        "elapsed_ms": float(gate.get("elapsed_ms") or 0.0),
+    }
+
+
 def _connector_credential_readiness(
     payload,
     detected_connectors=(),
@@ -1371,15 +1427,10 @@ def _connector_credential_readiness(
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
     scan_required_envs=(),
     scan_required_choices=(),
+    gate_required_envs=(),
+    gate_optional_envs=(),
+    gate_either_or_groups=(),
 ):
-    """Readiness report the create form renders: which target aliases are still missing.
-
-    Same rule as the authoring gate (``missing_provider_credentials``), expressed as
-    requirements so preflight can name them instead of refusing before the user knows. For
-    ``auto`` only the families the source scan detected are required; the rest stay
-    ``optional`` so a chat agent, or a repository the scan could not classify, is not shown a
-    wall of credentials it may never need.
-    """
     from simulate.serializers.harness_job import (
         CONNECTOR_ALIASES,
         complete_provider_families,
@@ -1406,22 +1457,21 @@ def _connector_credential_readiness(
         alias for aliases in CONNECTOR_ALIASES.values() for alias in aliases
     }
     verifiable = (VALIDATED_API_KEYS | MODEL_PROVIDER_API_KEYS) - family_aliases
-    # Static code reads stay bounded to verifiable provider keys (avoiding noise from
-    # heuristic regexes). How the code reads a verifiable key decides whether it is
-    # required, over `scan_required_envs`, except a model key the scan requires;
-    # other scan names are always required.
-    # Runner-reserved names are stripped so preflight never asks for platform keys.
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
     safe_nullable_keys = set(filter_user_environment_names(nullable_source_api_keys))
+    safe_gate_required = set(filter_user_environment_names(gate_required_envs))
+    safe_gate_optional = set(filter_user_environment_names(gate_optional_envs))
     hard_keys = safe_source_keys - safe_nullable_keys
     conditional_keys = (
         (safe_optional_keys | safe_nullable_keys) - hard_keys
     ) & verifiable
-    safe_scan_required = set(filter_user_environment_names(scan_required_envs)) - (
-        conditional_keys - MODEL_PROVIDER_API_KEYS
+    safe_scan_required = (
+        set(filter_user_environment_names(scan_required_envs)) | safe_gate_required
+    ) - (conditional_keys - MODEL_PROVIDER_API_KEYS)
+    safe_scan_choices = user_env_choices(
+        [*scan_required_choices, *gate_either_or_groups], safe_scan_required
     )
-    safe_scan_choices = user_env_choices(scan_required_choices, safe_scan_required)
     file_aliases = (
         set()
         if remote
@@ -1441,6 +1491,7 @@ def _connector_credential_readiness(
             *safe_optional_keys,
             *nullable_source_api_keys,
             *safe_scan_required,
+            *safe_gate_optional,
             *(name for choice in safe_scan_choices for name in choice),
         ],
         provided,
@@ -1456,6 +1507,19 @@ def _connector_credential_readiness(
         (hard_keys & verifiable) | (safe_scan_required - family_aliases)
     ) & MODEL_PROVIDER_API_KEYS
     llm_options: list[str] = []
+    other_choice_groups: list[list[str]] = []
+    if not remote:
+        for choice in safe_scan_choices:
+            if any(name in MODEL_PROVIDER_API_KEYS for name in choice):
+                continue
+            filtered_choice = sorted(
+                name
+                for name in choice
+                if name not in required_files and name not in family_aliases
+            )
+            if len(filtered_choice) >= 2:
+                other_choice_groups.append(filtered_choice)
+                required_api_keys -= set(filtered_choice)
     if not remote and not strict_model_keys:
         scan_model_choices = [
             choice
@@ -1482,33 +1546,51 @@ def _connector_credential_readiness(
                 required_api_keys.add(cond_llm[0])
             elif len(cond_llm) >= 2:
                 llm_options = cond_llm
+    other_choice_names = {name for grp in other_choice_groups for name in grp}
+    optional_extra = (
+        set()
+        if remote
+        else (safe_gate_optional - family_aliases - required_files - required_api_keys)
+    )
     api_keys = (
         []
         if remote
         else sorted(
-            required_api_keys | (conditional_keys - required_files) | set(llm_options)
+            required_api_keys
+            | (conditional_keys - required_files)
+            | set(llm_options)
+            | other_choice_names
+            | optional_extra
         )
     )
     llm_met = any(name in provided for name in llm_options)
     llm_alternatives = {name for name in llm_options if name not in provided}
+    unsatisfied_other_groups = [
+        grp for grp in other_choice_groups if not any(name in provided for name in grp)
+    ]
+    other_choice_alternatives = {
+        name for grp in other_choice_groups for name in grp if name not in provided
+    }
     api_missing = [
         name
         for name in api_keys
         if name not in provided
         and (
             (not llm_met and name in llm_options)
-            or (name in required_api_keys and name not in llm_options)
+            or any(name in grp for grp in unsatisfied_other_groups)
+            or (
+                name in required_api_keys
+                and name not in llm_options
+                and name not in other_choice_names
+            )
         )
     ]
     if connector == "auto":
         families = dict(CONNECTOR_ALIASES)
-        # A complete family of any kind satisfies the run (see missing_provider_credentials),
-        # so nothing else is required once one is present.
         required = (
             set() if remote or complete_provider_families(agent) else set(detected)
         )
     else:
-        # ``get`` -- a phone target has no credential family, so it asks for nothing.
         families = {connector: CONNECTOR_ALIASES.get(connector, ())}
         required = set() if remote else {connector}
 
@@ -1542,11 +1624,15 @@ def _connector_credential_readiness(
         _key_requirement(
             name,
             required=(
-                name in provided if name in llm_options else name in required_api_keys
+                name in provided
+                if (name in llm_options or name in other_choice_names)
+                else name in required_api_keys
             ),
             status=(
                 "missing"
-                if name in api_missing and name not in llm_alternatives
+                if name in api_missing
+                and name not in llm_alternatives
+                and name not in other_choice_alternatives
                 else ("configured" if name in provided else "optional")
             ),
         )
@@ -1575,9 +1661,47 @@ def _connector_credential_readiness(
                 "options": [[name] for name in llm_options],
             }
         )
+    for idx, grp in enumerate(other_choice_groups, start=1):
+        choices.append(
+            {
+                "id": f"env_choice_{idx}",
+                "purpose": "Required environment choice",
+                "satisfied": any(name in provided for name in grp),
+                "options": [[name] for name in grp],
+            }
+        )
+    choice_member_set = set(llm_options) | other_choice_names
+    all_required_prompt = sorted(
+        (required_api_keys - choice_member_set)
+        | required_files
+        | {alias for name in required for alias in CONNECTOR_ALIASES.get(name, ())}
+    )
+    missing_required_prompt = sorted(
+        name for name in all_required_prompt if name not in provided
+    )
+    either_or_prompt: list[list[str]] = []
+    if llm_options:
+        either_or_prompt.append(list(llm_options))
+    either_or_prompt.extend(other_choice_groups)
+    unsatisfied_prompt_groups = [
+        grp for grp in either_or_prompt if not any(name in provided for name in grp)
+    ]
+    all_optional_prompt = sorted(
+        ((conditional_keys - required_files) | optional_extra | safe_optional_keys)
+        - set(all_required_prompt)
+        - choice_member_set
+    )
+    missing_env_prompt = {
+        "required": missing_required_prompt,
+        "either_or_groups": unsatisfied_prompt_groups,
+        "optional": [name for name in all_optional_prompt if name not in provided],
+        "all_required": all_required_prompt,
+        "all_optional": all_optional_prompt,
+    }
     return {
         "missing": [*missing, *api_missing],
         "required_files": sorted(required_files),
+        "missing_env_prompt": missing_env_prompt,
         "report": {
             "scanned_files": scanned_files,
             "detected_connectors": detected if connector == "auto" else [connector],
@@ -1588,39 +1712,65 @@ def _connector_credential_readiness(
 
 
 def _preflight_source_connectors(organization, payload, workspace_id=None):
-    """Scan the submitted source the same way authoring will, so preflight asks for the
-    credential family the agent actually uses instead of every family."""
     from simulate.services.hosted_harness_gateway import (
         HostedSourceAcquirer,
         detect_source_api_key_reads,
         detect_source_credentials,
+        detect_source_prebuild_gate,
     )
 
-    # Remote/provider/website targets have no source tree to acquire. Provider metadata
-    # is checked through its authenticated target lookup below, not by invoking
-    # the repository source scanner with a synthetic source.
     if payload["source"]["kind"] in {"remote", "provider", "website"}:
-        return [], [], 0, [], [], []
+        return _SourceAnalysis(([], [], 0, [], [], []))
     probe = HostedHarnessJob(
         organization=organization, workspace_id=workspace_id, payload=payload
     )
     archive, _commit = HostedSourceAcquirer().acquire(probe)
-    subfolder = payload["source"].get("subfolder")
+    metadata = payload.get("metadata") or {}
+    subfolder = payload["source"].get("subfolder") or metadata.get("agent_subfolder")
+    overrides = {
+        key: value
+        for key, value in (
+            ("entrypoint", metadata.get("agent_entry")),
+            ("framework", metadata.get("agent_framework")),
+            ("install_command", metadata.get("install_command")),
+            ("start_command", metadata.get("start_command")),
+        )
+        if value
+    }
+    gate = detect_source_prebuild_gate(
+        archive,
+        subfolder=subfolder,
+        overrides=overrides or None,
+    )
     detected, required_files, scanned = detect_source_credentials(
         archive, subfolder=subfolder
     )
     api_keys, optional_api_keys, nullable_api_keys = detect_source_api_key_reads(
         archive, subfolder=subfolder
     )
+    gate_stats = gate.get("source_stats") or {}
+    scanned = max(scanned, int(gate_stats.get("total_files") or 0))
+    gate_env = gate.get("env_vars") or {}
+    gate_req = list(gate_env.get("required") or [])
+    gate_opt = list(gate_env.get("optional") or [])
+    gate_groups = [
+        list(grp) for grp in (gate_env.get("either_or_groups") or []) if len(grp) >= 2
+    ]
     if payload["agent"]["connector"] != "auto":
         detected = []
-    return (
-        detected,
-        required_files,
-        scanned,
-        api_keys,
-        optional_api_keys,
-        nullable_api_keys,
+    return _SourceAnalysis(
+        (
+            detected,
+            required_files,
+            scanned,
+            api_keys,
+            optional_api_keys,
+            nullable_api_keys,
+        ),
+        prebuild_gate=gate,
+        gate_required_envs=gate_req,
+        gate_optional_envs=gate_opt,
+        gate_either_or_groups=gate_groups,
     )
 
 
@@ -1884,7 +2034,6 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
         detail = "; ".join(str(item.get("message") or "") for item in results)
         return _check(check_id, label, "passed", detail)
     aliases = sorted({alias for item in failed for alias in item.get("aliases") or []})
-    # A key the provider could not tell from a bad one is not missing; the report names it as unverified.
     refused = sorted(
         {
             alias
@@ -1905,10 +2054,14 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
     )
     if not reason_code and not non_retryable:
         reason_code = "unreachable"
+    transient_only = all(
+        (item.get("retryable") or item.get("unverified")) and not item.get("rejected")
+        for item in failed
+    )
     return _check(
         check_id,
         label,
-        "failed",
+        "warning" if transient_only else "failed",
         "; ".join(str(item.get("message") or "") for item in failed),
         missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
@@ -1962,6 +2115,7 @@ def _preflight_checks(
     probe,
     connector="",
     credential_choices=(),
+    prebuild_gate: Mapping[str, Any] | None = None,
 ):
     from simulate.services.agent_version_steps import format_missing_credentials
 
@@ -2019,10 +2173,11 @@ def _preflight_checks(
             _check(
                 "credentials_present",
                 "Target credentials",
-                "failed",
+                "warning",
                 detail,
                 missing=creds_missing,
                 fix="Add " + ", ".join(formatted) + " under target credentials",
+                reason_code="missing_env_values",
             )
         )
     else:
@@ -2048,10 +2203,11 @@ def _preflight_checks(
             _check(
                 "credential_files",
                 "Credential files",
-                "failed",
+                "warning",
                 "the source requires a credential file that has not been uploaded",
                 missing=files_missing,
                 fix="Upload the JSON credential file for " + ", ".join(files_missing),
+                reason_code="missing_credential_files",
             )
         )
     else:
@@ -2103,7 +2259,205 @@ def _preflight_checks(
             )
         )
     checks.append(_dialer_check(connector))
+    if isinstance(prebuild_gate, Mapping) and prebuild_gate.get("archive_inspected"):
+        gate_verdict = str(prebuild_gate.get("verdict") or "warn")
+        if gate_verdict == "block":
+            first = (prebuild_gate.get("blocks") or [{}])[0]
+            checks.append(
+                _check(
+                    "prebuild_gate",
+                    "Pre-build static check",
+                    "failed",
+                    str(first.get("message") or "Source cannot be built as an agent"),
+                    fix=str(
+                        first.get("fix_suggestion") or "Select a valid agent source."
+                    ),
+                    reason_code=str(first.get("code") or "prebuild_blocked"),
+                )
+            )
+        elif gate_verdict == "warn":
+            first = (prebuild_gate.get("warnings") or [{}])[0]
+            checks.append(
+                _check(
+                    "prebuild_gate",
+                    "Pre-build static check",
+                    "warning",
+                    str(
+                        first.get("message")
+                        or "Review detected configuration before building"
+                    ),
+                    fix=str(
+                        first.get("fix_suggestion")
+                        or "Review detected configuration before building."
+                    ),
+                    reason_code=str(first.get("code") or "prebuild_warning"),
+                )
+            )
+        else:
+            checks.append(
+                _check(
+                    "prebuild_gate",
+                    "Pre-build static check",
+                    "passed",
+                    "Source passed pre-build static checks",
+                )
+            )
     return checks
+
+
+def _resolve_preflight_verdict(
+    checks: Sequence[Mapping[str, Any]],
+    probe: Sequence[Mapping[str, Any]],
+    source_error: Any,
+    prebuild_gate: Mapping[str, Any] | None,
+    rejected: Sequence[str],
+    missing_env_prompt: Mapping[str, Any] | None,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    blocks: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    info_notes: list[dict[str, Any]] = []
+    seen_blocks: set[str] = set()
+    seen_warnings: set[str] = set()
+    seen_info: set[str] = set()
+
+    def add_issue(target, seen, code, message, fix_suggestion, evidence=()):
+        key = str(code or message)
+        if key in seen:
+            return
+        seen.add(key)
+        target.append(
+            {
+                "code": str(code or "issue"),
+                "message": str(message or ""),
+                "fix_suggestion": str(
+                    fix_suggestion or "Review detected configuration before building."
+                ),
+                "evidence": list(evidence)
+                if isinstance(evidence, (list, tuple))
+                else ([evidence] if evidence else []),
+            }
+        )
+
+    if source_error is not None:
+        add_issue(
+            blocks,
+            seen_blocks,
+            getattr(source_error, "code", "source_error"),
+            getattr(source_error, "message", "Source could not be accessed."),
+            _SOURCE_FIX_HINTS.get(
+                getattr(source_error, "code", ""),
+                getattr(source_error, "message", "Verify the source and retry."),
+            ),
+        )
+
+    if isinstance(prebuild_gate, Mapping) and prebuild_gate.get("archive_inspected"):
+        for item in prebuild_gate.get("blocks") or []:
+            if isinstance(item, Mapping):
+                add_issue(
+                    blocks,
+                    seen_blocks,
+                    item.get("code") or "prebuild_blocked",
+                    item.get("message") or "Source cannot be built as an agent.",
+                    item.get("fix_suggestion")
+                    or "Select a valid agent repository or subfolder.",
+                    item.get("evidence") or [],
+                )
+        for item in prebuild_gate.get("warnings") or []:
+            if isinstance(item, Mapping):
+                add_issue(
+                    warnings,
+                    seen_warnings,
+                    item.get("code") or "prebuild_warning",
+                    item.get("message")
+                    or "Review detected configuration before building.",
+                    item.get("fix_suggestion")
+                    or "Review detected configuration before building.",
+                    item.get("evidence") or [],
+                )
+        for item in prebuild_gate.get("info_notes") or []:
+            if isinstance(item, Mapping):
+                add_issue(
+                    info_notes,
+                    seen_info,
+                    item.get("code") or "info",
+                    item.get("message") or "",
+                    item.get("fix_suggestion") or "",
+                    item.get("evidence") or [],
+                )
+
+    rejected_list = sorted({str(name) for name in (rejected or []) if str(name)})
+    if rejected_list:
+        add_issue(
+            blocks,
+            seen_blocks,
+            "credentials_rejected",
+            f"Provider rejected credentials: {', '.join(rejected_list)}.",
+            "Replace the rejected API key(s) with valid values and run preflight again.",
+            rejected_list,
+        )
+
+    for item in probe or ():
+        if (
+            isinstance(item, Mapping)
+            and not item.get("ok")
+            and not item.get("rejected")
+            and (item.get("retryable") or item.get("unverified"))
+        ):
+            aliases = [str(a) for a in (item.get("aliases") or []) if str(a)]
+            add_issue(
+                warnings,
+                seen_warnings,
+                "credentials_unverified",
+                str(
+                    item.get("message")
+                    or f"Could not verify {', '.join(aliases)} with the provider."
+                ),
+                "Retry verification or proceed if you have confirmed the key is valid.",
+                aliases,
+            )
+
+    for check in checks or ():
+        if not isinstance(check, Mapping):
+            continue
+        cid = str(check.get("id") or "")
+        if check.get("status") != "failed":
+            continue
+        if cid in {"source", "prebuild_gate"}:
+            continue
+        if cid in {"credentials_valid", "connected_agent_keys"} and rejected_list:
+            continue
+        add_issue(
+            blocks,
+            seen_blocks,
+            check.get("reason_code") or cid or "preflight_failed",
+            check.get("detail") or check.get("label") or "Preflight check failed.",
+            check.get("fix") or "Resolve the blocking check before building.",
+            check.get("missing") or [],
+        )
+
+    prompt_data = missing_env_prompt if isinstance(missing_env_prompt, Mapping) else {}
+    missing_req = list(prompt_data.get("required") or [])
+    unsat_groups = list(prompt_data.get("either_or_groups") or [])
+    if missing_req or unsat_groups:
+        parts = list(missing_req[:4])
+        for grp in unsat_groups[:2]:
+            parts.append(" or ".join(str(k) for k in grp))
+        add_issue(
+            info_notes,
+            seen_info,
+            "missing_env_values",
+            f"Provide environment variable values before starting a build: {', '.join(parts)}.",
+            "Add the missing environment values (or paste a .env block) below.",
+            parts,
+        )
+
+    if blocks:
+        verdict = "block"
+    elif warnings:
+        verdict = "warn"
+    else:
+        verdict = "pass"
+    return verdict, warnings, blocks, info_notes
 
 
 def is_key_probe(item: Mapping[str, Any]) -> bool:
@@ -2295,13 +2649,6 @@ def run_preflight_checks(
     scan_required_envs: list[str] | None = None,
     scan_required_choices: list[list[str]] | None = None,
 ):
-    """The build preflight's checks of a payload; ``analysis`` (detected connectors,
-    required files, scanned files) stands for scanning its source again, and
-    ``scan_required_envs`` / ``scan_required_choices`` for looking up the agent scan again.
-
-    Returns the checks, the credential readiness, the probe, any source error and the
-    analysis used.
-    """
     from simulate.services.hosted_harness import HostedHarnessError
 
     source_error = None
@@ -2312,7 +2659,7 @@ def run_preflight_checks(
             )
         except HostedHarnessError as exc:
             source_error = exc
-            analysis = ([], [], 0, [], [], [])
+            analysis = _SourceAnalysis(([], [], 0, [], [], []))
     (
         detected,
         required_files,
@@ -2321,6 +2668,10 @@ def run_preflight_checks(
         optional_api_keys,
         nullable_api_keys,
     ) = scan_parts(analysis)
+    prebuild_gate = getattr(analysis, "prebuild_gate", None)
+    gate_required_envs = getattr(analysis, "gate_required_envs", ())
+    gate_optional_envs = getattr(analysis, "gate_optional_envs", ())
+    gate_either_or_groups = getattr(analysis, "gate_either_or_groups", ())
     if scan_required_envs is None or scan_required_choices is None:
         found_envs, found_choices = _scan_required_env_spec(
             organization, secret_payload, workspace_id=workspace_id
@@ -2340,6 +2691,9 @@ def run_preflight_checks(
         stored_secrets=stored_secrets,
         scan_required_envs=scan_required_envs,
         scan_required_choices=scan_required_choices,
+        gate_required_envs=gate_required_envs,
+        gate_optional_envs=gate_optional_envs,
+        gate_either_or_groups=gate_either_or_groups,
     )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
@@ -2352,7 +2706,23 @@ def run_preflight_checks(
         secret_probe,
         str(secret_payload["agent"].get("connector") or ""),
         credential_choices=secret_readiness["report"].get("credential_choices") or (),
+        prebuild_gate=prebuild_gate,
     )
+    rejected = _rejected_names(secret_probe)
+    verdict, warnings, blocks, info_notes = _resolve_preflight_verdict(
+        secret_checks,
+        secret_probe,
+        source_error,
+        prebuild_gate,
+        rejected,
+        secret_readiness.get("missing_env_prompt"),
+    )
+    secret_readiness["verdict"] = verdict
+    secret_readiness["warnings"] = warnings
+    secret_readiness["blocks"] = blocks
+    secret_readiness["info_notes"] = info_notes
+    secret_readiness["prebuild_gate"] = prebuild_gate
+    secret_readiness["report"]["verdict"] = verdict
     return (
         secret_checks,
         secret_readiness,
@@ -4326,13 +4696,24 @@ class HostedHarnessProvider:
             if connected_runtime is not None
             else None
         )
-        failed = any(check["status"] == "failed" for check in checks)
+        prebuild_gate = credentials.get("prebuild_gate")
+        missing_env_prompt = credentials.get("missing_env_prompt") or {
+            "required": [],
+            "either_or_groups": [],
+            "optional": [],
+            "all_required": [],
+            "all_optional": [],
+        }
+        verdict, warnings, blocks, info_notes = _resolve_preflight_verdict(
+            checks,
+            probe,
+            source_error,
+            prebuild_gate,
+            rejected,
+            missing_env_prompt,
+        )
+        blocked = verdict == "block"
         runtime_name, runtime_digest = sandbox_runtime_reference()
-        # Continuous advisory surface (C4 §4 pin ii / §5). ``parallelism_enabled``
-        # reflects the same flag-AND-digest state the register_attempt guard
-        # enforces; the ``effective_parallelism`` echo reflects the clamped value
-        # (never the requested value) whenever admission would clamp, so the FE
-        # is never promised a W the platform will refuse.
         from simulate.services.harness_capacity import (
             InsufficientSandboxResourcesError,
             configured_capacity,
@@ -4348,7 +4729,6 @@ class HostedHarnessProvider:
                 }
             )
         except InsufficientSandboxResourcesError as exc:
-            # The caller's own sizing is the cause, not a platform outage.
             return Response(
                 build_error_envelope(str(exc), status_code=400),
                 status=400,
@@ -4373,13 +4753,19 @@ class HostedHarnessProvider:
         parallel_digest = parallel_capacity.snapshot_digest or runtime_digest
         _, denied_at_2 = clamp_parallelism(2, parallel_digest)
         body = {
-            "ready_to_submit": not failed,
+            "ready_to_submit": not blocked,
+            "verdict": verdict,
+            "warnings": warnings,
+            "blocks": blocks,
+            "info_notes": info_notes,
+            "missing_env_prompt": missing_env_prompt,
+            "prebuild_gate": _public_prebuild_gate(prebuild_gate),
             **(
                 {"agent_definition_id": connected_agent_id}
                 if connected_agent_id
                 else {}
             ),
-            "state": "failed" if failed else "connected",
+            "state": "failed" if blocked else "connected",
             "checks": checks,
             "credentials": credentials["report"],
             "rejected": rejected,
@@ -6412,11 +6798,36 @@ class HostedHarnessProvider:
         rejected = _rejected_archive_upload(files)
         if rejected is not None:
             return rejected
-        # _unparsable_upload refused more than DATA_UPLOAD_MAX_NUMBER_FILES files.
+        filtered_pairs = [
+            (uploaded, raw_path)
+            for uploaded, raw_path in zip(files, paths, strict=True)
+            if not PREBUILD_SKIP_DIRS.intersection(
+                str(raw_path or "").replace("\\", "/").split("/")
+            )
+        ]
+        if not filtered_pairs:
+            return Response(
+                {
+                    "detail": "no uploadable source files remained after skipping ignored directories"
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(filtered_pairs) > _SOURCE_UPLOAD_MAX_FILES:
+            return Response(
+                build_error_envelope(
+                    f"uploads support at most {_SOURCE_UPLOAD_MAX_FILES} "
+                    "files; trim the folder to the agent's own source",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code=_SOURCE_FILE_LIMIT_CODE,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        files = [pair[0] for pair in filtered_pairs]
+        paths = [pair[1] for pair in filtered_pairs]
         total = sum(int(getattr(uploaded, "size", 0) or 0) for uploaded in files)
         if total > _SOURCE_UPLOAD_MAX_BYTES:
             return Response(
-                {"detail": "source may not exceed 200 MiB"},
+                {"detail": "source may not exceed 256 MiB"},
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:

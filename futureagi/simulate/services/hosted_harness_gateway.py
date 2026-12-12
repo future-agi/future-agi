@@ -157,6 +157,11 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderUnavailableError,
     get_sandbox_provider,
 )
+from simulate.services.prebuild_gate import (
+    PREBUILD_MAX_FILE_BYTES,
+    PREBUILD_MAX_FILES,
+    evaluate_prebuild_gate,
+)
 from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
@@ -1963,14 +1968,21 @@ _SOURCE_SCAN_SKIP_DIRS = (
     "/dist/",
     "/build/",
     "/.next/",
+    "/.nuxt/",
     "/__pycache__/",
+    "/target/",
+    "/.tox/",
+    "/.pytest_cache/",
+    "/.mypy_cache/",
+    "/.ruff_cache/",
+    "/site-packages/",
     "/tests/",
     "/test/",
     "/__tests__/",
     "/vendor/",
 )
-_SOURCE_SCAN_MAX_FILE_BYTES = 512 * 1024
-_SOURCE_SCAN_MAX_FILES = 4000
+_SOURCE_SCAN_MAX_FILE_BYTES = PREBUILD_MAX_FILE_BYTES
+_SOURCE_SCAN_MAX_FILES = PREBUILD_MAX_FILES
 
 
 class _ConnectorSignature(NamedTuple):
@@ -2842,6 +2854,77 @@ def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
     """
     connectors, _required_files, scanned = detect_source_credentials(archive)
     return connectors, scanned
+
+
+def detect_source_prebuild_gate(
+    archive: bytes,
+    *,
+    subfolder: str | None = None,
+    use_llm_fallback: bool = False,
+    llm_model: str | None = None,
+    probe_results: Iterable[Mapping[str, Any]] = (),
+    browser_disabled: bool = False,
+    provided_env_names: Iterable[str] = (),
+    overrides: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    return evaluate_prebuild_gate(
+        archive,
+        subfolder=str(subfolder or ""),
+        use_llm_fallback=use_llm_fallback,
+        llm_model=llm_model,
+        probe_results=list(probe_results),
+        browser_disabled=browser_disabled,
+        provided_env_names=provided_env_names,
+        overrides=overrides,
+    )
+
+
+def detect_source_env_reads(
+    archive: bytes,
+    *,
+    subfolder: str | None = None,
+    use_llm_fallback: bool = False,
+    llm_model: str | None = None,
+) -> tuple[list[str], list[str], list[list[str]], dict[str, Any]]:
+    gate = detect_source_prebuild_gate(
+        archive,
+        subfolder=subfolder,
+        use_llm_fallback=use_llm_fallback,
+        llm_model=llm_model,
+    )
+    env_vars = gate.get("env_vars") or {}
+    return (
+        list(env_vars.get("required") or []),
+        list(env_vars.get("optional") or []),
+        [
+            list(grp)
+            for grp in (env_vars.get("either_or_groups") or [])
+            if len(grp) >= 2
+        ],
+        gate,
+    )
+
+
+def detect_source_runtime_and_gate(
+    archive: bytes,
+    *,
+    subfolder: str | None = None,
+    scan_doc: Mapping[str, Any] | None = None,
+    use_llm_fallback: bool = False,
+    llm_model: str | None = None,
+) -> dict[str, Any]:
+    gate = detect_source_prebuild_gate(
+        archive,
+        subfolder=subfolder,
+        use_llm_fallback=use_llm_fallback,
+        llm_model=llm_model,
+    )
+    return {
+        **gate,
+        "preflight_verdict": gate["verdict"],
+        "install_cmd": gate.get("install_command") or "",
+        "start_cmd": gate.get("start_command") or "",
+    }
 
 
 # How much of the guest's entrypoint log a failure keeps, from its end.

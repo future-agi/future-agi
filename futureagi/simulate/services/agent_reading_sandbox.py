@@ -24,6 +24,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
+from simulate.serializers.agent_reading import AGENT_SCAN_SCHEMA
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
 from simulate.services.agent_contracts import store_version_contract
 from simulate.services.agent_reading import (
@@ -63,6 +64,7 @@ from simulate.services.hosted_sandbox import (
     SandboxRuntimeProvider,
     get_sandbox_provider,
 )
+from simulate.services.prebuild_gate import evaluate_prebuild_gate
 from simulate.services.reading_archive import scope_archive_to_subfolder
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
@@ -133,6 +135,28 @@ class SandboxRun:
     started_at: datetime | None = None
     finished_at: datetime | None = None
     secret_values: tuple[str, ...] = ()
+
+
+_PREBUILD_SHORT_CIRCUIT_CODES = frozenset(
+    {
+        "no_agent",
+        "empty_source",
+        "unsupported_runtime",
+        "source_too_large",
+        "security_violation",
+        "subfolder_not_found",
+        "source_inaccessible",
+    }
+)
+_PREBUILD_ERROR_CODES = frozenset(
+    {"source_too_large", "security_violation", "subfolder_not_found"}
+)
+
+
+def _prebuild_block_code(gate: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    blocks = gate.get("blocks") or []
+    first = dict(blocks[0]) if blocks and isinstance(blocks[0], Mapping) else {}
+    return str(first.get("code") or ""), first
 
 
 def _provider() -> SandboxRuntimeProvider:
@@ -574,6 +598,37 @@ def read_version(
         label=str(version_id),
     )
     subfolder = str((runtime.source or {}).get("subfolder") or "").strip()
+    if not document_only and runtime.source_kind in (
+        SourceKind.GITHUB,
+        SourceKind.ARCHIVE,
+    ):
+        gate = evaluate_prebuild_gate(source_archive, subfolder=subfolder)
+        if gate.get("archive_inspected") and gate.get("verdict") == "block":
+            block_code, first_block = _prebuild_block_code(gate)
+            if block_code in _PREBUILD_SHORT_CIRCUIT_CODES:
+                logger.info(
+                    "agent_reading_prebuild_gate_skipped_sandbox",
+                    agent_version_id=str(version_id),
+                    prebuild_gate_skipped_sandbox=True,
+                    block_code=block_code,
+                    verdict="block",
+                    estimated_compute_saved=gate.get("estimated_compute_saved"),
+                    elapsed_ms=gate.get("elapsed_ms"),
+                )
+                return ReadOutcome(
+                    "failed",
+                    code=block_code,
+                    message=str(
+                        first_block.get("message")
+                        or "Source blocked by pre-build static check."
+                    )[:2000],
+                    retryable=False,
+                    details={
+                        "prebuild_gate_skipped_sandbox": True,
+                        "estimated_compute_saved": gate.get("estimated_compute_saved"),
+                        "blocks": gate.get("blocks") or [],
+                    },
+                )
     if subfolder:
         source_archive = scope_archive_to_subfolder(source_archive, subfolder)
     labels = {
@@ -1119,6 +1174,53 @@ def scan_source(scan_id: UUID | str) -> None:
         source["commit_sha"] = commit
         AgentScan.no_workspace_objects.filter(id=scan.id).update(source=source)
     scan.source = source
+
+    gate = evaluate_prebuild_gate(
+        source_archive, subfolder=str(source.get("subfolder") or "")
+    )
+    if gate.get("archive_inspected") and gate.get("verdict") == "block":
+        block_code, first_block = _prebuild_block_code(gate)
+        if block_code in _PREBUILD_SHORT_CIRCUIT_CODES:
+            logger.info(
+                "agent_scan_prebuild_gate_skipped_sandbox",
+                scan_id=str(scan.id),
+                prebuild_gate_skipped_sandbox=True,
+                block_code=block_code,
+                verdict="block",
+                estimated_compute_saved=gate.get("estimated_compute_saved"),
+                elapsed_ms=gate.get("elapsed_ms"),
+            )
+            is_error = block_code in _PREBUILD_ERROR_CODES
+            scan_status = AgentScan.Status.ERROR if is_error else AgentScan.Status.NONE
+            report_error = (
+                {
+                    "code": block_code,
+                    "message": str(
+                        first_block.get("message")
+                        or "Source exceeded pre-build limits or could not be scanned."
+                    )[:2000],
+                }
+                if is_error
+                else None
+            )
+            short_report = {
+                "schema_version": AGENT_SCAN_SCHEMA,
+                "status": "error" if is_error else "none",
+                "commit_sha": commit or source.get("commit_sha") or None,
+                "agents": [],
+                "truncated": bool(gate.get("truncated")),
+                "error": report_error,
+                "verdict": "block",
+                "blocks": gate.get("blocks") or [],
+                "warnings": gate.get("warnings") or [],
+                "confidence": gate.get("confidence") or {},
+                "evidence": gate.get("evidence") or [],
+                "prebuild_gate": gate,
+                "prebuild_gate_skipped_sandbox": True,
+                "estimated_compute_saved": gate.get("estimated_compute_saved"),
+            }
+            _finish_scan(scan, scan_status, report=short_report)
+            return
 
     captured_diagnostics: list[dict[str, Any] | None] = [None]
 

@@ -14,12 +14,26 @@ FRAMEWORK_NAMES = (
     "langgraph",
     "livekit",
     "claude_agent_sdk",
+    "anthropic_sdk",
     "openai_agents",
     "pydantic_ai",
     "google_adk",
     "crewai",
+    "autogen",
+    "llamaindex",
+    "vercel_ai",
+    "mastra",
     "pipecat",
+    "vapi",
+    "retell",
     "deepagents",
+    "agno",
+    "smolagents",
+    "strands",
+    "browser_use",
+    "mcp",
+    "dspy",
+    "custom_loop",
     "other",
     "none",
     "unknown",
@@ -75,6 +89,59 @@ class FoundAgentSerializer(serializers.Serializer):
         default=list,
     )
     estimates = EstimatesSerializer()
+    tools = serializers.ListField(
+        child=serializers.JSONField(),
+        max_length=200,
+        required=False,
+    )
+    tool_names = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=200,
+        required=False,
+    )
+    prompt = serializers.JSONField(required=False, allow_null=True)
+    run_mode = serializers.JSONField(required=False, allow_null=True)
+    install_command = serializers.CharField(
+        max_length=1000,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    install_family = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    start_command = serializers.CharField(
+        max_length=1000,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    framework_version = serializers.CharField(
+        max_length=64,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+    )
+    secondary_frameworks = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        max_length=20,
+        required=False,
+    )
+    verdict = serializers.ChoiceField(
+        choices=("pass", "warn", "block"),
+        required=False,
+        allow_null=True,
+    )
+    warnings = serializers.ListField(
+        child=serializers.DictField(),
+        max_length=50,
+        required=False,
+    )
+    field_confidence = serializers.DictField(required=False)
+    structured_evidence = serializers.JSONField(required=False, allow_null=True)
 
 
 class ScanErrorSerializer(serializers.Serializer):
@@ -91,6 +158,26 @@ class AgentScanSerializer(serializers.Serializer):
     )
     truncated = serializers.BooleanField()
     error = ScanErrorSerializer(allow_null=True)
+    verdict = serializers.ChoiceField(
+        choices=("pass", "warn", "block"),
+        required=False,
+        allow_null=True,
+    )
+    warnings = serializers.ListField(
+        child=serializers.DictField(),
+        max_length=50,
+        required=False,
+    )
+    blocks = serializers.ListField(
+        child=serializers.DictField(),
+        max_length=20,
+        required=False,
+    )
+    confidence = serializers.JSONField(required=False, allow_null=True)
+    evidence = serializers.JSONField(required=False, allow_null=True)
+    prebuild_gate = serializers.DictField(required=False, allow_null=True)
+    prebuild_gate_skipped_sandbox = serializers.BooleanField(required=False)
+    estimated_compute_saved = serializers.DictField(required=False, allow_null=True)
 
     def validate(self, attrs):
         status, agents, error = attrs["status"], attrs["agents"], attrs["error"]
