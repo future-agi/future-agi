@@ -87809,6 +87809,14 @@
                         "type": "integer",
                         "maximum": 200,
                         "minimum": 1
+                    },
+                    {
+                        "name": "lock",
+                        "in": "query",
+                        "description": "Keep only the attempts played on this lock and the runs that have any.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -88029,6 +88037,49 @@
                     "type": "string"
                 }
             ]
+        },
+        "/simulate/api/rl-ui/workspace/runs/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_workspace_runs_list",
+                "description": "Runs of every environment of the workspace, for the RL training page.",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiWorkspaceRunList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         },
         "/simulate/api/rl-ui/{environment_id}/attempts/": {
             "get": {
@@ -88363,6 +88414,39 @@
                 }
             ]
         },
+        "/simulate/api/rl-ui/{environment_id}/locks/": {
+            "get": {
+                "operationId": "simulate_api_rl-ui_locks_list",
+                "description": "Every lock an environment has had, active or not, newest first.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiLockList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/rl-ui/{environment_id}/pass-rules/": {
             "get": {
                 "operationId": "simulate_api_rl-ui_pass-rules_list",
@@ -88429,6 +88513,14 @@
                         "type": "integer",
                         "maximum": 200,
                         "minimum": 1
+                    },
+                    {
+                        "name": "lock",
+                        "in": "query",
+                        "description": "Keep only the attempts played on this lock and the runs that have any.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -235805,6 +235897,40 @@
                 }
             }
         },
+        "RlUiLockRef": {
+            "description": "The lock the run's first attempt was played on; null before any attempt.",
+            "required": [
+                "id",
+                "label",
+                "locked_at",
+                "unlocked_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "locked_at": {
+                    "title": "Locked at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "unlocked_at": {
+                    "title": "Unlocked at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "RlUiHeldOutSummary": {
             "required": [
                 "evaluation_id",
@@ -235857,6 +235983,7 @@
                 "trains",
                 "name",
                 "state",
+                "lock",
                 "rounds",
                 "last_checkpoint",
                 "attempts",
@@ -235897,6 +236024,9 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "lock": {
+                    "$ref": "#/definitions/RlUiLockRef"
                 },
                 "rounds": {
                     "title": "Rounds",
@@ -236124,6 +236254,7 @@
                 "trains",
                 "name",
                 "state",
+                "lock",
                 "tiles",
                 "by_round",
                 "held_out"
@@ -236154,6 +236285,9 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "lock": {
+                    "$ref": "#/definitions/RlUiLockRef"
                 },
                 "tiles": {
                     "$ref": "#/definitions/RlUiRunTiles"
@@ -236542,6 +236676,76 @@
                 },
                 "held_out": {
                     "$ref": "#/definitions/RlUiHeldOutSupport"
+                }
+            }
+        },
+        "RlUiWorkspaceRunRow": {
+            "required": [
+                "environment_id",
+                "environment_name",
+                "active_lock",
+                "run"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_name": {
+                    "title": "Environment name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "active_lock": {
+                    "$ref": "#/definitions/RlUiLockRef"
+                },
+                "run": {
+                    "$ref": "#/definitions/RlUiRunRow"
+                }
+            }
+        },
+        "RlUiWorkspaceRunList": {
+            "required": [
+                "count",
+                "page",
+                "page_size",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiWorkspaceRunRow"
+                    }
+                }
+            }
+        },
+        "RlUiLockList": {
+            "required": [
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlUiLockRef"
+                    }
                 }
             }
         },

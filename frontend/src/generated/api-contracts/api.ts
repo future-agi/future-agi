@@ -1393,12 +1393,14 @@ import type {
   RlUiHeldOutApi,
   RlUiHeldOutListApi,
   RlUiHeldOutStartRequestApi,
+  RlUiLockListApi,
   RlUiPassRuleListApi,
   RlUiRunDetailApi,
   RlUiRunListApi,
   RlUiRunLogListApi,
   RlUiScenarioListApi,
   RlUiSupportApi,
+  RlUiWorkspaceRunListApi,
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
@@ -1618,6 +1620,7 @@ import type {
   SimulateApiRlUiRunsListParams,
   SimulateApiRlUiRunsLogsListParams,
   SimulateApiRlUiScenariosListParams,
+  SimulateApiRlUiWorkspaceRunsListParams,
   SimulateApiRlV1RunsEpisodesListParams,
   SimulateApiRlV1RunsListParams,
   SimulateApiRunTestsListParams,
@@ -98145,6 +98148,67 @@ export const simulateApiRlUiReadySupportList = async (
   );
 };
 
+export type simulateApiRlUiWorkspaceRunsListResponse200 = {
+  data: RlUiWorkspaceRunListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiWorkspaceRunsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiWorkspaceRunsListResponseSuccess =
+  simulateApiRlUiWorkspaceRunsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiWorkspaceRunsListResponseError =
+  simulateApiRlUiWorkspaceRunsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiWorkspaceRunsListResponse =
+  | simulateApiRlUiWorkspaceRunsListResponseSuccess
+  | simulateApiRlUiWorkspaceRunsListResponseError;
+
+export const getSimulateApiRlUiWorkspaceRunsListUrl = (
+  params?: SimulateApiRlUiWorkspaceRunsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/rl-ui/workspace/runs/?${stringifiedParams}`
+    : `/simulate/api/rl-ui/workspace/runs/`;
+};
+
+/**
+ * Runs of every environment of the workspace, for the RL training page.
+ */
+export const simulateApiRlUiWorkspaceRunsList = async (
+  params?: SimulateApiRlUiWorkspaceRunsListParams,
+  options?: RequestInit,
+): Promise<simulateApiRlUiWorkspaceRunsListResponse> => {
+  return apiMutator<simulateApiRlUiWorkspaceRunsListResponse>(
+    getSimulateApiRlUiWorkspaceRunsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRlUiAttemptsListResponse200 = {
   data: RlUiAttemptListApi;
   status: 200;
@@ -98502,6 +98566,49 @@ export const simulateApiRlUiHeldOutRead = async (
 ): Promise<simulateApiRlUiHeldOutReadResponse> => {
   return apiMutator<simulateApiRlUiHeldOutReadResponse>(
     getSimulateApiRlUiHeldOutReadUrl(environmentId, evaluationId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRlUiLocksListResponse200 = {
+  data: RlUiLockListApi;
+  status: 200;
+};
+
+export type simulateApiRlUiLocksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlUiLocksListResponseSuccess =
+  simulateApiRlUiLocksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlUiLocksListResponseError =
+  simulateApiRlUiLocksListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlUiLocksListResponse =
+  | simulateApiRlUiLocksListResponseSuccess
+  | simulateApiRlUiLocksListResponseError;
+
+export const getSimulateApiRlUiLocksListUrl = (environmentId: string) => {
+  return `/simulate/api/rl-ui/${environmentId}/locks/`;
+};
+
+/**
+ * Every lock an environment has had, active or not, newest first.
+ */
+export const simulateApiRlUiLocksList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlUiLocksListResponse> => {
+  return apiMutator<simulateApiRlUiLocksListResponse>(
+    getSimulateApiRlUiLocksListUrl(environmentId),
     {
       ...options,
       method: "GET",
