@@ -8,8 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // --- Anthropic native types ---
@@ -83,11 +84,39 @@ type anthropicResponse struct {
 	Role       string                  `json:"role"`
 	Content    []anthropicContentBlock `json:"content"`
 	StopReason string                  `json:"stop_reason"`
-	Usage      anthropicUsage          `json:"usage"`
+	Usage      *anthropicUsage         `json:"usage"`
 }
 
-type anthropicUsage = anthropicfmt.Usage
-type anthropicServerTool = models.ServerToolUsage
+type anthropicUsage struct {
+	// InputTokens counts only the input after the last cache breakpoint; the
+	// cache reads and writes are counted apart.
+	InputTokens              *int                 `json:"input_tokens"`
+	CacheReadInputTokens     int                  `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int                  `json:"cache_creation_input_tokens,omitempty"`
+	OutputTokens             *int                 `json:"output_tokens"`
+	ServerToolUse            *anthropicServerTool `json:"server_tool_use,omitempty"`
+}
+
+// toUsage maps Anthropic's usage to the OpenAI shape: prompt tokens count
+// every input token, cache reads and writes included, as OpenAI's do, and
+// the reads and writes go in prompt_tokens_details as cached_tokens and
+// cache_write_tokens.
+func (u *anthropicUsage) toUsage() *models.Usage {
+	if u == nil {
+		return nil
+	}
+	prompt := models.AddTokenCount(u.InputTokens, u.CacheReadInputTokens+u.CacheCreationInputTokens)
+	usage := models.NewUsage(prompt, u.OutputTokens)
+	usage.ServerToolUse = serverToolUsage(u.ServerToolUse)
+	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
+	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
+	usage.MergeDetails()
+	return usage
+}
+
+type anthropicServerTool struct {
+	WebSearchRequests int `json:"web_search_requests,omitempty"`
+}
 
 // anthropicCitation is one web_search_result_location entry on a text block.
 type anthropicCitation struct {
@@ -189,7 +218,6 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		if t.AllowedCallers != nil && len(t.AllowedCallers) == 0 {
 			return nil, models.ErrToolRefusal("invalid_tool_policy", "allowed_callers must not be empty")
 		}
-
 		if t.Type == "function" {
 			encoded, err := json.Marshal(anthropicTool{
 				Name:           t.Function.Name,
@@ -477,12 +505,11 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 	}
 
 	// Try as object. OpenAI form: {"type":"function","function":{"name":"X"}}.
-	// Anthropic-native forms, sent by older SDKs: {"type":"auto"}, {"type":"none"},
-	// {"type":"any"} (required) and {"type":"tool","name":"X"}.
+	// Anthropic-native forms: {"type":"auto"}, {"type":"none"}, {"type":"any"}, {"type":"tool","name":"X"}.
 	var obj struct {
-		Type                   string `json:"type"`
-		Name                   string `json:"name"`
-		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
 		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
@@ -490,34 +517,29 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, fmt.Errorf("unsupported tool_choice")
 	}
-	// A flat and a nested name that disagree select no function.
 	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
 		return nil, fmt.Errorf("unsupported tool_choice")
 	}
-	// A native object may carry disable_parallel_tool_use; keep it (a "none" choice calls no tool).
 	switch obj.Type {
 	case "function":
 		if obj.Function.Name != "" {
 			return &anthropicToolChoice{Type: "tool", Name: obj.Function.Name}, nil
 		}
-		// Responses-style flat form: {"type":"function","name":"X"}.
 		if obj.Name != "" {
 			return &anthropicToolChoice{Type: "tool", Name: obj.Name}, nil
 		}
 	case "tool":
 		if obj.Name != "" {
-			return &anthropicToolChoice{Type: "tool", Name: obj.Name, DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+			return &anthropicToolChoice{Type: "tool", Name: obj.Name, DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 		}
 	case "auto":
-		return &anthropicToolChoice{Type: "auto", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+		return &anthropicToolChoice{Type: "auto", DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 	case "none":
 		return &anthropicToolChoice{Type: "none"}, nil
 	case "any":
-		return &anthropicToolChoice{Type: "any", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+		return &anthropicToolChoice{Type: "any", DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 	}
 
-	// Never drop an unrecognised choice: that would turn a forced tool call into an optional one.
-	// The error text is constant so the 400 does not reflect request content.
 	return nil, fmt.Errorf("unsupported tool_choice")
 }
 
@@ -657,7 +679,7 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.Canonical(),
+		Usage: resp.Usage.toUsage(),
 	}
 }
 
@@ -685,7 +707,8 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 	}
 	var cites []anthropicCitation
 	if err := json.Unmarshal(block.Citations, &cites); err != nil {
-		slog.Warn("anthropic: could not decode citations, dropping them", models.ErrorTypeAttr(err))
+		slog.Warn("anthropic: could not decode citations, dropping them",
+			models.ErrorTypeAttr(err))
 		return nil
 	}
 	out := make([]urlCitation, 0, len(cites))
@@ -708,6 +731,13 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 		return nil
 	}
 	return out
+}
+
+func serverToolUsage(u *anthropicServerTool) *models.ServerToolUsage {
+	if u == nil || u.WebSearchRequests == 0 {
+		return nil
+	}
+	return &models.ServerToolUsage{WebSearchRequests: u.WebSearchRequests}
 }
 
 func mapStopReason(reason string) string {
@@ -733,19 +763,30 @@ func mapStopReason(reason string) string {
 func parseAnthropicError(status int, body []byte) *models.APIError {
 	var errResp anthropicErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		// An answer with no error type (an OpenAI-shaped body, say) is
+		// coded by its HTTP status: "provider_" alone names nothing.
+		code := "provider_" + privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		if errResp.Error.Type == "" {
+			code = fmt.Sprintf("provider_%d", status)
+		}
 		return &models.APIError{
-			Status:  mapAnthropicStatus(status, errResp.Error.Type),
-			Type:    mapAnthropicErrorType(errResp.Error.Type),
-			Code:    "provider_" + errResp.Error.Type,
-			Message: errResp.Error.Message,
+			Status:         mapAnthropicStatus(status, errResp.Error.Type),
+			Type:           mapAnthropicErrorType(errResp.Error.Type),
+			Code:           code,
+			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			ProviderStatus: status,
 		}
 	}
 
-	msg := string(body)
+	// Redact before the cut: a cut inside a URL or token can leave part of a
+	// credential that no longer reads as one.
+	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	return e
 }
 
 func mapAnthropicStatus(httpStatus int, errorType string) int {

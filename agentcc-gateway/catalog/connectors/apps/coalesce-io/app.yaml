@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "coalesce-io"
+version: "1.0.0"
+name: "Coalesce"
+description: "Column-aware visual SQL data transformation platform for cloud warehouses."
+vendor:
+  name: "Coalesce Automation"
+  domains:
+    - "coalesce.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-transformation"
+  - "sql"
+  - "warehouse"
+tags:
+  - "coalesce"
+  - "column-lineage"
+  - "snowflake"
+  - "elt"
+docsUrl: "https://docs.coalesce.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.coalesce.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

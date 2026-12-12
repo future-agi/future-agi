@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "xai-grok"
+version: "1.0.0"
+name: "xAI Grok"
+description: "Run Grok language models, Responses API, and image generation via the xAI REST API v1."
+vendor:
+  name: "xAI Grok"
+  domains:
+    - "x.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-models"
+tags:
+  - "ai-models"
+  - "ai-search"
+docsUrl: "https://docs.x.ai/docs/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.x.ai/docs/api-reference"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.x.ai/docs/api-reference"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -425,6 +425,7 @@ services:
     environment:
       <<: *backend-env
       SERVICE_TYPE: temporal-worker
+      AUTO_START_BILLING_CONSUMER: ${AUTO_START_BILLING_CONSUMER:-true}
       TEMPORAL_ALL_QUEUES: ${TEMPORAL_ALL_QUEUES:-true}
       TEMPORAL_EXCLUDED_QUEUES: ${TEMPORAL_EXCLUDED_QUEUES:-simulation_runner}
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-50}
@@ -1220,8 +1221,8 @@ services:
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
       PEERDB_ALLOWED_TARGETS:
-    # The pinned image includes BusyBox wget. GET /v1/version traverses the
-    # HTTP gateway and RPC handler; this is API availability, not CDC readiness.
+    # Probe peerdb-init's first catalog read with the image's BusyBox wget.
+    # The version endpoint can succeed before peerdb-server migrates the catalog.
     healthcheck:
       test:
         [
@@ -1234,7 +1235,7 @@ services:
           "off",
           "-O",
           "/dev/null",
-          "http://127.0.0.1:8113/v1/version",
+          "http://127.0.0.1:8113/v1/peers/list",
         ]
       interval: 5s
       timeout: 5s
@@ -1336,6 +1337,8 @@ services:
         condition: service_completed_successfully
       peerdb-temporal-init:
         condition: service_completed_successfully
+      peerdb-server:
+        condition: service_started
       peerdb-flow-api:
         condition: service_healthy
       peerdb-flow-worker:

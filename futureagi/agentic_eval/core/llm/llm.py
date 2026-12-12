@@ -41,6 +41,7 @@ from model_hub.utils.custom_model_credentials import (
     AWS_CREDENTIALS_REQUIRED,
     PROVIDER_UNKNOWN,
     VERTEX_CREDENTIALS_REQUIRED,
+    VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     api_key_kwargs,
     aws_credential_kwargs,
@@ -53,6 +54,7 @@ from model_hub.utils.custom_model_credentials import (
     log_dropped_credential_fields,
     service_account_info,
     vertex_location,
+    vertex_sign_in_failed,
 )
 
 logger = structlog.get_logger(__name__)
@@ -508,6 +510,19 @@ class LLM:
             if self._requires_managed_transport():
                 raise
 
+    def _given_key_arguments(self) -> dict[str, Any]:
+        """Return LiteLLM credential kwargs when an explicit BYOK ``api_key`` was passed."""
+        raw_key = getattr(self, "api_key", None)
+        if not raw_key:
+            return {}
+        if isinstance(raw_key, str):
+            cleaned = raw_key.strip()
+            return {"api_key": cleaned} if is_filled_secret(cleaned) else {}
+        if isinstance(raw_key, dict):
+            key_fields = api_key_kwargs(raw_key)
+            return {k: v for k, v in key_fields.items() if v}
+        return {}
+
     def _endpoint_key(self, api_key: Any, env_var: str) -> str | None:
         """Key for an OpenAI-compatible client on ``self.provider``'s endpoint.
 
@@ -925,6 +940,9 @@ class LLM:
                             payload["messages"], self.provider
                         )
 
+                    for key_arg, key_val in self._given_key_arguments().items():
+                        payload.setdefault(key_arg, key_val)
+
                     response = litellm.completion(
                         **payload,
                         timeout=LITELLM_REQUEST_TIMEOUT,
@@ -1104,6 +1122,9 @@ class LLM:
                         raise ValueError("Empty response from gateway")
                     return gw_response
 
+                for key_arg, key_val in self._given_key_arguments().items():
+                    payload.setdefault(key_arg, key_val)
+
                 remaining = remaining_timeout()
                 response = litellm.completion(
                     **payload,
@@ -1257,6 +1278,9 @@ class LLM:
                         payload["messages"] = preprocess_messages_for_provider(
                             payload["messages"], self.provider
                         )
+
+                    for key_arg, key_val in self._given_key_arguments().items():
+                        payload.setdefault(key_arg, key_val)
 
                     response = await litellm.acompletion(
                         **payload,
@@ -2598,6 +2622,17 @@ class LLM:
         except EmptyCompletionError:
             raise
         except Exception as e:
+            if vertex_sign_in_failed(e):
+                # A fixed message; Google's token endpoint reply is not shown.
+                logger.error(
+                    "llm_call_failed",
+                    model=self.model_name,
+                    provider=provider,
+                    error_type=type(e).__name__,
+                )
+                raise ValueError(
+                    f"LLM call failed ({self.model_name}): {VERTEX_SIGN_IN_FAILED}"
+                ) from e
             # Walk the exception chain to find the provider error.
             # traceai_litellm can crash with TypeError/json errors that
             # mask the real provider error underneath.

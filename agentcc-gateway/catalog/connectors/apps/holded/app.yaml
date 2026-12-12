@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "holded"
+version: "1.0.0"
+name: "Holded"
+description: "Cloud ERP and accounting platform widely used in Spain and Europe for invoicing, CRM, and stock."
+vendor:
+  name: "Visma"
+  domains:
+    - "holded.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "europe"
+tags:
+  - "holded"
+  - "spain"
+  - "invoicing"
+  - "inventory"
+docsUrl: "https://developers.holded.com/reference/introduction"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.holded.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

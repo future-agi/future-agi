@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.oncehub.com/",
+    "sha256": "cd936b63e285a3ab5bbba9f2c6d445f3961da3f77c5d235c0daa6093afc9b8a4"
+  },
+  "tools": [
+    {
+      "name": "list_booking_pages",
+      "title": "List OnceHub booking pages",
+      "description": "Retrieve a paginated list of booking pages from OnceHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/booking-pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum booking pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_booking_page",
+      "title": "Get OnceHub booking page",
+      "description": "Fetch full details for one OnceHub booking page by booking_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/booking-pages/{booking_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "OnceHub booking page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "booking_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_booking_page",
+      "title": "Create OnceHub booking page",
+      "description": "Create a new booking page record in OnceHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/booking-pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Booking page title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Public URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_booking_page",
+      "title": "Update OnceHub booking page",
+      "description": "Update fields on an existing OnceHub booking page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/booking-pages/{booking_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "OnceHub booking page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Booking page title"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Public URL slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "booking_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_master_pages",
+      "title": "List OnceHub master pages",
+      "description": "Retrieve a paginated list of master pages from OnceHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/master-pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum master pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_master_page",
+      "title": "Get OnceHub master page",
+      "description": "Fetch full details for one OnceHub master page by master_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/master-pages/{master_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "master_page_id": {
+            "type": "string",
+            "description": "OnceHub master page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "master_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_master_page",
+      "title": "Create OnceHub master page",
+      "description": "Create a new master page record in OnceHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/master-pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Master routing page name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_master_page",
+      "title": "Update OnceHub master page",
+      "description": "Update fields on an existing OnceHub master page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/master-pages/{master_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "master_page_id": {
+            "type": "string",
+            "description": "OnceHub master page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Master routing page name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "master_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_oncehub_bookings",
+      "title": "List OnceHub oncehub bookings",
+      "description": "Retrieve a paginated list of oncehub bookings from OnceHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oncehub bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oncehub_booking",
+      "title": "Get OnceHub oncehub booking",
+      "description": "Fetch full details for one OnceHub oncehub booking by booking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "OnceHub oncehub booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_oncehub_booking",
+      "title": "Create OnceHub oncehub booking",
+      "description": "Create a new oncehub booking record in OnceHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bookings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "Booking page ID"
+          },
+          "starting_time": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Buyer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "booking_page_id",
+          "starting_time",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_oncehub_booking",
+      "title": "Update OnceHub oncehub booking",
+      "description": "Update fields on an existing OnceHub oncehub booking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "OnceHub oncehub booking identifier"
+          },
+          "booking_page_id": {
+            "type": "string",
+            "description": "Booking page ID"
+          },
+          "starting_time": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Buyer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_oncehub_booking",
+      "title": "Delete OnceHub oncehub booking",
+      "description": "Permanently delete a oncehub booking from OnceHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/bookings/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "OnceHub oncehub booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_event_types",
+      "title": "List OnceHub event types",
+      "description": "Retrieve a paginated list of event types from OnceHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/event-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum event types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_event_type",
+      "title": "Get OnceHub event type",
+      "description": "Fetch full details for one OnceHub event type by event_type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/event-types/{event_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_type_id": {
+            "type": "string",
+            "description": "OnceHub event type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "event_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_event_type",
+      "title": "Create OnceHub event type",
+      "description": "Create a new event type record in OnceHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/event-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Meeting type name"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "name",
+          "duration_minutes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_event_type",
+      "title": "Delete OnceHub event type",
+      "description": "Permanently delete a event type from OnceHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/event-types/{event_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_type_id": {
+            "type": "string",
+            "description": "OnceHub event type identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "event_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_oncehub_booking",
+      "title": "Cancel OnceHub booking",
+      "description": "Cancel a scheduled sales demo and notify all invited attendees.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bookings/{booking_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Booking ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Cancellation reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_oncehub_link",
+      "title": "Generate personalized booking link",
+      "description": "Create a single-use prefilled booking URL for a qualified lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/booking-pages/{booking_page_id}/links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_page_id": {
+            "type": "string",
+            "description": "Booking page ID"
+          },
+          "customer_email": {
+            "type": "string",
+            "description": "Lead email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oncehub.com",
+        "required": [
+          "booking_page_id",
+          "customer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -431,11 +431,16 @@ def start_run(
         if earlier.get("secret"):
             _forget_policy_key(environment.organization_id, earlier["secret"])
     try:
+        from simulate.services.hosted_harness_ingress import (
+            _trusted_self_hosted_https_fallback,
+        )
+
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(run.id),
             (
                 getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+                or _trusted_self_hosted_https_fallback()
                 or request.build_absolute_uri("/")
             ).rstrip("/"),
             retry["max_infrastructure_attempts"],
@@ -1138,6 +1143,17 @@ def _attempt_status(
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
+
+
+def receipt_failure_reason(execution) -> str | None:
+    """Why an episode's receipt carries no reward: its failure's code only. The failure's
+    message is built from exception text and is never shown to the person."""
+
+    receipt = getattr(execution, "receipt", None)
+    failure = (receipt.body or {}).get("failure") if receipt is not None else None
+    if not isinstance(failure, dict):
+        return None
+    return str(failure.get("code") or "").strip() or None
 
 
 def attempt_rows(

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "facebook-pages"
+version: "1.0.0"
+name: "Facebook Pages"
+description: "Meta Facebook Pages Graph API for publishing posts, videos, comment replies, and page metrics."
+vendor:
+  name: "Meta"
+  domains:
+    - "facebook.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-network"
+  - "publishing"
+  - "community"
+tags:
+  - "facebook"
+  - "pages"
+  - "posts"
+  - "insights"
+docsUrl: "https://developers.facebook.com/docs/pages-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.facebook.com/docs/pages-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

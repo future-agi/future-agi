@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "teleport-access"
+version: "1.0.0"
+name: "Teleport"
+description: "Identity-native infrastructure access plane issuing short-lived certificates for SSH and K8s."
+vendor:
+  name: "Teleport"
+  domains:
+    - "goteleport.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "zero-trust"
+  - "pam"
+  - "security"
+tags:
+  - "teleport"
+  - "short-lived-certs"
+  - "ssh"
+  - "k8s-access"
+docsUrl: "https://goteleport.com/docs/api/introduction/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://goteleport.com/docs/api/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "emotive"
+version: "1.0.0"
+name: "Emotive"
+description: "Conversational two-way SMS marketing platform driving interactive DTC ecommerce sales."
+vendor:
+  name: "Emotive"
+  domains:
+    - "emotive.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sms-marketing"
+  - "conversational-commerce"
+  - "dtc"
+tags:
+  - "sms"
+  - "two-way-sms"
+  - "dtc"
+  - "experiences"
+docsUrl: "https://developers.emotive.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.emotive.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

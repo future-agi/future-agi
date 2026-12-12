@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hopsworks"
+version: "1.0.0"
+name: "Hopsworks"
+description: "AI Lakehouse and real-time feature store managing feature groups and training views."
+vendor:
+  name: "Hopsworks"
+  domains:
+    - "hopsworks.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "feature-store"
+  - "ml-data"
+  - "real-time"
+tags:
+  - "hopsworks"
+  - "feature-groups"
+  - "mlops"
+  - "python"
+docsUrl: "https://docs.hopsworks.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hopsworks.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

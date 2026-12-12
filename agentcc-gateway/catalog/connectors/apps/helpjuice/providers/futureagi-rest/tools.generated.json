@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.helpjuice.com/api-v3",
+    "sha256": "45ff40818f064e66aa3d5560d8123d9c56431ad43fd7a8b2e7c546e7f9a0a744"
+  },
+  "tools": [
+    {
+      "name": "list_helpjuice_articles",
+      "title": "List Helpjuice helpjuice articles",
+      "description": "Retrieve a paginated list of helpjuice articles from Helpjuice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum helpjuice articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_helpjuice_article",
+      "title": "Get Helpjuice helpjuice article",
+      "description": "Fetch full details for one Helpjuice helpjuice article by article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Helpjuice helpjuice article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_helpjuice_article",
+      "title": "Create Helpjuice helpjuice article",
+      "description": "Create a new helpjuice article record in Helpjuice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Article title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML article body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "name",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_helpjuice_article",
+      "title": "Update Helpjuice helpjuice article",
+      "description": "Update fields on an existing Helpjuice helpjuice article.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Helpjuice helpjuice article identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Article title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML article body"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_helpjuice_article",
+      "title": "Delete Helpjuice helpjuice article",
+      "description": "Permanently delete a helpjuice article from Helpjuice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Helpjuice helpjuice article identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kb_categories",
+      "title": "List Helpjuice kb categories",
+      "description": "Retrieve a paginated list of kb categories from Helpjuice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kb categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kb_category",
+      "title": "Get Helpjuice kb category",
+      "description": "Fetch full details for one Helpjuice kb category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Helpjuice kb category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kb_category",
+      "title": "Create Helpjuice kb category",
+      "description": "Create a new kb category record in Helpjuice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Knowledge category title"
+          },
+          "parent_id": {
+            "type": "integer",
+            "description": "Parent category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kb_category",
+      "title": "Update Helpjuice kb category",
+      "description": "Update fields on an existing Helpjuice kb category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/categories/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Helpjuice kb category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Knowledge category title"
+          },
+          "parent_id": {
+            "type": "integer",
+            "description": "Parent category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kb_groups",
+      "title": "List Helpjuice kb groups",
+      "description": "Retrieve a paginated list of kb groups from Helpjuice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kb groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kb_group",
+      "title": "Get Helpjuice kb group",
+      "description": "Fetch full details for one Helpjuice kb group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Helpjuice kb group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kb_group",
+      "title": "Create Helpjuice kb group",
+      "description": "Create a new kb group record in Helpjuice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Access permission group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kb_group",
+      "title": "Delete Helpjuice kb group",
+      "description": "Permanently delete a kb group from Helpjuice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Helpjuice kb group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_article_activities",
+      "title": "List Helpjuice article activities",
+      "description": "Retrieve a paginated list of article activities from Helpjuice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum article activities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_article_activity",
+      "title": "Get Helpjuice article activity",
+      "description": "Fetch full details for one Helpjuice article activity by activity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Helpjuice article activity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_article_activities",
+      "title": "Search Helpjuice article activities",
+      "description": "Search and filter Helpjuice article activities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/activities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for article activities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_article_activity",
+      "title": "Delete Helpjuice article activity",
+      "description": "Permanently delete a article activity from Helpjuice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Helpjuice article activity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_helpjuice_kb",
+      "title": "Search Helpjuice knowledge base",
+      "description": "Execute instant full-text search across published Helpjuice support articles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Customer search question"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_helpjuice_search_gaps",
+      "title": "Get Helpjuice failed searches",
+      "description": "Retrieve unanswered customer search queries to identify documentation gaps.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/analytics/failed_searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "Lookback window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpjuice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

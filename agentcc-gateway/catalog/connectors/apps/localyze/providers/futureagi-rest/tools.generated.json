@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.localyze.com/",
+    "sha256": "6cdaa7967d2660775a57c93d026d520184f94bc3a5f1934603d71e88917cd790"
+  },
+  "tools": [
+    {
+      "name": "list_mobility_cases",
+      "title": "List Localyze mobility cases",
+      "description": "Retrieve a paginated list of mobility cases from Localyze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mobility cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mobility_case",
+      "title": "Get Localyze mobility case",
+      "description": "Fetch full details for one Localyze mobility case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Localyze mobility case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mobility_cases",
+      "title": "Search Localyze mobility cases",
+      "description": "Search and filter Localyze mobility cases by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for mobility cases"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mobility_case",
+      "title": "Create Localyze mobility case",
+      "description": "Create a new mobility case record in Localyze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "talent_email": {
+            "type": "string",
+            "description": "Relocating employee email"
+          },
+          "destination_country": {
+            "type": "string",
+            "description": "ISO destination country"
+          },
+          "case_type": {
+            "type": "string",
+            "description": "VISA_SPONSORSHIP or RENEWAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "talent_email",
+          "destination_country",
+          "case_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mobility_case",
+      "title": "Update Localyze mobility case",
+      "description": "Update fields on an existing Localyze mobility case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Localyze mobility case identifier"
+          },
+          "talent_email": {
+            "type": "string",
+            "description": "Relocating employee email"
+          },
+          "destination_country": {
+            "type": "string",
+            "description": "ISO destination country"
+          },
+          "case_type": {
+            "type": "string",
+            "description": "VISA_SPONSORSHIP or RENEWAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_work_permits",
+      "title": "List Localyze work permits",
+      "description": "Retrieve a paginated list of work permits from Localyze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/permits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum work permits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_work_permit",
+      "title": "Get Localyze work permit",
+      "description": "Fetch full details for one Localyze work permit by permit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/permits/{permit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permit_id": {
+            "type": "string",
+            "description": "Localyze work permit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "permit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_work_permits",
+      "title": "Search Localyze work permits",
+      "description": "Search and filter Localyze work permits by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/permits/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for work permits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_work_permit",
+      "title": "Update Localyze work permit",
+      "description": "Update fields on an existing Localyze work permit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/permits/{permit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permit_id": {
+            "type": "string",
+            "description": "Localyze work permit identifier"
+          },
+          "expiration_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD visa expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "permit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mobility_talents",
+      "title": "List Localyze mobility talents",
+      "description": "Retrieve a paginated list of mobility talents from Localyze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/talents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mobility talents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mobility_talent",
+      "title": "Get Localyze mobility talent",
+      "description": "Fetch full details for one Localyze mobility talent by talent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/talents/{talent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "talent_id": {
+            "type": "string",
+            "description": "Localyze mobility talent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "talent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mobility_talent",
+      "title": "Create Localyze mobility talent",
+      "description": "Create a new mobility talent record in Localyze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/talents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Employee first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Employee surname"
+          },
+          "citizenship": {
+            "type": "string",
+            "description": "ISO passport country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "citizenship"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mobility_talent",
+      "title": "Update Localyze mobility talent",
+      "description": "Update fields on an existing Localyze mobility talent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/talents/{talent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "talent_id": {
+            "type": "string",
+            "description": "Localyze mobility talent identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Employee first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Employee surname"
+          },
+          "citizenship": {
+            "type": "string",
+            "description": "ISO passport country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "talent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_visa_documents",
+      "title": "List Localyze visa documents",
+      "description": "Retrieve a paginated list of visa documents from Localyze.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{case_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Localyze mobility case UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visa documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visa_document",
+      "title": "Get Localyze visa document",
+      "description": "Fetch full details for one Localyze visa document by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{case_id}/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Localyze mobility case UUID"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "Localyze visa document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "case_id",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visa_document",
+      "title": "Create Localyze visa document",
+      "description": "Create a new visa document record in Localyze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cases/{case_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Localyze mobility case UUID"
+          },
+          "doc_category": {
+            "type": "string",
+            "description": "PASSPORT, DEGREE, or EMPLOYMENT_CONTRACT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "case_id",
+          "doc_category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_visa_document",
+      "title": "Delete Localyze visa document",
+      "description": "Permanently delete a visa document from Localyze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cases/{case_id}/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Localyze mobility case UUID"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "Localyze visa document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "case_id",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_visa_eligibility",
+      "title": "Assess global visa eligibility",
+      "description": "Evaluate work permit sponsorship pathways by nationality, salary, and target country.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assessments/eligibility"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "citizenship": {
+            "type": "string",
+            "description": "ISO nationality code"
+          },
+          "destination_country": {
+            "type": "string",
+            "description": "Target ISO country"
+          },
+          "annual_salary_eur": {
+            "type": "number",
+            "description": "Offered gross annual salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "citizenship",
+          "destination_country",
+          "annual_salary_eur"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_expiring_permits",
+      "title": "List upcoming work permit renewals",
+      "description": "Fetch employees whose work authorizations expire within the next N days.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/permits/expiring"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "within_days": {
+            "type": "integer",
+            "description": "Renewal lookahead window in days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.localyze.com",
+        "required": [
+          "within_days"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

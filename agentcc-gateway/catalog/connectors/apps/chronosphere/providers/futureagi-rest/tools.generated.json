@@ -1,0 +1,768 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.chronosphere.io/tooling/api-info",
+    "sha256": "c20004c3aa1b98bef42581bc45260f043f9a814fff5d3525146d62aecb4fbfc6"
+  },
+  "tools": [
+    {
+      "name": "list_chrono_monitors",
+      "title": "List Chronosphere chrono monitors",
+      "description": "Retrieve a paginated list of chrono monitors from Chronosphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/config/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chrono monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chrono_monitor",
+      "title": "Get Chronosphere chrono monitor",
+      "description": "Fetch full details for one Chronosphere chrono monitor by slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/config/monitors/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chrono_monitor",
+      "title": "Create Chronosphere chrono monitor",
+      "description": "Create a new chrono monitor record in Chronosphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/config/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Monitor name"
+          },
+          "monitor_slug": {
+            "type": "string",
+            "description": "Monitor slug"
+          },
+          "query": {
+            "type": "object",
+            "description": "PromQL query object"
+          },
+          "collection_slug": {
+            "type": "string",
+            "description": "Owning collection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "name",
+          "monitor_slug",
+          "query",
+          "collection_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chrono_monitor",
+      "title": "Update Chronosphere chrono monitor",
+      "description": "Update fields on an existing Chronosphere chrono monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/config/monitors/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono monitor identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitor name"
+          },
+          "monitor_slug": {
+            "type": "string",
+            "description": "Monitor slug"
+          },
+          "query": {
+            "type": "object",
+            "description": "PromQL query object"
+          },
+          "collection_slug": {
+            "type": "string",
+            "description": "Owning collection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chrono_monitor",
+      "title": "Delete Chronosphere chrono monitor",
+      "description": "Permanently delete a chrono monitor from Chronosphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/config/monitors/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chrono_rollup_rules",
+      "title": "List Chronosphere chrono rollup rules",
+      "description": "Retrieve a paginated list of chrono rollup rules from Chronosphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/config/rollup-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chrono rollup rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chrono_rollup_rule",
+      "title": "Get Chronosphere chrono rollup rule",
+      "description": "Fetch full details for one Chronosphere chrono rollup rule by slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/config/rollup-rules/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono rollup rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chrono_rollup_rule",
+      "title": "Create Chronosphere chrono rollup rule",
+      "description": "Create a new chrono rollup rule record in Chronosphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/config/rollup-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Rollup rule name"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Metric label filter"
+          },
+          "aggregation": {
+            "type": "string",
+            "description": "SUM, AVG, or MAX"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "name",
+          "filter",
+          "aggregation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_chrono_rollup_rule",
+      "title": "Update Chronosphere chrono rollup rule",
+      "description": "Update fields on an existing Chronosphere chrono rollup rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/config/rollup-rules/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono rollup rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Rollup rule name"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Metric label filter"
+          },
+          "aggregation": {
+            "type": "string",
+            "description": "SUM, AVG, or MAX"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chrono_rollup_rule",
+      "title": "Delete Chronosphere chrono rollup rule",
+      "description": "Permanently delete a chrono rollup rule from Chronosphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/config/rollup-rules/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono rollup rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chrono_drop_rules",
+      "title": "List Chronosphere chrono drop rules",
+      "description": "Retrieve a paginated list of chrono drop rules from Chronosphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/config/drop-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chrono drop rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chrono_drop_rule",
+      "title": "Get Chronosphere chrono drop rule",
+      "description": "Fetch full details for one Chronosphere chrono drop rule by slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/config/drop-rules/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono drop rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chrono_drop_rule",
+      "title": "Create Chronosphere chrono drop rule",
+      "description": "Create a new chrono drop rule record in Chronosphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/config/drop-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Drop rule name"
+          },
+          "queries": {
+            "type": "array",
+            "description": "Metric selectors to drop",
+            "items": {
+              "type": "string"
+            }
+          },
+          "activated": {
+            "type": "boolean",
+            "description": "Rule active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "name",
+          "queries"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chrono_drop_rule",
+      "title": "Delete Chronosphere chrono drop rule",
+      "description": "Permanently delete a chrono drop rule from Chronosphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/config/drop-rules/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono drop rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_chrono_recording_rules",
+      "title": "List Chronosphere chrono recording rules",
+      "description": "Retrieve a paginated list of chrono recording rules from Chronosphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/config/recording-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum chrono recording rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_chrono_recording_rule",
+      "title": "Get Chronosphere chrono recording rule",
+      "description": "Fetch full details for one Chronosphere chrono recording rule by slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/config/recording-rules/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono recording rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chrono_recording_rule",
+      "title": "Create Chronosphere chrono recording rule",
+      "description": "Create a new chrono recording rule record in Chronosphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/config/recording-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Recording rule name"
+          },
+          "expr": {
+            "type": "string",
+            "description": "PromQL recording expression"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Evaluation interval (e.g. 60s)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "name",
+          "expr",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_chrono_recording_rule",
+      "title": "Delete Chronosphere chrono recording rule",
+      "description": "Permanently delete a chrono recording rule from Chronosphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/config/recording-rules/{slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "Chronosphere chrono recording rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_chrono_promql",
+      "title": "Run Chronosphere PromQL query",
+      "description": "Evaluate an instant or range PromQL metric query in Chronosphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/data/metrics/api/v1/query_range"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "PromQL expression"
+          },
+          "start": {
+            "type": "string",
+            "description": "Range start RFC3339"
+          },
+          "end": {
+            "type": "string",
+            "description": "Range end RFC3339"
+          },
+          "step": {
+            "type": "string",
+            "description": "Resolution step"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "query",
+          "start",
+          "end",
+          "step"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_chrono_mute_rule",
+      "title": "Create Chronosphere mute rule",
+      "description": "Silence matching Chronosphere monitor alerts during a maintenance window.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/config/mutes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Mute rule name"
+          },
+          "label_matchers": {
+            "type": "array",
+            "description": "Alert label matchers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "ISO expiration timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chronosphere.io",
+        "required": [
+          "name",
+          "label_matchers",
+          "expires_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

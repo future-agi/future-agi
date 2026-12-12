@@ -537,3 +537,111 @@ def test_scan_body_answers_the_stored_choices(monkeypatch):
     assert body["agents"][0]["required_env_choices"] == [
         ["AGENTCC_API_KEY", "OPENAI_API_KEY"]
     ]
+
+
+OPTIONS = [
+    {"path": "agents/support/server.py", "reason": "start_command"},
+    {"path": "agents/support/main.py", "reason": "runnable"},
+]
+
+
+def test_collect_scan_keeps_the_entry_options_offered():
+    result = collect_scan(_sandbox({AGENTS_FILE: _agent(entry_options=OPTIONS)}))
+
+    assert result.scan["agents"][0]["entry_options"] == OPTIONS
+
+
+def test_collect_scan_drops_entry_options_outside_the_format():
+    offered = [
+        {"path": "server.ts", "reason": "serves"},
+        {"path": "../outside.ts", "reason": "runnable"},
+        {"path": "/abs/main.ts", "reason": "runnable"},
+        {"path": "src/main.ts", "reason": "unknown"},
+        {"path": 7, "reason": "runnable"},
+        "src/app.ts",
+        {"path": "server.ts", "reason": "picked"},
+        *({"path": f"src/file{n}.ts", "reason": "runnable"} for n in range(12)),
+    ]
+
+    result = collect_scan(_sandbox({AGENTS_FILE: _agent(entry_options=offered)}))
+
+    options = result.scan["agents"][0]["entry_options"]
+    assert options[0] == {"path": "server.ts", "reason": "serves"}
+    assert [option["path"] for option in options[1:]] == [
+        f"src/file{n}.ts" for n in range(9)
+    ]
+
+
+def test_a_scan_entry_options_that_are_not_a_list_read_as_none():
+    result = collect_scan(
+        _sandbox({AGENTS_FILE: _agent(entry_options={"path": "server.ts"})})
+    )
+
+    assert result.failure is None
+    assert result.scan["agents"][0]["entry_options"] == []
+
+
+def test_a_scan_without_entry_options_is_read_as_before():
+    result = collect_scan(_sandbox({AGENTS_FILE: FOUND}))
+
+    assert result.failure is None
+    assert "entry_options" not in result.scan["agents"][0]
+    assert result.scan["agents"][0]["entry"] == "agents/support/main.py"
+
+
+def _stored_scan(report):
+    return SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000004",
+        organization_id=1,
+        workspace_id=1,
+        status="found",
+        source={"kind": "archive", "archive_artifact_id": "a-1"},
+        report=report,
+        failure=None,
+    )
+
+
+def test_scan_body_answers_the_stored_entry_options(monkeypatch):
+    from simulate.serializers.response.agent_connect import (
+        AgentScanResponseSerializer,
+    )
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+
+    body = AgentScanResponseSerializer(
+        views._scan_body(
+            _stored_scan(
+                _agent(
+                    entry_options=[
+                        *OPTIONS,
+                        {"path": "../x.py", "reason": "runnable"},
+                    ]
+                )
+            )
+        )
+    ).data
+
+    assert body["agents"][0]["entry_options"] == OPTIONS
+
+
+def test_scan_body_of_a_report_without_entry_options_answers_none(monkeypatch):
+    from simulate.serializers.response.agent_connect import (
+        AgentScanResponseSerializer,
+    )
+    from simulate.views import agent_connect as views
+
+    monkeypatch.setattr(
+        views.agent_connect,
+        "existing_connected_agents",
+        lambda *_args, **_kwargs: [None],
+    )
+
+    body = AgentScanResponseSerializer(views._scan_body(_stored_scan(FOUND))).data
+
+    assert body["agents"][0]["entry_options"] == []
+    assert body["agents"][0]["entry"] == "agents/support/main.py"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rivery"
+version: "1.0.0"
+name: "Rivery"
+description: "Managed SaaS ELT and Logic orchestration platform built around modular Rivers."
+vendor:
+  name: "Rivery"
+  domains:
+    - "rivery.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "elt"
+  - "reverse-etl"
+  - "data-orchestration"
+tags:
+  - "rivery"
+  - "rivers"
+  - "elt"
+  - "logic"
+docsUrl: "https://docs.rivery.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rivery.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

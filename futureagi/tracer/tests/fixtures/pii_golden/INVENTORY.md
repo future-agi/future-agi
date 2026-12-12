@@ -1,19 +1,16 @@
 # Presidio 2.2.362 recognizer inventory for the Go port of the scrubber
 
-This document lists every recognizer, regex, validator and engine rule that decides
-what `futureagi/tracer/utils/pii_scrubber.py` outputs today. The Go port of the
-scrubber (the chosen approach: a Go port of the Presidio pattern recognizers,
-checked against these fixtures, with a documented divergence list) must
-reproduce these rules or list each difference.
-This change alters no scrubber behaviour. It adds this inventory, the golden corpus
-(`inputs.json`) and the backend test `futureagi/tracer/tests/test_pii_golden_corpus.py`.
+This document lists the recognizers, regexes, validators and engine rules used by
+`futureagi/tracer/utils/pii_scrubber.py` for the golden corpus. The Go collector
+checks its port against the same fixtures. Differences are recorded in
+`fi-collector/pkg/piiscrub/DIVERGENCES.md`.
 
 ## Provenance
 
 - **Presidio source:** the GitHub tag tarball for `2.2.362`, with sha256
   `4a23cecc4f153cbe37ebcf9b9c80c01f6473f405fc825ef3e03fe4044c9b88f9` as recorded
-  for the 2.2.362 tag source. Every regex, line number and validator below was
-  read from that source.
+  for the 2.2.362 tag source. Presidio line numbers refer to that source;
+  scrubber and collector line numbers refer to this repository.
   - Presidio paths are relative to the tag root, for example
     `presidio-analyzer/presidio_analyzer/pattern_recognizer.py`.
   - When a section says "lines in `X`", the bare line numbers in that section refer to `X`.
@@ -28,8 +25,8 @@ This change alters no scrubber behaviour. It adds this inventory, the golden cor
 - **Python version:** not part of the pins (see section 9).
 - **Outside the 2.2.362 tag source:** the behaviour of spaCy, the `regex` module,
   phonenumbers, tldextract, pydantic, the Python stdlib and Go is not in the 2.2.362 tag source.
-  Every claim about it is marked **[outside tree]**. The first `expected.json`
-  run, or a Go-side check, must settle it.
+  **[outside tree]** marks assumptions about those dependencies. The fixtures
+  and Go tests check specific cases, not every library behaviour.
 
 ### File index
 
@@ -76,26 +73,26 @@ All lines are in `futureagi/tracer/utils/pii_scrubber.py`.
 
 - **NLP engine:** spaCy, built through `NlpEngineProvider` with
   `{"nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}]}`
-  (`:84-88`). There is no `ner_model_configuration`, so the engine uses the default
+  (`:92-96`). There is no `ner_model_configuration`, so the engine uses the default
   `NerModelConfiguration()`. See
   `presidio-analyzer/presidio_analyzer/nlp_engine/nlp_engine_provider.py:100-108`
   and `presidio-analyzer/presidio_analyzer/nlp_engine/spacy_nlp_engine.py:48-50`.
-- **Analyzer:** `AnalyzerEngine(nlp_engine=nlp_engine)` with no registry (`:89`).
+- **Analyzer:** `AnalyzerEngine(nlp_engine=nlp_engine)` with no registry (`:97`).
 - **Custom recognizer:** the `API_KEY` recognizer is added with
-  `analyzer.registry.add_recognizer(...)` (`:70-80`, `:90`).
-- **Anonymizer:** `AnonymizerEngine()` (`:91`).
-- **Analyze call:** `_analyzer.analyze(text=text, language="en", entities=[...8...])`
-  (`:226-230`). The 8 entities are `EMAIL_ADDRESS, PHONE_NUMBER, CREDIT_CARD, US_SSN,
-  IP_ADDRESS, IBAN_CODE, CRYPTO, API_KEY` (`:116-125`). The call passes no
+  `analyzer.registry.add_recognizer(...)` (`:78-88`, `:98`).
+- **Anonymizer:** `AnonymizerEngine()` (`:99`).
+- **Analyze call:** `analyzer.analyze(text=text, language="en", entities=list(_ENTITY_OPERATORS.keys()))`
+  (`:302-308`). The 8 entities are `EMAIL_ADDRESS, PHONE_NUMBER, CREDIT_CARD, US_SSN,
+  IP_ADDRESS, IBAN_CODE, CRYPTO, API_KEY` (`:124-133`). The call passes no
   `score_threshold`, `context` or `allow_list`.
-- **Anonymize call:** `_anonymizer.anonymize(text=..., analyzer_results=results,
-  operators=_get_operator_config())` (`:233-237`). It uses the default conflict
+- **Anonymize call:** `_anonymizer.anonymize(text=text, analyzer_results=results,
+  operators=_get_operator_config())` (`:311-316`). It uses the default conflict
   strategy.
   - Every entity uses `replace`, with `new_value` taken from `_TOKEN_NAMES`
-    (`:128-149`).
-  - **`US_SSN` becomes `<SSN>`** (`:132`). Every other entity becomes `<ENTITY_TYPE>`.
+    (`:136-157`).
+  - **`US_SSN` becomes `<SSN>`** (`:140`). Every other entity becomes `<ENTITY_TYPE>`.
 - **Empty result:** when the analyzer returns no results, the original text is
-  returned unchanged (`:231-232`).
+  returned unchanged (`:309-310`).
 
 ---
 
@@ -144,7 +141,7 @@ All lines are in `futureagi/tracer/utils/pii_scrubber.py`.
    - It drops instances whose language is not `en` (`:399-405`, `:162-177`). That
      removes the CreditCard es/it/pl copies and every Es/It/Pl recognizer.
 5. **The scrubber appends `api_key_recognizer`**
-   (`futureagi/tracer/utils/pii_scrubber.py:90`;
+   (`futureagi/tracer/utils/pii_scrubber.py:98`;
    `presidio-analyzer/presidio_analyzer/recognizer_registry/recognizer_registry.py:201-210`).
 
 ### 2.2 Enabled `en` recognizers, and which ones run for our call
@@ -171,7 +168,7 @@ Each YAML location below is a line range in
 | PhoneRecognizer | 260-261 | PHONE_NUMBER (`phone_recognizer.py:52-53`) | yes |
 | UrlRecognizer | 263-264 | URL (`url_recognizer.py:39`) | no |
 | SpacyRecognizer | added by `add_nlp_recognizer` | engine-supported entities (see below) | yes, emits nothing (expected) |
-| api_key_recognizer | `pii_scrubber.py:70-80` | API_KEY | yes |
+| api_key_recognizer | `pii_scrubber.py:78-88` | API_KEY | yes |
 
 **How the running set is chosen.** `get_recognizers` keeps the recognizers whose
 `supported_entities` contain one of the 8 requested entities. It returns
@@ -506,7 +503,7 @@ Lines are in `presidio-analyzer/presidio_analyzer/predefined_recognizers/country
 | Field | Value |
 |---|---|
 | Class | `UsSsnRecognizer(PatternRecognizer)`, `:7` |
-| Token | `<SSN>` (`pii_scrubber.py:132`) |
+| Token | `<SSN>` (`pii_scrubber.py:140`) |
 | Flags | none matter (no letters, `^`, `$` or `.`) |
 | Context | section 2.4 |
 | Invalidator | `invalidate_result`, `:53-82` |
@@ -758,8 +755,8 @@ Lines are in `futureagi/tracer/utils/pii_scrubber.py`.
 
 | Field | Value |
 |---|---|
-| Construction | `PatternRecognizer(supported_entity="API_KEY", name="api_key_recognizer", patterns=[...])` (`:70-80`) |
-| Pattern | `"api_key"`, regex `:76`, score **0.9** `:77` |
+| Construction | `PatternRecognizer(supported_entity="API_KEY", name="api_key_recognizer", patterns=[...])` (`:78-88`) |
+| Pattern | `"api_key"`, regex `:84`, score **0.9** `:85` |
 | Flags | constructor default `DOTALL \| MULTILINE \| IGNORECASE` (`pattern_recognizer.py:47`) |
 | Context | none (`None`; section 2.4) |
 | Validator | none |
@@ -771,11 +768,10 @@ Lines are in `futureagi/tracer/utils/pii_scrubber.py`.
 
 - **IGNORECASE:** `SK_LIVE_...` and `Pk-Test-...` match.
 - **`find_pii_basic` differs.** It uses the same regex with stdlib `re` and **no**
-  IGNORECASE (`:268`). This is an existing difference between the two paths and is
-  out of scope here.
+  IGNORECASE (`:403-406`, `:471-479`). This path is out of scope here.
 - **Trailing boundary:**
-  - If the body is followed by `_` or another word character, no length of 20 or
-    more gives a trailing `\b`, so there is no match.
+  - If the body is followed by a word character outside the body class, such
+    as `_`, there is no trailing `\b` and no match.
   - A trailing `-`, `.`, space or end of text allows the match.
   - The minimum body is 20 characters.
 - **Final score:** 0.9, never boosted.
@@ -952,129 +948,179 @@ SSN (0.4) against an unboosted phone (0.4) on the same span.
 
 ## 6. Wrapper behaviours
 
-Lines are in `futureagi/tracer/utils/pii_scrubber.py` as of commit `4860b3e2`,
-before #5367 changed the content-key rules. The `_is_content_key` section below
-describes the rules after #5367, with that file's current lines.
+Bare line numbers are in `futureagi/tracer/utils/pii_scrubber.py`.
 
-Per the test module docstring, the Go port consumes only the `strings` layer. The
-rules below apply to the Python `values` and `attributes` layers. A Go collector
-that walks attributes itself has to reproduce them, or list each difference.
+The Go collector checks all three layers in `fi-collector/pkg/piiscrub/`:
+`golden_test.go:124-190` checks `strings`, and `golden_layers_test.go:234-321`
+checks `values` and `attributes`. The rules below describe Python. The collector
+walks values and attributes itself; see `DIVERGENCES.md` for differences.
 
-### `scrub_pii_in_string` (`:215-254`)
+### `scrub_pii_in_string` (`:290-332`)
 
-- **Fail-open cases:** an empty string is returned as is. So is any text when the
-  engines are unavailable (`:223-224`), even with `strict=True`. Only the batch
-  entry fails closed (`:482-486`).
-- **Strict errors** (`:239-252`):
-  - `UnicodeError` → `"undecodable"` → `UNSCANNABLE_VALUE` (`:208-209`, `:247`).
+- **Early return:** an empty string is returned as is. So is any text when the
+  engines are unavailable (`:298-299`), even with `strict=True`. The batch entry
+  checks the engines separately (`:1107-1116`).
+- **Strict errors** (`:317-330`):
+  - `UnicodeError` → `"undecodable"` → `UNSCANNABLE_VALUE` (`:283-284`, `:325`).
   - `ValueError` whose message contains `"E088"` → `"too_long"` →
-    `UNSCANNABLE_VALUE` (`:40`, `:42`, `:210-211`).
-  - Anything else → `PIIScrubError`, raised `from None` (`:250-252`).
-- **Non-strict:** errors return the original text (`:253-254`).
-- **`UNSCANNABLE_VALUE`** is `"[REDACTED: could not be scanned]"` (`:42`).
+    `UNSCANNABLE_VALUE` (`:48`, `:285-286`, `:325`).
+  - Other exceptions → `PIIScrubError`, raised `from None` (`:328-330`).
+- **Non-strict:** errors return the original text (`:331-332`).
+- **`UNSCANNABLE_VALUE`** is `"[REDACTED: could not be scanned]"` (`:50`).
 
-### `scrub_pii_in_value` (`:412-451`)
+### `scrub_pii_in_value` (`:882-898`)
 
-> **Since the first read.** `scrub_pii_in_value` (now `:755`) keeps a string as
-> media only when the whole string is one base64 data URI of image, audio, video
-> or octet-stream media whose payload looks like media of the declared type
-> (`_MEDIA_DATA_URI` `:478`, `_media_payload_start` `:554`). The part before the
-> payload is scanned, and text that merely starts with a media prefix is scanned
-> like any other text. A JSON-encoded string with nothing to redact is returned
-> unchanged, and one with something redacted is encoded again, keeping non-ASCII
-> characters. `expected.json` is regenerated from the current scrubber. The steps
-> and line numbers below record the first read, before these changes.
+`_scrub_value` (`:775-832`) walks the value recursively. `_scrub_text` (`:735-743`)
+calls `scrub_pii_in_string`, reusing results by text and strictness when given a cache.
 
 **`str` values:**
-1. **Media prefixes.** If the value `startswith` one of `data:image/`,
-   `data:audio/`, `data:video/` or `data:application/octet-stream`
-   (`:404-409`, `:421-422`), it is returned unchanged.
-   - The check is case-sensitive and does not strip whitespace.
-   - Any suffix after a prefix also matches.
-2. **JSON.** Otherwise `json.loads` is tried.
-   - **Only a `dict` or `list` result** is scrubbed recursively and returned as
-     `json.dumps(scrubbed)` with default arguments (`:424-428`).
-     - **[outside tree]** The defaults are `ensure_ascii=True` and the separators
-       `", "` and `": "`.
-     - The value is re-serialized **even when no PII is found**.
-   - JSON scalars fall through to a raw scan of the whole original string (`:431`).
-     That includes a quoted JSON string such as `"\"alice@example.com\""` and numbers.
-   - Only `JSONDecodeError` and `TypeError` are caught (`:429`). `RecursionError`
-     and `PIIScrubError` propagate.
-3. **Nested strings** go through `scrub_pii_in_value` again, so the media check and
-   JSON parsing apply at every level.
+1. **Media.** Only a whole base64 data URI of image, audio, video or
+   `application/octet-stream` media can keep its payload. The header, including
+   the comma, is scanned (`:781-787`). A prefix alone is not enough.
+   - `_MEDIA_DATA_URI` (`:561-566`) requires MIME tokens, a literal `;base64,`
+     and a non-empty payload in the standard alphabet with up to two padding
+     characters. `_media_payload_start` (`:638-668`) checks the whole string and
+     requires a payload length divisible by four.
+   - SVG is text. For types listed in `_MEDIA_SIGNATURES` the first decoded bytes
+     must match the declared type. Other eligible types need at least 256 payload
+     characters (`:595-635`, `:656-668`).
+2. **JSON.** Otherwise `_loads_json` (`:746-761`) parses the string and notes
+   whether any object repeated a key. The last value wins at the first position.
+   - Only a `dict` or `list` result is scrubbed recursively. If nothing changed
+     and no key was repeated, the original text is kept (`:788-796`). Otherwise
+     `_dumps_json` uses `json.dumps` with `ensure_ascii=False`, falling back to
+     ASCII escapes if the result cannot be encoded as UTF-8 (`:764-772`).
+   - JSON scalars, syntax errors and `TypeError` fall through to a raw scan of
+     the original string. Other `ValueError`s and `RecursionError` in this step
+     give `UNSCANNABLE_VALUE` in strict mode and a raw scan otherwise (`:797-806`).
 
-**`dict` values,** in insertion order (`:432-448`):
-- Keys that are not `str` are kept unchanged (`:436-437`).
-- `str` keys go through `scrub_pii_in_string` (`:438`).
-  - Keys get no JSON or media handling.
-  - In strict mode a key can become `UNSCANNABLE_VALUE`.
-- **Suffix rule for changed keys** (`:440-446`):
+**`dict` values,** in insertion order (`:807-823`):
+- Only `str` keys are scanned, as plain text without JSON or media handling
+  (`:811-814`). In strict mode a key can become `UNSCANNABLE_VALUE`.
+- **Suffix rule for changed keys** (`:815-821`):
   1. `suffix = next_suffix.get(base, 2)`.
   2. While `name in value` (the **original** dict, including keys not yet
      processed) or `name in scrubbed`, set `name = f"{base}_{suffix}"` and
      increment `suffix`.
   3. Store `next_suffix[base] = suffix`.
-- Unchanged keys are never suffixed.
+- Unchanged keys are never suffixed. Each value is scrubbed recursively.
 
-**`list` values:** scrubbed element by element into a new list (`:449-450`).
+**`list` values:** scrubbed element by element into a new list (`:824-825`).
 
-**Anything else** (int, float, bool, None) is returned unchanged (`:451`). Numeric
-PII is not scrubbed.
+**Integer leaves** (`:826-832`, `_may_be_pii_number` `:720-727`; rationale
+`:677-711`). An `int` other than a `bool` is scanned as decimal text only when:
 
-### `scrub_span_attributes` (`:454-462`)
+- it has 11 to 19 digits (`10**10 <= n < 10**19`, `:713-714`, `:723-724`); and
+- it is outside every epoch window. For each scale `s` in `1`, `10**3`, `10**6`,
+  `10**9` (seconds, milliseconds, microseconds, nanoseconds), the excluded range
+  is `946_684_800 * s <= n < 2**31 * s`, from 2000-01-01T00:00:00Z up to but
+  not including 2038-01-19T03:14:08Z (`:715-717`, `:725-727`).
 
-- Only top-level keys are classified with `_is_content_key`.
-- Top-level keys are never scrubbed.
-- Values under content keys are scrubbed recursively, including nested dict keys
-  whatever their names.
-- Values under other keys pass through as the same object.
+Negative integers, booleans, floats and `None` are never scanned as numbers.
+Only a changed scan result replaces the integer with a string; otherwise the
+integer keeps its type (`:826-832`). This applies inside parsed JSON objects and
+arrays too, not to a string of digits scanned as raw text. In `expected.json`,
+`attr-content-int-01` keeps `42` and replaces the 16-digit card number with
+`"<CREDIT_CARD>"`; `value-int-01` also becomes `"<CREDIT_CARD>"`.
 
-### `_is_content_key` (after #5367: `:211-220`)
+The collector applies the same guards to native integers and integer leaves
+in parsed JSON (`fi-collector/pkg/piiscrub/value.go:271-285`, `value.go:491-501`,
+`value.go:542-571`).
 
-1. **Exact names first** (`_CONTENT_KEYS_EXACT`, `:170-182`), matched as given
-   (not lower-cased): `fi.llm.input`, `fi.llm.output`, `raw.input`, `raw.output`,
-   `query`, `response`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`,
-   `gen_ai.system_instructions`. These are content whatever the rules below say.
-2. `key.lower()`: Python's full Unicode lowercasing.
-3. **Structural suffix check** (`_STRUCTURAL_KEY_SUFFIXES`, `:197-`). A key that
-   `endswith` any of the following is not content:
+### `scrub_span_attributes` (`:1048-1054`)
+
+`_scrub_attributes` keeps top-level names and selects values (`:1000-1026`):
+
+- Non-empty strings under the two call-number keys become `<PHONE_NUMBER>`
+  before the content check (`:837`, `:1009-1015`). Retained skill metadata has
+  its own rule: scrub the object except for three source ids, or scrub a
+  non-dict value whole (`:971-997`, `:1016-1017`).
+- Content keys, `metadata`, `user.metadata` and column sources such as
+  `llm.model_name` select the whole value, including nested dict keys. The
+  column-source rule also matches the `langfuse.observation.model.` prefix
+  (`:841-879`, `:1018-1023`).
+- Under other keys, `_scrub_nested` walks dicts, lists and JSON text of either.
+  It checks nested names and dotted paths for content, and dotted paths for
+  column sources. A container past eight levels is scrubbed whole (`:901-968`,
+  `:1024-1025`).
+
+### `_is_content_key` (`:257-265`)
+
+This Python predicate has no prefix rule. It is only one of the checks above.
+
+1. `key.lower()` (`:259`): Python's Unicode lowercasing.
+2. **Exact names first** (`_CONTENT_KEYS_EXACT`, `:185-228`; checked at
+   `:260-261`). The lower-cased key is looked up in a set of 36 lower-case names,
+   so each name matches in any letter case. A key in the set is content whatever
+   the rules below say:
+   - `fi.llm.input`, `fi.llm.output`, `raw.input`, `raw.output`, `query`,
+     `response`;
+   - `gen_ai.choice`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`,
+     `gen_ai.tool.description`, `gen_ai.tool.definitions`,
+     `gen_ai.agent.description`, `gen_ai.system_instructions`;
+   - `gen_ai.audio.transcript`, `gen_ai.voice.transcript`, `gen_ai.voice.summary`,
+     `gen_ai.voice.from_number`, `gen_ai.voice.to_number`;
+   - `gen_ai.retrieval.query`, `gen_ai.retrieval.documents`,
+     `gen_ai.reranker.query`, `gen_ai.reranker.input_documents`,
+     `gen_ai.reranker.output_documents`;
+   - `gen_ai.computer_use.text`, `gen_ai.computer_use.result`,
+     `gen_ai.evaluation.explanation`, `gen_ai.guardrail.result`,
+     `gen_ai.guardrail.modified_output`;
+   - `fi.external.skill_read.name` (`READ_NAME`) and
+     `langfuse.observation.skills_available` (`NATIVE_AVAILABILITY`), imported
+     at `:23-27` and used at `:215-219` (see `skill_attributes.py:5-9`);
+   - names other conventions use for these attributes (`:220-226`): `llm.tools`,
+     `audio.transcript`, `retrieval.documents`, `reranker.query`,
+     `reranker.input_documents`, `reranker.output_documents`.
+
+   So `gen_ai.choice` is content in `attr-event-choice-01`, and the skill-read
+   name is content despite its `.name` suffix. `gen_ai.voice.from_number` and
+   `gen_ai.voice.to_number` are also the `_PHONE_NUMBER_KEYS` (`:837`).
+3. **Structural suffix check** (`_STRUCTURAL_KEY_SUFFIXES`, `:243-254`; checked at
+   `:263-264`). A remaining key ending in any of these is not content:
    - `.role`, `.kind`, `.model`, `.name`, `.type`, `.status`;
    - `.finish_reason`, `.tool_call_id`;
    - `.function.name`, `.embedding.model`.
-
-   Before #5367 `.function.arguments` was also here.
-4. **Then a substring check** (`_CONTENT_KEY_SUBSTRINGS`, `:184-195`) for any of:
+4. **Then a substring check** (`_CONTENT_KEY_SUBSTRINGS`, `:230-241`; checked at
+   `:265`) for any of:
    - `input.value`, `output.value`;
    - `.content`, `.text`, `.body`;
    - `message`, `user.query`, `completion`, `prompt`;
-   - `function.arguments` (added by #5367, so tool-call arguments are content
-     under any prefix).
+   - `function.arguments` (tool-call arguments under any prefix).
 
    So `llm.token_count.prompt` and `http.request.body.size` count as content.
 
-### Batch path (`:465-506`)
+The collector's `IsContentKey` has the same suffix and substring lists. Its
+34 exact names omit the two skill keys. It also accepts `span.input`,
+`span.output` and case-sensitive adapter prefixes before the suffix check
+(`fi-collector/pkg/piiscrub/keys.go:8-43`, `keys.go:55-147`). The collector
+uses that predicate for span and resource attributes, but selects every event
+attribute value (`fi-collector/pkg/piiscrub/traces.go:38-61`).
 
-- Only spans whose project has redaction enabled are scrubbed.
-- Three places are processed, each only when it is a dict and always with
-  `strict=True`: `attributes`; `resource["attributes"]`, where the OTLP parser
-  keeps resource attributes; and the flat `resource_attributes` key other
-  callers use.
-- The golden corpus does not exercise the batch path itself; a port must
-  scrub all three places.
+### Batch path (`:1093-1144`)
+
+- Only spans whose project has redaction enabled are scrubbed. The batch uses
+  a separate cache per project (`:1121-1127`).
+- The attribute rule runs in strict mode on `attributes`, `resource["attributes"]`
+  and `resource_attributes` when they are dicts (`:1128-1140`).
+- For an `events` list, `_scrub_events` scrubs every value in each event's
+  attribute dict strictly, not just content keys (`:1081-1090`, `:1141-1144`).
+  The golden corpus tests attribute dicts, not this batch path.
 
 ### Out of scope
 
-`find_pii`, `find_pii_basic`, `cut_clear` and `redact` (`:257-401`) are out of
-scope for this inventory and the golden corpus.
-- `find_pii` adds `PERSON` and `LOCATION` (`:259`).
-- `find_pii_basic` uses its own regexes (`:264-284`).
+The corpus does not call `scrub_pii_in_id` (`:343-383`), `find_pii`,
+`find_pii_basic`, `cut_clear` or `redact` (`:436-514`). `find_pii` adds `PERSON`
+and `LOCATION` (`:388`, `:451-455`); `find_pii_basic` uses its own fixed-shape
+patterns (`:398-421`, `:471-484`).
 
 ---
 
 ## 7. Known Go divergence candidates
 
-The recommendation column uses two options:
+These are design recommendations, not a list of current differences. For the
+collector's choices see `fi-collector/pkg/piiscrub/DIVERGENCES.md`. The
+recommendation column uses two options:
 - **Port:** port the behaviour to Go and check it against the golden file.
 - **Narrow:** leave the behaviour out of the port's scope and record the
   divergence.
@@ -1093,16 +1139,19 @@ The recommendation column uses two options:
 | 10 | Stdlib `re` `$` before a final `"\n"` in the whitespace merge | **[outside tree]** Go `$` matches only at the end of the text. | **Port.** Reproduce explicitly. |
 | 11 | Regex timeout (60 s; the pattern is skipped and fails open) | RE2 runs in linear time, so there is no equivalent. | **Narrow.** Not ported; recorded as a divergence. |
 | 12 | Crypto greedy match with no retry, and no `\b` | Python behaviour; it ports as is. | **Port.** |
-| 13 | Wrapper JSON round trip (`json.dumps` defaults, NaN, big ints, float repr, duplicate keys, lone surrogates) | **[outside tree]** Go `encoding/json` HTML-escapes `<`, `>` and `&` (and our tokens contain `<` and `>`). It also sorts map keys, uses compact separators, does not escape non-ASCII, rejects NaN, and turns lone surrogates into U+FFFD. | Outside the Go `strings` scope. If the collector walks values itself, **Port** with a custom encoder. Otherwise **Narrow**. |
-| 14 | `_is_content_key` lowercasing | **[outside tree]** Python `"İ".lower()` gives two code points. Go `strings.ToLower` gives `"i"`. | **Narrow** (a listed edge case), unless keys are classified in Go. |
+| 13 | Wrapper JSON round trip (unchanged text, NaN, big ints, float repr, duplicate keys, lone surrogates) | **[outside tree]** Go `encoding/json` defaults differ on HTML escaping, map order, separators, NaN and lone surrogates. | **Port.** The collector uses `pyLoads` and `pyDumps` in `pyjson.go`; `golden_layers_test.go` checks `values` and `attributes`. |
+| 14 | `_is_content_key` lowercasing | **[outside tree]** Python `"İ".lower()` gives two code points. Go `strings.ToLower` gives `"i"`. | **Port.** `keyLower` expands `İ` before lowercasing (`fi-collector/pkg/piiscrub/keys.go:149-158`). |
 | 15 | spaCy E088 length limit, mapped to `UNSCANNABLE_VALUE` | **[outside tree]** It is spaCy-specific; the limit is `nlp.max_length`, 1,000,000 by default. | **Narrow.** Choose a Go limit separately, and document it. |
 
 ---
 
 ## 8. Corpus and expected file
 
-Files: `futureagi/tracer/tests/fixtures/pii_golden/` and
-`futureagi/tracer/tests/test_pii_golden_corpus.py`.
+The Python test `futureagi/tracer/tests/test_pii_golden_corpus.py` reads
+`futureagi/tracer/tests/fixtures/pii_golden/`. The collector reads
+`fi-collector/pkg/piiscrub/testdata/golden/`. The copy test
+(`futureagi/tracer/tests/test_collector_golden_corpus_copy.py:12-24`) compares
+both `inputs.json` and `expected.json` byte for byte.
 
 ### `inputs.json`
 
@@ -1111,7 +1160,8 @@ Files: `futureagi/tracer/tests/fixtures/pii_golden/` and
 - **Layers:** three, each a non-empty list of objects with a kebab-case `id`.
   Ids are unique across all layers.
   - `strings`: `{"id", "text"}` plus an optional `note` that the test ignores.
-    Plain texts. **This is the only layer the Go port consumes.**
+    Plain texts. The Go port checks this layer in `golden_test.go`; it checks the
+    `values` and `attributes` layers in `golden_layers_test.go`.
   - `values`: `{"id", "value"}`, also with an optional `note`. Passed to
     `scrub_pii_in_value(value, strict=True)`.
   - `attributes`: `{"id", "attributes"}`, also with an optional `note`. Passed to
@@ -1133,7 +1183,7 @@ Generated, never hand-written.
 
 ### Generation
 
-1. **First run:** `expected.json` does not exist, so the first CI run of
+1. **Missing file:** if `expected.json` does not exist,
    `test_presidio_golden_corpus_matches_expected` fails on purpose. It prints the
    canonical JSON between the lines `PII_GOLDEN_EXPECTED_BEGIN` and
    `PII_GOLDEN_EXPECTED_END`. That output is committed verbatim as `expected.json`.
@@ -1154,19 +1204,17 @@ Generated, never hand-written.
      That is a bug in the test, not in the scrubber.
    - **Tie guard:** it covers the `strings` layer only. The test fails and names
      the ids of any string whose findings hold two different entity types with
-     the same `start`, `end` and rounded `score`. Presidio resolves that tie in
-     hash order (`remove_duplicates` builds a set), so its scrubbed text cannot be
-     pinned. The `values` and `attributes` layers are left unchecked.
+     the same `start`, `end` and rounded `score`. An exact tie can make the
+     scrubbed text depend on hash order (`remove_duplicates` builds a set).
+     The `values` and `attributes` layers are not checked for ties.
 5. **Later runs:** the block is printed again when `expected.json` is malformed
    (not valid JSON) or differs from the scrubber's output. A malformed file gets
    only the print. A mismatch also reports the differing header keys, any
    unexpected top-level keys, and the differing ids, at most 50 per layer, with
    "(+N more)" for the rest. A change to `expected.json` is a behaviour change of
    the scrubber and is reviewed as one.
-   - After #5367 made tool-call arguments content, the one affected entry,
-     `attr-structural-arguments-01`, was updated by hand to the scrubber's new
-     output (`{"email": "<EMAIL_ADDRESS>"}`, re-serialised by `json.dumps` with
-     default separators); the next CI run of the golden test confirms it.
+   - For example, `attr-structural-arguments-01` pins the scrubbed tool-call
+     arguments as JSON text with default separators (`{"email": "<EMAIL_ADDRESS>"}`).
 6. **Engine requirements:** the test never skips. It asserts that the engines
    initialise and that the installed presidio-analyzer and presidio-anonymizer are
    2.2.362.
@@ -1189,8 +1237,8 @@ Generated, never hand-written.
 
 ### Out of scope
 
-`find_pii` and `find_pii_basic` (which add `PERSON` and `LOCATION`) are not part of
-the corpus or the Go port (section 6).
+Neither `find_pii` nor `find_pii_basic` is part of the corpus or the Go port
+(section 6). Only `find_pii` requests `PERSON` and `LOCATION`.
 
 ---
 
@@ -1242,6 +1290,7 @@ The `expected.json` run, or Go-side checks, must decide these.
 - **`64:ff9b::192.0.2.33`:** I2 matches `64:ff9b::` and I1 matches `192.0.2.33`.
   The spans touch, so they stay two tokens: `<IP_ADDRESS><IP_ADDRESS>`.
 - **A Bitcoin address followed by alphanumerics** (or preceded by `1` or `3` plus
-  alphanumerics): the greedy match becomes longer, fails the checksum, and the
-  address is missed.
+  alphanumerics): while the pattern's tail has room, the greedy match becomes
+  longer, fails the checksum, and the address is missed (`crypto-greedy-01`). An
+  address already at the tail cap is not extended.
 - **A valid lowercase IBAN:** kept at 0.5 on the None path, and still redacted.

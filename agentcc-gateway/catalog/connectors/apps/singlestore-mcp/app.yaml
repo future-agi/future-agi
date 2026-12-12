@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "singlestore-mcp"
+version: "1.0.0"
+name: "SingleStore Helios MCP"
+description: "Official SingleStore remote MCP server for Helios SQL workspaces, notebooks, and query plans."
+vendor:
+  name: "SingleStore"
+  domains:
+    - "singlestore.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "htap"
+  - "sql"
+  - "mcp"
+tags:
+  - "singlestore"
+  - "workspaces"
+  - "sql"
+  - "mcp"
+docsUrl: "https://www.singlestore.com/docs/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.singlestore.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

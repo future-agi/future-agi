@@ -1,0 +1,701 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dgraph.io/docs/cloud/",
+    "sha256": "5f1a79046dc3169b793ebd376d372b6e359c00311cb380a1589f38225a9bc977"
+  },
+  "tools": [
+    {
+      "name": "list_dgraph_deployments",
+      "title": "List Dgraph Cloud dgraph deployments",
+      "description": "Retrieve a paginated list of dgraph deployments from Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dgraph deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dgraph_deployment",
+      "title": "Get Dgraph Cloud dgraph deployment",
+      "description": "Fetch full details for one Dgraph Cloud dgraph deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Dgraph Cloud dgraph deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dgraph_deployment",
+      "title": "Create Dgraph Cloud dgraph deployment",
+      "description": "Create a new dgraph deployment record in Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Backend name"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Cloud zone"
+          },
+          "deploymentMode": {
+            "type": "string",
+            "description": "SHARED or DEDICATED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "name",
+          "zone",
+          "deploymentMode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dgraph_deployment",
+      "title": "Update Dgraph Cloud dgraph deployment",
+      "description": "Update fields on an existing Dgraph Cloud dgraph deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Dgraph Cloud dgraph deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Backend name"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Cloud zone"
+          },
+          "deploymentMode": {
+            "type": "string",
+            "description": "SHARED or DEDICATED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dgraph_deployment",
+      "title": "Delete Dgraph Cloud dgraph deployment",
+      "description": "Permanently delete a dgraph deployment from Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Dgraph Cloud dgraph deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dgraph_exports",
+      "title": "List Dgraph Cloud dgraph exports",
+      "description": "Retrieve a paginated list of dgraph exports from Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_id}/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dgraph exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dgraph_export",
+      "title": "Get Dgraph Cloud dgraph export",
+      "description": "Fetch full details for one Dgraph Cloud dgraph export by export_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_id}/exports/{export_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "export_id": {
+            "type": "string",
+            "description": "Dgraph Cloud dgraph export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "export_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dgraph_export",
+      "title": "Create Dgraph Cloud dgraph export",
+      "description": "Create a new dgraph export record in Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_id}/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "format": {
+            "type": "string",
+            "description": "rdf or json"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dgraph_api_keys",
+      "title": "List Dgraph Cloud dgraph api keys",
+      "description": "Retrieve a paginated list of dgraph api keys from Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_id}/api-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dgraph api keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dgraph_api_key",
+      "title": "Create Dgraph Cloud dgraph api key",
+      "description": "Create a new dgraph api key record in Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_id}/api-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "name": {
+            "type": "string",
+            "description": "API key label"
+          },
+          "role": {
+            "type": "string",
+            "description": "ADMIN or CLIENT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "name",
+          "role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dgraph_api_key",
+      "title": "Delete Dgraph Cloud dgraph api key",
+      "description": "Permanently delete a dgraph api key from Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/deployments/{deployment_id}/api-keys/{key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "key_id": {
+            "type": "string",
+            "description": "Dgraph Cloud dgraph api key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dgraph_lambdas",
+      "title": "List Dgraph Cloud dgraph lambdas",
+      "description": "Retrieve a paginated list of dgraph lambdas from Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_id}/lambdas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dgraph lambdas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dgraph_lambda",
+      "title": "Get Dgraph Cloud dgraph lambda",
+      "description": "Fetch full details for one Dgraph Cloud dgraph lambda by lambda_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deployments/{deployment_id}/lambdas/{lambda_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "lambda_id": {
+            "type": "string",
+            "description": "Dgraph Cloud dgraph lambda identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "lambda_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dgraph_lambda",
+      "title": "Update Dgraph Cloud dgraph lambda",
+      "description": "Update fields on an existing Dgraph Cloud dgraph lambda.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/deployments/{deployment_id}/lambdas/{lambda_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "lambda_id": {
+            "type": "string",
+            "description": "Dgraph Cloud dgraph lambda identifier"
+          },
+          "script": {
+            "type": "string",
+            "description": "JavaScript GraphQL resolver code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "lambda_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dgraph_lambda",
+      "title": "Delete Dgraph Cloud dgraph lambda",
+      "description": "Permanently delete a dgraph lambda from Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/deployments/{deployment_id}/lambdas/{lambda_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "lambda_id": {
+            "type": "string",
+            "description": "Dgraph Cloud dgraph lambda identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "lambda_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_dgraph_dql",
+      "title": "Run Dgraph DQL query",
+      "description": "Execute a read-only DQL graph traversal query against Dgraph Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_id}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "query": {
+            "type": "string",
+            "description": "DQL query text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dgraph_schema",
+      "title": "Update Dgraph GraphQL schema",
+      "description": "Apply a GraphQL or DQL schema update to a Dgraph Cloud backend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_id}/admin/schema"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "schema": {
+            "type": "string",
+            "description": "GraphQL SDL schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "drop_dgraph_data",
+      "title": "Drop Dgraph deployment data",
+      "description": "Erase all graph predicates while keeping the schema on a Dgraph backend.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deployments/{deployment_id}/alter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UID"
+          },
+          "drop_op": {
+            "type": "string",
+            "description": "DATA or ALL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.dgraph.io",
+        "required": [
+          "deployment_id",
+          "drop_op"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

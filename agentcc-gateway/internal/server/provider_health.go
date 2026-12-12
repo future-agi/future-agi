@@ -24,7 +24,7 @@ func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers
 	if h.healthMonitor == nil || h.registry == nil || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 		return
 	}
-	if routing.IsGatewayToolRefusal(err) {
+	if routing.IsGatewayToolRefusal(err) || routing.IsModelOrPolicyRefusal(err) {
 		return
 	}
 	base, ok := h.registry.GetProvider(provider.ID())

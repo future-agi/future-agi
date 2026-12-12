@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mender-ota"
+version: "1.0.0"
+name: "Mender"
+description: "Manage atomic A/B Linux OTA firmware deployments, device auth, and phased rollouts in Mender."
+vendor:
+  name: "Northern.tech Mender"
+  domains:
+    - "mender.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "ota"
+  - "embedded-linux"
+tags:
+  - "mender"
+  - "yocto"
+  - "firmware-ota"
+  - "rollback"
+docsUrl: "https://docs.mender.io/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mender.io/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

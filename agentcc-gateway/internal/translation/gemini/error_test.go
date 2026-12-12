@@ -10,8 +10,8 @@ import (
 
 func TestErrorFromCanonical_AllTypes(t *testing.T) {
 	cases := []struct {
-		apiErr         *models.APIError
-		wantStatusCode int
+		apiErr           *models.APIError
+		wantStatusCode   int
 		wantGeminiStatus string
 	}{
 		{
@@ -40,6 +40,13 @@ func TestErrorFromCanonical_AllTypes(t *testing.T) {
 			wantGeminiStatus: "RESOURCE_EXHAUSTED",
 		},
 		{
+			// A guardrail's refusal is PERMISSION_DENIED, as the native GenAI
+			// surface writes a 403; UNAVAILABLE says to retry.
+			apiErr:           models.ErrGuardrailBlocked("content_blocked", "Request blocked by guardrail: pii"),
+			wantStatusCode:   http.StatusForbidden,
+			wantGeminiStatus: "PERMISSION_DENIED",
+		},
+		{
 			apiErr:           &models.APIError{Status: http.StatusInternalServerError, Type: models.ErrTypeServer, Message: "internal"},
 			wantStatusCode:   http.StatusInternalServerError,
 			wantGeminiStatus: "INTERNAL",
@@ -48,6 +55,18 @@ func TestErrorFromCanonical_AllTypes(t *testing.T) {
 			apiErr:           &models.APIError{Status: http.StatusBadGateway, Type: models.ErrTypeUpstream, Message: "upstream"},
 			wantStatusCode:   http.StatusBadGateway,
 			wantGeminiStatus: "INTERNAL",
+		},
+		{
+			apiErr:           models.ErrProviderBusy("fixture"),
+			wantStatusCode:   http.StatusServiceUnavailable,
+			wantGeminiStatus: "UNAVAILABLE",
+		},
+		{
+			// A budget block is a 429 of type insufficient_quota: Gemini's
+			// own quota answer, RESOURCE_EXHAUSTED, not UNAVAILABLE.
+			apiErr:           &models.APIError{Status: http.StatusTooManyRequests, Type: "insufficient_quota", Code: "budget_exceeded", Message: "Budget exceeded for org."},
+			wantStatusCode:   http.StatusTooManyRequests,
+			wantGeminiStatus: "RESOURCE_EXHAUSTED",
 		},
 		{
 			// Unknown type falls through to UNAVAILABLE
