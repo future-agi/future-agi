@@ -1,8 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { createTheme } from "@mui/material/styles";
+import { addIcon } from "@iconify/react";
 import { render, screen } from "src/utils/test-utils";
 import { palette } from "src/theme/palette";
+import bundledIcons from "src/components/iconify/offline-icons.json";
 import SpanTreeTimeline from "../SpanTreeTimeline";
+
+addIcon("solar:clock-circle-linear", bundledIcons["solar:clock-circle-linear"]);
 
 // regression item 12: the root span's latency is always 100% of the root
 // latency, so the relative heat colour painted it red on every trace. Red is

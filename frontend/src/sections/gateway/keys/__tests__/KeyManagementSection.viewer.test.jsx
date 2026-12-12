@@ -30,6 +30,7 @@ vi.mock("../../context/useGatewayContext", () => ({
 vi.mock("../hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
+  useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock("../../guardrails/hooks/useGuardrailPolicies", () => ({

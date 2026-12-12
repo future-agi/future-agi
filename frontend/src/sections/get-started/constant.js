@@ -22,31 +22,32 @@ const navigationLinks = {
 
 export const featureCardList = [
   {
-    title: "Datasets",
+    title: "Add dataset",
     description:
-      "Build test data, then run prompts, evals and experiments against it.",
+      "Quickly build and test your LLM agents with our comprehensive dataset management tool. Generate synthetic data, import existing datasets, and run sophisticated experiments—all in one platform.",
     image: "/assets/get_started/Add_dataset.png",
     imageDark: "/assets/get_started/Add_dataset_dark.png",
-    buttonTitle: "Go to Datasets",
+    buttonTitle: "Create dataset",
     learnMoreLink: docLinks.datasetOverview,
     actionLink: navigationLinks.dataset,
   },
   {
-    title: "Experiments",
-    description: "Compare prompts and models side by side on a dataset.",
+    title: "Experiment",
+    description:
+      "Experiment with Future AGI's comparison tool: evaluate multiple prompts or AI models side-by-side. Spot differences in reasoning, creativity, and accuracy in one interface. Make data-driven decisions to find the AI solution that truly meets your needs",
     image: "/assets/get_started/Experiment.png",
     imageDark: "/assets/get_started/Experiment_dark.png",
-    buttonTitle: "Go to Datasets",
+    buttonTitle: "Start experiment",
     learnMoreLink: docLinks.experimentOverview,
     actionLink: navigationLinks.experiment,
   },
   {
-    title: "Evals",
+    title: "Evaluate",
     description:
-      "Create, test and reuse evals that score responses for accuracy, safety, tone and more.",
+      "Leverage Future AGI's research driven evals to automatically assess your GenAI applications without human involvement or ground truth data, ensuring your users always experience only the highest quality outputs.",
     image: "/assets/get_started/Evaluate.png",
     imageDark: "/assets/get_started/Evaluate_dark.png",
-    buttonTitle: "Go to Evals",
+    buttonTitle: "Try evaluations",
     learnMoreLink: docLinks.evaluateOverview,
     actionLink: navigationLinks.evaluate,
   },

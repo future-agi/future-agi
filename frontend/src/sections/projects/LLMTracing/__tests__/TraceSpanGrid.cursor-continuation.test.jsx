@@ -744,7 +744,7 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
     expect(gridState.props.cacheBlockSize).toBe(25);
     expect(gridState.props.suppressPaginationPanel).toBe(true);
     expect(gridState.props.onPaginationChanged).toBeUndefined();
-    expect(screen.getByLabelText("Results per page")).toHaveTextContent("25");
+    expect(screen.getByLabelText("Rows per page")).toHaveTextContent("25");
 
     const params = makeParams();
     gridState.api = params.api;

@@ -22,7 +22,7 @@ const tabWrites = vi.fn();
 vi.mock("src/routes/hooks", async () => {
   const React = await import("react");
   return {
-    useSearchParams: (defaults) => {
+    useSearchParams: (defaults = {}) => {
       const [value, setValue] = React.useState(defaults);
       return [
         value,

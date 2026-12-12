@@ -1588,7 +1588,8 @@ describe("series axis keys", () => {
   // Two copies of one metric with one aggregation carry the same id, so their
   // series share a key and therefore a side.
   it("gives series that share a key the same side", () => {
-    const list = seriesOf(latency, latency);
+    const [base] = seriesOf(latency);
+    const list = [base, { ...base }];
     const seriesAxis = setSavedSeriesAxisSide({}, list, list[1], "right");
     const plan = resolveWidgetAxisPlan(list, [0, 1], dual(seriesAxis));
     expect(plan.sideOf(0)).toBe("right");

@@ -322,7 +322,7 @@ var reservedMetadataKeys = setOf(
 	metaModelAliasRequested,                        // the gateway's record of an omega alias (applyAgentContext)
 	metaRoutingOptions, metaUpstreamProviderObject, // Gateway-written routing evidence
 	metaSourceChoice, // The auto pool's managed source choice
-	"routing_strategy", "routing_strategy_applied", "routing_rule", "routing_variant", "outcome",
+	"routing_strategy", "routing_strategy_applied", "routing_rule", "routing_variant",
 	"provider_locked", "provider_lock_target", "race_winner",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",
 	"complexity_override", "complexity_original_model",
@@ -372,6 +372,10 @@ var callerSettableMetadataKeys = map[string]string{
 	// session no caller value is there; elsewhere they are the caller's own.
 	"voice":        "written only by the speech relay, which takes no caller metadata, when the session names a voice",
 	"close_reason": "written only by the speech relay, which takes no caller metadata, when the session ends",
+	// Streaming cancellation outcome: written only when the caller stops a
+	// stream (chat_stream.go); request logging ignores caller-set values
+	// (CustomMetadataKeys) so callers cannot forge 499 client_cancelled.
+	"outcome": "ordinary caller dimension; gateway writes \"cancelled\" only on caller-stopped streams and logging ignores caller-set values",
 	// Correlation the guardrails' trajectory context reads
 	// (guardrails.TrajectoryContextFromContext): the caller's conversation and
 	// agent, unauthenticated by design. The gateway writes none of them and

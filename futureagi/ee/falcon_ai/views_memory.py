@@ -140,5 +140,5 @@ class MemoryDeleteView(FalconAILicenseRequired, APIView):
         except FalconMemory.DoesNotExist:
             return _gm.not_found("Memory not found")
 
-        memory.delete()
+        FalconMemory.objects.filter(pk=memory.pk).delete()
         return Response({"status": True}, status=status.HTTP_204_NO_CONTENT)

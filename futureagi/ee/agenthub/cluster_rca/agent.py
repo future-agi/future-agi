@@ -1291,6 +1291,26 @@ class ClusterAnalysisAgent:
         if handler is None:
             return tool_error(ERROR_CODE_INVALID_ARGS, f"Unknown tool: {tool_name}")
 
+        falcon_ctx = getattr(self, "_falcon_tool_context", None)
+        if falcon_ctx is not None:
+            from ee.falcon_ai._compat import acts_in_organization
+            from ee.falcon_ai.tool_scope import workspace_access_allowed
+
+            allowed = (
+                workspace_access_allowed(falcon_ctx, falcon_ctx.workspace)
+                if getattr(falcon_ctx, "workspace", None) is not None
+                else (
+                    getattr(falcon_ctx, "user", None) is not None
+                    and acts_in_organization(
+                        falcon_ctx.user, getattr(falcon_ctx, "organization", None)
+                    )
+                )
+            )
+            if not allowed:
+                return tool_error(
+                    ERROR_CODE_UNAVAILABLE, "Access to this workspace has been revoked."
+                )
+
         # Auto-scope: the agent works within ONE cluster, so default the run's
         # cluster_id into the filter. The LLM never has to repeat it and never
         # trips "filter.cluster_id is required".

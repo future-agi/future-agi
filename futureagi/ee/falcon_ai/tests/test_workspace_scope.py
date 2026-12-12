@@ -163,6 +163,7 @@ class ScopeProbe(BaseTool):
                     "user": get_current_user(),
                     "organization": get_current_organization(),
                     "objects": Dataset.objects.count(),
+                    "all_objects": Dataset.all_objects.count(),
                     "unscoped": Dataset.no_workspace_objects.count(),
                 },
             )
@@ -190,7 +191,8 @@ def test_native_scope_survives_nested_tools_and_restores_caller(
         "user": state.member,
         "organization": state.org,
         "objects": 0,
-        "unscoped": 0,
+        "all_objects": 0,
+        "unscoped": 2,
     }
     assert get_current_workspace() == ambient_workspace
     assert get_current_user() == state.owner

@@ -2904,7 +2904,7 @@ describe("a sample size typed in", () => {
       // by side.
       const card = own(
         screen.getByRole("radio", { name: /Every one of the 42/ })
-          .parentElement,
+          .parentElement.parentElement,
       ).join("|");
       const base = css.match(new RegExp(`(^|[}\\s])\\.(${card})\\{[^}]*\\}`));
       expect(base?.[0]).toMatch(/(\{|;)flex:none/);

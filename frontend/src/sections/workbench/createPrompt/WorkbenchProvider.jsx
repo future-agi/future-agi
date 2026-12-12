@@ -42,6 +42,7 @@ import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/us
 const PROMPT_RUN_SOCKET_FALLBACK_MS = 10000;
 const PROMPT_RUN_STATUS_TIMEOUT_MS = 120000;
 const PROMPT_RUN_STATUS_INTERVAL_MS = 2500;
+const EMPTY_SELECTED_VERSIONS = [];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -141,7 +142,7 @@ const WorkbenchProvider = ({ children }) => {
   );
   const [selectedVersions, setSelectedVersions] = useUrlState(
     "selected-versions",
-    [],
+    EMPTY_SELECTED_VERSIONS,
   );
   const selectedVersionsRef = useRef(selectedVersions);
   selectedVersionsRef.current = selectedVersions;
@@ -751,7 +752,7 @@ const WorkbenchProvider = ({ children }) => {
         id: getRandomId(),
       },
     ]);
-    if (data?.is_draft) {
+    if (data?.is_draft && urlTab !== "Playground") {
       setCurrentTab("Playground");
     }
 

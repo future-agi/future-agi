@@ -1187,24 +1187,35 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 				}
 			}
 		}
-		mappedStatus := mapProviderStatus(status)
 		errType := privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		synthesizedType := false
 		if errType == "" {
-			errType = defaultErrorTypeForStatus(mappedStatus)
+			switch status {
+			case http.StatusUnauthorized:
+				errType = models.ErrTypeAuthentication
+				synthesizedType = true
+			case http.StatusForbidden:
+				errType = models.ErrTypePermission
+				synthesizedType = true
+			}
 		}
 		errCode := privacy.RedactCredentials(codeStr, common.ProviderRedacted)
-		if errCode == "" {
-			errCode = defaultErrorCodeForStatus(mappedStatus, status)
+		synthesizedCode := false
+		if errCode == "" && status == http.StatusForbidden {
+			errCode = "permission_denied"
+			synthesizedCode = true
 		}
 		// Status is what the client gets (an upstream 5xx is a 502);
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
-			Status:         mappedStatus,
-			Type:           errType,
-			Code:           errCode,
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
-			UpstreamStatus: status,
-			ProviderStatus: status,
+			Status:          mapProviderStatus(status),
+			Type:            errType,
+			Code:            errCode,
+			SynthesizedType: synthesizedType,
+			SynthesizedCode: synthesizedCode,
+			Message:         privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			UpstreamStatus:  status,
+			ProviderStatus:  status,
 		}
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)
@@ -1218,54 +1229,14 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
-	mappedStatus := mapProviderStatus(status)
 	fallbackMsg := fmt.Sprintf("provider error (HTTP %d): %s", status, msg)
 	if msg == "" {
 		fallbackMsg = fmt.Sprintf("provider error (HTTP %d)", status)
 	}
-	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity || status == http.StatusTooManyRequests {
-		return &models.APIError{
-			Status:         mappedStatus,
-			Type:           defaultErrorTypeForStatus(mappedStatus),
-			Code:           defaultErrorCodeForStatus(mappedStatus, status),
-			Message:        fallbackMsg,
-			UpstreamStatus: status,
-			ProviderStatus: status,
-		}
-	}
 	e := models.ErrUpstreamProvider(status, fallbackMsg)
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
-	e.UpstreamStatus = status
 	e.ProviderStatus = status
 	return e
-}
-
-func defaultErrorTypeForStatus(mappedStatus int) string {
-	switch mappedStatus {
-	case http.StatusTooManyRequests:
-		return models.ErrTypeRateLimit
-	case http.StatusUnauthorized:
-		return models.ErrTypeAuthentication
-	case http.StatusForbidden:
-		return models.ErrTypePermission
-	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusNotFound:
-		return models.ErrTypeInvalidRequest
-	default:
-		return models.ErrTypeUpstream
-	}
-}
-
-func defaultErrorCodeForStatus(mappedStatus, upstreamStatus int) string {
-	switch mappedStatus {
-	case http.StatusTooManyRequests:
-		return "rate_limit_exceeded"
-	case http.StatusForbidden:
-		return "permission_denied"
-	case http.StatusBadRequest:
-		return "invalid_request"
-	default:
-		return fmt.Sprintf("provider_%d", upstreamStatus)
-	}
 }
 
 // streamErrorChunk reports whether a stream chunk is an upstream's error

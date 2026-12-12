@@ -98,8 +98,8 @@ def _server_address_refusal(url):
 
 
 def _cleared_sign_in():
-    """The fields disconnecting a connector clears: its credential, its
-    sign-in and the sign-in addresses its server advertised."""
+    """The fields disconnecting or moving a connector clears: its credential,
+    its sign-in, the sign-in addresses its server advertised and its tools."""
     from ee.falcon_ai.disconnect import CREDENTIAL_FIELDS
 
     return {
@@ -108,6 +108,9 @@ def _cleared_sign_in():
         "oauth_server_metadata": {},
         "oauth_token_expires_at": None,
         "is_verified": False,
+        "discovered_tools": [],
+        "enabled_tool_names": [],
+        "last_discovery_at": None,
         "last_error": "",
     }
 
@@ -405,13 +408,12 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
         },
     )
     def patch(self, request, connector_id):
-        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
-        if refusal:
-            return refusal
-
         connector, error = self._get_connector(request, connector_id)
         if error:
             return error
+        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
+        if refusal:
+            return refusal
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
@@ -440,11 +442,16 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
             return _gm.bad_request(HEADER_NAME_REFUSED)
 
         new_url = request.validated_data.get("server_url")
-        moved = new_url is not None and new_url != connector.server_url
-        if moved:
+        url_moved = new_url is not None and new_url != connector.server_url
+        if url_moved:
             refusal = _server_address_refusal(new_url)
             if refusal:
                 return refusal
+        new_transport = request.validated_data.get("transport")
+        transport_moved = (
+            new_transport is not None and new_transport != connector.transport
+        )
+        moved = url_moved or transport_moved
 
         updatable_fields = [
             "name",
@@ -490,13 +497,12 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
         }
     )
     def delete(self, request, connector_id):
-        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
-        if refusal:
-            return refusal
-
         connector, error = self._get_connector(request, connector_id)
         if error:
             return error
+        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
+        if refusal:
+            return refusal
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
@@ -522,13 +528,12 @@ class MCPConnectorDiscoverView(FalconAILicenseRequired, APIView):
         },
     )
     def post(self, request, connector_id):
-        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
-        if refusal:
-            return refusal
-
         connector, error = _get_connector_for_request(request, connector_id)
         if error:
             return error
+        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
+        if refusal:
+            return refusal
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
@@ -570,13 +575,12 @@ class MCPConnectorTestView(FalconAILicenseRequired, APIView):
         },
     )
     def post(self, request, connector_id):
-        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
-        if refusal:
-            return refusal
-
         connector, error = _get_connector_for_request(request, connector_id)
         if error:
             return error
+        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
+        if refusal:
+            return refusal
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
@@ -616,13 +620,12 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
         },
     )
     def post(self, request, connector_id):
-        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
-        if refusal:
-            return refusal
-
         connector, error = _get_connector_for_request(request, connector_id)
         if error:
             return error
+        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
+        if refusal:
+            return refusal
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
@@ -632,15 +635,20 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
         # If auth_type is not set or "none", try to auto-detect by connecting
         if connector.auth_type in ("none", ""):
             try:
+                from ee.falcon_ai import outbound
+
                 # Only the status is read: the answer's body never is.
                 check_connector_call_address(connector.server_url)
-                with guarded_httpx_client(timeout=10) as client:
-                    with client.stream(
-                        "GET",
-                        connector.server_url,
-                        headers={"Accept": "text/event-stream"},
-                    ) as resp:
-                        status_code = resp.status_code
+                if outbound.pinned_client is not outbound._DEFAULT_PINNED_CLIENT:
+                    status_code = outbound.status_of(connector.server_url, timeout=10)
+                else:
+                    with guarded_httpx_client(timeout=10) as client:
+                        with client.stream(
+                            "GET",
+                            connector.server_url,
+                            headers={"Accept": "text/event-stream"},
+                        ) as resp:
+                            status_code = resp.status_code
                 if status_code == 401:
                     # Server requires auth — check if it supports OAuth
                     save_connector(connector, {"auth_type": "oauth"})
@@ -682,9 +690,16 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                 )
                 from ee.falcon_ai import outbound
 
+                detail = (
+                    f"OAuth setup failed: {outbound.oauth_failure_message(e)}"
+                    if isinstance(
+                        e, (outbound.ResponseTooLarge, outbound.ResponseEncoded)
+                    )
+                    else "OAuth setup failed"
+                )
                 return _gm.custom_error_response(
                     status.HTTP_502_BAD_GATEWAY,
-                    f"OAuth setup failed: {outbound.oauth_failure_message(e)}",
+                    detail,
                 )
 
         # Non-OAuth: test the connection and discover tools
@@ -741,13 +756,12 @@ class MCPConnectorToolsView(FalconAILicenseRequired, FalconCredentialAPIView):
         },
     )
     def patch(self, request, connector_id):
-        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
-        if refusal:
-            return refusal
-
         connector, error = _get_connector_for_request(request, connector_id)
         if error:
             return error
+        refusal = _owner_or_admin_refusal(request, self, CHANGE_NEEDS_OWNER_OR_ADMIN)
+        if refusal:
+            return refusal
         if not _can_manage_connector(request, connector):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
@@ -817,9 +831,10 @@ class MCPConnectorOAuthCallbackView(APIView):
                 "oauth_callback_error",
                 connector=str(connector_id),
             )
+            description = request.query_params.get("error_description")
             return self._close_window_response(
                 success=False,
-                message="Authorization denied",
+                message=description or "Authorization denied",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -869,15 +884,20 @@ class MCPConnectorOAuthCallbackView(APIView):
                 message=AUTH_REQUIRED,
                 status_code=status.HTTP_409_CONFLICT,
             )
-        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
+        except Exception as e:  # noqa: BLE001 - fail closed; the cause is not exposed
+            from ee.falcon_ai import outbound
+
             logger.error(
                 "oauth_token_exchange_error",
                 connector=connector.name,
                 error="OAuth request failed",
             )
-            save_connector(
-                connector, {"last_error": "OAuth request failed"}, discard_stale=True
+            err_msg = (
+                outbound.oauth_failure_message(e)
+                if isinstance(e, (outbound.ResponseTooLarge, outbound.ResponseEncoded))
+                else "OAuth request failed"
             )
+            save_connector(connector, {"last_error": err_msg}, discard_stale=True)
             return self._close_window_response(
                 success=False,
                 message="Token exchange failed",

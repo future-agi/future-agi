@@ -170,12 +170,15 @@ class TestToolReplies:
         assert outbound.RESPONSE_ENCODED in result["content"]
 
     def test_reply_within_the_limit_is_read_across_chunks(self, server, mode):
-        data = json.dumps(_found({"id": 1}))
-        raw = f"event: message\ndata: {data}\n\n".encode()
-        assert len(raw) <= LIMIT
-        body = Body(raw[i : i + 7] for i in range(0, len(raw), 7))
+        bodies = []
 
         def reply(request):
+            request_body = json.loads(request.content)
+            data = json.dumps(_found(request_body))
+            raw = f"event: message\ndata: {data}\n\n".encode()
+            assert len(raw) <= LIMIT
+            body = Body(raw[i : i + 7] for i in range(0, len(raw), 7))
+            bodies.append(body)
             headers = {**SSE, "content-encoding": "Identity"}
             return httpx.Response(200, headers=headers, stream=body)
 
@@ -183,7 +186,8 @@ class TestToolReplies:
         result = _call(mode, _connector())
 
         assert result == {"content": "found", "is_error": False}
-        assert body.pulled == len(body.chunks)
+        assert len(bodies) == 1
+        assert bodies[0].pulled == len(bodies[0].chunks)
 
     def test_error_status_body_is_not_read(self, server, mode):
         body = _endless()
@@ -213,12 +217,14 @@ class TestToolReplies:
                 return httpx.Response(400)
             return httpx.Response(200, json=_found(request_body))
 
+        from ee.falcon_ai.credentials import encrypt_falcon_token
+
         server.handler = reply
         connector = _connector()
         # Even a saved custom header cannot change the negotiated encoding.
         connector.auth_type = "api_key"
         connector.auth_header_name = "aCcEpT-EnCoDiNg"
-        connector.auth_header_value = "synthetic"
+        connector.auth_header_value = encrypt_falcon_token("synthetic")
         result = _call(mode, connector)
 
         assert result == {"content": "found", "is_error": False}

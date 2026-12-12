@@ -1736,10 +1736,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         parent_template.variable_names = all_variables
                         parent_template.placeholders = all_placeholders
                         parent_template.save()
+                        execution.save()
                         if run_index is None:
                             _mark_prompt_run_started(execution)
-                        else:
-                            execution.save()
 
                         # Use the retry helper function
                         submit_with_retry(

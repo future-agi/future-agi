@@ -82,7 +82,9 @@ def sql_authority(alias: str, mode: str = "erase"):
         mod = importlib.import_module("accounts.services.hard_erase_sql")
         fn = getattr(mod, "sql_authority", None)
         if callable(fn):
-            with fn(alias, mode):
+            from django.db import transaction
+
+            with transaction.atomic(using=alias), fn(alias, mode):
                 yield
             return
     except ImportError:

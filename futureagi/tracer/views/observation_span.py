@@ -1332,8 +1332,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             read_span_detail,
         )
 
-        # The recording evidence read below runs under what is left of the
-        # detail's wall, as the trace detail's does.
+        # The recording evidence read below, and its candidate probe, run
+        # under what is left of the detail's wall, as the trace detail's do.
         read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
         config_by_id = {}
 
@@ -1741,35 +1741,43 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # A deleted or superseded stored row of the trace is not served, yet
         # the recording verdict of the trace detail and the lists reads every
         # stored row: read their evidence, not their content, as the trace
-        # detail does. A read that fails leaves the span unavailable.
-        span_evidence = TraceSpanEvidence()
-        if (
-            not hasattr(detail_read, "has_unserved_span_rows")
-            or detail_read.has_unserved_span_rows
-        ):
-            evidence_key = simulation_recordings.trace_evidence_key(
-                row["project_id"], row["trace_id"]
-            )
-            try:
-                evidence = simulation_recordings.read_trace_evidence(
-                    [evidence_key],
-                    execute=simulation_recordings.evidence_execute,
-                    deadline=read_deadline,
-                )
-            except simulation_recordings.TraceEvidenceUnavailable as exc:
-                from tracer.services.clickhouse.v2.trace_detail_reads import (
-                    TraceDetailReadUnavailable,
-                )
-
-                raise TraceDetailReadUnavailable(
-                    "recording_evidence_unavailable"
-                ) from exc
-            if evidence_key in evidence.strict:
-                span_evidence = TraceSpanEvidence(strict=True)
-            else:
-                span_evidence = TraceSpanEvidence(
-                    elements=tuple(evidence.elements.get(evidence_key, ()))
-                )
+        # detail does, where the rows served, the organization or one probe
+        # of every stored row start the read (the same gate as the trace
+        # detail and the voice call detail, ``read_detail_trace_evidence``;
+        # its probe is sent through this detail's ``analytics``). A read or a
+        # probe that fails leaves the span unavailable.
+        gate_rows = [
+            (
+                observation_span.get("span_attributes"),
+                observation_span.get("metadata"),
+                span_resource,
+            ),
+            *(
+                (other["span_attributes"], other["metadata"], other["resource_marks"])
+                for other in trace_spans
+            ),
+        ]
+        if trace_metadata is not None:
+            # One more row with no attributes, as the gate below reads it.
+            gate_rows.append(({}, trace_metadata, None))
+        detail_evidence = simulation_recordings.read_detail_trace_evidence(
+            organization,
+            gate_rows,
+            row["project_id"],
+            row["trace_id"],
+            # A detail read that does not say whether every stored row was
+            # served is treated as one that left some unserved.
+            unserved_rows=(
+                not hasattr(detail_read, "has_unserved_span_rows")
+                or bool(detail_read.has_unserved_span_rows)
+            ),
+            deadline=read_deadline,
+            analytics=analytics,
+            memo=recording_memo,
+        )
+        span_evidence = TraceSpanEvidence(
+            elements=detail_evidence.elements, strict=detail_evidence.strict
+        )
         # Where the evidence read serves the trace in strict mode, or the
         # organization is unknown and a stored row names anything, the span is
         # served with no URL at all, as ``span_for_run`` serves it.

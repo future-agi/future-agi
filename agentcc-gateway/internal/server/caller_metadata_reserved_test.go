@@ -54,6 +54,7 @@ var rf14CallerSettable = map[string]string{
 	// session no caller value is there; elsewhere they are the caller's own.
 	"voice":        "written only by the speech relay, which takes no caller metadata, when the session names a voice",
 	"close_reason": "written only by the speech relay, which takes no caller metadata, when the session ends",
+	"outcome":      "ordinary caller dimension; gateway writes \"cancelled\" only on caller-stopped streams and logging ignores caller-set values",
 	// Correlation the guardrails' trajectory context reads
 	// (guardrails.TrajectoryContextFromContext): the caller's conversation and
 	// agent, unauthenticated by design. The gateway writes none of them and

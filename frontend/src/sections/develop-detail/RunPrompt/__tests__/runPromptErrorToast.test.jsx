@@ -149,6 +149,7 @@ async function mountAndFindMutation(url) {
 
 async function toastsForFailed(url, error) {
   const { client, options } = await mountAndFindMutation(url);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   mockPost.mockReset();
   mockPost.mockRejectedValue(error);
   mockEnqueueSnackbar.mockClear();

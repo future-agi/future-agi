@@ -426,14 +426,28 @@ def test_malformed_frames_get_an_error_and_keep_the_socket(falcon_environment):
             frame = await socket.receive_json_from(timeout=10)
             assert frame == {"type": "error", "data": {"error": "Message not found"}}
 
+            await assert_usable(socket)
+
             await socket.send_json_to(
                 {"type": "chat", "conversation_id": "not-a-uuid", "message": "hi"}
             )
             frame = await socket.receive_json_from(timeout=10)
-            assert frame["type"] == "error"
-            assert frame["data"]["error"] == "Conversation not found"
-
-            await assert_usable(socket)
+            assert frame == {
+                "type": "error",
+                "data": {
+                    "code": "workspace_unavailable",
+                    "error": (
+                        "The selected workspace is unavailable. "
+                        "Select an accessible workspace and retry."
+                    ),
+                    "conversation_id": "not-a-uuid",
+                    "client_message_id": None,
+                },
+            }
+            assert await socket.receive_output(timeout=10) == {
+                "type": "websocket.close",
+                "code": 4003,
+            }
         finally:
             await socket.disconnect()
 

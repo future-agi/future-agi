@@ -64,6 +64,8 @@ const chipRoot = (container) => {
 };
 const chipColor = (container) =>
   window.getComputedStyle(chipRoot(container)).color;
+const badgeColor = (container) =>
+  window.getComputedStyle(chipRoot(container).parentElement).color;
 
 describe("TH-4088 span-list neutral status readability", () => {
   describe.each(["dark", "light"])("%s mode", (mode) => {
@@ -77,7 +79,7 @@ describe("TH-4088 span-list neutral status readability", () => {
       const chip = chipRoot(container);
       expect(chip).toBeTruthy();
       expect(chip.textContent).toBe("UNSET");
-      expect(chipColor(container)).toBe(tokens(mode).secondary);
+      expect(badgeColor(container)).toBe(tokens(mode).secondary);
     });
 
     it("UNSET on the trace list never gets text.disabled (sibling isolation, AC-12)", () => {
@@ -89,8 +91,8 @@ describe("TH-4088 span-list neutral status readability", () => {
       );
       // The shared badge no longer draws neutral text with text.disabled at all, so the
       // trace list keeps the badge's own default (text.secondary), not the disabled token.
-      expect(chipColor(container)).toBe(tokens(mode).secondary);
-      expect(chipColor(container)).not.toBe(tokens(mode).disabled);
+      expect(badgeColor(container)).toBe(tokens(mode).secondary);
+      expect(badgeColor(container)).not.toBe(tokens(mode).disabled);
     });
   });
 
@@ -104,8 +106,6 @@ describe("TH-4088 span-list neutral status readability", () => {
       { theme },
     );
     // Tinted badge: the text colour is set on the badge root and inherited by the label.
-    const badgeColor = (c) =>
-      window.getComputedStyle(chipRoot(c).parentElement).color;
     expect(badgeColor(ok.container)).toBe(
       hexToRgb(theme.palette.status.success.fg),
     );
@@ -125,7 +125,7 @@ describe("TH-4088 span-list neutral status readability", () => {
       },
     );
     expect(chipRoot(container).textContent).toBe("MYSTERY");
-    expect(chipColor(container)).toBe(tokens("dark").secondary);
+    expect(badgeColor(container)).toBe(tokens("dark").secondary);
   });
 
   it("null and empty status render no chip (AC-07)", () => {

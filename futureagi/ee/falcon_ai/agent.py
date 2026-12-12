@@ -1203,9 +1203,10 @@ class AgentLoop:
                 error_type=type(e).__name__,
                 exc_info=True,
             )
-            return self._sanitize_tool_exception(e)
+            return AgentLoop._sanitize_tool_exception(e)
 
-    def _sanitize_tool_exception(self, exc: Exception) -> ToolResult:
+    @staticmethod
+    def _sanitize_tool_exception(exc: Exception) -> ToolResult:
         """Return a safe, user-facing ToolResult for unhandled tool exceptions.
 
         Full exception details are logged server-side; raw DB/SQL errors,
@@ -1257,7 +1258,7 @@ class AgentLoop:
             and not _internal_leak_pattern.search(raw_message)
         ):
             return ToolResult.error(
-                self._clean_error_message(raw_message),
+                AgentLoop._clean_error_message(raw_message),
                 error_code="VALIDATION_ERROR",
             )
 
@@ -1266,7 +1267,8 @@ class AgentLoop:
             error_code="TOOL_EXECUTION_ERROR",
         )
 
-    def _clean_error_message(self, error_text):
+    @staticmethod
+    def _clean_error_message(error_text):
         """Simplify verbose error messages while keeping actionable info."""
         import re
 

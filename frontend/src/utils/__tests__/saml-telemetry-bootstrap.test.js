@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
+import * as embedGuard from "src/sections/omega/embed/telemetry/guard";
 import * as embedGuards from "src/sections/omega/embed/telemetry/sdk-guards";
 import { guardSentryTransport } from "src/sections/omega/embed/telemetry/sentry-replay-transport";
 
@@ -24,6 +25,7 @@ function sentryOptions(hooks = {}) {
   runInNewContext(source, {
     ...projection,
     ...insights,
+    ...embedGuard,
     ...embedGuards,
     guardSentryTransport,
     ...hooks,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -296,7 +297,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		}
 	}
 
-	if rc.Metadata["outcome"] == "cancelled" && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK) {
+	if (rc.Metadata["call_end"] == "client_cancelled" || (rc.Metadata["outcome"] == "cancelled" && !slices.Contains(rc.CustomMetadataKeys, "outcome"))) && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK) {
 		rec.StatusCode = 499
 		if rec.ErrorCode == "" {
 			rec.ErrorCode = "client_cancelled"

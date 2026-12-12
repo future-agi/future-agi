@@ -73,7 +73,7 @@ const show = (props) =>
   );
 const focusProject = async (user) => {
   await user.tab();
-  expect(screen.getByRole("textbox", { name: /Task Name/ })).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: /Task name/ })).toHaveFocus();
   await user.tab();
   expect(screen.getByLabelText(/Project/)).toHaveFocus();
   return screen.getByLabelText(/Project/);

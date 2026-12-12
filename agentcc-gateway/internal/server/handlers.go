@@ -337,6 +337,20 @@ func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.Reque
 	}
 }
 
+type orgBuildErrorKey struct{}
+
+func withOrgBuildError(ctx context.Context, err error) context.Context {
+	return context.WithValue(ctx, orgBuildErrorKey{}, err)
+}
+
+func orgBuildErrorFromContext(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	err, _ := ctx.Value(orgBuildErrorKey{}).(error)
+	return err
+}
+
 func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
 	if orgID != "" {
 		p, providerID, upstream, host, err := h.orgRouteFor(orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil)
@@ -351,7 +365,11 @@ func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.
 			return p, upstream, nil
 		}
 		if err != nil && h.orgProvidersOnly(ctx, rc) {
-			return nil, "", orgProviderError(model, providerID, err)
+			primaryErr := orgProviderError(model, providerID, err)
+			if rc.Request == nil {
+				return nil, "", primaryErr
+			}
+			return h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, model)
 		}
 	}
 	if p, upstream, ok, err := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model); err != nil {
@@ -1452,7 +1470,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 	retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
 	outerTimeout := timeout
-	if len(h.effectiveFallbackPlan(rc, fallbackRouteFor(rc, rc.Model, rc.Model))) > 0 || len(rc.CallerFallbacks) > 0 {
+	if h.hasOuterFallbackPlan(rc) {
 		if ot, _ := h.resolveOuterRequestTimeout(rc, r); ot > outerTimeout {
 			outerTimeout = ot
 		}
@@ -1650,16 +1668,63 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	// This guard runs first so no code path (model map, conditional routes, registry)
 	// can bypass it for user keys.
 	if h.orgProvidersOnly(ctx, rc) {
-		if p, upstream, ok := h.resolveManaged(rc, orgCfg, model); ok {
-			return p, upstream, nil
+		orgErr := orgBuildErrorFromContext(ctx)
+		if orgErr == nil {
+			if p, upstream, ok := h.resolveManaged(rc, orgCfg, model); ok {
+				return p, upstream, nil
+			}
+			if p, upstream, ok, err := h.resolveOnOrgKeyUnderManagedID(ctx, rc, orgCfg, model); ok {
+				return p, upstream, err
+			}
+			if apiErr := h.ambiguousManagedModel(rc, orgCfg, model); apiErr != nil {
+				return nil, "", apiErr
+			}
 		}
-		if p, upstream, ok, err := h.resolveOnOrgKeyUnderManagedID(ctx, rc, orgCfg, model); ok {
-			return p, upstream, err
+		primaryErr := orgErr
+		if primaryErr == nil {
+			primaryErr = h.unavailableModelError(rc, orgCfg, model)
 		}
-		if apiErr := h.ambiguousManagedModel(rc, orgCfg, model); apiErr != nil {
-			return nil, "", apiErr
+		if rc.Request != nil && (orgErr != nil || declaresFallbackPlan(rc)) {
+			orgID := rc.Metadata["org_id"]
+			refusedProviders := make(map[string]bool)
+			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+				before := saveHopRouting(rc)
+				fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
+				if !ok {
+					before.restore(rc)
+					continue
+				}
+				var apiErr *models.APIError
+				h.withKeyIdentity(rc, func() {
+					if !h.keyProviderAllowed(rc, fbProviderID) {
+						apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
+						refusedProviders[fbProviderID] = true
+						return
+					}
+					if err := h.engine.AdmitProvider(ctx, rc, fbProviderID); err != nil {
+						apiErr = err
+						refusedProviders[fbProviderID] = true
+						if rc.RefusedFallbackProvider == "" {
+							rc.RefusedFallbackProvider = fbProviderID
+						}
+						return
+					}
+					apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
+				})
+				if apiErr != nil {
+					before.restore(rc)
+					continue
+				}
+				rc.Provider = fbProviderID
+				noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
+				rc.Request.Model = upstreamModel
+				rc.Flags.FallbackUsed = true
+				rc.Metadata["original_model"] = model
+				rc.Metadata["fallback_model"] = fbModel
+				return fbP, upstreamModel, nil
+			}
 		}
-		return nil, "", h.unavailableModelError(rc, orgCfg, model)
+		return nil, "", primaryErr
 	}
 
 	// Check per-org model map first — allows orgs to alias model names to providers.

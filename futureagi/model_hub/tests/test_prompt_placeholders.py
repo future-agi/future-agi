@@ -7,6 +7,7 @@ import pytest
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.services.prompt_placeholder import parse_placeholder_bindings
 from model_hub.services.prompt_service import create_prompt_template
+from model_hub.utils.run_prompt_errors import SAFE_PROMPT_RUN_GENERIC_ERROR
 from model_hub.views import prompt_template as prompt_views
 from workspace_config.adapters.prompts import PromptsAdapter
 from workspace_config.types import ApplyCtx, CurrentResource
@@ -466,7 +467,15 @@ def test_worker_warns_without_traceback_for_bad_stored_messages(
         num_results=1,
     )
     prompt_version.refresh_from_db()
-    assert (prompt_version.output, prompt_version.metadata) == before
+    assert prompt_version.output == before[0]
+    expected_metadata = {**before[1]}
+    run_state = (prompt_version.metadata or {}).get("_run_state")
+    assert isinstance(run_state, dict)
+    assert run_state.get("status") == "failed"
+    assert run_state.get("error") == message
+    assert run_state.get("finished_at")
+    expected_metadata["_run_state"] = run_state
+    assert prompt_version.metadata == expected_metadata
 
 
 @pytest.mark.django_db
@@ -477,10 +486,16 @@ def test_worker_keeps_unrelated_value_error_visible(worker, monkeypatch):
         "parse_placeholder_bindings",
         Mock(side_effect=ValueError("parser bug")),
     )
-    assert run() == {"responses": ["parser bug"], "evaluations": [None]}
+    assert run() == {
+        "responses": [SAFE_PROMPT_RUN_GENERIC_ERROR],
+        "evaluations": [None],
+    }
     logger.exception.assert_called_once()
     logger.warning.assert_not_called()
     websocket.send_error_message.assert_called_once()
+    assert websocket.send_error_message.call_args.kwargs["error"] == (
+        SAFE_PROMPT_RUN_GENERIC_ERROR
+    )
 
 
 @pytest.mark.django_db

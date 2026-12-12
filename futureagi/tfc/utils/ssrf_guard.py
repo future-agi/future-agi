@@ -110,6 +110,8 @@ METADATA_HOSTNAMES = frozenset(
         "metadata.goog",
         "instance-data",
         "instance-data.ec2.internal",
+        "metadata.azure.internal",
+        "metadata.tencentyun.com",
     }
 )
 
@@ -653,17 +655,6 @@ _MODEL_ENDPOINT_DEFAULT_TIMEOUT = 30.0
 _MODEL_ENDPOINT_CONNECT_TIMEOUT_CAP = 10.0
 _MODEL_ENDPOINT_MAX_ADDRESSES = 2
 _LOCAL_USE_NAT64 = ipaddress.ip_network("64:ff9b:1::/48")
-
-METADATA_HOSTNAMES = frozenset(
-    {
-        "metadata.google.internal",
-        "metadata.goog",
-        "metadata",
-        "instance-data",
-        "metadata.azure.internal",
-        "metadata.tencentyun.com",
-    }
-)
 
 _ALWAYS_REFUSED_NETWORKS = tuple(
     ipaddress.ip_network(n)

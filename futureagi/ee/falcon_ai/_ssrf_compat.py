@@ -27,6 +27,10 @@ from tfc.utils.ssrf_guard import (
     classify_ip,
 )
 
+# Re-export ssrf_guard's socket module so tests patching
+# ``ee.falcon_ai._ssrf_compat.socket.getaddrinfo`` intercept guarded lookups.
+socket = _base_ssrf.socket
+
 
 def model_endpoint_policy() -> Any:
     return _base_ssrf.model_endpoint_policy()
@@ -84,4 +88,5 @@ __all__ = [
     "is_metadata_or_forwarding_header",
     "is_stripped_endpoint_header",
     "model_endpoint_policy",
+    "socket",
 ]

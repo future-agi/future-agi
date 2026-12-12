@@ -85,7 +85,10 @@ const FIXED_USER_REFUSALS = new Set([
 export function getSafeActionErrorMessage(
   error,
   fallback,
-  { maxLength = SAFE_MESSAGE_MAX_LENGTH } = {},
+  {
+    maxLength = SAFE_MESSAGE_MAX_LENGTH,
+    allowPermissionDenied = false,
+  } = {},
 ) {
   const gatewayRemedy = getGatewayAuthenticationErrorMessage(error);
   if (gatewayRemedy) return gatewayRemedy;
@@ -135,7 +138,8 @@ export function getSafeActionErrorMessage(
     !showable ||
     !(
       SAFE_VALIDATION_STATUS_CODES.has(statusCode) ||
-      USER_FACING_ERROR_CODES.has(code)
+      USER_FACING_ERROR_CODES.has(code) ||
+      (allowPermissionDenied && code === "permission_denied")
     )
   ) {
     return fallback;

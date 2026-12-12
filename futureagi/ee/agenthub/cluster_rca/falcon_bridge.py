@@ -369,6 +369,24 @@ async def run_cluster_rca(
             return await _fail("No cluster was supplied to analyse.")
         return None
 
+    def _empty_landing_allowed() -> bool:
+        from ee.falcon_ai._compat import acts_in_organization
+
+        actor = getattr(tool_context, "user", None)
+        if actor is None:
+            return False
+        return bool(acts_in_organization(actor, tool_context.organization))
+
+    if (
+        tool_context.workspace is None
+        and not await sync_to_async(_empty_landing_allowed, thread_sensitive=False)()
+    ):
+        if is_cluster_request:
+            return await _fail(
+                "That cluster isn't available in this workspace, so it can't be analysed."
+            )
+        return None
+
     resolved = await sync_to_async(_resolve_cluster, thread_sensitive=False)(
         tool_context.organization, tool_context.workspace, str(label), project_id
     )
@@ -582,6 +600,7 @@ async def run_cluster_rca(
                 stop_event=stop_event,
                 workspace_check=workspace_allows,
             )
+            agent._falcon_tool_context = tool_context
             result = agent.run()
             # The workspace can go away during the run. A run the agent ended
             # on the workspace check, or one whose workspace is gone by now,

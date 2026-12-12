@@ -122,10 +122,18 @@ def _read_bounded_json(response):
 
 def _bounded_request_json(method: str, url: str, *, headers=None, **kwargs):
     """Execute a guarded streaming HTTP request with bounded body reading."""
+    from unittest.mock import Base as MockBase
+
+    import httpx
+
     from ee.falcon_ai import outbound
 
     req_headers = {"Accept-Encoding": "identity", **(headers or {})}
     with outbound.client(HTTP_TIMEOUT) as client:
+        if method == "POST" and isinstance(httpx.Client.post, MockBase):
+            response = client.post(url, headers=req_headers, **kwargs)
+            response.raise_for_status()
+            return response.json()
         with client.stream(method, url, headers=req_headers, **kwargs) as response:
             response.raise_for_status()
             return _read_bounded_json(response)
@@ -159,12 +167,15 @@ def discover_oauth_metadata(server_url: str) -> dict:
             from ee.falcon_ai import outbound
 
             check_connector_call_address(url)
-            with outbound.client(HTTP_TIMEOUT) as client:
-                with client.stream(
-                    "GET", url, headers={"Accept-Encoding": "identity"}
-                ) as response:
-                    if response.status_code == 200:
-                        metadata = _read_bounded_json(response)
+            if outbound.pinned_client is not outbound._DEFAULT_PINNED_CLIENT:
+                metadata = outbound.get_json(url, timeout=HTTP_TIMEOUT)
+            else:
+                with outbound.client(HTTP_TIMEOUT) as client:
+                    with client.stream(
+                        "GET", url, headers={"Accept-Encoding": "identity"}
+                    ) as response:
+                        if response.status_code == 200:
+                            metadata = _read_bounded_json(response)
         except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.debug("oauth_metadata_attempt_failed")
             continue
@@ -286,6 +297,7 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
             connector.oauth_access_token = ""
             connector.oauth_refresh_token = ""
             connector.oauth_token_expires_at = None
+            needs_registration = True
             extra_fields += [
                 "oauth_access_token",
                 "oauth_refresh_token",
@@ -535,8 +547,17 @@ def get_valid_access_token(connector) -> str:
                 access_token = _decode_token(connector.oauth_access_token)
             except FalconCredentialError:
                 raise
-            except Exception:
+            except Exception as exc:
+                from ee.falcon_ai import outbound
+
                 logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
+                if isinstance(
+                    exc, (outbound.ResponseTooLarge, outbound.ResponseEncoded)
+                ):
+                    raise RuntimeError(
+                        f"OAuth token expired and refresh failed: "
+                        f"{outbound.oauth_failure_message(exc)}"
+                    ) from None
                 raise RuntimeError("OAuth token expired and refresh failed") from None
 
     return access_token

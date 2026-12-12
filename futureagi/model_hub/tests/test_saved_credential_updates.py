@@ -786,11 +786,12 @@ def test_eval_runner_key_of_a_custom_model_without_a_provider_is_refused(
     assert getattr(runner, "_credential_provider", None) is None
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "lookup", [_engine_credentials, _runner_api_key], ids=["engine", "eval-runner"]
 )
 def test_key_lookup_that_records_no_credentials_provider_is_refused(
-    monkeypatch, lookup
+    monkeypatch, lookup, organization
 ):
     # A key comes back, but the manager never records whose it is.
     monkeypatch.setattr(
@@ -798,4 +799,4 @@ def test_key_lookup_that_records_no_credentials_provider_is_refused(
     )
 
     with pytest.raises(InvalidCustomModelKeyError, match=_matches(PROVIDER_UNKNOWN)):
-        lookup("local-model", "synthetic-org")
+        lookup("local-model", organization.id)
