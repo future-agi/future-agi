@@ -11,9 +11,11 @@ Managed-credit and managed-reservation schedules, side by side:
   ``ReconciliationRun`` per invariant and stamps the account's
   ``last_reconciled_at``. The least recently reconciled accounts go first, at
   most ``RECONCILE_BATCH`` per run;
-- the settled-entries publication (every 5 min): ``publish_backlogs`` publishes
-  each provisioned consumer's backlog, so a row that committed later than
-  LATE_WINDOW is published within minutes instead of at the next recovery.
+- the managed-reservation reconciler (every 15 min).
+
+``publish_settled_entries_backlog_activity`` has no schedule in this list: it
+runs ``agentcc.services.settled_entries``, which this build does not ship. Its
+schedule goes in with that module.
 
 A build without the ledger skips each one with a warning (PLAN 161.1): a build
 that bills must never get there. Auto-reload adds its schedule to this list.
@@ -154,16 +156,6 @@ AGENTCC_MANAGED_SCHEDULES: list[ScheduleConfig] = [
         description=(
             "Re-request the granted push of managed-credit accounts the gateway "
             "has not acknowledged (every 60 s)"
-        ),
-    ),
-    ScheduleConfig(
-        schedule_id="agentcc-settled-entries-publish",
-        activity_name="publish_settled_entries_backlog_activity",
-        interval_seconds=300,
-        queue="default",
-        description=(
-            "Publish settled entries for every provisioned consumer, including "
-            "rows that committed late (every 5 min)"
         ),
     ),
     ScheduleConfig(
