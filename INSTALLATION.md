@@ -288,6 +288,23 @@ Linux). That works, but it is slower and the first boot can take 20+ minutes.
 `bin/install` warns when this happens. `./bin/install --from-source` always
 builds native images.
 
+### Hosted Simulate / RL environments
+
+Running, customizing, or designing hosted Simulate RL environments requires a
+sandbox-reachable public `https://` callback URL so isolated sandboxes can report
+results back to the platform:
+
+- Set `HARNESS_PUBLIC_BASE_URL=https://api.your-domain.example` in `.env` (or, on
+  self-hosted installs without `CLOUD_DEPLOYMENT`, configure a public `https://`
+  `FI_API_PUBLIC_URL` or `BASE_URL`, which Simulate automatically uses as a
+  trusted fallback).
+- For local development without a public hostname, point
+  `HARNESS_PUBLIC_BASE_URL` at an HTTPS tunnel forwarding to the backend API.
+- While no public `https://` callback URL is configured, environment run-plan
+  preflight checks report the environment as not runnable (`public_base_url_missing`
+  or `public_base_url_invalid`) and launch endpoints return HTTP `400` with
+  configuration guidance instead of failing at runtime.
+
 ### Download size
 
 What a fresh install downloads, compressed. Per-image sizes, their budgets and

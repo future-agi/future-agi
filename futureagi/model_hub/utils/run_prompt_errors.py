@@ -100,6 +100,17 @@ def _classify_single_provider_error(error: BaseException) -> str | None:
     return None
 
 
+SAFE_PROMPT_RUN_GENERIC_ERROR = (
+    "The prompt run failed due to an unexpected error. Please try again."
+)
+SAFE_PROMPT_RUN_STALE_ERROR = (
+    "The prompt run timed out or was interrupted before completing. Please retry."
+)
+SAFE_PROMPT_RUN_TIMEOUT_ERROR = (
+    "The model provider timed out while generating a response. Please retry."
+)
+
+
 def classify_safe_provider_error(error: BaseException | None) -> str | None:
     """Return fixed, backend-authored copy for known typed provider/key errors.
 
@@ -115,3 +126,39 @@ def classify_safe_provider_error(error: BaseException | None) -> str | None:
         if classified is not None:
             return classified
     return None
+
+
+def safe_prompt_run_error(error: BaseException | None) -> str:
+    """Always return safe, backend-authored error copy for a failed prompt run.
+
+    Never falls back to raw ``str(error)`` so internal traces, URLs, credentials,
+    or arbitrary upstream payloads are never surfaced to callers.
+    """
+    classified = classify_safe_provider_error(error)
+    if classified is not None:
+        return classified
+
+    timeout_types: list[type[BaseException]] = [TimeoutError]
+    try:
+        import litellm
+
+        litellm_timeout = getattr(litellm, "Timeout", None)
+        if isinstance(litellm_timeout, type) and issubclass(
+            litellm_timeout, BaseException
+        ):
+            timeout_types.append(litellm_timeout)
+    except ImportError:
+        pass
+    try:
+        import httpx
+
+        timeout_types.append(httpx.TimeoutException)
+    except ImportError:
+        pass
+
+    timeout_tuple = tuple(timeout_types)
+    for candidate in _iter_exception_chain(error):
+        if isinstance(candidate, timeout_tuple):
+            return SAFE_PROMPT_RUN_TIMEOUT_ERROR
+
+    return SAFE_PROMPT_RUN_GENERIC_ERROR

@@ -3404,10 +3404,24 @@ class LiteLLMModelListView(APIView):
             models_to_filter = iter(model_manager.models)
 
             if search_query:
+                search_lower = search_query.strip().lower()
+
+                def _matches_model_search(entry: dict) -> bool:
+                    name_val = str(entry.get("model_name", "") or "").lower()
+                    prov_val = str(entry.get("providers", "") or "").lower()
+                    qualified = (
+                        name_val
+                        if "/" in name_val or not prov_val
+                        else f"{prov_val}/{name_val}"
+                    )
+                    return (
+                        search_lower in name_val
+                        or search_lower in qualified
+                        or (bool(prov_val) and search_lower in prov_val)
+                    )
+
                 models_to_filter = (
-                    m
-                    for m in models_to_filter
-                    if search_query.lower() in m.get("model_name", "").lower()
+                    m for m in models_to_filter if _matches_model_search(m)
                 )
 
             if model_type:
