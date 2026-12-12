@@ -22,7 +22,6 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from ai_tools.base import ToolContext
 from ai_tools.registry import registry
 from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 from ee.falcon_ai.llm_client import FalconLLMClient
@@ -211,10 +210,8 @@ def _offered_tools(evaluator):
         verdict = '{"result": "Pass", "explanation": "The answer is polite."}'
         yield {"choices": [{"delta": {"content": verdict}, "finish_reason": "stop"}]}
 
-    empty = ToolContext(user=None, organization=None, workspace=None)
     with (
         patch.object(FalconLLMClient, "stream_completion", model),
-        patch.object(evaluator, "_build_tool_context", return_value=empty),
         patch.object(
             evaluator,
             "_build_llm_override",
@@ -243,10 +240,9 @@ def test_member_with_write_access_is_offered_both_tools(scope):
 
 
 def test_run_without_a_member_loads_no_connector_tools(scope):
+    """Control: a run that names no member resolves no tool scope, so no
+    connector tools load."""
     evaluator = _evaluator(scope, None, [scope.connector_a])
-    # Precondition: the tool context falls back to another user of the
-    # organization, so connector tools must not depend on it.
-    assert evaluator._build_tool_context().user is not None
 
     assert _offered_tools(evaluator) == set()
 

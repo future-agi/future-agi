@@ -2881,7 +2881,7 @@ class AgentEvaluator:
         eval's workspace, through the same workspace, role and read-only checks
         Falcon uses: a member who cannot write to the workspace gets only tools
         annotated read-only. Without such a member or workspace none load, so
-        connector tools never run as the tool context's fallback user.
+        connector tools never run as anyone but that member.
         """
         from accounts.models import User
         from accounts.models.organization import Organization
