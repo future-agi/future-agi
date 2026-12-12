@@ -345,7 +345,7 @@ def sync_keys(org=None):
     }
     # Gateway key ids whose revoke the gateway did not confirm; the sync goes on
     # with the other keys and reports these at the end.
-    unconfirmed = []
+    unconfirmed: list[str] = []
     # Keys deleted in Django stay deleted: Sync never stores them again.
     deleted_keys = {
         k.gateway_key_id: k

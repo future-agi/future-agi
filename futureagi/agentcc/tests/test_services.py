@@ -881,9 +881,11 @@ class TestAuthBridgeKeyIdsAndSync:
         assert held.status == AgentccAPIKey.REVOKED
         # Neither key is pushed back to the gateway or offered to its startup pull.
         mock_client.import_keys.assert_not_called()
-        assert not auth_bridge.gateway_loadable_keys(organization).filter(
-            workspace=closed
-        ).exists()
+        assert (
+            not auth_bridge.gateway_loadable_keys(organization)
+            .filter(workspace=closed)
+            .exists()
+        )
 
     def test_an_organization_key_with_no_workspace_stays_loadable(
         self, organization, workspace, user
@@ -903,9 +905,7 @@ class TestAuthBridgeKeyIdsAndSync:
             key_hash="8" * 64,
         )
         # A new row takes the active workspace when saved; this key has none.
-        AgentccAPIKey.no_workspace_objects.filter(pk=org_key.pk).update(
-            workspace=None
-        )
+        AgentccAPIKey.no_workspace_objects.filter(pk=org_key.pk).update(workspace=None)
         org_key.refresh_from_db()
         assert org_key.workspace_id is None
         live_workspace_key = AgentccAPIKey.objects.create(
@@ -917,9 +917,7 @@ class TestAuthBridgeKeyIdsAndSync:
         )
 
         loadable = set(
-            auth_bridge.gateway_loadable_keys(organization).values_list(
-                "id", flat=True
-            )
+            auth_bridge.gateway_loadable_keys(organization).values_list("id", flat=True)
         )
 
         assert {org_key.id, live_workspace_key.id} <= loadable
