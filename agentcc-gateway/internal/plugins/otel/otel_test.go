@@ -305,6 +305,23 @@ func TestPlugin_CacheHitMetrics(t *testing.T) {
 	}
 }
 
+func TestPlugin_GuardrailRefusalOmitsBodies(t *testing.T) {
+	p, _ := bodyPlugin(t, true)
+	rc := rcWithBodies()
+	rc.Flags.GuardrailTriggered = true
+	rc.Flags.ShortCircuited = true
+	rc.AddError(models.ErrGuardrailBlocked("blocked", "request declined"))
+	attrs := runOnce(p, rc)
+	if attrs["agentcc.guardrail_triggered"] != true {
+		t.Fatal("expected a refusal span")
+	}
+	for key := range attrs {
+		if strings.HasPrefix(key, "input.") || strings.HasPrefix(key, "output.") || strings.Contains(key, ".message.") {
+			t.Errorf("refused span included body attribute %q", key)
+		}
+	}
+}
+
 func TestPlugin_CacheHitReportsExplicitZeroCost(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -315,7 +332,8 @@ func TestPlugin_CacheHitReportsExplicitZeroCost(t *testing.T) {
 		wantCost    float64
 	}{
 		{name: "exact hit without cost metadata", cacheStatus: "hit_exact", cacheFlag: true, wantSet: true, wantCost: 0.0},
-		{name: "semantic hit overrides stale cost metadata", cacheStatus: "hit_semantic", cacheFlag: true, metaCost: "0.0123", wantSet: true, wantCost: 0.0},
+		{name: "exact hit reports zero despite metadata", cacheStatus: "hit_exact", cacheFlag: true, metaCost: "0.0123", wantSet: true, wantCost: 0.0},
+		{name: "semantic hit preserves recorded cost", cacheStatus: "hit_semantic", cacheFlag: true, metaCost: "0.0123", wantSet: true, wantCost: 0.0123},
 		{name: "conditional hit reports zero cost", cacheStatus: "hit_conditional", cacheFlag: true, wantSet: true, wantCost: 0.0},
 		{name: "cache flag alone reports zero cost", cacheFlag: true, wantSet: true, wantCost: 0.0},
 		{name: "cache miss preserves computed cost", cacheStatus: "miss", metaCost: "0.0042", wantSet: true, wantCost: 0.0042},
