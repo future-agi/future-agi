@@ -297,6 +297,29 @@ export interface AWSMarketplaceSignupResponseApi {
   result: AWSMarketplaceSignupResultApi;
 }
 
+export interface ChangePasswordRequestApi {
+  /** @minLength 1 */
+  current_password: string;
+  /** @minLength 1 */
+  new_password: string;
+  /** @minLength 1 */
+  repeat_password: string;
+}
+
+export interface ChangePasswordResultApi {
+  /** @minLength 1 */
+  message: string;
+  /** @minLength 1 */
+  access?: string;
+  /** @minLength 1 */
+  refresh?: string;
+}
+
+export interface ChangePasswordResponseApi {
+  status: boolean;
+  result: ChangePasswordResultApi;
+}
+
 export type ClientLibraryItemApiStatus =
   (typeof ClientLibraryItemApiStatus)[keyof typeof ClientLibraryItemApiStatus];
 
@@ -30750,22 +30773,66 @@ export interface HarnessParallelismApi {
   degrade_reasons: string[];
 }
 
+export type HarnessConversationBlockingInputApiSource =
+  (typeof HarnessConversationBlockingInputApiSource)[keyof typeof HarnessConversationBlockingInputApiSource];
+
+export const HarnessConversationBlockingInputApiSource = {
+  chat: "chat",
+  build: "build",
+} as const;
+
+export type HarnessConversationBlockingInputApiType =
+  (typeof HarnessConversationBlockingInputApiType)[keyof typeof HarnessConversationBlockingInputApiType];
+
+export const HarnessConversationBlockingInputApiType = {
+  supply_missing_env_var: "supply_missing_env_var",
+  choose_entrypoint: "choose_entrypoint",
+  choose_build_override: "choose_build_override",
+} as const;
+
+export interface HarnessConversationBlockingInputEvidenceApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  path: string;
+  /** @minimum 1 */
+  line: number;
+}
+
 export type HarnessConversationBlockingInputApiOptionsItem = {
   [key: string]: unknown;
 };
 
 export interface HarnessConversationBlockingInputApi {
+  schema_version?: number;
+  source?: HarnessConversationBlockingInputApiSource;
   /** @minLength 1 */
   message_id: string;
   /**
-   * question_requested or confirmation_requested.
+   * question_requested, confirmation_requested, or build_question.
    * @minLength 1
    */
   kind: string;
+  /** @minLength 1 */
+  question_id?: string;
+  type?: HarnessConversationBlockingInputApiType;
+  /** @minLength 1 */
+  subject?: string;
+  secret?: boolean;
+  multi?: boolean;
   prompt?: string;
+  title?: string;
+  body?: string;
+  primary_label?: string;
+  helper_text?: string;
   options?: HarnessConversationBlockingInputApiOptionsItem[];
   /** True when only one of its options answers it: free text is not an answer. */
   options_only?: boolean;
+  evidence?: HarnessConversationBlockingInputEvidenceApi[];
+  warm_until?: string;
+  parked?: boolean;
+  expires_at?: string;
 }
 
 export type HarnessConversationMessageApiRole =
@@ -41189,6 +41256,25 @@ export interface HarnessJobAdjustmentApi {
   target_stage?: HarnessJobAdjustmentApiTargetStage;
   /** @minimum 1 */
   scenario_delta?: number;
+}
+
+export interface BuildSecretAnswerApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  value: string;
+}
+
+export type BuildSecretAnswerResponseApiStatus =
+  (typeof BuildSecretAnswerResponseApiStatus)[keyof typeof BuildSecretAnswerResponseApiStatus];
+
+export const BuildSecretAnswerResponseApiStatus = {
+  accepted: "accepted",
+} as const;
+
+export interface BuildSecretAnswerResponseApi {
+  status: BuildSecretAnswerResponseApiStatus;
 }
 
 export type HarnessJobActionApiReason =
@@ -63354,16 +63440,57 @@ export interface PricingCalculationResponseApi {
   result: PricingCalculationResponseApiResult;
 }
 
+export type PricingCardDetailsResultApiCustomContract = {
+  [key: string]: unknown;
+};
+
+export type PricingCardDetailsResultApiScopedCredits = {
+  [key: string]: unknown;
+};
+
 export interface PricingCardDetailsResultApi {
   business_monthly_price: number;
   business_yearly_price: number;
   discount_percentage: number;
   custom_price?: number;
+  custom_contract?: PricingCardDetailsResultApiCustomContract;
+  scoped_credits?: PricingCardDetailsResultApiScopedCredits;
 }
 
 export interface PricingCardDetailsResponseApi {
   status: boolean;
   result: PricingCardDetailsResultApi;
+}
+
+export type RetentionPolicyUpdateRequestApiRetentionDays = {
+  [key: string]: unknown;
+};
+
+export interface RetentionPolicyUpdateRequestApi {
+  /** @minLength 1 */
+  data_type?: string;
+  /** @minLength 1 */
+  stream?: string;
+  /** @minLength 1 */
+  category?: string;
+  /** @minimum 1 */
+  days?: number;
+  retention_days?: RetentionPolicyUpdateRequestApiRetentionDays;
+  /** @minimum 1 */
+  traces?: number;
+  /** @minimum 1 */
+  gateway_logs?: number;
+  /** @minimum 1 */
+  eval_results?: number;
+  /** @minimum 1 */
+  simulation_recordings?: number;
+  /** @minimum 1 */
+  sim_recordings?: number;
+  /** @minLength 1 */
+  gateway_log_storage_mode?: string;
+  /** @minLength 1 */
+  log_storage_mode?: string;
+  confirm_shortening?: boolean;
 }
 
 export type SubscriptionPlansResultApiStatus =
@@ -63501,12 +63628,46 @@ export interface UsageInvoiceLineItemApi {
   credit_id?: number;
 }
 
+export type UsageBillingOverviewResultApiCustomContract = {
+  [key: string]: unknown;
+};
+
+export type UsageBillingOverviewResultApiScopedCredits = {
+  [key: string]: unknown;
+};
+
 export interface UsageBillingOverviewResultApi {
   org_id?: string;
-  /** @minLength 1 */
+  /**
+   * This month, as YYYY-MM. It is not the previewed invoice's month; see invoice_period.
+   * @minLength 1
+   */
   period?: string;
-  /** @minLength 1 */
+  /**
+   * The plan the preview is priced at; the free plan is not invoiced. When an add-on removal takes effect by the issue date, this is the plan the organization moves to, Pay-as-you-go (payg), not the add-on that is ending.
+   * @minLength 1
+   */
   plan?: string;
+  /**
+   * The previewed invoice's month, as YYYY-MM: next month. Sent for paid plans only.
+   * @minLength 1
+   */
+  invoice_period?: string;
+  /**
+   * The day the previewed invoice is issued, as YYYY-MM-DD: the 1st of next month. Sent for paid plans only. If the preview has no line items and a total of 0, no invoice is issued that day.
+   * @minLength 1
+   */
+  issue_date?: string;
+  /**
+   * The month the invoice's platform fee covers, as YYYY-MM. Sent only when the preview has a platform fee line. A custom plan's fee is billed separately and is never on this invoice.
+   * @minLength 1
+   */
+  fee_period?: string;
+  /**
+   * The month whose usage the invoice bills, as YYYY-MM: this month, as recorded so far. Sent for paid plans only.
+   * @minLength 1
+   */
+  usage_period?: string;
   platform_fee?: string;
   usage_total?: string;
   credits_applied?: string;
@@ -63519,6 +63680,8 @@ export interface UsageBillingOverviewResultApi {
   pending_cancel?: boolean;
   /** @minLength 1 */
   cancel_at?: string;
+  custom_contract?: UsageBillingOverviewResultApiCustomContract;
+  scoped_credits?: UsageBillingOverviewResultApiScopedCredits;
 }
 
 export interface UsageBillingOverviewResponseApi {
@@ -64399,25 +64562,6 @@ export interface WorkspaceConfigStateResponseApi {
   workspace: WorkspaceRefApi;
   items: ManagedSettingItemApi[];
   document: WorkspaceSettingsDocumentApi;
-}
-
-export interface BuildSecretAnswerApi {
-  /**
-   * @minLength 1
-   * @maxLength 4096
-   */
-  value: string;
-}
-
-export type BuildSecretAnswerResponseApiStatus =
-  (typeof BuildSecretAnswerResponseApiStatus)[keyof typeof BuildSecretAnswerResponseApiStatus];
-
-export const BuildSecretAnswerResponseApiStatus = {
-  accepted: "accepted",
-} as const;
-
-export interface BuildSecretAnswerResponseApi {
-  status: BuildSecretAnswerResponseApiStatus;
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
@@ -72446,6 +72590,2398 @@ export type UsageApiCallCountListParams = {
   api_call_type?: string;
 };
 
+export type UsageLedgerV1BalanceListParams = {
+  /**
+   * Omit or use json for JSON.
+   */
+  format?: UsageLedgerV1BalanceListFormat;
+};
+
+export type UsageLedgerV1BalanceListFormat =
+  (typeof UsageLedgerV1BalanceListFormat)[keyof typeof UsageLedgerV1BalanceListFormat];
+
+export const UsageLedgerV1BalanceListFormat = {
+  json: "json",
+} as const;
+
+export type UsageLedgerV1BalanceList200Currency =
+  (typeof UsageLedgerV1BalanceList200Currency)[keyof typeof UsageLedgerV1BalanceList200Currency];
+
+export const UsageLedgerV1BalanceList200Currency = {
+  usd: "usd",
+} as const;
+
+export type UsageLedgerV1BalanceList200BillingChannel =
+  (typeof UsageLedgerV1BalanceList200BillingChannel)[keyof typeof UsageLedgerV1BalanceList200BillingChannel];
+
+export const UsageLedgerV1BalanceList200BillingChannel = {
+  stripe_selfserve: "stripe_selfserve",
+  stripe_invoiced: "stripe_invoiced",
+  gcp_marketplace: "gcp_marketplace",
+  aws_marketplace: "aws_marketplace",
+  none: "none",
+} as const;
+
+export type UsageLedgerV1BalanceList200Funding =
+  (typeof UsageLedgerV1BalanceList200Funding)[keyof typeof UsageLedgerV1BalanceList200Funding];
+
+export const UsageLedgerV1BalanceList200Funding = {
+  prepaid_only: "prepaid_only",
+  prepaid_then_postpaid: "prepaid_then_postpaid",
+} as const;
+
+export type UsageLedgerV1BalanceList200BillingPath =
+  (typeof UsageLedgerV1BalanceList200BillingPath)[keyof typeof UsageLedgerV1BalanceList200BillingPath];
+
+export const UsageLedgerV1BalanceList200BillingPath = {
+  legacy: "legacy",
+  ledger: "ledger",
+} as const;
+
+export type UsageLedgerV1BalanceList200Remaining = {
+  /** @minimum 0 */
+  promotional_micros: number;
+  /** @minimum 0 */
+  commit_micros: number;
+  /** @minimum 0 */
+  purchased_micros: number;
+};
+
+export type UsageLedgerV1BalanceList200PromotionalExpiringItem = {
+  /** @minimum 0 */
+  amount_micros: number;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  expires_at: string;
+};
+
+export type UsageLedgerV1BalanceList200GatewayState =
+  (typeof UsageLedgerV1BalanceList200GatewayState)[keyof typeof UsageLedgerV1BalanceList200GatewayState];
+
+export const UsageLedgerV1BalanceList200GatewayState = {
+  ok: "ok",
+  na_managed_off: "na_managed_off",
+  unreachable: "unreachable",
+} as const;
+
+/**
+ * The gateway's current credit totals and request holds. Numeric values are null unless state is ok.
+ */
+export type UsageLedgerV1BalanceList200Gateway = {
+  state: UsageLedgerV1BalanceList200GatewayState;
+  /** @minimum 0 */
+  granted_total_micros: number;
+  /** @minimum 0 */
+  granted_version: number;
+  /** @minimum 0 */
+  spent_micros: number;
+  /** @minimum 0 */
+  held_micros: number;
+  available_micros: number;
+};
+
+export type UsageLedgerV1BalanceList200AutoTopup = {
+  enabled: boolean;
+  /** @minimum 0 */
+  threshold_micros: number;
+  /** @minimum 0 */
+  amount_micros: number;
+  /** @minimum 1 */
+  daily_count_cap: number;
+  /** @minimum 0 */
+  daily_amount_cap_micros: number;
+  /** @maxLength 255 */
+  disabled_reason: string;
+};
+
+export type UsageLedgerV1BalanceList200 = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  org_id: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  as_of: string;
+  currency: UsageLedgerV1BalanceList200Currency;
+  billing_channel: UsageLedgerV1BalanceList200BillingChannel;
+  funding: UsageLedgerV1BalanceList200Funding;
+  billing_path: UsageLedgerV1BalanceList200BillingPath;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  cutover_at: string;
+  /** credit_total - settled_spend_micros - platform_spend_micros, from Postgres. Negative is debt. */
+  balance_micros: number;
+  /**
+   * max(-balance_micros, 0).
+   * @minimum 0
+   */
+  debt_micros: number;
+  remaining: UsageLedgerV1BalanceList200Remaining;
+  /**
+   * Unspent promotional grants with an expiry, soonest first.
+   * @maxItems 10
+   */
+  promotional_expiring: UsageLedgerV1BalanceList200PromotionalExpiringItem[];
+  /** True when funding is prepaid_only and balance_micros <= 0; prepaid usage cannot start until credits are available. */
+  refusing: boolean;
+  /** The gateway's current credit totals and request holds. Numeric values are null unless state is ok. */
+  gateway: UsageLedgerV1BalanceList200Gateway;
+  /** @minimum 0 */
+  low_balance_threshold_micros: number;
+  auto_topup: UsageLedgerV1BalanceList200AutoTopup;
+};
+
+export type UsageLedgerV1BalanceList400ErrorCode =
+  (typeof UsageLedgerV1BalanceList400ErrorCode)[keyof typeof UsageLedgerV1BalanceList400ErrorCode];
+
+export const UsageLedgerV1BalanceList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList400Error = {
+  code: UsageLedgerV1BalanceList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList400 = {
+  error: UsageLedgerV1BalanceList400Error;
+};
+
+export type UsageLedgerV1BalanceList401ErrorCode =
+  (typeof UsageLedgerV1BalanceList401ErrorCode)[keyof typeof UsageLedgerV1BalanceList401ErrorCode];
+
+export const UsageLedgerV1BalanceList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList401Error = {
+  code: UsageLedgerV1BalanceList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList401 = {
+  error: UsageLedgerV1BalanceList401Error;
+};
+
+export type UsageLedgerV1BalanceList403ErrorCode =
+  (typeof UsageLedgerV1BalanceList403ErrorCode)[keyof typeof UsageLedgerV1BalanceList403ErrorCode];
+
+export const UsageLedgerV1BalanceList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList403Error = {
+  code: UsageLedgerV1BalanceList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList403 = {
+  error: UsageLedgerV1BalanceList403Error;
+};
+
+export type UsageLedgerV1BalanceList404ErrorCode =
+  (typeof UsageLedgerV1BalanceList404ErrorCode)[keyof typeof UsageLedgerV1BalanceList404ErrorCode];
+
+export const UsageLedgerV1BalanceList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList404Error = {
+  code: UsageLedgerV1BalanceList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList404 = {
+  error: UsageLedgerV1BalanceList404Error;
+};
+
+export type UsageLedgerV1BalanceList503ErrorCode =
+  (typeof UsageLedgerV1BalanceList503ErrorCode)[keyof typeof UsageLedgerV1BalanceList503ErrorCode];
+
+export const UsageLedgerV1BalanceList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList503Error = {
+  code: UsageLedgerV1BalanceList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList503 = {
+  error: UsageLedgerV1BalanceList503Error;
+};
+
+export type UsageLedgerV1BalanceListDefaultErrorCode =
+  (typeof UsageLedgerV1BalanceListDefaultErrorCode)[keyof typeof UsageLedgerV1BalanceListDefaultErrorCode];
+
+export const UsageLedgerV1BalanceListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceListDefaultError = {
+  code: UsageLedgerV1BalanceListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceListDefault = {
+  error: UsageLedgerV1BalanceListDefaultError;
+};
+
+export type UsageLedgerV1EntriesListParams = {
+  /**
+   * Inclusive timestamp, with a timezone offset.
+   */
+  from?: string;
+  /**
+   * Exclusive timestamp, with a timezone offset.
+   */
+  to?: string;
+  /**
+   * UTC billing month; defaults to the current month.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  period?: string;
+  /**
+   * Entry kinds, comma-separated.
+   */
+  kind?: UsageLedgerV1EntriesListKindItem[];
+  /**
+   * Filter by product.
+   */
+  product?: string;
+  /**
+   * Exact-match filter.
+   */
+  dimension?: string;
+  /**
+   * Exact-match filter.
+   */
+  funding?: string;
+  /**
+   * Exact-match filter.
+   */
+  agent_id?: string;
+  /**
+   * Exact-match filter.
+   */
+  api_key_id?: string;
+  /**
+   * Exact-match filter.
+   */
+  purpose?: string;
+  /**
+   * Opaque cursor from the prior response; bound to the same filters.
+   */
+  cursor?: string;
+  /**
+   * JSON page size.
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /**
+   * Omit or use json for JSON; csv returns all matching rows as a CSV document.
+   */
+  format?: UsageLedgerV1EntriesListFormat;
+};
+
+export type UsageLedgerV1EntriesListKindItem =
+  (typeof UsageLedgerV1EntriesListKindItem)[keyof typeof UsageLedgerV1EntriesListKindItem];
+
+export const UsageLedgerV1EntriesListKindItem = {
+  topup: "topup",
+  grant: "grant",
+  spend: "spend",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  usage_debit: "usage_debit",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export type UsageLedgerV1EntriesListFormat =
+  (typeof UsageLedgerV1EntriesListFormat)[keyof typeof UsageLedgerV1EntriesListFormat];
+
+export const UsageLedgerV1EntriesListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type UsageLedgerV1EntriesList200Order =
+  (typeof UsageLedgerV1EntriesList200Order)[keyof typeof UsageLedgerV1EntriesList200Order];
+
+export const UsageLedgerV1EntriesList200Order = {
+  occurred_at_desc: "occurred_at_desc",
+} as const;
+
+export type UsageLedgerV1EntriesList200EntriesItemKind =
+  (typeof UsageLedgerV1EntriesList200EntriesItemKind)[keyof typeof UsageLedgerV1EntriesList200EntriesItemKind];
+
+export const UsageLedgerV1EntriesList200EntriesItemKind = {
+  topup: "topup",
+  grant: "grant",
+  spend: "spend",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  usage_debit: "usage_debit",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export type UsageLedgerV1EntriesList200EntriesItemProduct =
+  (typeof UsageLedgerV1EntriesList200EntriesItemProduct)[keyof typeof UsageLedgerV1EntriesList200EntriesItemProduct];
+
+export const UsageLedgerV1EntriesList200EntriesItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+export type UsageLedgerV1EntriesList200EntriesItemFunding =
+  (typeof UsageLedgerV1EntriesList200EntriesItemFunding)[keyof typeof UsageLedgerV1EntriesList200EntriesItemFunding];
+
+export const UsageLedgerV1EntriesList200EntriesItemFunding = {
+  promo: "promo",
+  commit: "commit",
+  purchased: "purchased",
+  invoice: "invoice",
+  debt: "debt",
+  marketplace: "marketplace",
+  free: "free",
+} as const;
+
+export type UsageLedgerV1EntriesList200EntriesItemPurpose =
+  (typeof UsageLedgerV1EntriesList200EntriesItemPurpose)[keyof typeof UsageLedgerV1EntriesList200EntriesItemPurpose];
+
+export const UsageLedgerV1EntriesList200EntriesItemPurpose = {
+  learning: "learning",
+} as const;
+
+/**
+ * One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.
+ */
+export type UsageLedgerV1EntriesList200EntriesItem = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  id: string;
+  kind: UsageLedgerV1EntriesList200EntriesItemKind;
+  amount_micros: number;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  occurred_at: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  created_at: string;
+  product: UsageLedgerV1EntriesList200EntriesItemProduct;
+  /** @pattern ^[a-z][a-z0-9_]{1,29}$ */
+  dimension: string;
+  /** @pattern ^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$ */
+  quantity: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,31}$ */
+  unit: string;
+  funding: UsageLedgerV1EntriesList200EntriesItemFunding;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  period: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  late_of_period: string;
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  workspace_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_run_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  purpose: UsageLedgerV1EntriesList200EntriesItemPurpose;
+  /** @maxLength 32 */
+  source_kind: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_ref: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  request_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model: string;
+  /**
+   * @maxLength 32
+   * @pattern ^price-catalog\.v(0|[1-9][0-9]{0,5})$
+   */
+  price_catalog_version: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  gateway_catalog_snapshot_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  stripe_ref: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  expires_at: string;
+  /** @maxLength 32 */
+  category: string;
+};
+
+export type UsageLedgerV1EntriesList200 = {
+  order: UsageLedgerV1EntriesList200Order;
+  /** @maxItems 200 */
+  entries: UsageLedgerV1EntriesList200EntriesItem[];
+  /**
+   * Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.
+   * @pattern ^[A-Za-z0-9_-]{1,1024}$
+   */
+  next_cursor: string;
+};
+
+export type UsageLedgerV1EntriesList400ErrorCode =
+  (typeof UsageLedgerV1EntriesList400ErrorCode)[keyof typeof UsageLedgerV1EntriesList400ErrorCode];
+
+export const UsageLedgerV1EntriesList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList400Error = {
+  code: UsageLedgerV1EntriesList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList400 = {
+  error: UsageLedgerV1EntriesList400Error;
+};
+
+export type UsageLedgerV1EntriesList401ErrorCode =
+  (typeof UsageLedgerV1EntriesList401ErrorCode)[keyof typeof UsageLedgerV1EntriesList401ErrorCode];
+
+export const UsageLedgerV1EntriesList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList401Error = {
+  code: UsageLedgerV1EntriesList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList401 = {
+  error: UsageLedgerV1EntriesList401Error;
+};
+
+export type UsageLedgerV1EntriesList403ErrorCode =
+  (typeof UsageLedgerV1EntriesList403ErrorCode)[keyof typeof UsageLedgerV1EntriesList403ErrorCode];
+
+export const UsageLedgerV1EntriesList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList403Error = {
+  code: UsageLedgerV1EntriesList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList403 = {
+  error: UsageLedgerV1EntriesList403Error;
+};
+
+export type UsageLedgerV1EntriesList404ErrorCode =
+  (typeof UsageLedgerV1EntriesList404ErrorCode)[keyof typeof UsageLedgerV1EntriesList404ErrorCode];
+
+export const UsageLedgerV1EntriesList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList404Error = {
+  code: UsageLedgerV1EntriesList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList404 = {
+  error: UsageLedgerV1EntriesList404Error;
+};
+
+export type UsageLedgerV1EntriesList503ErrorCode =
+  (typeof UsageLedgerV1EntriesList503ErrorCode)[keyof typeof UsageLedgerV1EntriesList503ErrorCode];
+
+export const UsageLedgerV1EntriesList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList503Error = {
+  code: UsageLedgerV1EntriesList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList503 = {
+  error: UsageLedgerV1EntriesList503Error;
+};
+
+export type UsageLedgerV1EntriesListDefaultErrorCode =
+  (typeof UsageLedgerV1EntriesListDefaultErrorCode)[keyof typeof UsageLedgerV1EntriesListDefaultErrorCode];
+
+export const UsageLedgerV1EntriesListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesListDefaultError = {
+  code: UsageLedgerV1EntriesListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesListDefault = {
+  error: UsageLedgerV1EntriesListDefaultError;
+};
+
+export type UsageLedgerV1EventsCreateBodyEventsItemV =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemV)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemV];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemV = {
+  NUMBER_1: "1",
+} as const;
+
+export type UsageLedgerV1EventsCreateBodyEventsItemProduct =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemProduct)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemProduct];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+/**
+ * The producer. The ingest credential names the systems and products it may emit; anything else is refused with source_not_permitted. An out-of-process credential is also bound to orgs and workspaces; any other org_id is refused with org_not_permitted before the org is looked up.
+ */
+export type UsageLedgerV1EventsCreateBodyEventsItemSourceSystem =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemSourceSystem)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemSourceSystem];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemSourceSystem = {
+  fa_platform: "fa_platform",
+  fa_gateway_ingest: "fa_gateway_ingest",
+  fa_gateway_settlement: "fa_gateway_settlement",
+  ee_daemon: "ee_daemon",
+} as const;
+
+export type UsageLedgerV1EventsCreateBodyEventsItemSource = {
+  /** The producer. The ingest credential names the systems and products it may emit; anything else is refused with source_not_permitted. An out-of-process credential is also bound to orgs and workspaces; any other org_id is refused with org_not_permitted before the org is looked up. */
+  system: UsageLedgerV1EventsCreateBodyEventsItemSourceSystem;
+  /**
+   * The source object the event_id is derived from: a task id, a request id, a delivery-group hash. Stored as the ledger's source_ref.
+   * @minLength 1
+   * @maxLength 255
+   */
+  ref: string;
+};
+
+/**
+ * learning marks work the managed learning service did for this agent. It has no meter of its own. null is ordinary use.
+ */
+export type UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose = {
+  learning: "learning",
+} as const;
+
+export type UsageLedgerV1EventsCreateBodyEventsItemAttribution = {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_run_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  /** learning marks work the managed learning service did for this agent. It has no meter of its own. null is ordinary use. */
+  purpose: UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose;
+};
+
+export type UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType = {
+  managed: "managed",
+  byok: "byok",
+} as const;
+
+export type UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource =
+  {
+    source_time: "source_time",
+    entry_timestamp: "entry_timestamp",
+  } as const;
+
+/**
+ * Context the rater may read. Unknown keys are stored and ignored. The reserved keys are typed here.
+ */
+export type UsageLedgerV1EventsCreateBodyEventsItemAttributes = {
+  credential_type?: UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  request_id?: string;
+  /** @maxLength 255 */
+  model?: string;
+  /** @maxLength 64 */
+  task_disposition?: string;
+  occurred_at_source?: UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource;
+  [key: string]: string;
+};
+
+export type UsageLedgerV1EventsCreateBodyEventsItem = {
+  v: UsageLedgerV1EventsCreateBodyEventsItemV;
+  /**
+   * A lowercase version-5 UUID derived from the source object (usage-event-v1.md section 3). A random (version-4) id is refused with event_id_not_derived.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+   */
+  event_id: string;
+  /**
+   * The Future AGI Organization id. Never an EE native org id: EE takes host_org from its host binding.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  org_id: string;
+  /**
+   * The Future AGI workspace id (EE: the binding's host_workspace). null only when the source has no workspace.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace_id: string;
+  product: UsageLedgerV1EventsCreateBodyEventsItemProduct;
+  /**
+   * The id of a price-catalog-v1 dimensions[] row, validated against the catalog chosen by price-catalog-v1.md section 1. The catalog fixes the dimension's product and native unit.
+   * @pattern ^[a-z][a-z0-9_]{1,29}$
+   */
+  dimension: string;
+  /**
+   * The catalog call type (today a BillingEventType value, a billing.yaml api_call_types key). It must map to dimension.
+   * @pattern ^[a-z][a-z0-9_]{1,49}$
+   */
+  event_type: string;
+  /**
+   * A positive decimal in the dimension's native unit: at most 14 integer and 6 fraction digits (UsageEventLog.amount_raw is Decimal(20,6)). No exponent, sign or leading zero. Zero and negative quantities are refused; corrections are ledger adjustments, never negative usage.
+   * @pattern ^(?!0+([.]0+)?$)(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$
+   */
+  quantity: string;
+  /**
+   * Must equal the catalog native unit of dimension. The ingest never multiplies by per_call.
+   * @pattern ^[a-z][a-z0-9_]{0,31}$
+   */
+  unit: string;
+  /**
+   * When the usage happened, a stable property of the source object. Never the emit or retry time.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$
+   */
+  occurred_at: string;
+  source: UsageLedgerV1EventsCreateBodyEventsItemSource;
+  attribution: UsageLedgerV1EventsCreateBodyEventsItemAttribution;
+  /** Context the rater may read. Unknown keys are stored and ignored. The reserved keys are typed here. */
+  attributes: UsageLedgerV1EventsCreateBodyEventsItemAttributes;
+};
+
+export type UsageLedgerV1EventsCreateBody = {
+  /**
+   * Usage events in request order. Each item is validated independently; a malformed item is refused without discarding valid peers.
+   * @minItems 1
+   * @maxItems 500
+   */
+  events: UsageLedgerV1EventsCreateBodyEventsItem[];
+};
+
+export type UsageLedgerV1EventsCreate200ResultsItemStatus =
+  (typeof UsageLedgerV1EventsCreate200ResultsItemStatus)[keyof typeof UsageLedgerV1EventsCreate200ResultsItemStatus];
+
+export const UsageLedgerV1EventsCreate200ResultsItemStatus = {
+  accepted: "accepted",
+  duplicate: "duplicate",
+  refused: "refused",
+} as const;
+
+export type UsageLedgerV1EventsCreate200ResultsItemReason =
+  (typeof UsageLedgerV1EventsCreate200ResultsItemReason)[keyof typeof UsageLedgerV1EventsCreate200ResultsItemReason];
+
+export const UsageLedgerV1EventsCreate200ResultsItemReason = {
+  malformed_event: "malformed_event",
+  event_id_not_derived: "event_id_not_derived",
+  unknown_org: "unknown_org",
+  workspace_not_in_org: "workspace_not_in_org",
+  source_not_permitted: "source_not_permitted",
+  org_not_permitted: "org_not_permitted",
+  unknown_dimension: "unknown_dimension",
+  unknown_event_type: "unknown_event_type",
+  event_type_dimension_mismatch: "event_type_dimension_mismatch",
+  product_mismatch: "product_mismatch",
+  unit_mismatch: "unit_mismatch",
+  occurred_at_in_future: "occurred_at_in_future",
+  beyond_lateness_window: "beyond_lateness_window",
+  idempotency_conflict: "idempotency_conflict",
+} as const;
+
+export type UsageLedgerV1EventsCreate200ResultsItem = {
+  /**
+   * @minimum 0
+   * @maximum 499
+   */
+  index: number;
+  /**
+   * null only when the item had no readable event_id.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  event_id: string;
+  status: UsageLedgerV1EventsCreate200ResultsItemStatus;
+  reason?: UsageLedgerV1EventsCreate200ResultsItemReason;
+  /** @maxLength 500 */
+  detail?: string;
+};
+
+export type UsageLedgerV1EventsCreate200 = {
+  /**
+   * One result per request item, in request order. accepted and duplicate both mean the event is durably stored.
+   * @minItems 1
+   * @maxItems 500
+   */
+  results: UsageLedgerV1EventsCreate200ResultsItem[];
+};
+
+export type UsageLedgerV1EventsCreate400ErrorCode =
+  (typeof UsageLedgerV1EventsCreate400ErrorCode)[keyof typeof UsageLedgerV1EventsCreate400ErrorCode];
+
+export const UsageLedgerV1EventsCreate400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate400Error = {
+  code: UsageLedgerV1EventsCreate400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate400 = {
+  error: UsageLedgerV1EventsCreate400Error;
+};
+
+export type UsageLedgerV1EventsCreate401ErrorCode =
+  (typeof UsageLedgerV1EventsCreate401ErrorCode)[keyof typeof UsageLedgerV1EventsCreate401ErrorCode];
+
+export const UsageLedgerV1EventsCreate401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate401Error = {
+  code: UsageLedgerV1EventsCreate401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate401 = {
+  error: UsageLedgerV1EventsCreate401Error;
+};
+
+export type UsageLedgerV1EventsCreate403ErrorCode =
+  (typeof UsageLedgerV1EventsCreate403ErrorCode)[keyof typeof UsageLedgerV1EventsCreate403ErrorCode];
+
+export const UsageLedgerV1EventsCreate403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate403Error = {
+  code: UsageLedgerV1EventsCreate403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate403 = {
+  error: UsageLedgerV1EventsCreate403Error;
+};
+
+export type UsageLedgerV1EventsCreate413ErrorCode =
+  (typeof UsageLedgerV1EventsCreate413ErrorCode)[keyof typeof UsageLedgerV1EventsCreate413ErrorCode];
+
+export const UsageLedgerV1EventsCreate413ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate413Error = {
+  code: UsageLedgerV1EventsCreate413ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate413 = {
+  error: UsageLedgerV1EventsCreate413Error;
+};
+
+export type UsageLedgerV1EventsCreate503ErrorCode =
+  (typeof UsageLedgerV1EventsCreate503ErrorCode)[keyof typeof UsageLedgerV1EventsCreate503ErrorCode];
+
+export const UsageLedgerV1EventsCreate503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate503Error = {
+  code: UsageLedgerV1EventsCreate503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate503 = {
+  error: UsageLedgerV1EventsCreate503Error;
+};
+
+export type UsageLedgerV1EventsCreateDefaultErrorCode =
+  (typeof UsageLedgerV1EventsCreateDefaultErrorCode)[keyof typeof UsageLedgerV1EventsCreateDefaultErrorCode];
+
+export const UsageLedgerV1EventsCreateDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreateDefaultError = {
+  code: UsageLedgerV1EventsCreateDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreateDefault = {
+  error: UsageLedgerV1EventsCreateDefaultError;
+};
+
+export type UsageLedgerV1InvoicesListParams = {
+  /**
+   * Opaque cursor from the prior response; bound to the same filters.
+   */
+  cursor?: string;
+  /**
+   * JSON page size.
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Invoice kinds, comma-separated.
+   */
+  kind?: UsageLedgerV1InvoicesListKindItem[];
+  /**
+   * Omit or use json for JSON.
+   */
+  format?: UsageLedgerV1InvoicesListFormat;
+};
+
+export type UsageLedgerV1InvoicesListKindItem =
+  (typeof UsageLedgerV1InvoicesListKindItem)[keyof typeof UsageLedgerV1InvoicesListKindItem];
+
+export const UsageLedgerV1InvoicesListKindItem = {
+  usage: "usage",
+  plan: "plan",
+  topup: "topup",
+  one_off: "one_off",
+  legacy: "legacy",
+} as const;
+
+export type UsageLedgerV1InvoicesListFormat =
+  (typeof UsageLedgerV1InvoicesListFormat)[keyof typeof UsageLedgerV1InvoicesListFormat];
+
+export const UsageLedgerV1InvoicesListFormat = {
+  json: "json",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItemMode =
+  (typeof UsageLedgerV1InvoicesList200InvoicesItemMode)[keyof typeof UsageLedgerV1InvoicesList200InvoicesItemMode];
+
+export const UsageLedgerV1InvoicesList200InvoicesItemMode = {
+  test: "test",
+  live: "live",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItemKind =
+  (typeof UsageLedgerV1InvoicesList200InvoicesItemKind)[keyof typeof UsageLedgerV1InvoicesList200InvoicesItemKind];
+
+export const UsageLedgerV1InvoicesList200InvoicesItemKind = {
+  usage: "usage",
+  plan: "plan",
+  topup: "topup",
+  one_off: "one_off",
+  legacy: "legacy",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItemStatus =
+  (typeof UsageLedgerV1InvoicesList200InvoicesItemStatus)[keyof typeof UsageLedgerV1InvoicesList200InvoicesItemStatus];
+
+export const UsageLedgerV1InvoicesList200InvoicesItemStatus = {
+  draft: "draft",
+  open: "open",
+  paid: "paid",
+  uncollectible: "uncollectible",
+  void: "void",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItemCurrency =
+  (typeof UsageLedgerV1InvoicesList200InvoicesItemCurrency)[keyof typeof UsageLedgerV1InvoicesList200InvoicesItemCurrency];
+
+export const UsageLedgerV1InvoicesList200InvoicesItemCurrency = {
+  usd: "usd",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItem = {
+  /** @pattern ^in_[A-Za-z0-9]{1,250}$ */
+  stripe_invoice_id: string;
+  mode: UsageLedgerV1InvoicesList200InvoicesItemMode;
+  kind: UsageLedgerV1InvoicesList200InvoicesItemKind;
+  status: UsageLedgerV1InvoicesList200InvoicesItemStatus;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ */
+  period_start: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ */
+  period_end: string;
+  currency: UsageLedgerV1InvoicesList200InvoicesItemCurrency;
+  subtotal_cents: number;
+  /** @minimum 0 */
+  tax_cents: number;
+  total_cents: number;
+  /** @minimum 0 */
+  amount_due_cents: number;
+  /** @pattern ^https:// */
+  hosted_invoice_url: string;
+  /** @pattern ^https:// */
+  invoice_pdf_url: string;
+  /** @pattern ^/usage/ledger/v1/statements/[0-9]{4}-(0[1-9]|1[0-2])/$ */
+  statement_url: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  created_at: string;
+};
+
+export type UsageLedgerV1InvoicesList200 = {
+  /** @maxItems 100 */
+  invoices: UsageLedgerV1InvoicesList200InvoicesItem[];
+  /**
+   * Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.
+   * @pattern ^[A-Za-z0-9_-]{1,1024}$
+   */
+  next_cursor: string;
+};
+
+export type UsageLedgerV1InvoicesList400ErrorCode =
+  (typeof UsageLedgerV1InvoicesList400ErrorCode)[keyof typeof UsageLedgerV1InvoicesList400ErrorCode];
+
+export const UsageLedgerV1InvoicesList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList400Error = {
+  code: UsageLedgerV1InvoicesList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList400 = {
+  error: UsageLedgerV1InvoicesList400Error;
+};
+
+export type UsageLedgerV1InvoicesList401ErrorCode =
+  (typeof UsageLedgerV1InvoicesList401ErrorCode)[keyof typeof UsageLedgerV1InvoicesList401ErrorCode];
+
+export const UsageLedgerV1InvoicesList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList401Error = {
+  code: UsageLedgerV1InvoicesList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList401 = {
+  error: UsageLedgerV1InvoicesList401Error;
+};
+
+export type UsageLedgerV1InvoicesList403ErrorCode =
+  (typeof UsageLedgerV1InvoicesList403ErrorCode)[keyof typeof UsageLedgerV1InvoicesList403ErrorCode];
+
+export const UsageLedgerV1InvoicesList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList403Error = {
+  code: UsageLedgerV1InvoicesList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList403 = {
+  error: UsageLedgerV1InvoicesList403Error;
+};
+
+export type UsageLedgerV1InvoicesList404ErrorCode =
+  (typeof UsageLedgerV1InvoicesList404ErrorCode)[keyof typeof UsageLedgerV1InvoicesList404ErrorCode];
+
+export const UsageLedgerV1InvoicesList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList404Error = {
+  code: UsageLedgerV1InvoicesList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList404 = {
+  error: UsageLedgerV1InvoicesList404Error;
+};
+
+export type UsageLedgerV1InvoicesList503ErrorCode =
+  (typeof UsageLedgerV1InvoicesList503ErrorCode)[keyof typeof UsageLedgerV1InvoicesList503ErrorCode];
+
+export const UsageLedgerV1InvoicesList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList503Error = {
+  code: UsageLedgerV1InvoicesList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList503 = {
+  error: UsageLedgerV1InvoicesList503Error;
+};
+
+export type UsageLedgerV1InvoicesListDefaultErrorCode =
+  (typeof UsageLedgerV1InvoicesListDefaultErrorCode)[keyof typeof UsageLedgerV1InvoicesListDefaultErrorCode];
+
+export const UsageLedgerV1InvoicesListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesListDefaultError = {
+  code: UsageLedgerV1InvoicesListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesListDefault = {
+  error: UsageLedgerV1InvoicesListDefaultError;
+};
+
+export type UsageLedgerV1UsageListParams = {
+  /**
+   * UTC billing month; defaults to the current month.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  period?: string;
+  /**
+   * Grouping keys, comma-separated; product is always included.
+   */
+  group_by?: UsageLedgerV1UsageListGroupByItem[];
+  /**
+   * Filter by product.
+   */
+  product?: string;
+  /**
+   * Omit or use json for JSON; csv returns all matching rows as a CSV document.
+   */
+  format?: UsageLedgerV1UsageListFormat;
+};
+
+export type UsageLedgerV1UsageListGroupByItem =
+  (typeof UsageLedgerV1UsageListGroupByItem)[keyof typeof UsageLedgerV1UsageListGroupByItem];
+
+export const UsageLedgerV1UsageListGroupByItem = {
+  product: "product",
+  dimension: "dimension",
+  workspace: "workspace",
+  agent: "agent",
+  api_key: "api_key",
+  purpose: "purpose",
+  late: "late",
+} as const;
+
+export type UsageLedgerV1UsageListFormat =
+  (typeof UsageLedgerV1UsageListFormat)[keyof typeof UsageLedgerV1UsageListFormat];
+
+export const UsageLedgerV1UsageListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type UsageLedgerV1UsageList200GroupByItem =
+  (typeof UsageLedgerV1UsageList200GroupByItem)[keyof typeof UsageLedgerV1UsageList200GroupByItem];
+
+export const UsageLedgerV1UsageList200GroupByItem = {
+  product: "product",
+  dimension: "dimension",
+  workspace: "workspace",
+  agent: "agent",
+  api_key: "api_key",
+  purpose: "purpose",
+  late: "late",
+} as const;
+
+export type UsageLedgerV1UsageList200RowsItemProduct =
+  (typeof UsageLedgerV1UsageList200RowsItemProduct)[keyof typeof UsageLedgerV1UsageList200RowsItemProduct];
+
+export const UsageLedgerV1UsageList200RowsItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+export type UsageLedgerV1UsageList200RowsItemPurpose =
+  (typeof UsageLedgerV1UsageList200RowsItemPurpose)[keyof typeof UsageLedgerV1UsageList200RowsItemPurpose];
+
+export const UsageLedgerV1UsageList200RowsItemPurpose = {
+  learning: "learning",
+} as const;
+
+export type UsageLedgerV1UsageList200RowsItemFundedFree =
+  (typeof UsageLedgerV1UsageList200RowsItemFundedFree)[keyof typeof UsageLedgerV1UsageList200RowsItemFundedFree];
+
+export const UsageLedgerV1UsageList200RowsItemFundedFree = {
+  NUMBER_0: 0,
+} as const;
+
+/**
+ * Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.
+ */
+export type UsageLedgerV1UsageList200RowsItemFunded = {
+  promo: number;
+  commit: number;
+  purchased: number;
+  debt: number;
+  invoice: number;
+  marketplace: number;
+  free: UsageLedgerV1UsageList200RowsItemFundedFree;
+};
+
+export type UsageLedgerV1UsageList200RowsItemAmountSource =
+  (typeof UsageLedgerV1UsageList200RowsItemAmountSource)[keyof typeof UsageLedgerV1UsageList200RowsItemAmountSource];
+
+export const UsageLedgerV1UsageList200RowsItemAmountSource = {
+  ledger: "ledger",
+  legacy_estimate: "legacy_estimate",
+  shadow: "shadow",
+} as const;
+
+/**
+ * One group. A key that is not in group_by is null. quantity and unit are null unless dimension is in group_by.
+ */
+export type UsageLedgerV1UsageList200RowsItem = {
+  product: UsageLedgerV1UsageList200RowsItemProduct;
+  /** @pattern ^[a-z][a-z0-9_]{1,29}$ */
+  dimension: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,31}$ */
+  unit: string;
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  workspace_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  purpose: UsageLedgerV1UsageList200RowsItemPurpose;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  late_of_period: string;
+  /** @pattern ^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$ */
+  quantity: string;
+  /** Minus the sum of amount_micros over the group's spend, usage_debit and refund entries booked in the period. */
+  amount_micros: number;
+  /** Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named. */
+  funded: UsageLedgerV1UsageList200RowsItemFunded;
+  amount_source: UsageLedgerV1UsageList200RowsItemAmountSource;
+};
+
+export type UsageLedgerV1UsageList200TotalsFundedFree =
+  (typeof UsageLedgerV1UsageList200TotalsFundedFree)[keyof typeof UsageLedgerV1UsageList200TotalsFundedFree];
+
+export const UsageLedgerV1UsageList200TotalsFundedFree = {
+  NUMBER_0: 0,
+} as const;
+
+/**
+ * Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.
+ */
+export type UsageLedgerV1UsageList200TotalsFunded = {
+  promo: number;
+  commit: number;
+  purchased: number;
+  debt: number;
+  invoice: number;
+  marketplace: number;
+  free: UsageLedgerV1UsageList200TotalsFundedFree;
+};
+
+export type UsageLedgerV1UsageList200Totals = {
+  amount_micros: number;
+  /** Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named. */
+  funded: UsageLedgerV1UsageList200TotalsFunded;
+};
+
+export type UsageLedgerV1UsageList200 = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  org_id: string;
+  /**
+   * The workspace the read was scoped to; null for an org-wide read.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace_id: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  period: string;
+  /** @minItems 1 */
+  group_by: UsageLedgerV1UsageList200GroupByItem[];
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  as_of: string;
+  /**
+   * Every event received at or before this instant is rated or has a not_billable reason.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$
+   */
+  rated_through: string;
+  /** True while the total is an estimate, until the period's usage invoice is finalized. */
+  estimate: boolean;
+  /** @maxItems 5000 */
+  rows: UsageLedgerV1UsageList200RowsItem[];
+  totals: UsageLedgerV1UsageList200Totals;
+};
+
+export type UsageLedgerV1UsageList400ErrorCode =
+  (typeof UsageLedgerV1UsageList400ErrorCode)[keyof typeof UsageLedgerV1UsageList400ErrorCode];
+
+export const UsageLedgerV1UsageList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList400Error = {
+  code: UsageLedgerV1UsageList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList400 = {
+  error: UsageLedgerV1UsageList400Error;
+};
+
+export type UsageLedgerV1UsageList401ErrorCode =
+  (typeof UsageLedgerV1UsageList401ErrorCode)[keyof typeof UsageLedgerV1UsageList401ErrorCode];
+
+export const UsageLedgerV1UsageList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList401Error = {
+  code: UsageLedgerV1UsageList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList401 = {
+  error: UsageLedgerV1UsageList401Error;
+};
+
+export type UsageLedgerV1UsageList403ErrorCode =
+  (typeof UsageLedgerV1UsageList403ErrorCode)[keyof typeof UsageLedgerV1UsageList403ErrorCode];
+
+export const UsageLedgerV1UsageList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList403Error = {
+  code: UsageLedgerV1UsageList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList403 = {
+  error: UsageLedgerV1UsageList403Error;
+};
+
+export type UsageLedgerV1UsageList404ErrorCode =
+  (typeof UsageLedgerV1UsageList404ErrorCode)[keyof typeof UsageLedgerV1UsageList404ErrorCode];
+
+export const UsageLedgerV1UsageList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList404Error = {
+  code: UsageLedgerV1UsageList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList404 = {
+  error: UsageLedgerV1UsageList404Error;
+};
+
+export type UsageLedgerV1UsageList503ErrorCode =
+  (typeof UsageLedgerV1UsageList503ErrorCode)[keyof typeof UsageLedgerV1UsageList503ErrorCode];
+
+export const UsageLedgerV1UsageList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList503Error = {
+  code: UsageLedgerV1UsageList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList503 = {
+  error: UsageLedgerV1UsageList503Error;
+};
+
+export type UsageLedgerV1UsageListDefaultErrorCode =
+  (typeof UsageLedgerV1UsageListDefaultErrorCode)[keyof typeof UsageLedgerV1UsageListDefaultErrorCode];
+
+export const UsageLedgerV1UsageListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageListDefaultError = {
+  code: UsageLedgerV1UsageListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageListDefault = {
+  error: UsageLedgerV1UsageListDefaultError;
+};
+
+export type UsageLedgerV1WorkspacesEntriesListParams = {
+  /**
+   * Inclusive timestamp, with a timezone offset.
+   */
+  from?: string;
+  /**
+   * Exclusive timestamp, with a timezone offset.
+   */
+  to?: string;
+  /**
+   * UTC billing month; defaults to the current month.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  period?: string;
+  /**
+   * Entry kinds, comma-separated.
+   */
+  kind?: UsageLedgerV1WorkspacesEntriesListKindItem[];
+  /**
+   * Filter by product.
+   */
+  product?: string;
+  /**
+   * Exact-match filter.
+   */
+  dimension?: string;
+  /**
+   * Exact-match filter.
+   */
+  funding?: string;
+  /**
+   * Exact-match filter.
+   */
+  agent_id?: string;
+  /**
+   * Exact-match filter.
+   */
+  api_key_id?: string;
+  /**
+   * Exact-match filter.
+   */
+  purpose?: string;
+  /**
+   * Opaque cursor from the prior response; bound to the same filters.
+   */
+  cursor?: string;
+  /**
+   * JSON page size.
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /**
+   * Omit or use json for JSON; csv returns all matching rows as a CSV document.
+   */
+  format?: UsageLedgerV1WorkspacesEntriesListFormat;
+};
+
+export type UsageLedgerV1WorkspacesEntriesListKindItem =
+  (typeof UsageLedgerV1WorkspacesEntriesListKindItem)[keyof typeof UsageLedgerV1WorkspacesEntriesListKindItem];
+
+export const UsageLedgerV1WorkspacesEntriesListKindItem = {
+  topup: "topup",
+  grant: "grant",
+  spend: "spend",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  usage_debit: "usage_debit",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesListFormat =
+  (typeof UsageLedgerV1WorkspacesEntriesListFormat)[keyof typeof UsageLedgerV1WorkspacesEntriesListFormat];
+
+export const UsageLedgerV1WorkspacesEntriesListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200Order =
+  (typeof UsageLedgerV1WorkspacesEntriesList200Order)[keyof typeof UsageLedgerV1WorkspacesEntriesList200Order];
+
+export const UsageLedgerV1WorkspacesEntriesList200Order = {
+  occurred_at_desc: "occurred_at_desc",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItemKind =
+  (typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemKind)[keyof typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemKind];
+
+export const UsageLedgerV1WorkspacesEntriesList200EntriesItemKind = {
+  topup: "topup",
+  grant: "grant",
+  spend: "spend",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  usage_debit: "usage_debit",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct =
+  (typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct)[keyof typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct];
+
+export const UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding =
+  (typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding)[keyof typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding];
+
+export const UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding = {
+  promo: "promo",
+  commit: "commit",
+  purchased: "purchased",
+  invoice: "invoice",
+  debt: "debt",
+  marketplace: "marketplace",
+  free: "free",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose =
+  (typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose)[keyof typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose];
+
+export const UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose = {
+  learning: "learning",
+} as const;
+
+/**
+ * One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.
+ */
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItem = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  id: string;
+  kind: UsageLedgerV1WorkspacesEntriesList200EntriesItemKind;
+  amount_micros: number;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  occurred_at: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  created_at: string;
+  product: UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct;
+  /** @pattern ^[a-z][a-z0-9_]{1,29}$ */
+  dimension: string;
+  /** @pattern ^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$ */
+  quantity: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,31}$ */
+  unit: string;
+  funding: UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  period: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  late_of_period: string;
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  workspace_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_run_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  purpose: UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose;
+  /** @maxLength 32 */
+  source_kind: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_ref: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  request_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model: string;
+  /**
+   * @maxLength 32
+   * @pattern ^price-catalog\.v(0|[1-9][0-9]{0,5})$
+   */
+  price_catalog_version: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  gateway_catalog_snapshot_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  stripe_ref: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  expires_at: string;
+  /** @maxLength 32 */
+  category: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList200 = {
+  order: UsageLedgerV1WorkspacesEntriesList200Order;
+  /** @maxItems 200 */
+  entries: UsageLedgerV1WorkspacesEntriesList200EntriesItem[];
+  /**
+   * Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.
+   * @pattern ^[A-Za-z0-9_-]{1,1024}$
+   */
+  next_cursor: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList400ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList400ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList400ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList400Error = {
+  code: UsageLedgerV1WorkspacesEntriesList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList400 = {
+  error: UsageLedgerV1WorkspacesEntriesList400Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList401ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList401ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList401ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList401Error = {
+  code: UsageLedgerV1WorkspacesEntriesList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList401 = {
+  error: UsageLedgerV1WorkspacesEntriesList401Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList403ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList403ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList403ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList403Error = {
+  code: UsageLedgerV1WorkspacesEntriesList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList403 = {
+  error: UsageLedgerV1WorkspacesEntriesList403Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList404ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList404ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList404ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList404Error = {
+  code: UsageLedgerV1WorkspacesEntriesList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList404 = {
+  error: UsageLedgerV1WorkspacesEntriesList404Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList503ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList503ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList503ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList503Error = {
+  code: UsageLedgerV1WorkspacesEntriesList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList503 = {
+  error: UsageLedgerV1WorkspacesEntriesList503Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesListDefaultErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesListDefaultErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesListDefaultErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesListDefaultError = {
+  code: UsageLedgerV1WorkspacesEntriesListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesListDefault = {
+  error: UsageLedgerV1WorkspacesEntriesListDefaultError;
+};
+
+export type UsageLedgerV1WorkspacesUsageListParams = {
+  /**
+   * UTC billing month; defaults to the current month.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  period?: string;
+  /**
+   * Grouping keys, comma-separated; product is always included.
+   */
+  group_by?: UsageLedgerV1WorkspacesUsageListGroupByItem[];
+  /**
+   * Filter by product.
+   */
+  product?: string;
+  /**
+   * Omit or use json for JSON; csv returns all matching rows as a CSV document.
+   */
+  format?: UsageLedgerV1WorkspacesUsageListFormat;
+};
+
+export type UsageLedgerV1WorkspacesUsageListGroupByItem =
+  (typeof UsageLedgerV1WorkspacesUsageListGroupByItem)[keyof typeof UsageLedgerV1WorkspacesUsageListGroupByItem];
+
+export const UsageLedgerV1WorkspacesUsageListGroupByItem = {
+  product: "product",
+  dimension: "dimension",
+  workspace: "workspace",
+  agent: "agent",
+  api_key: "api_key",
+  purpose: "purpose",
+  late: "late",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageListFormat =
+  (typeof UsageLedgerV1WorkspacesUsageListFormat)[keyof typeof UsageLedgerV1WorkspacesUsageListFormat];
+
+export const UsageLedgerV1WorkspacesUsageListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200GroupByItem =
+  (typeof UsageLedgerV1WorkspacesUsageList200GroupByItem)[keyof typeof UsageLedgerV1WorkspacesUsageList200GroupByItem];
+
+export const UsageLedgerV1WorkspacesUsageList200GroupByItem = {
+  product: "product",
+  dimension: "dimension",
+  workspace: "workspace",
+  agent: "agent",
+  api_key: "api_key",
+  purpose: "purpose",
+  late: "late",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200RowsItemProduct =
+  (typeof UsageLedgerV1WorkspacesUsageList200RowsItemProduct)[keyof typeof UsageLedgerV1WorkspacesUsageList200RowsItemProduct];
+
+export const UsageLedgerV1WorkspacesUsageList200RowsItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200RowsItemPurpose =
+  (typeof UsageLedgerV1WorkspacesUsageList200RowsItemPurpose)[keyof typeof UsageLedgerV1WorkspacesUsageList200RowsItemPurpose];
+
+export const UsageLedgerV1WorkspacesUsageList200RowsItemPurpose = {
+  learning: "learning",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree =
+  (typeof UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree)[keyof typeof UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree];
+
+export const UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree = {
+  NUMBER_0: 0,
+} as const;
+
+/**
+ * Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.
+ */
+export type UsageLedgerV1WorkspacesUsageList200RowsItemFunded = {
+  promo: number;
+  commit: number;
+  purchased: number;
+  debt: number;
+  invoice: number;
+  marketplace: number;
+  free: UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree;
+};
+
+export type UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource =
+  (typeof UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource)[keyof typeof UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource];
+
+export const UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource = {
+  ledger: "ledger",
+  legacy_estimate: "legacy_estimate",
+  shadow: "shadow",
+} as const;
+
+/**
+ * One group. A key that is not in group_by is null. quantity and unit are null unless dimension is in group_by.
+ */
+export type UsageLedgerV1WorkspacesUsageList200RowsItem = {
+  product: UsageLedgerV1WorkspacesUsageList200RowsItemProduct;
+  /** @pattern ^[a-z][a-z0-9_]{1,29}$ */
+  dimension: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,31}$ */
+  unit: string;
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  workspace_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  purpose: UsageLedgerV1WorkspacesUsageList200RowsItemPurpose;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  late_of_period: string;
+  /** @pattern ^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$ */
+  quantity: string;
+  /** Minus the sum of amount_micros over the group's spend, usage_debit and refund entries booked in the period. */
+  amount_micros: number;
+  /** Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named. */
+  funded: UsageLedgerV1WorkspacesUsageList200RowsItemFunded;
+  amount_source: UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource;
+};
+
+export type UsageLedgerV1WorkspacesUsageList200TotalsFundedFree =
+  (typeof UsageLedgerV1WorkspacesUsageList200TotalsFundedFree)[keyof typeof UsageLedgerV1WorkspacesUsageList200TotalsFundedFree];
+
+export const UsageLedgerV1WorkspacesUsageList200TotalsFundedFree = {
+  NUMBER_0: 0,
+} as const;
+
+/**
+ * Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.
+ */
+export type UsageLedgerV1WorkspacesUsageList200TotalsFunded = {
+  promo: number;
+  commit: number;
+  purchased: number;
+  debt: number;
+  invoice: number;
+  marketplace: number;
+  free: UsageLedgerV1WorkspacesUsageList200TotalsFundedFree;
+};
+
+export type UsageLedgerV1WorkspacesUsageList200Totals = {
+  amount_micros: number;
+  /** Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named. */
+  funded: UsageLedgerV1WorkspacesUsageList200TotalsFunded;
+};
+
+export type UsageLedgerV1WorkspacesUsageList200 = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  org_id: string;
+  /**
+   * The workspace the read was scoped to; null for an org-wide read.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace_id: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  period: string;
+  /** @minItems 1 */
+  group_by: UsageLedgerV1WorkspacesUsageList200GroupByItem[];
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  as_of: string;
+  /**
+   * Every event received at or before this instant is rated or has a not_billable reason.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$
+   */
+  rated_through: string;
+  /** True while the total is an estimate, until the period's usage invoice is finalized. */
+  estimate: boolean;
+  /** @maxItems 5000 */
+  rows: UsageLedgerV1WorkspacesUsageList200RowsItem[];
+  totals: UsageLedgerV1WorkspacesUsageList200Totals;
+};
+
+export type UsageLedgerV1WorkspacesUsageList400ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList400ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList400ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList400Error = {
+  code: UsageLedgerV1WorkspacesUsageList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList400 = {
+  error: UsageLedgerV1WorkspacesUsageList400Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageList401ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList401ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList401ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList401Error = {
+  code: UsageLedgerV1WorkspacesUsageList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList401 = {
+  error: UsageLedgerV1WorkspacesUsageList401Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageList403ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList403ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList403ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList403Error = {
+  code: UsageLedgerV1WorkspacesUsageList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList403 = {
+  error: UsageLedgerV1WorkspacesUsageList403Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageList404ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList404ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList404ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList404Error = {
+  code: UsageLedgerV1WorkspacesUsageList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList404 = {
+  error: UsageLedgerV1WorkspacesUsageList404Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageList503ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList503ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList503ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList503Error = {
+  code: UsageLedgerV1WorkspacesUsageList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList503 = {
+  error: UsageLedgerV1WorkspacesUsageList503Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageListDefaultErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageListDefaultErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageListDefaultErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageListDefaultError = {
+  code: UsageLedgerV1WorkspacesUsageListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageListDefault = {
+  error: UsageLedgerV1WorkspacesUsageListDefaultError;
+};
+
 export type UsageUsageSummaryListParams = {
   /**
    * @minimum 1
@@ -72466,7 +75002,6 @@ export type UsageV2UsageOverviewListParams = {
    * @pattern ^\d{4}-\d{2}$
    */
   period_end?: string;
-  workspace_id?: string;
 };
 
 export type UsageV2UsageTimeSeriesListParams = {

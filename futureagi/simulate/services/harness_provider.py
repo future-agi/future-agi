@@ -1374,7 +1374,7 @@ def serialize_job(
             else None
         ),
     }
-    runtime = {}
+    runtime: dict[str, Any] = {}
     if attempt:
         if attempt.provider_ref and not customer_view:
             runtime["sandbox_id"] = attempt.provider_ref

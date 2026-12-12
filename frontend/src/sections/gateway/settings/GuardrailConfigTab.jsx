@@ -832,6 +832,18 @@ function normalizeGuardrails(input) {
   return { ...raw, checks };
 }
 
+const hasRequiredPartnerConfig = (check, meta) => {
+  if (!meta?.fields?.length) return true;
+  const requiredFields = meta.fields.filter((f) => f.required);
+  if (!requiredFields.length) return true;
+  const cfg = check?.config || {};
+  return requiredFields.every((field) => {
+    const val = cfg[field.key] ?? check?.[field.key];
+    if (Array.isArray(val)) return val.length > 0;
+    return typeof val === "string" ? val.trim().length > 0 : Boolean(val);
+  });
+};
+
 const GuardrailConfigTab = ({ guardrails, onChange }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCheck, setEditingCheck] = useState(null);
@@ -914,11 +926,12 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
       check?.confidence_threshold ?? check?.confidenceThreshold ?? 0.8;
     const hasMeta = Boolean(meta);
     const summary = meta?.provider ? getProviderSummary(check, meta) : null;
+    const canEnable = !hasMeta || enabled || hasRequiredPartnerConfig(check, meta);
     const isProtectLocked =
       protectDenied && (name === "futureagi-eval" || meta?.provider === "futureagi");
 
     return (
-      <Section variant="panel" key={name}>
+      <Section variant="panel" key={name} data-testid={`guardrail-card-${name}`}>
         <Stack
           direction="row"
           justifyContent="space-between"
@@ -944,6 +957,15 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
                   {meta.description}
                 </Typography>
               )}
+              {hasMeta && !canEnable && (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  data-testid={`partner-needs-setup-${name}`}
+                >
+                  Configure required credentials to enable
+                </Typography>
+              )}
             </Stack>
             <InheritedBadge variant={isCustom ? "custom" : "inherited"} />
           </Stack>
@@ -951,7 +973,8 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             <Switch
               size="small"
               checked={enabled}
-              disabled={isProtectLocked && !enabled}
+              disabled={!canEnable || (isProtectLocked && !enabled)}
+              inputProps={{ "aria-label": `Enable ${label}` }}
               onChange={(e) => handleToggleCheck(key, e.target.checked, meta)}
             />
             <IconButton
