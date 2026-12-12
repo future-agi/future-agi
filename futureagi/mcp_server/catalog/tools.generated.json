@@ -21483,6 +21483,10 @@
             "minLength": 1,
             "description": "Comma-separated HTTP status codes from 100 to 599."
           },
+          "metadata_error": {
+            "type": "boolean",
+            "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection."
+          },
           "page": {
             "type": "integer",
             "minimum": 1
@@ -21593,6 +21597,7 @@
           "path": [],
           "query": [
             "status_code",
+            "metadata_error",
             "page",
             "limit",
             "user_id",

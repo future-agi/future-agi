@@ -5,8 +5,8 @@ Keys saved in AI Gateway > Providers live in ``AgentccProviderCredential``
 historically read only ``model_hub.ApiKey``, causing providers connected in AI
 Gateway to appear unavailable despite the shared-keys guarantee.
 
-This module exposes read-only lookup and discovery helpers so ``LiteLLMModelManager``
-and model-hub availability views transparently honor active AI Gateway BYOK
+This module exposes read-only lookup and discovery helpers so ``LiteLLMModelManager``,
+evaluator provider-key resolution, and model-hub availability views transparently honor active AI Gateway BYOK
 credentials as a fallback when no ``ApiKey`` row exists, while preserving all
 organization/workspace tenancy boundaries and credential-masking invariants.
 """
@@ -14,6 +14,7 @@ organization/workspace tenancy boundaries and credential-masking invariants.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
@@ -60,6 +61,26 @@ for _mh_prov, _gw_provs in _MODEL_HUB_TO_GATEWAY_PROVIDERS.items():
             *_GATEWAY_TO_MODEL_HUB_PROVIDERS.get(_gw, ()),
             _mh_prov,
         )
+
+_PLATFORM_SECRET_ENV_VARS: tuple[str, ...] = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "XAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "COHERE_API_KEY",
+    "PERPLEXITYAI_API_KEY",
+    "TOGETHERAI_API_KEY",
+    "FIREWORKS_AI_API_KEY",
+    "AZURE_API_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "INTEGRATION_ENCRYPTION_KEY",
+    "SECRET_KEY",
+)
 
 _OPENROUTER_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._:@+-]+$")
 _DIRECT_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
@@ -134,6 +155,20 @@ def _canonical_gateway_name(provider_name: str | None) -> str:
     if "_org_" in cleaned:
         cleaned = cleaned.partition("_org_")[0]
     return cleaned
+
+
+def is_platform_secret_value(candidate: str | None) -> bool:
+    """Return True if ``candidate`` matches a platform secret env var value."""
+    if not isinstance(candidate, str):
+        return False
+    cleaned = candidate.strip()
+    if not cleaned:
+        return False
+    for var in _PLATFORM_SECRET_ENV_VARS:
+        val = os.getenv(var)
+        if val and val.strip() == cleaned:
+            return True
+    return False
 
 
 def _mask_secret_display(secret: str | None) -> str | None:
@@ -338,6 +373,40 @@ def lookup_gateway_provider_credential(
         if plain_key or config_json:
             return plain_key, config_json
     return None, None
+
+
+def lookup_model_hub_provider_key(
+    organization_id: Any,
+    provider: str | None,
+    workspace_id: Any = None,
+) -> str | None:
+    """Look up an active ``model_hub.ApiKey`` plain key for ``provider``."""
+    if not organization_id or not isinstance(provider, str) or not provider.strip():
+        return None
+    if workspace_id and not _workspace_allowed_for_org(organization_id, workspace_id):
+        return None
+    try:
+        from model_hub.models.api_key import ApiKey
+    except ImportError:
+        return None
+
+    mh_provider = provider.strip().lower()
+    base_qs = ApiKey.no_workspace_objects.filter(
+        organization_id=organization_id,
+        provider__iexact=mh_provider,
+        deleted=False,
+    )
+    entry = None
+    if workspace_id:
+        entry = base_qs.filter(workspace_id=workspace_id).first()
+    if entry is None:
+        entry = base_qs.filter(workspace_id__isnull=True).first()
+    if entry is None:
+        return None
+    actual = getattr(entry, "actual_key", None)
+    if isinstance(actual, str) and actual.strip():
+        return actual.strip()
+    return None
 
 
 def get_gateway_provider_names(

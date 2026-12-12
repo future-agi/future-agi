@@ -125,13 +125,22 @@ class GatewayClient:
     def list_keys(self):
         return self._request("GET", "/-/keys")
 
-    def create_key(self, name, owner="", models=None, providers=None, metadata=None):
+    def create_key(
+        self,
+        name,
+        owner="",
+        models=None,
+        providers=None,
+        metadata=None,
+        metadata_enforcement="off",
+    ):
         body = CreateKeyRequest(
             name=name,
             owner=owner or None,
             models=models or None,
             providers=providers or None,
             metadata=_stringify_metadata(metadata) if metadata else None,
+            metadata_enforcement=metadata_enforcement,
         ).model_dump(exclude_none=True)
         return self._request("POST", "/-/keys", json_body=body)
 
@@ -148,7 +157,14 @@ class GatewayClient:
 
     def update_key(self, key_id, **kwargs):
         body = {}
-        for field in ("name", "owner", "models", "providers", "metadata"):
+        for field in (
+            "name",
+            "owner",
+            "models",
+            "providers",
+            "metadata",
+            "metadata_enforcement",
+        ):
             if field in kwargs:
                 body[field] = (
                     _stringify_metadata(kwargs[field])

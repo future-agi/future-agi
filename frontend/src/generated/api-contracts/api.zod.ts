@@ -4373,6 +4373,7 @@ export const AgentccApiKeysListResponse = zod.object({
       allowed_models: zod.object({}).passthrough().optional(),
       allowed_providers: zod.object({}).passthrough().optional(),
       metadata: zod.object({}).passthrough().optional(),
+      metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
       last_used_at: zod.string().datetime({ offset: true }).optional(),
       expires_at: zod.string().datetime({ offset: true }).optional(),
       organization: zod.string().uuid().optional(),
@@ -4395,6 +4396,7 @@ export const AgentccApiKeysCreateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4406,6 +4408,8 @@ its in-memory KeyStore on restart.
 
 Authenticated by admin token (not user JWT).
  */
+
+export const agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault = `off`;
 
 export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -4419,6 +4423,11 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       models: zod.array(zod.string().min(1)),
       providers: zod.array(zod.string().min(1)),
       metadata: zod.record(zod.string(), zod.string()),
+      metadata_enforcement: zod
+        .enum(["off", "log_only", "reject"])
+        .default(
+          agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault,
+        ),
       expires_at: zod.string().datetime({ offset: true }).nullable(),
     }),
   ),
@@ -4436,6 +4445,7 @@ export const AgentccApiKeysSyncBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4463,6 +4473,7 @@ export const AgentccApiKeysReadResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4490,6 +4501,7 @@ export const AgentccApiKeysUpdateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4510,6 +4522,7 @@ export const AgentccApiKeysUpdateResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4537,6 +4550,7 @@ export const AgentccApiKeysPartialUpdateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4560,6 +4574,7 @@ export const AgentccApiKeysPartialUpdateResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4594,6 +4609,7 @@ export const AgentccApiKeysRevokeBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -7686,6 +7702,12 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .min(1)
     .optional()
     .describe("Comma-separated HTTP status codes from 100 to 599."),
+  metadata_error: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+    ),
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).optional(),
   user_id: zod.string().optional(),
@@ -7695,10 +7717,6 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .max(agentccRequestLogsListQueryApiKeyIdMax)
     .optional()
     .describe("Gateway key id (not the API key's UUID primary key)."),
-  account_pool_id: zod
-    .string()
-    .optional()
-    .describe("Comma-separated connected account pool IDs."),
   request_id: zod.string().optional(),
   model: zod
     .string()
@@ -15317,6 +15335,125 @@ export const ModelHubAnnotationQueuesDeleteParams = zod.object({
     .string()
     .uuid()
     .describe("A UUID string identifying this annotation queue."),
+});
+
+export const modelHubAnnotationQueuesDeleteResponseStatusDefault = true;
+export const modelHubAnnotationQueuesDeleteResponseResultNameMax = 255;
+
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotationsRequiredMin =
+  -2147483648;
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotationsRequiredMax = 2147483647;
+
+export const modelHubAnnotationQueuesDeleteResponseResultReservationTimeoutMinutesMin =
+  -2147483648;
+export const modelHubAnnotationQueuesDeleteResponseResultReservationTimeoutMinutesMax = 2147483647;
+
+export const modelHubAnnotationQueuesDeleteResponseResultLabelsItemOrderMin =
+  -2147483648;
+export const modelHubAnnotationQueuesDeleteResponseResultLabelsItemOrderMax = 2147483647;
+
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotatorsItemRoleDefault = `annotator`;
+
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotatorIdsDefault =
+  [];
+export const modelHubAnnotationQueuesDeleteResponseResultAnnotatorRolesDefault =
+  {};
+
+export const ModelHubAnnotationQueuesDeleteResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesDeleteResponseStatusDefault),
+  result: zod.object({
+    id: zod.string().uuid().optional(),
+    name: zod
+      .string()
+      .min(1)
+      .max(modelHubAnnotationQueuesDeleteResponseResultNameMax),
+    description: zod.string().optional(),
+    instructions: zod.string().optional(),
+    status: zod.enum(["draft", "active", "paused", "completed"]).optional(),
+    assignment_strategy: zod
+      .enum(["manual", "round_robin", "load_balanced"])
+      .optional(),
+    annotations_required: zod
+      .number()
+      .min(modelHubAnnotationQueuesDeleteResponseResultAnnotationsRequiredMin)
+      .max(modelHubAnnotationQueuesDeleteResponseResultAnnotationsRequiredMax)
+      .optional(),
+    reservation_timeout_minutes: zod
+      .number()
+      .min(
+        modelHubAnnotationQueuesDeleteResponseResultReservationTimeoutMinutesMin,
+      )
+      .max(
+        modelHubAnnotationQueuesDeleteResponseResultReservationTimeoutMinutesMax,
+      )
+      .optional(),
+    requires_review: zod.boolean().optional(),
+    auto_assign: zod
+      .boolean()
+      .optional()
+      .describe(
+        "When enabled, all queue members can annotate any item without explicit assignment.",
+      ),
+    organization: zod.string().uuid().optional(),
+    project: zod.string().uuid().optional(),
+    dataset: zod.string().uuid().optional(),
+    agent_definition: zod.string().uuid().optional(),
+    is_default: zod.boolean().optional(),
+    labels: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid().optional(),
+          label_id: zod.string().uuid(),
+          name: zod.string().min(1).optional(),
+          type: zod.string().min(1).optional(),
+          required: zod.boolean().optional(),
+          order: zod
+            .number()
+            .min(modelHubAnnotationQueuesDeleteResponseResultLabelsItemOrderMin)
+            .max(modelHubAnnotationQueuesDeleteResponseResultLabelsItemOrderMax)
+            .optional(),
+        }),
+      )
+      .optional(),
+    annotators: zod
+      .array(
+        zod.object({
+          id: zod.string().uuid().optional(),
+          user_id: zod.string().uuid(),
+          name: zod.string().min(1).optional(),
+          email: zod.string().email().min(1).optional(),
+          role: zod
+            .string()
+            .min(1)
+            .default(
+              modelHubAnnotationQueuesDeleteResponseResultAnnotatorsItemRoleDefault,
+            ),
+          roles: zod.array(zod.string().min(1)).optional(),
+        }),
+      )
+      .optional(),
+    label_ids: zod.array(zod.string().uuid()).min(1),
+    annotator_ids: zod
+      .array(zod.string().uuid())
+      .default(modelHubAnnotationQueuesDeleteResponseResultAnnotatorIdsDefault),
+    annotator_roles: zod
+      .record(zod.string(), zod.object({}).passthrough())
+      .default(
+        modelHubAnnotationQueuesDeleteResponseResultAnnotatorRolesDefault,
+      ),
+    label_count: zod.number().optional(),
+    annotator_count: zod.number().optional(),
+    item_count: zod.number().optional(),
+    completed_count: zod.number().optional(),
+    created_by: zod.string().uuid().optional(),
+    created_by_name: zod.string().min(1).optional(),
+    viewer_role: zod.string().min(1).optional(),
+    viewer_roles: zod.array(zod.string().min(1)).optional(),
+    deleted: zod.boolean().optional(),
+    created_at: zod.string().datetime({ offset: true }).optional(),
+  }),
 });
 
 /**
@@ -68216,6 +68353,11 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
     }),
   ),
   fit: zod.object({
+    requires_mapping_review: zod
+      .boolean()
+      .describe(
+        "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+      ),
     split_coverage: zod.object({
       train: zod.object({
         runnable: zod.number(),
@@ -68241,6 +68383,11 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
         world: zod.string().min(1),
         agent: zod.string().min(1),
         kind: zod.enum(["matched", "mapped", "missing"]),
+        missing_fields: zod
+          .array(zod.string().min(1))
+          .describe(
+            "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+          ),
       }),
     ),
     platform_actions: zod.array(
@@ -102084,14 +102231,23 @@ export const SimulateApiHarnessReleasesCustomizeContinueCustomizationBody =
  * How a connected agent fits a release suite: its tools paired with the world's and
 the cases that pairing can measure. Nothing is built.
  */
+export const simulateApiHarnessReleasesFitBodyRetryReadingDefault = false;
 
 export const SimulateApiHarnessReleasesFitBody = zod.object({
   suite_id: zod.string().uuid(),
   agent_version_id: zod.string().uuid(),
+  retry_reading: zod
+    .boolean()
+    .default(simulateApiHarnessReleasesFitBodyRetryReadingDefault),
   pairing: zod.record(zod.string(), zod.string().min(1)).optional(),
 });
 
 export const SimulateApiHarnessReleasesFitResponse = zod.object({
+  requires_mapping_review: zod
+    .boolean()
+    .describe(
+      "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+    ),
   split_coverage: zod.object({
     train: zod.object({
       runnable: zod.number(),
@@ -102117,6 +102273,11 @@ export const SimulateApiHarnessReleasesFitResponse = zod.object({
       world: zod.string().min(1),
       agent: zod.string().min(1),
       kind: zod.enum(["matched", "mapped", "missing"]),
+      missing_fields: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+        ),
     }),
   ),
   platform_actions: zod.array(

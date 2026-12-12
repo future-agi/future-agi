@@ -493,7 +493,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Build route table. Every registration, including future Handle calls,
 	// inherits declaration admission and the nonbuffering release boundary.
 	router := NewRouter()
-	router.configureInspection(engine, authKeyStore, cfg.IPACL, tenantStore)
+	router.configureInspection(engine, authKeyStore, cfg.IPACL, tenantStore, cfg.Server.MaxRequestBodySize)
 
 	// Text support is declared at registration, not guessed from an endpoint
 	// label later in the pipeline. Actual complete projections remain required.
