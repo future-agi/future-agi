@@ -2222,6 +2222,11 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
         unlocked_at=timezone.now()
     )
     never = _environment(user, workspace, storage, "never-locked")
+    # A benchmark job is hidden from the Environments list, so it gets no row here either.
+    benchmark = _environment(user, workspace, storage, "benchmark")
+    payload = dict(benchmark.payload or {})
+    payload["metadata"] = {**(payload.get("metadata") or {}), "benchmark_job": True}
+    type(benchmark).no_workspace_objects.filter(id=benchmark.id).update(payload=payload)
     # A locked environment of another workspace of the same organization.
     other_ws = _other_workspace(user, env.organization)
     elsewhere = _locked_environment(user, other_ws, storage, "elsewhere")
@@ -2354,9 +2359,16 @@ def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
     earlier = signed_in_client.get(_ui_url(env.id, f"runs/?lock={lock.id}")).json()
     assert [row["name"] for row in earlier["results"]] == ["on-first-lock"]
     assert earlier["count"] == 1
-    # The earlier lock's own held-out evaluation, which the unfiltered list leaves out.
+    # The earlier lock's own held-out evaluation, on the lock's list and, while a newer lock
+    # is active, on the unfiltered list too.
     assert earlier["results"][0]["held_out"]["evaluation_id"] == str(first_eval.id)
-    assert rows["on-first-lock"]["held_out"] is None
+    assert rows["on-first-lock"]["held_out"]["evaluation_id"] == str(first_eval.id)
+    assert [
+        one["evaluation_id"]
+        for one in signed_in_client.get(
+            _ui_url(env.id, f"runs/tr_{first_run.id}/")
+        ).json()["held_out"]
+    ] == [str(first_eval.id)]
     current = signed_in_client.get(_ui_url(env.id, f"runs/?lock={second.id}")).json()
     assert [row["name"] for row in current["results"]] == ["on-second-lock"]
 
@@ -2383,6 +2395,16 @@ def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
     past_detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{first_run.id}/"))
     assert past_detail.status_code == 200
     assert past_detail.json()["lock"] == _lock_ref(lock)
+    # An unlocked environment's run keeps its held-out result.
+    assert [one["evaluation_id"] for one in past_detail.json()["held_out"]] == [
+        str(first_eval.id)
+    ]
+    unfiltered = signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    assert {row["name"]: row["held_out"] for row in unfiltered}["on-first-lock"][
+        "evaluation_id"
+    ] == str(first_eval.id)
+    # Held-out pages themselves still need a lock.
+    assert signed_in_client.get(_ui_url(env.id, "held-out/")).status_code == 409
 
 
 def test_workspace_runs_and_locks_refuse_trainer_keys_and_other_tenants(

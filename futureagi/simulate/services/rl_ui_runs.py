@@ -500,9 +500,22 @@ def _build_run_entries(
         organization=target.organization,
         target_key=target.run_target_key,
     )
+    if lock is not None:
+        eval_keys = [f"lock:{lock.id}"]
+    elif target.environment is not None:
+        # Held-out results are stored per lock. With no lock filter a run keeps its results
+        # after an unlock or a newer lock, so match every lock the environment has had.
+        eval_keys = [f"env:{target.environment.id}"] + [
+            f"lock:{lock_id}"
+            for lock_id in HarnessLockedVersion.no_workspace_objects.filter(
+                environment=target.environment
+            ).values_list("id", flat=True)
+        ]
+    else:
+        eval_keys = [target.target_key]
     eval_qs = RlEvaluation.no_workspace_objects.filter(
         organization=target.organization,
-        target_key=f"lock:{lock.id}" if lock is not None else target.target_key,
+        target_key__in=eval_keys,
     )
     if target.environment is None:
         if target.workspace is None:
