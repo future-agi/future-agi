@@ -192,7 +192,9 @@ def release_held_build(job_id: Any) -> str:
             .filter(id=job_id)
             .first()
         )
-        version_id = held_version_id(job) if job is not None else None
+        if job is None:
+            return NOT_HELD
+        version_id = held_version_id(job)
         if version_id is None or job.state != HostedHarnessJob.State.RECEIVED:
             return NOT_HELD
         runtime = _side_row(version_id)
