@@ -331,6 +331,7 @@ from simulate.utils.verdicts import (
     has_stored_verdict,
     held_harness_result,
     store_eval_row,
+    top_up_payer,
 )
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
@@ -5746,6 +5747,10 @@ class TestExecutor:
             source = eval_source(call_execution.test_execution_id)
             # A fix's check run counts what its evals bill, and nobody reads its localizer.
             check_run = source == FIX_CHECK_RUN_EVAL_SOURCE
+            # A later winner's top-up of another fix's run names its payer in the row it grades.
+            payer = top_up_payer(
+                (call_execution.eval_outputs or {}).get(str(eval_config.id))
+            )
             eval_result = run_eval_func(
                 config=config,
                 mappings=updated_mapping,
@@ -5758,7 +5763,9 @@ class TestExecutor:
                 source=source,
                 call_context=_call_context,
                 on_billed=partial(
-                    accrue_run_eval_cost, call_execution.test_execution_id
+                    accrue_run_eval_cost,
+                    call_execution.test_execution_id,
+                    **({"top_up_for": payer} if payer else {}),
                 ),
             )
 
