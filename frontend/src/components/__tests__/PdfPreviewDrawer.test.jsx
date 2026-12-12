@@ -5,6 +5,11 @@ import localWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import openjpegWasmUrl from "pdfjs-dist/wasm/openjpeg.wasm?url";
 import openjpegFallbackUrl from "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
 import { safePdfDocumentOptions } from "../pdf-document-options.mjs";
+import { replayIntegration } from "@sentry-internal/replay";
+import { REPLAY_BLOCK_ATTRIBUTE } from "src/utils/replay-block";
+import { FILTERED_URL_MARKER } from "src/utils/replay-link-events";
+import { createSentryReplay } from "src/utils/sentry-replay";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 
 const { viewer, worker, preview, page } = vi.hoisted(() => ({
   viewer: { props: null, onItemClick: null },
@@ -43,6 +48,7 @@ vi.mock("src/utils/CommonStores/pdfPreviewStore", () => ({
             url: preview.url,
             name: "ordinary.pdf",
             type: preview.type,
+            isPublic: preview.isPublic,
           }
         : null,
       closePreview: () => {},
@@ -60,6 +66,9 @@ vi.mock("../common", () => ({
     notAccessible: "The file is not accessible or has been moved.",
   },
 }));
+vi.mock("@sentry-internal/replay", () => ({
+  replayIntegration: vi.fn((options) => ({ name: "Replay", options })),
+}));
 
 import PdfPreviewDrawer from "../PdfPreviewDrawer";
 
@@ -67,6 +76,7 @@ beforeEach(() => {
   preview.url = "blob:https://example.invalid/owned-document";
   preview.open = true;
   preview.type = "pdf";
+  preview.isPublic = undefined;
   viewer.props = null;
   viewer.onItemClick = null;
   page.props = null;
@@ -347,6 +357,143 @@ describe("PDF preview rendering", () => {
         ],
       }),
     ).toEqual([link]);
+  });
+
+  describe("session replay", () => {
+    // Synthetic document URL. The synthetic addresses here use parameters no
+    // earlier URL filter removes, so each result shows this change's
+    // filtering whether or not such a filter runs first; one signed case
+    // below checks only that its signature is not recorded.
+    const documentAddress = "https://files.example.test/doc/report?version=7";
+    const blocked = "[data-sentry-block], .ph-no-capture";
+    // The network span Replay records when pdf.js fetches a document, through
+    // the beforeAddRecordingEvent Replay is created with.
+    const recordFetch = (address) => {
+      createSentryReplay();
+      const { beforeAddRecordingEvent } =
+        vi.mocked(replayIntegration).mock.calls.at(-1)[0];
+      return beforeAddRecordingEvent({
+        type: 5,
+        timestamp: 1,
+        data: {
+          tag: "performanceSpan",
+          payload: {
+            op: "resource.fetch",
+            description: address,
+            startTimestamp: 1,
+            endTimestamp: 2,
+          },
+        },
+      });
+    };
+
+    // react-pdf is mocked, as PDF.js cannot render a page in jsdom: the
+    // mocked Page element stands in for react-pdf's page element, which holds
+    // the canvas, the text layer and the link layer PDF.js writes.
+    it("records each rendered page as a blocked box and keeps the page buttons", () => {
+      render(<PdfPreviewDrawer />);
+      act(() => viewer.props.onLoadSuccess({ numPages: 2 }));
+      const pageBox = (n) =>
+        screen.getByText(`Rendered page ${n}`).parentElement;
+
+      const first = pageBox(1);
+      expect(first).toHaveAttribute(REPLAY_BLOCK_ATTRIBUTE, "");
+      expect(first).toHaveClass(REPLAY_BLOCK_CLASS);
+      // The only block in the drawer, with nothing around it blocked.
+      expect(document.querySelectorAll(blocked)).toHaveLength(1);
+      expect(first.parentElement.closest(blocked)).toBeNull();
+      // A link the link layer writes into the page is inside the block.
+      const link = document.createElement("a");
+      link.setAttribute("href", documentAddress);
+      screen.getByText("Rendered page 1").append(link);
+      expect(link.closest(blocked)).toBe(first);
+
+      // The page buttons and the page count stay recorded.
+      for (const name of ["Previous page", "Next page"]) {
+        const button = screen.getByRole("button", { name });
+        expect(button.closest(blocked)).toBeNull();
+      }
+      expect(screen.getByText("Page 1 of 2").closest(blocked)).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+      const second = pageBox(2);
+      expect(second).toHaveAttribute(REPLAY_BLOCK_ATTRIBUTE, "");
+      expect(second).toHaveClass(REPLAY_BLOCK_CLASS);
+    });
+
+    it("blocks the Office viewer frame, whose address holds the document URL", () => {
+      preview.url = documentAddress;
+      preview.type = "docx";
+      preview.isPublic = true;
+      render(<PdfPreviewDrawer />);
+      // The drawer renders in a portal, outside the render container.
+      const frame = document.querySelector("iframe");
+      expect(frame).not.toBeNull();
+      expect(frame.getAttribute("src")).toContain(
+        encodeURIComponent(documentAddress),
+      );
+      expect(frame).toHaveAttribute(REPLAY_BLOCK_ATTRIBUTE, "");
+      expect(frame).toHaveClass(REPLAY_BLOCK_CLASS);
+      // Only the frame: its container and the drawer header stay recorded.
+      expect(frame.parentElement.closest(blocked)).toBeNull();
+      expect(screen.getByText(/^ordinary\.pdf/).closest(blocked)).toBeNull();
+    });
+
+    it("keeps the document URL out of the frame's Replay resource span", () => {
+      preview.url = documentAddress;
+      preview.type = "docx";
+      preview.isPublic = true;
+      render(<PdfPreviewDrawer />);
+      const src = document.querySelector("iframe").getAttribute("src");
+
+      createSentryReplay();
+      const { beforeAddRecordingEvent } =
+        vi.mocked(replayIntegration).mock.calls.at(-1)[0];
+      // The resource span Replay records when the frame loads.
+      const recorded = beforeAddRecordingEvent({
+        type: 5,
+        timestamp: 1,
+        data: {
+          tag: "performanceSpan",
+          payload: {
+            op: "resource.iframe",
+            description: src,
+            startTimestamp: 1,
+            endTimestamp: 2,
+            data: { size: 0 },
+          },
+        },
+      });
+      expect(recorded.data.payload.description).toBe(
+        `https://view.officeapps.live.com/op/embed.aspx?src=${FILTERED_URL_MARKER}`,
+      );
+      expect(JSON.stringify(recorded)).not.toContain("files.example.test");
+    });
+
+    it("keeps the previewed address out of Replay while open and after close", () => {
+      const address = "https://files.example.test/doc/drawer.pdf?version=d7";
+      const description = () => recordFetch(address).data.payload.description;
+      expect(description()).toBe(address);
+
+      preview.url = address;
+      const { rerender } = render(<PdfPreviewDrawer />);
+      // pdf.js is given the address to fetch.
+      expect(viewer.props.file).toBe(address);
+      expect(description()).toBe(FILTERED_URL_MARKER);
+
+      // A span sent after the preview has closed is filtered too.
+      preview.open = false;
+      rerender(<PdfPreviewDrawer />);
+      expect(description()).toBe(FILTERED_URL_MARKER);
+    });
+
+    it("keeps a signed previewed address's signature out of Replay", () => {
+      const signature = "sigval-drawer-9";
+      const address = `https://files.example.test/doc/signed.pdf?X-Amz-Signature=${signature}&version=d9`;
+      preview.url = address;
+      render(<PdfPreviewDrawer />);
+      expect(JSON.stringify(recordFetch(address))).not.toContain(signature);
+    });
   });
 
   it("reports unreadable documents without rendering a stale page", () => {
