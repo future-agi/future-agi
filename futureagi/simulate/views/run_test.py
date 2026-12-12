@@ -6657,10 +6657,15 @@ class CSVExportView(APIView):
                     ),
                     "Call Type": call_type,
                     "Status": call_execution.status,
-                    "Duration": duration or "",
+                    # Only None is blank; a stored 0 is a real value.
+                    "Duration": "" if duration is None else duration,
                     "Scenario": call_execution.scenario.name,
-                    "Overall Score": call_execution.overall_score or "",
-                    "Response Time": response_time or "",
+                    "Overall Score": (
+                        ""
+                        if call_execution.overall_score is None
+                        else call_execution.overall_score
+                    ),
+                    "Response Time": "" if response_time is None else response_time,
                     "Audio URL": (
                         (call_execution.recording_url or "")
                         if export_keeps_recordings
