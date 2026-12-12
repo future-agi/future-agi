@@ -51,6 +51,15 @@ const cardSx = {
   borderRadius: "8px",
 };
 
+function decideErrorText(error) {
+  const known = error?.error && DRAFTS_COPY.errors[error.error];
+  if (known) return known;
+  if (error?.transportCode || error?.statusCode == null) {
+    return DRAFTS_COPY.decideNetworkError;
+  }
+  return refusalText(error, DRAFTS_COPY.decideError);
+}
+
 function GroupHeading({ children }) {
   return (
     <Typography
@@ -88,9 +97,11 @@ export default function ReviewChangesDrawer({
     enabled: open && Boolean(env?.versioning?.enabled),
   });
   const decide = useDecideChanges(env?.id);
+  const resetDecide = decide.reset;
   // The name as the person typed it; until they do, the field follows the suggestion.
   const [typedName, setTypedName] = useState(null);
   const [discarding, setDiscarding] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [announced, setAnnounced] = useState("");
   const saveRef = useRef(null);
   const focusSave = useRef(false);
@@ -148,32 +159,41 @@ export default function ReviewChangesDrawer({
   useEffect(() => {
     if (!flow.open) setTypedName(null);
   }, [flow.open]);
+  // Clear a stale decision error once the drawer closes.
+  useEffect(() => {
+    if (!open) resetDecide?.();
+  }, [open, resetDecide]);
 
-  const sendDecisions = (decisions) => {
+  const sendDecisions = (decisions, targetReview = review) => {
     flow.clearRefusals();
-    decide.mutate(
-      {
-        expectedRevisions: Object.fromEntries(
-          Object.entries(review?.drafts ?? {}).map(([one, draft]) => [
-            one,
-            draft.revision,
-          ]),
-        ),
-        decisions,
-      },
-      {
-        onError: (error) => {
-          enqueueSnackbar(
-            DRAFTS_COPY.errors[error?.error] ||
-              refusalText(error, DRAFTS_COPY.saveError),
-            {
-              variant: "error",
-            },
-          );
-          reviewQuery?.refetch();
-        },
-      },
-    );
+    decide.reset?.();
+    decide.mutate({
+      expectedRevisions: Object.fromEntries(
+        Object.entries(targetReview?.drafts ?? {}).map(([one, draft]) => [
+          one,
+          draft.revision,
+        ]),
+      ),
+      decisions,
+    });
+  };
+
+  const retryDecisions = async () => {
+    const decisions = decide.variables?.decisions;
+    if (!reviewQuery?.refetch) return;
+    setRetrying(true);
+    try {
+      // Check what the server holds first: a write may have committed even if its reply was lost.
+      const { data } = await reviewQuery.refetch();
+      if (!data || !decisions) return;
+      decide.reset?.();
+      const undecided =
+        data.counts?.undecided ?? reviewCounts(data.changes).undecided;
+      if (!undecided && decisions.every((one) => one.remaining)) return;
+      sendDecisions(decisions, data);
+    } finally {
+      setRetrying(false);
+    }
   };
 
   const decideChange = (change, decision) => {
@@ -371,6 +391,7 @@ export default function ReviewChangesDrawer({
                   change={change}
                   changes={changes}
                   canEdit={canEdit && !flow.validating}
+                  disabled={decide.isPending}
                   onDecide={(decision) => decideChange(change, decision)}
                   onOpen={(link) =>
                     openLink(
@@ -388,6 +409,32 @@ export default function ReviewChangesDrawer({
       </Stack>
     );
   };
+
+  const showFooter = canEdit && changes.length > 0;
+  const showDecideError = Boolean(decide.isError);
+  const showRefreshError =
+    !showDecideError && Boolean(reviewQuery?.isError && review);
+  const inlineAlert = (showDecideError || showRefreshError) && (
+    <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
+      <Typography
+        role="alert"
+        sx={{ typography: "s3", color: "status.danger.fg", flex: 1 }}
+      >
+        {showDecideError ? decideErrorText(decide.error) : COPY.refreshError}
+      </Typography>
+      <Button
+        size="small"
+        color="inherit"
+        disabled={decide.isPending || retrying}
+        onClick={
+          showDecideError ? retryDecisions : () => reviewQuery?.refetch()
+        }
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      >
+        {COPY.retry}
+      </Button>
+    </Stack>
+  );
 
   return (
     <SideDrawer open={open} onClose={onClose} width={640} beside>
@@ -430,6 +477,9 @@ export default function ReviewChangesDrawer({
         </Box>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2, py: 2 }}>
           {children}
+          {!showFooter && inlineAlert && (
+            <Box sx={{ mb: 1.5 }}>{inlineAlert}</Box>
+          )}
           {sourceHold && (
             <Typography role="status" variant="body2" sx={{ mb: 2 }}>
               {sourceHold}
@@ -438,7 +488,7 @@ export default function ReviewChangesDrawer({
           {body()}
         </Box>
 
-        {canEdit && changes.length > 0 && (
+        {showFooter && (
           <Stack
             spacing={1}
             sx={{
@@ -487,15 +537,25 @@ export default function ReviewChangesDrawer({
                   <Button
                     size="small"
                     color="inherit"
+                    disabled={decide.isPending}
+                    aria-busy={decide.isPending || undefined}
+                    startIcon={
+                      decide.isPending ? (
+                        <CircularProgress size={12} color="inherit" />
+                      ) : undefined
+                    }
                     onClick={acceptRemaining}
                     sx={{ color: "text.secondary" }}
                   >
-                    {counts.undecided === counts.total
-                      ? COPY.acceptAll
-                      : COPY.acceptRemaining}
+                    {decide.isPending
+                      ? COPY.accepting
+                      : counts.undecided === counts.total
+                        ? COPY.acceptAll
+                        : COPY.acceptRemaining}
                   </Button>
                 )}
               </Stack>
+              {inlineAlert && <Box sx={{ mt: 0.75 }}>{inlineAlert}</Box>}
             </Box>
             {(flow.droppedScenarios?.length > 0 ||
               flow.keptAsWrittenScenarios?.length > 0) && (
