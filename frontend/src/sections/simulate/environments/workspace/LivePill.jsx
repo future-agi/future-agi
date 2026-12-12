@@ -3,6 +3,10 @@ import { Box } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import {
+  BENCHMARK_COPY,
+  isBenchmarkAwaitingAgent,
+} from "../benchmarks/benchmarkCopy";
+import {
   BUILD_STATUS,
   ENV_STATUS,
   STATUS_META,
@@ -22,6 +26,9 @@ export default function LivePill({ env, building }) {
   const isAwaiting =
     Boolean(env?.awaitingApproval) ||
     env?.status === ENV_STATUS.AWAITING_APPROVAL;
+  const isNeedsInput =
+    env?.buildStatus === BUILD_STATUS.NEEDS_INPUT ||
+    env?.status === ENV_STATUS.NEEDS_INPUT;
   const isCancelling = env?.status === ENV_STATUS.CANCELLING;
   // A design's first build that was stopped or failed says so too.
   const design = env?.designBuild?.status;
@@ -36,70 +43,105 @@ export default function LivePill({ env, building }) {
     (env?.buildStatus === BUILD_STATUS.BUILDING || !!env?.buildingLabel);
   const isFailed =
     !isBuilding &&
+    !isNeedsInput &&
     (env?.buildStatus === BUILD_STATUS.FAILED || design === "failed");
   const isRunning =
-    !isBuilding && !isFailed && env?.status === ENV_STATUS.RUNNING;
+    !isBuilding &&
+    !isNeedsInput &&
+    !isFailed &&
+    env?.status === ENV_STATUS.RUNNING;
+  const isNeedsAgent =
+    !isAwaiting &&
+    !isNeedsInput &&
+    !isCancelled &&
+    !isCancelling &&
+    !isFailed &&
+    !isFinalizing &&
+    !isReading &&
+    !isBuilding &&
+    !isRunning &&
+    isBenchmarkAwaitingAgent(env);
   const key = isAwaiting
     ? ENV_STATUS.AWAITING_APPROVAL
-    : isCancelled
-      ? ENV_STATUS.CANCELLED
-      : isCancelling
-        ? ENV_STATUS.CANCELLING
-        : isFailed
-          ? ENV_STATUS.FAILED
-          : isFinalizing
-            ? ENV_STATUS.FINALIZING
-            : isReading
-              ? ENV_STATUS.READING
-              : isBuilding
-                ? ENV_STATUS.BUILDING
-                : isRunning
-                  ? ENV_STATUS.RUNNING
-                  : ENV_STATUS.READY;
+    : isNeedsInput
+      ? ENV_STATUS.NEEDS_INPUT
+      : isCancelled
+        ? ENV_STATUS.CANCELLED
+        : isCancelling
+          ? ENV_STATUS.CANCELLING
+          : isFailed
+            ? ENV_STATUS.FAILED
+            : isFinalizing
+              ? ENV_STATUS.FINALIZING
+              : isReading
+                ? ENV_STATUS.READING
+                : isBuilding
+                  ? ENV_STATUS.BUILDING
+                  : isRunning
+                    ? ENV_STATUS.RUNNING
+                    : isNeedsAgent
+                      ? "needs_agent"
+                      : ENV_STATUS.READY;
   const label = isAwaiting
     ? WORKSPACE_COPY.awaitingApprovalLabel
-    : isCancelled
-      ? WORKSPACE_COPY.cancelledLabel
-      : isCancelling
-        ? WORKSPACE_COPY.cancellingLabel
-        : isFailed
-          ? WORKSPACE_COPY.failedLabel
-          : isFinalizing
-            ? WORKSPACE_COPY.finalizingLabel
-            : isReading
-              ? WORKSPACE_COPY.readingLabel
-              : isBuilding
-                ? env?.buildingLabel || WORKSPACE_COPY.buildingLabel
-                : isRunning
-                  ? STATUS_META.running.label
-                  : WORKSPACE_COPY.live;
+    : isNeedsInput
+      ? WORKSPACE_COPY.needsInputLabel
+      : isCancelled
+        ? WORKSPACE_COPY.cancelledLabel
+        : isCancelling
+          ? WORKSPACE_COPY.cancellingLabel
+          : isFailed
+            ? WORKSPACE_COPY.failedLabel
+            : isFinalizing
+              ? WORKSPACE_COPY.finalizingLabel
+              : isReading
+                ? WORKSPACE_COPY.readingLabel
+                : isBuilding
+                  ? env?.buildingLabel || WORKSPACE_COPY.buildingLabel
+                  : isRunning
+                    ? STATUS_META.running.label
+                    : isNeedsAgent
+                      ? BENCHMARK_COPY.needsAgentLabel
+                      : WORKSPACE_COPY.live;
   const tooltip = isAwaiting
     ? env?.buildingTooltip || WORKSPACE_COPY.awaitingApprovalTooltip
-    : isCancelled
-      ? WORKSPACE_COPY.cancelledTooltip
-      : isCancelling
-        ? WORKSPACE_COPY.cancellingTooltip
-        : isFailed
-          ? WORKSPACE_COPY.failedTooltip
-          : isFinalizing
-            ? WORKSPACE_COPY.finalizingTooltip
-            : isReading
-              ? WORKSPACE_COPY.readingTooltip
-              : isBuilding
-                ? env?.buildingTooltip || WORKSPACE_COPY.buildingTooltip
-                : isRunning
-                  ? WORKSPACE_COPY.runningTooltip
-                  : WORKSPACE_COPY.liveTooltip;
+    : isNeedsInput
+      ? WORKSPACE_COPY.needsInputTooltip
+      : isCancelled
+        ? WORKSPACE_COPY.cancelledTooltip
+        : isCancelling
+          ? WORKSPACE_COPY.cancellingTooltip
+          : isFailed
+            ? WORKSPACE_COPY.failedTooltip
+            : isFinalizing
+              ? WORKSPACE_COPY.finalizingTooltip
+              : isReading
+                ? WORKSPACE_COPY.readingTooltip
+                : isBuilding
+                  ? env?.buildingTooltip || WORKSPACE_COPY.buildingTooltip
+                  : isRunning
+                    ? WORKSPACE_COPY.runningTooltip
+                    : isNeedsAgent
+                      ? BENCHMARK_COPY.needsAgentTooltip
+                      : WORKSPACE_COPY.liveTooltip;
   // The in-flight states pulse; the rest sit still.
   const pulsing =
-    !isAwaiting && (isReading || isBuilding || isFinalizing || isCancelling);
+    !isAwaiting &&
+    !isNeedsInput &&
+    (isReading || isBuilding || isFinalizing || isCancelling);
 
   return (
     <CustomTooltip show title={tooltip} size="small" arrow>
       <Box component="span" sx={{ display: "inline-flex", cursor: "default" }}>
         <StatusBadge
           status={pulsing ? "building" : key}
-          role={isFailed || isCancelled ? "neutral" : STATUS_META[key].role}
+          role={
+            isNeedsAgent
+              ? undefined
+              : isFailed || isCancelled
+                ? "neutral"
+                : STATUS_META[key].role
+          }
           label={label}
           variant="badge"
         />
@@ -116,6 +158,8 @@ LivePill.propTypes = {
     buildingLabel: PropTypes.string,
     buildingTooltip: PropTypes.string,
     designBuild: PropTypes.shape({ status: PropTypes.string }),
+    source: PropTypes.shape({ kind: PropTypes.string }),
+    benchmarkRelease: PropTypes.shape({ isLocked: PropTypes.bool }),
   }),
   building: PropTypes.bool,
 };

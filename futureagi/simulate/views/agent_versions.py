@@ -160,6 +160,7 @@ class AgentVersionChangeView(_AgentVersionView):
             "created": change.created,
             "up_to_date": not change.created,
             "missing_required_names": agent_versions.missing_required(change.version),
+            "missing_required_choices": agent_versions.missing_choices(change.version),
             "followers_to_rebuild": (
                 agent_versions.followers_to_rebuild(change.version)
                 if request.validated_data["kind"] == agent_versions.KIND_CREDENTIALS
