@@ -78583,6 +78583,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -78734,6 +78737,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Environments count",
           type: "integer",
           readOnly: true,
+        },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
         source: {
           $ref: "#/definitions/AgentVersionSource",
@@ -100140,6 +100146,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         source_selection: {
           $ref: "#/definitions/HarnessDesignSourceSelection",
+        },
+        hold_until_checked: {
+          title: "Hold until checked",
+          description:
+            "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+          type: "boolean",
         },
         schema_version: {
           title: "Schema version",
@@ -140279,6 +140291,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -140464,6 +140479,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
         },
       },
+    },
+    AgentVersionReadingEnvironment: {
+      description:
+        "The environment still reading this version; nothing is built from it until the read finishes.",
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     AgentVersionSource: {
       required: ["kind"],
