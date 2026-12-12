@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "glassbox"
+version: "1.0.0"
+name: "Glassbox"
+description: "Enterprise digital experience analytics with struggle scores and journey maps."
+vendor:
+  name: "Glassbox"
+  domains:
+    - "glassbox.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "digital-experience"
+  - "session-replay"
+  - "journey-analytics"
+tags:
+  - "glassbox"
+  - "dx"
+  - "struggle-score"
+  - "journeys"
+docsUrl: "https://docs.glassbox.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.glassbox.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

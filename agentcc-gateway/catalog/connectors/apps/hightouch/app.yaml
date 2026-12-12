@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hightouch"
+version: "1.0.0"
+name: "Hightouch"
+description: "Composable CDP and reverse ETL activating cloud warehouse models into SaaS apps."
+vendor:
+  name: "Hightouch"
+  domains:
+    - "hightouch.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "reverse-etl"
+  - "cdp"
+  - "data-activation"
+tags:
+  - "hightouch"
+  - "reverse-etl"
+  - "audiences"
+  - "warehouse"
+docsUrl: "https://hightouch.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://hightouch.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

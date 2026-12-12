@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "decagon-ai"
+version: "1.0.0"
+name: "Decagon"
+description: "Enterprise AI customer support platform executing complex policy workflows across chat and email."
+vendor:
+  name: "Decagon"
+  domains:
+    - "decagon.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ai-support"
+  - "cx-automation"
+  - "customer-support"
+tags:
+  - "ai-agents"
+  - "aop"
+  - "deflection"
+  - "cx"
+docsUrl: "https://docs.decagon.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.decagon.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

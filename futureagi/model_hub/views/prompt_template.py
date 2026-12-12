@@ -31,6 +31,7 @@ import concurrent.futures
 
 from django.core.cache import cache
 from django.db import (
+    DatabaseError,
     IntegrityError,
     OperationalError,
     close_old_connections,
@@ -201,6 +202,124 @@ _PROMPT_TEMPLATE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=10
 
 # Register cleanup handler for graceful shutdown
 atexit.register(lambda: _PROMPT_TEMPLATE_EXECUTOR.shutdown(wait=False))
+
+_PROMPT_RUN_STATE_KEY = "_run_state"
+_DEFAULT_PROMPT_RUN_STALE_SECONDS = 300
+
+
+def _prompt_run_stale_timeout_seconds() -> int:
+    from django.conf import settings
+
+    try:
+        value = int(
+            getattr(
+                settings,
+                "PROMPT_RUN_STALE_TIMEOUT_SECONDS",
+                _DEFAULT_PROMPT_RUN_STALE_SECONDS,
+            )
+        )
+        return max(1, value)
+    except (TypeError, ValueError):
+        return _DEFAULT_PROMPT_RUN_STALE_SECONDS
+
+
+def _mark_prompt_run_started(execution: PromptVersion) -> None:
+    """Persist durable run-started state on the PromptVersion row."""
+    now = timezone.now()
+    existing = execution.metadata if isinstance(execution.metadata, dict) else {}
+    execution.metadata = {
+        **existing,
+        _PROMPT_RUN_STATE_KEY: {
+            "status": "running",
+            "started_at": now.isoformat(),
+            "error": None,
+        },
+    }
+    execution.output = []
+    execution.is_draft = False
+    execution.updated_at = now
+    execution.save(update_fields=["metadata", "output", "is_draft", "updated_at"])
+
+
+def _mark_prompt_run_failed(execution: PromptVersion, message: str) -> None:
+    """Persist durable terminal failure state on the PromptVersion row."""
+    now = timezone.now()
+    existing = execution.metadata if isinstance(execution.metadata, dict) else {}
+    execution.metadata = {
+        **existing,
+        _PROMPT_RUN_STATE_KEY: {
+            "status": "failed",
+            "error": message,
+            "finished_at": now.isoformat(),
+        },
+    }
+    execution.is_draft = False
+    execution.updated_at = now
+    try:
+        execution.save(update_fields=["metadata", "is_draft", "updated_at"])
+    except (DatabaseError, ValueError, TypeError):
+        logger.warning(
+            "prompt_run_persist_failure_state_error",
+            execution_id=str(getattr(execution, "id", "")),
+        )
+
+
+def _reap_stale_prompt_run_if_needed(
+    execution: PromptVersion,
+    *,
+    still_streaming: bool,
+    has_output: bool,
+) -> dict | None:
+    """Return durable run-state dict, reaping orphaned running entries past TTL."""
+    from datetime import datetime as _dt
+
+    from model_hub.utils.run_prompt_errors import SAFE_PROMPT_RUN_STALE_ERROR
+
+    meta = execution.metadata
+    state = (
+        dict(meta[_PROMPT_RUN_STATE_KEY])
+        if isinstance(meta, dict) and isinstance(meta.get(_PROMPT_RUN_STATE_KEY), dict)
+        else None
+    )
+    if state is None:
+        return None
+    if state.get("status") != "running" or still_streaming or has_output:
+        return state
+
+    started_raw = state.get("started_at")
+    started_at = None
+    if isinstance(started_raw, str) and started_raw:
+        try:
+            started_at = _dt.fromisoformat(started_raw)
+            if timezone.is_naive(started_at):
+                started_at = timezone.make_aware(started_at)
+        except ValueError:
+            started_at = None
+    if started_at is None:
+        started_at = getattr(execution, "updated_at", None)
+    if started_at is None:
+        return state
+
+    elapsed = (timezone.now() - started_at).total_seconds()
+    if elapsed >= _prompt_run_stale_timeout_seconds():
+        reaped_state = {
+            **state,
+            "status": "failed",
+            "error": SAFE_PROMPT_RUN_STALE_ERROR,
+            "finished_at": timezone.now().isoformat(),
+            "reaped": True,
+        }
+        execution.metadata = {**meta, _PROMPT_RUN_STATE_KEY: reaped_state}
+        execution.updated_at = timezone.now()
+        try:
+            execution.save(update_fields=["metadata", "updated_at"])
+        except (DatabaseError, ValueError, TypeError):
+            logger.warning(
+                "prompt_run_reap_save_failed",
+                execution_id=str(getattr(execution, "id", "")),
+            )
+        return reaped_state
+    return state
 
 
 def _safe_background_task(func, *args, **kwargs):
@@ -567,13 +686,13 @@ def get_next_version_number(template_id, organization_id):
             return 1
 
 
-def _create_next_prompt_draft(template, organization_id, **fields):
+def _create_next_prompt_draft(template, organization_id, *, is_draft=True, **fields):
     def create():
         number = get_next_version_number(template.pk, organization_id)
         return PromptVersion.objects.create(
             original_template=template,
             template_version=f"v{number}",
-            is_draft=True,
+            is_draft=is_draft,
             output=None,
             **fields,
         )
@@ -1650,6 +1769,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             ]
                         )
                         execution.save(update_fields=update_fields)
+                        if run_index is None:
+                            _mark_prompt_run_started(execution)
 
                         # Use the retry helper function
                         submit_with_retry(
@@ -1769,7 +1890,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     target.save(update_fields=[*fields, "updated_at"])
                 else:
                     target = _create_next_prompt_draft(
-                        parent_template, _request_organization_id(request), **fields
+                        parent_template,
+                        _request_organization_id(request),
+                        is_draft=not bool(is_run),
+                        **fields,
                     )
 
                 if not edited_named_draft:
@@ -1788,6 +1912,25 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         "template_id": parent_template.id,
                         "placeholders": target.placeholders,
                     }
+                )
+
+            target_execution = target
+            version_to_return = target.template_version
+
+            if is_run:
+                if run_index is None:
+                    _mark_prompt_run_started(target_execution)
+                submit_with_retry(
+                    _PROMPT_TEMPLATE_EXECUTOR,
+                    self.run,
+                    parent_template,
+                    target_execution,
+                    _request_organization_id(request),
+                    version_to_return,
+                    is_run,
+                    None,
+                    run_index,
+                    request.workspace,
                 )
 
             return self._gm.success_response(
@@ -1909,11 +2052,26 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if cached_run_error and not error_message:
                 error_message = cached_run_error
 
+            persisted_state = _reap_stale_prompt_run_if_needed(
+                execution,
+                still_streaming=still_streaming,
+                has_output=bool(data["output"]),
+            )
+            if persisted_state is not None:
+                persisted_status = persisted_state.get("status")
+                persisted_error = persisted_state.get("error")
+                if persisted_error and not error_message:
+                    error_message = persisted_error
+            else:
+                persisted_status = None
+
             run_status = getattr(template, "status", None) or getattr(
                 execution, "status", None
             )
             if not still_streaming and failed_count > 0:
                 run_status = "failed" if failed_count >= max_len else "partial"
+            elif not still_streaming and persisted_status == "failed":
+                run_status = "failed"
             elif run_status is None:
                 if error_message and not still_streaming:
                     run_status = "failed"
@@ -1982,10 +2140,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
         def run_error_result(message):
+            effective_ver = (
+                version_to_run if version_to_run else execution.template_version
+            )
+            cache.set(
+                f"prompt_template_{template.id}_{effective_ver}_run_error",
+                message,
+                timeout=3600,
+            )
+            _mark_prompt_run_failed(execution, message)
             if not is_sdk:
                 ws_manager.send_error_message(
                     template_id=str(template.id),
-                    version=version_to_run or execution.template_version,
+                    version=effective_ver,
                     error=message,
                     result_index=run_index if run_index is not None else 0,
                     num_results=1,
@@ -2215,10 +2382,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 except Exception as e:
                     logger.exception(f"Error for index {i}: {e}")
                     from model_hub.utils.run_prompt_errors import (
-                        classify_safe_provider_error,
+                        safe_prompt_run_error,
                     )
 
-                    safe_error = classify_safe_provider_error(e) or str(e)
+                    safe_error = safe_prompt_run_error(e)
                     cache.set(run_error_key, safe_error, timeout=3600)
                     if not is_sdk:
                         ws_manager.send_error_message(
@@ -2270,7 +2437,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         except Exception as e:
             logger.exception(f"Error in run method: {e}")
-            return run_error_result(str(e))
+            from model_hub.utils.run_prompt_errors import safe_prompt_run_error
+
+            return run_error_result(safe_prompt_run_error(e))
         finally:
             close_old_connections()
 

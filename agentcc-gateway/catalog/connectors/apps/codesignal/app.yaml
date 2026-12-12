@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "codesignal"
+version: "1.0.0"
+name: "CodeSignal"
+description: "Technical pre-screen assessments, certified coding scores, and live interviews."
+vendor:
+  name: "CodeSignal"
+  domains:
+    - "codesignal.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "technical-assessments"
+  - "coding-interviews"
+  - "skills-eval"
+tags:
+  - "codesignal"
+  - "pre-screen"
+  - "gca"
+  - "coding"
+docsUrl: "https://docs.codesignal.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.codesignal.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

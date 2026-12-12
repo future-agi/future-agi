@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sentinel-hub"
+version: "1.0.0"
+name: "Sentinel Hub"
+description: "Process Sentinel-2, SAR Sentinel-1, and Landsat spectral indices (NDVI, NDWI) via Sentinel Hub."
+vendor:
+  name: "Sinergise Planet"
+  domains:
+    - "sentinel-hub.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "satellite"
+  - "remote-sensing"
+  - "geospatial"
+tags:
+  - "sentinel2"
+  - "landsat"
+  - "evalscript"
+  - "stac"
+docsUrl: "https://docs.sentinel-hub.com/api/latest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sentinel-hub.com/api/latest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "sendcloud"
+version: "1.0.0"
+name: "Sendcloud"
+description: "Automate European multi-carrier parcel shipping, PUDO pickup points, and returns in Sendcloud."
+vendor:
+  name: "Sendcloud"
+  domains:
+    - "sendcloud.com"
+    - "sendcloud.sc"
+    - "sendcloud.dev"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shipping"
+  - "europe-parcel"
+  - "returns"
+tags:
+  - "sendcloud"
+  - "dpd"
+  - "postnl"
+  - "service-points"
+docsUrl: "https://api.sendcloud.dev/docs/sendcloud-public-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.sendcloud.dev/docs/sendcloud-public-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

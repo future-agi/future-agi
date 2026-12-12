@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ringcentral"
+version: "1.0.0"
+name: "RingCentral"
+description: "Enterprise UCaaS cloud phone, SMS, fax, team messaging, and video meeting platform API."
+vendor:
+  name: "RingCentral"
+  domains:
+    - "ringcentral.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ucaas"
+  - "voice"
+  - "business-phone"
+tags:
+  - "voip"
+  - "sms"
+  - "extensions"
+  - "video-meetings"
+docsUrl: "https://developers.ringcentral.com/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.ringcentral.com/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

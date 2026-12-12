@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.eztexting.com/",
+    "sha256": "2b61584b79d4f2be20eacb18e60dde4c8fda3dd6f899eb5f263f2d008174e877"
+  },
+  "tools": [
+    {
+      "name": "list_ez_messages",
+      "title": "List EZ Texting ez messages",
+      "description": "Retrieve a paginated list of ez messages from EZ Texting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ez messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ez_message",
+      "title": "Get EZ Texting ez message",
+      "description": "Fetch full details for one EZ Texting ez message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "EZ Texting ez message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ez_message",
+      "title": "Create EZ Texting ez message",
+      "description": "Create a new ez message record in EZ Texting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "SMS or MMS copy"
+          },
+          "to_numbers": {
+            "type": "array",
+            "description": "Recipient phone list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "strict_validation": {
+            "type": "boolean",
+            "description": "Reject invalid numbers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "message",
+          "to_numbers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ez_message",
+      "title": "Delete EZ Texting ez message",
+      "description": "Permanently delete a ez message from EZ Texting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "EZ Texting ez message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ez_contacts",
+      "title": "List EZ Texting ez contacts",
+      "description": "Retrieve a paginated list of ez contacts from EZ Texting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ez contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ez_contact",
+      "title": "Get EZ Texting ez contact",
+      "description": "Fetch full details for one EZ Texting ez contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "EZ Texting ez contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ez_contact",
+      "title": "Create EZ Texting ez contact",
+      "description": "Create a new ez contact record in EZ Texting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "10-digit US/CA phone"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ez_contact",
+      "title": "Update EZ Texting ez contact",
+      "description": "Update fields on an existing EZ Texting ez contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "EZ Texting ez contact identifier"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "10-digit US/CA phone"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ez_contact",
+      "title": "Delete EZ Texting ez contact",
+      "description": "Permanently delete a ez contact from EZ Texting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "EZ Texting ez contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ez_groups",
+      "title": "List EZ Texting ez groups",
+      "description": "Retrieve a paginated list of ez groups from EZ Texting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contact-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ez groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ez_group",
+      "title": "Get EZ Texting ez group",
+      "description": "Fetch full details for one EZ Texting ez group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contact-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "EZ Texting ez group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ez_group",
+      "title": "Create EZ Texting ez group",
+      "description": "Create a new ez group record in EZ Texting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contact-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Recipient group title"
+          },
+          "note": {
+            "type": "string",
+            "description": "Group note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ez_group",
+      "title": "Update EZ Texting ez group",
+      "description": "Update fields on an existing EZ Texting ez group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contact-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "EZ Texting ez group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recipient group title"
+          },
+          "note": {
+            "type": "string",
+            "description": "Group note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ez_group",
+      "title": "Delete EZ Texting ez group",
+      "description": "Permanently delete a ez group from EZ Texting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/contact-groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "EZ Texting ez group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mms_media_files",
+      "title": "List EZ Texting mms media files",
+      "description": "Retrieve a paginated list of mms media files from EZ Texting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/media-files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mms media files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mms_media_file",
+      "title": "Get EZ Texting mms media file",
+      "description": "Fetch full details for one EZ Texting mms media file by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/media-files/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "EZ Texting mms media file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mms_media_file",
+      "title": "Create EZ Texting mms media file",
+      "description": "Create a new mms media file record in EZ Texting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/media-files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Hosted MMS image URL"
+          },
+          "name": {
+            "type": "string",
+            "description": "Media label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mms_media_file",
+      "title": "Delete EZ Texting mms media file",
+      "description": "Permanently delete a mms media file from EZ Texting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/media-files/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "EZ Texting mms media file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eztexting_message_report",
+      "title": "Get EZ Texting delivery report",
+      "description": "Retrieve delivered, bounced, and opted-out counts for a bulk SMS broadcast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/{message_id}/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "Message ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "optout_eztexting_contact",
+      "title": "Opt out EZ Texting phone number",
+      "description": "Immediately suppress a mobile phone number from future EZ Texting sends.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts/opt-out"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "Phone number to opt out"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://a.eztexting.com",
+        "required": [
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

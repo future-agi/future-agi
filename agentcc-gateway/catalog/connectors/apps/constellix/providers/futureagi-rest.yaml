@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "constellix"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/constellix/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Constellix DNS API key"
+      help: "API credential from your Constellix DNS developer settings."
+      helpUrl: "https://api.dns.constellix.com/v4/docs"
+  verify:
+    tool: "list_constellix_domains"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.dns.constellix.com/v4/docs"
+    format: "openapi-3"
+    sha256: "ebf9d113da712aa9931fc6d406cb3f26f900738d204787dcaee563da3352fa06"
+    licence: "Vendor API specification at constellix.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.dns.constellix.com/v4/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

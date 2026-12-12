@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "epicor-kinetic"
+version: "1.0.0"
+name: "Epicor Kinetic"
+description: "Manufacturing and distribution cloud ERP covering AP/AR ledgers, job costing, and purchasing."
+vendor:
+  name: "Epicor"
+  domains:
+    - "epicor.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "manufacturing"
+  - "accounting"
+tags:
+  - "epicor"
+  - "kinetic"
+  - "ap-invoices"
+  - "job-costing"
+docsUrl: "https://developer.epicor.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.epicor.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

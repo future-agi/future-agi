@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "intelex-ehs"
+version: "1.0.0"
+name: "Intelex EHS"
+description: "Manage enterprise EHSQ safety incidents, ISO 45001 audits, permits, and ESG metrics in Intelex."
+vendor:
+  name: "Fortive Intelex"
+  domains:
+    - "intelex.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ehs"
+  - "quality-management"
+  - "esg"
+tags:
+  - "intelex"
+  - "iso-45001"
+  - "audits"
+  - "incidents"
+docsUrl: "https://www.intelex.com/platform"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.intelex.com/platform"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,839 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.prefect.io",
+    "sha256": "57c64f52861e29626a1a3993dbb012670769cbb060d59a1de8b5d9357bfb039d"
+  },
+  "tools": [
+    {
+      "name": "list_flow_deployments",
+      "title": "List Prefect Cloud flow deployments",
+      "description": "Retrieve a paginated list of flow deployments from Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flow deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flow_deployment",
+      "title": "Get Prefect Cloud flow deployment",
+      "description": "Fetch full details for one Prefect Cloud flow deployment by flow_deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/deployments/{flow_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "flow_deployment_id": {
+            "type": "string",
+            "description": "Prefect Cloud flow deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "flow_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flow_deployment",
+      "title": "Create Prefect Cloud flow deployment",
+      "description": "Create a new flow deployment record in Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "flow_id": {
+            "type": "string",
+            "description": "Parent flow UUID"
+          },
+          "work_pool_name": {
+            "type": "string",
+            "description": "Target work pool"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "name",
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flow_deployment",
+      "title": "Update Prefect Cloud flow deployment",
+      "description": "Update fields on an existing Prefect Cloud flow deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/deployments/{flow_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "flow_deployment_id": {
+            "type": "string",
+            "description": "Prefect Cloud flow deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "flow_id": {
+            "type": "string",
+            "description": "Parent flow UUID"
+          },
+          "work_pool_name": {
+            "type": "string",
+            "description": "Target work pool"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "flow_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flow_deployment",
+      "title": "Delete Prefect Cloud flow deployment",
+      "description": "Permanently delete a flow deployment from Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/deployments/{flow_deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "flow_deployment_id": {
+            "type": "string",
+            "description": "Prefect Cloud flow deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "flow_deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_work_pools",
+      "title": "List Prefect Cloud work pools",
+      "description": "Retrieve a paginated list of work pools from Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/work_pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum work pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_work_pool",
+      "title": "Get Prefect Cloud work pool",
+      "description": "Fetch full details for one Prefect Cloud work pool by work_pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/work_pools/{work_pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "work_pool_id": {
+            "type": "string",
+            "description": "Prefect Cloud work pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "work_pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_work_pool",
+      "title": "Create Prefect Cloud work pool",
+      "description": "Create a new work pool record in Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/work_pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Work pool name"
+          },
+          "pool_type": {
+            "type": "string",
+            "description": "Worker infrastructure type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "name",
+          "pool_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_work_pool",
+      "title": "Update Prefect Cloud work pool",
+      "description": "Update fields on an existing Prefect Cloud work pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/work_pools/{work_pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "work_pool_id": {
+            "type": "string",
+            "description": "Prefect Cloud work pool identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Work pool name"
+          },
+          "pool_type": {
+            "type": "string",
+            "description": "Worker infrastructure type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "work_pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flow_runs",
+      "title": "List Prefect Cloud flow runs",
+      "description": "Retrieve a paginated list of flow runs from Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/flow_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flow runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flow_run",
+      "title": "Get Prefect Cloud flow run",
+      "description": "Fetch full details for one Prefect Cloud flow run by flow_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/flow_runs/{flow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "flow_run_id": {
+            "type": "string",
+            "description": "Prefect Cloud flow run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "flow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flow_run",
+      "title": "Create Prefect Cloud flow run",
+      "description": "Create a new flow run record in Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/flow_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Run parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flow_run",
+      "title": "Delete Prefect Cloud flow run",
+      "description": "Permanently delete a flow run from Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/flow_runs/{flow_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "flow_run_id": {
+            "type": "string",
+            "description": "Prefect Cloud flow run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "flow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prefect_blocks",
+      "title": "List Prefect Cloud prefect blocks",
+      "description": "Retrieve a paginated list of prefect blocks from Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/block_documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prefect blocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prefect_block",
+      "title": "Get Prefect Cloud prefect block",
+      "description": "Fetch full details for one Prefect Cloud prefect block by prefect_block_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/block_documents/{prefect_block_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "prefect_block_id": {
+            "type": "string",
+            "description": "Prefect Cloud prefect block identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "prefect_block_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prefect_block",
+      "title": "Create Prefect Cloud prefect block",
+      "description": "Create a new prefect block record in Prefect Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/block_documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Block document name"
+          },
+          "block_type_slug": {
+            "type": "string",
+            "description": "Block schema slug"
+          },
+          "data": {
+            "type": "object",
+            "description": "Configuration payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "name",
+          "block_type_slug",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_flow_run",
+      "title": "Resume paused flow run",
+      "description": "Resume a Prefect flow run awaiting human or event input.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/flow_runs/{flow_run_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "flow_run_id": {
+            "type": "string",
+            "description": "Flow run UUID"
+          },
+          "run_input": {
+            "type": "object",
+            "description": "Input payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "flow_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_work_queue",
+      "title": "Pause Prefect work queue",
+      "description": "Pause scheduling on a specific Prefect work queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/accounts/{account_id}/workspaces/{workspace_id}/work_queues/{queue_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account UUID"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "queue_id": {
+            "type": "string",
+            "description": "Work queue UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prefect.cloud",
+        "required": [
+          "account_id",
+          "workspace_id",
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

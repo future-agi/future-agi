@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-eks"
+version: "1.0.0"
+name: "Amazon EKS"
+description: "Manage Amazon EKS Kubernetes clusters, managed nodegroups, Fargate profiles, and add-ons."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "aws"
+  - "containers"
+tags:
+  - "aws"
+  - "eks"
+  - "kubernetes"
+  - "fargate"
+docsUrl: "https://docs.aws.amazon.com/eks/latest/APIReference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/eks/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "profitwell-metrics"
+version: "1.0.0"
+name: "ProfitWell Metrics"
+description: "Subscription revenue analytics and automated churn recovery intelligence for SaaS businesses."
+vendor:
+  name: "Paddle"
+  domains:
+    - "profitwell.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "subscription-analytics"
+  - "retention"
+  - "finance"
+tags:
+  - "profitwell"
+  - "churn"
+  - "mrr"
+  - "price-intelligently"
+docsUrl: "https://www2.profitwell.com/docs/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www2.profitwell.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://elis.rossum.ai/api/docs",
+    "sha256": "089e89f2c89b1bb70eb0ebbf207c265c0c15bd99d7b675e50295daecf3743caa"
+  },
+  "tools": [
+    {
+      "name": "list_rossum_queues",
+      "title": "List Rossum rossum queues",
+      "description": "Retrieve a paginated list of rossum queues from Rossum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rossum queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rossum_queue",
+      "title": "Get Rossum rossum queue",
+      "description": "Fetch full details for one Rossum rossum queue by rossum_queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/queues/{rossum_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rossum_queue_id": {
+            "type": "string",
+            "description": "Rossum rossum queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "rossum_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rossum_queue",
+      "title": "Create Rossum rossum queue",
+      "description": "Create a new rossum queue record in Rossum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Document queue name"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Workspace URL"
+          },
+          "schema": {
+            "type": "string",
+            "description": "Schema URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "name",
+          "workspace",
+          "schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rossum_queue",
+      "title": "Update Rossum rossum queue",
+      "description": "Update fields on an existing Rossum rossum queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/queues/{rossum_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rossum_queue_id": {
+            "type": "string",
+            "description": "Rossum rossum queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document queue name"
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Workspace URL"
+          },
+          "schema": {
+            "type": "string",
+            "description": "Schema URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "rossum_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rossum_queue",
+      "title": "Delete Rossum rossum queue",
+      "description": "Permanently delete a rossum queue from Rossum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/queues/{rossum_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rossum_queue_id": {
+            "type": "string",
+            "description": "Rossum rossum queue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "rossum_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rossum_annotations",
+      "title": "List Rossum rossum annotations",
+      "description": "Retrieve a paginated list of rossum annotations from Rossum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/annotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rossum annotations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rossum_annotation",
+      "title": "Get Rossum rossum annotation",
+      "description": "Fetch full details for one Rossum rossum annotation by rossum_annotation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/annotations/{rossum_annotation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rossum_annotation_id": {
+            "type": "string",
+            "description": "Rossum rossum annotation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "rossum_annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rossum_annotation",
+      "title": "Create Rossum rossum annotation",
+      "description": "Create a new rossum annotation record in Rossum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/annotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "description": "Queue URL"
+          },
+          "status": {
+            "type": "string",
+            "description": "to_review, confirmed, or exported"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "queue",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rossum_annotation",
+      "title": "Update Rossum rossum annotation",
+      "description": "Update fields on an existing Rossum rossum annotation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/annotations/{rossum_annotation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rossum_annotation_id": {
+            "type": "string",
+            "description": "Rossum rossum annotation identifier"
+          },
+          "queue": {
+            "type": "string",
+            "description": "Queue URL"
+          },
+          "status": {
+            "type": "string",
+            "description": "to_review, confirmed, or exported"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "rossum_annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rossum_schemas",
+      "title": "List Rossum rossum schemas",
+      "description": "Retrieve a paginated list of rossum schemas from Rossum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rossum schemas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rossum_schema",
+      "title": "Get Rossum rossum schema",
+      "description": "Fetch full details for one Rossum rossum schema by rossum_schema_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/schemas/{rossum_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rossum_schema_id": {
+            "type": "string",
+            "description": "Rossum rossum schema identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "rossum_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rossum_schema",
+      "title": "Create Rossum rossum schema",
+      "description": "Create a new rossum schema record in Rossum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Extraction schema name"
+          },
+          "content": {
+            "type": "array",
+            "description": "Section and datapoint definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "name",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rossum_schema",
+      "title": "Update Rossum rossum schema",
+      "description": "Update fields on an existing Rossum rossum schema.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/schemas/{rossum_schema_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rossum_schema_id": {
+            "type": "string",
+            "description": "Rossum rossum schema identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Extraction schema name"
+          },
+          "content": {
+            "type": "array",
+            "description": "Section and datapoint definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "rossum_schema_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rossum_hooks",
+      "title": "List Rossum rossum hooks",
+      "description": "Retrieve a paginated list of rossum hooks from Rossum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/hooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rossum hooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rossum_hook",
+      "title": "Get Rossum rossum hook",
+      "description": "Fetch full details for one Rossum rossum hook by rossum_hook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/hooks/{rossum_hook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rossum_hook_id": {
+            "type": "string",
+            "description": "Rossum rossum hook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "rossum_hook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rossum_hook",
+      "title": "Create Rossum rossum hook",
+      "description": "Create a new rossum hook record in Rossum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/hooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Extension hook name"
+          },
+          "events": {
+            "type": "array",
+            "description": "Annotation lifecycle events",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "name",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_queue_document",
+      "title": "Upload document to Rossum queue",
+      "description": "Submit a PDF or TIFF document into a Rossum queue for AI extraction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/queues/{queue_id}/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "integer",
+            "description": "Queue ID"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Document URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "queue_id",
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_rossum_annotation",
+      "title": "Confirm Rossum annotation",
+      "description": "Approve verified extraction datapoints and trigger downstream export.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/annotations/{annotation_id}/confirm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "annotation_id": {
+            "type": "integer",
+            "description": "Annotation ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://elis.rossum.ai",
+        "required": [
+          "annotation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

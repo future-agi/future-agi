@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "deputy"
+version: "1.0.0"
+name: "Deputy"
+description: "Shift scheduling, hourly employee rosters, break compliance, and timesheets."
+vendor:
+  name: "Deputy"
+  domains:
+    - "deputy.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shift-scheduling"
+  - "workforce-management"
+  - "timesheets"
+tags:
+  - "deputy"
+  - "rosters"
+  - "shifts"
+  - "timesheets"
+docsUrl: "https://developer.deputy.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.deputy.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

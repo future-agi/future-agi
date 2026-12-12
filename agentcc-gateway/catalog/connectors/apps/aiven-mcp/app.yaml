@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aiven-mcp"
+version: "1.0.0"
+name: "Aiven Managed Data MCP"
+description: "Official Aiven remote MCP server for inspecting managed PostgreSQL, Kafka, and OpenSearch services."
+vendor:
+  name: "Aiven"
+  domains:
+    - "aiven.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "managed-databases"
+  - "kafka"
+  - "mcp"
+tags:
+  - "aiven"
+  - "postgres"
+  - "kafka"
+  - "mcp"
+docsUrl: "https://aiven.io/docs/tools/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://aiven.io/docs/tools/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

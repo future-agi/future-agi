@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mimecast"
+version: "1.0.0"
+name: "Mimecast Email Security"
+description: "Cloud email security, targeted threat protection, impersonation defense, and compliance archiving."
+vendor:
+  name: "Mimecast"
+  domains:
+    - "mimecast.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "email-security"
+  - "archiving"
+  - "security"
+tags:
+  - "mimecast"
+  - "ttp"
+  - "dmarc"
+  - "phishing"
+docsUrl: "https://integrations.mimecast.com/documentation/api-overview/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://integrations.mimecast.com/documentation/api-overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vitally"
+version: "1.0.0"
+name: "Vitally"
+description: "B2B customer success workspace combining customer health scoring, projects, and playbooks."
+vendor:
+  name: "Vitally"
+  domains:
+    - "vitally.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-success"
+  - "b2b-saas"
+  - "crm"
+tags:
+  - "cs"
+  - "playbooks"
+  - "docs"
+  - "health"
+docsUrl: "https://docs.vitally.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vitally.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
