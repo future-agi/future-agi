@@ -177,7 +177,7 @@ class OrganizationBillingContract(BaseModel):
     status = models.CharField(
         max_length=24,
         choices=ContractStatusChoices.choices,
-        default=ContractStatusChoices.ACTIVE,
+        default=ContractStatusChoices.PENDING_PAYMENT,
         db_index=True,
     )
     billing_cadence = models.CharField(

@@ -996,17 +996,18 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
 
     def save_model(self, request, obj, form, change):
         obj.updated_by = request.user
-        if not self._has_finance_action_permission(request):
-            if change and obj.pk:
-                existing_status = (
-                    OrganizationBillingContract.objects.filter(pk=obj.pk)
-                    .values_list("status", flat=True)
-                    .first()
-                )
-                if existing_status is not None:
-                    obj.status = existing_status
-            else:
-                obj.status = ContractStatusChoices.PENDING_PAYMENT
+        if not change:
+            # New contracts created via Django admin always start pending payment
+            # and must be explicitly activated via audited finance action or invoice.
+            obj.status = ContractStatusChoices.PENDING_PAYMENT
+        elif not self._has_finance_action_permission(request) and obj.pk:
+            existing_status = (
+                OrganizationBillingContract.objects.filter(pk=obj.pk)
+                .values_list("status", flat=True)
+                .first()
+            )
+            if existing_status is not None:
+                obj.status = existing_status
         super().save_model(request, obj, form, change)
 
     def save_formset(self, request, form, formset, change):

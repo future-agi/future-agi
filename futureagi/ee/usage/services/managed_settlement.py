@@ -572,7 +572,16 @@ class _Run:
                     self._validate_reservation_identity(org_id, fields, workspace_id)
                 entry, created = None, False
                 if kind == "spend":
-                    entry, created = settle_spend(fields, workspace_id=workspace_id)
+                    if tool:
+                        from ee.usage.services.tool_credit_settlement import (
+                            settle_tool_outbox_spend,
+                        )
+
+                        entry, created = settle_tool_outbox_spend(
+                            fields, workspace_id=workspace_id
+                        )
+                    else:
+                        entry, created = settle_spend(fields, workspace_id=workspace_id)
                 # A FA reservation and its receipt are per model call (one per
                 # request id); a tool call shares its request id, so it has none.
                 if not tool:

@@ -26,6 +26,8 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from accounts.models.organization import Organization
+
 try:
     from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
 except ImportError:
@@ -231,7 +233,7 @@ def settle_managed_tool_call(
         )
 
     canonical_key = _canonical_event_key(gateway_idempotency_key or event_id)
-    scoped_idem_key = _safe_event_key(event_id)
+    scoped_idem_key = _safe_event_key(canonical_key)
     now = occurred_at or timezone.now()
     ts_ms = int(now.timestamp() * 1000)
     unit_dec = units if isinstance(units, Decimal) else Decimal(str(units))
@@ -262,7 +264,11 @@ def settle_managed_tool_call(
     )
 
     with transaction.atomic():
-        # DB-level row lock on the org's wallet account (safe across Gunicorn/Celery workers).
+        # Serialize per-org tool settlement across workers even before a wallet row exists.
+        if getattr(organization, "pk", None) is not None and isinstance(
+            organization, Organization
+        ):
+            Organization.objects.select_for_update().filter(pk=organization.pk).first()
         ManagedCreditAccount.objects.select_for_update().filter(
             organization=organization
         ).first()
@@ -389,3 +395,76 @@ def settle_managed_tool_call(
             idempotent_replay=is_replay,
             wallet_entry_id=wallet_entry_id,
         )
+
+
+def settle_tool_outbox_spend(
+    fields: dict[str, Any],
+    *,
+    workspace_id: str | None = None,
+) -> tuple[ManagedCreditEntry, bool]:
+    """Settle a gateway outbox product=tool spend with scoped-credits-first accounting.
+
+    Ensures outbox-first delivery consumes eligible mcp scoped credits before
+    debiting the wallet (recording a zero-debit settled_scoped marker when 100%
+    covered, or settled_mixed for the uncovered remainder). When an org has no
+    eligible scoped credits, or the tool call was already booked, delegates directly
+    to managed_credits.settle_spend preserving all validation and replay semantics.
+    """
+    org_id, billed, parsed_fields = managed_credits._spend_fields(fields)
+    try:
+        organization = Organization.objects.select_for_update().get(pk=org_id)
+    except (Organization.DoesNotExist, Exception) as exc:
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        if isinstance(exc, (Organization.DoesNotExist, DjangoValidationError)):
+            raise managed_credits.InvalidSettlementRecord(
+                f"unknown org_id {org_id!r}"
+            ) from exc
+        raise
+
+    ManagedCreditAccount.objects.select_for_update().filter(
+        organization=organization
+    ).first()
+
+    event_key = str(fields["idempotency_key"])
+    wallet_idem_key = managed_credits._bounded(f"tool:{organization.pk}:{event_key}")
+    if ManagedCreditEntry.objects.filter(idempotency_key=wallet_idem_key).exists():
+        return managed_credits.settle_spend(fields, workspace_id=workspace_id)
+
+    if billed <= 0:
+        return managed_credits.settle_spend(fields, workspace_id=workspace_id)
+
+    scoped_res = consume_scoped_credits(
+        organization,
+        category="mcp",
+        amount_micros=billed,
+        idempotency_key=_safe_event_key(event_key),
+        reference_id=str(fields.get("request_id") or event_key)[:128],
+        metadata={
+            "source": "gateway_outbox",
+            "idempotency_key": event_key,
+            "vendor": str(fields.get("vendor") or ""),
+            "sku": str(fields.get("sku") or ""),
+        },
+        now=parsed_fields["occurred_at"],
+    )
+    scoped_applied = int(scoped_res["applied_micros"])
+    if scoped_applied <= 0:
+        return managed_credits.settle_spend(fields, workspace_id=workspace_id)
+
+    remainder_micros = int(scoped_res["remainder_micros"])
+    adjusted: dict[str, Any] = dict(fields)
+    adjusted["billed_micros"] = str(remainder_micros)
+    orig_upstream = parsed_fields.get("upstream_cost_micros")
+    if orig_upstream is not None:
+        wallet_upstream = min(int(orig_upstream), remainder_micros)
+        adjusted["upstream_cost_micros"] = str(wallet_upstream)
+        if "markup_micros" in adjusted and adjusted["markup_micros"] not in (None, ""):
+            adjusted["markup_micros"] = str(max(0, remainder_micros - wallet_upstream))
+    if remainder_micros == 0:
+        adjusted["charge_state"] = "settled_scoped"
+        if "markup_bps" in adjusted and adjusted["markup_bps"] not in (None, ""):
+            adjusted["markup_bps"] = "0"
+    else:
+        adjusted["charge_state"] = "settled_mixed"
+    return managed_credits.settle_spend(adjusted, workspace_id=workspace_id)
