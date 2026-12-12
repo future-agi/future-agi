@@ -73,12 +73,14 @@ export const UNPRICED_TOOLTIP =
 
 /** Whether the gateway found no price for a request (its cost is unknown, not 0). */
 export function isUnpriced(log) {
-  const tagged = [
+  if (!log) return false;
+  const taggedUnpriced = [
     log?.cost_source,
     log?.metadata?.cost_source,
     log?.billing?.cost_source,
   ].includes(UNPRICED_COST_SOURCE);
-  if (!tagged) return false;
+  if (!taggedUnpriced) return false;
+  // A recorded nonzero cost always wins over a contradictory unpriced tag.
   if (log.cost == null || log.cost === "") return true;
   return Number(log.cost) === 0;
 }

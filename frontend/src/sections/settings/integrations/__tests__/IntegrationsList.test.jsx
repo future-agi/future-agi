@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderWithRouter, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  renderWithRouter,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
 import IntegrationsList from "../IntegrationsList";
 import {
   GITHUB_INSTALL_MESSAGE,
@@ -14,6 +19,7 @@ const mockStartGitHubInstall = vi.fn();
 const mockStartSlackInstall = vi.fn();
 const mockCancelGitHubRequest = vi.fn();
 let mockGitHubRequest = null;
+let mockGitHubConnection = null;
 
 vi.mock("src/api/integrations", () => ({
   integrationKeys: {
@@ -30,6 +36,7 @@ vi.mock("src/api/integrations", () => ({
     isPending: false,
   }),
   useGitHubInstallRequest: () => ({ data: mockGitHubRequest }),
+  useGitHubConnection: () => ({ data: mockGitHubConnection }),
   useCancelGitHubInstallRequest: () => ({
     mutate: mockCancelGitHubRequest,
     isPending: false,
@@ -77,6 +84,7 @@ beforeEach(() => {
   mockStartSlackInstall.mockReset();
   mockCancelGitHubRequest.mockReset();
   mockGitHubRequest = null;
+  mockGitHubConnection = null;
   closeWindow = vi.spyOn(window, "close").mockImplementation(() => {});
 });
 
@@ -374,5 +382,35 @@ describe("IntegrationsList GitHub install request", () => {
     expect(
       screen.queryByRole("button", { name: "Cancel request" }),
     ).not.toBeInTheDocument();
+  });
+
+  const githubCard = () =>
+    screen.getByText("GitHub").closest('[role="button"]');
+
+  it("does not start another install from a connected GitHub card", () => {
+    mockGitHubConnection = { id: "conn-1", status: "active" };
+
+    renderList();
+
+    expect(screen.getByText("Active")).toBeInTheDocument();
+    expect(githubCard()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(githubCard());
+    expect(mockStartGitHubInstall).not.toHaveBeenCalled();
+  });
+
+  it("does not start a second request from a requested GitHub card", () => {
+    mockGitHubRequest = {
+      requested: true,
+      requested_at: new Date().toISOString(),
+    };
+
+    renderList();
+
+    expect(githubCard()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(githubCard());
+    expect(mockStartGitHubInstall).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Cancel request" }),
+    ).toBeEnabled();
   });
 });

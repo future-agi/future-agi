@@ -34,7 +34,6 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if err := json.Unmarshal(data, &owned); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
-	owned.InspectionOnly = input.InspectionOnly
 	return &owned, nil
 }
 

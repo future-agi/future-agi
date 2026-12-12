@@ -263,7 +263,7 @@ export default function ClientSetupGuide({ config }) {
             <InputAdornment position="end">
               <Tooltip title="Copy URL">
                 <IconButton size="small" onClick={handleCopyUrl}>
-                  <Iconify icon="solar:copy-linear" width={20} />
+                  <Iconify icon="solar:copy-linear" width={16} />
                 </IconButton>
               </Tooltip>
             </InputAdornment>
@@ -377,10 +377,17 @@ export default function ClientSetupGuide({ config }) {
             <Alert
               severity="info"
               icon={<Iconify icon={item.icon} width={24} />}
-              sx={{ mb: 2, alignItems: "center" }}
+              sx={{
+                mb: 2,
+                alignItems: "center",
+                flexWrap: "wrap",
+                rowGap: 1,
+                pr: "calc(var(--fa-fab-inset, 0px) + 16px)",
+              }}
               action={
                 <Button
                   variant="contained"
+                  color="primary"
                   size="small"
                   startIcon={<Iconify icon={item.actionIcon} width={16} />}
                   onClick={() =>
@@ -407,8 +414,8 @@ export default function ClientSetupGuide({ config }) {
               </Typography>
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
                 {item.deepLink
-                  ? `This will open ${item.label} and add FutureAGI as an MCP server automatically.`
-                  : "This registers FutureAGI as an MCP server in Claude Code."}
+                  ? `This will open ${item.label} and add Future AGI as an MCP server automatically.`
+                  : "This registers Future AGI as an MCP server in Claude Code."}
               </Typography>
             </Alert>
           )}

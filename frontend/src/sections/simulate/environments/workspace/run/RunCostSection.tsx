@@ -13,10 +13,10 @@ import type { HarnessRunCostEstimateApi } from "src/generated/api-contracts/api.
 import { validateRunMaxCredits } from "./runCostValidation";
 
 const STOP_AT_TOOLTIP =
-  "Simulation credits used at list rates (100 simulation credits = $1.00; $0.01 per credit, covering simulation + platform evaluations before your monthly free tier). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
+  "Simulation credits used at standard rates (100 simulation credits = $1.00; $0.01 per credit, covering active sandbox compute, model credits, and Evals before included plan allowances). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
 
 const OPTION_A_LIMIT_NOTE =
-  "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at list rates.";
+  "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at standard rates.";
 
 export interface RunCostSectionProps {
   cost: HarnessRunCostEstimateApi | null | undefined;

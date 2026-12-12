@@ -9,6 +9,8 @@ encrypted via ``agentcc.services.credential_manager.encrypt_token``:
 - ``agentcc.AgentccProviderCredential.encrypted_credentials``
 - ``agentcc.AgentccGuardrailPolicy.encrypted_check_configs``
 - ``agentcc.AgentccEmailAlert.encrypted_config``
+- ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
+- ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
 - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
 - ``simulate.HarnessCredentialFile.encrypted_content``
 - ``simulate.HarnessEnvironmentCredentials.encrypted_environment``
@@ -34,6 +36,10 @@ import logging
 from django.apps import apps
 from django.db import connections, models, router, transaction
 
+from agentcc.models.account_pool import (
+    AgentccAccountPoolOAuthConfig,
+    AgentccAccountPoolRecord,
+)
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -60,6 +66,8 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (AgentccProviderCredential, ("encrypted_credentials",)),
     (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
     (AgentccEmailAlert, ("encrypted_config",)),
+    (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
+    (AgentccAccountPoolRecord, ("encrypted_credentials",)),
     (ProviderCredentials, ("api_key", "api_secret")),
     (HarnessCredentialFile, ("encrypted_content",)),
     (HarnessEnvironmentCredentials, ("encrypted_environment",)),

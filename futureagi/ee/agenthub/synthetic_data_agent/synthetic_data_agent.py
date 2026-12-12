@@ -111,6 +111,10 @@ class SyntheticDataAgent:
         workspace_id=None,
         api_key=None,
     ):
+        from ee.agenthub.synthetic_data_agent.provider_resolver import (
+            resolve_synthetic_llm_config,
+        )
+
         embedding_manager = EmbeddingManager()
 
         self.embedding_model = embedding_manager.get_syn_embedding()
