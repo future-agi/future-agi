@@ -142,3 +142,32 @@ test("the check refuses a password built from the invited email", () => {
     "too similar to the email",
   );
 });
+
+test("owners with userId from provisionActor skip duplicate /accounts/user-info/ calls", async (t) => {
+  const stack = backend();
+  const userInfoTokens = [];
+  t.mock.method(playwrightRequest, "newContext", async () => {
+    const base = await stack.open();
+    return {
+      ...base,
+      fetch: async (url, opts) => {
+        if (new URL(url).pathname === "/accounts/user-info/") {
+          userInfoTokens.push(opts?.headers?.Authorization?.replace(/^Bearer /, ""));
+        }
+        return base.fetch(url, opts);
+      },
+    };
+  });
+  const ownerWithId = async (req, label) => {
+    const actor = await stack.owner(req, label);
+    return { ...actor, userId: `direct-user-${label}` };
+  };
+  const scopes = new ScopeActors(PREFIX, ownerWithId);
+  t.after(() => scopes.dispose());
+  await scopes.provision();
+  assert.equal(scopes.ownerA.userId, `direct-user-${PREFIX}-a`);
+  assert.equal(scopes.ownerB.userId, `direct-user-${PREFIX}-b`);
+  // Only the two invited actors (member, viewer) call /accounts/user-info/.
+  assert.equal(userInfoTokens.length, 2);
+  assert.ok(userInfoTokens.every((tok) => tok.startsWith("access-uid-")));
+});

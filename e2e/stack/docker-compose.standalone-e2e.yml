@@ -97,6 +97,9 @@ services:
       - ./e2e/stack/backend/e2e_legacy_eval.py:/app/backend/sdk/views/e2e_legacy_eval.py:ro
       # J4: test-image-only retention clock seam.
       - ./e2e/stack/backend/e2e_j4_evidence_clock.py:/app/backend/model_hub/views/e2e_j4_evidence_clock.py:ro
+      # Test-image-only warm pre-forked E2E script runner (never in production images).
+      - ./e2e/stack/backend/e2e_warm_exec_daemon.py:/app/backend/tfc/views/e2e_warm_exec_daemon.py:ro
+      - ./e2e/stack/backend/e2e_warm_exec.py:/app/backend/tfc/views/e2e_warm_exec.py:ro
     extra_hosts:
       - "agentcc-gateway:127.0.0.1"
     healthcheck:

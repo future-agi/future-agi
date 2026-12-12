@@ -17,3 +17,6 @@ COPY e2e/stack/backend/e2e_google.py /app/backend/tfc/views/e2e_google.py
 COPY e2e/stack/backend/bootstrap_sql.py /app/backend/bootstrap_sql.py
 # J4: test-image-only retention clock seam (see e2e_j4_evidence_clock.py).
 COPY e2e/stack/backend/e2e_j4_evidence_clock.py /app/backend/model_hub/views/e2e_j4_evidence_clock.py
+# Test-image-only warm pre-forked E2E script runner (never in production images).
+COPY e2e/stack/backend/e2e_warm_exec_daemon.py /app/backend/tfc/views/e2e_warm_exec_daemon.py
+COPY e2e/stack/backend/e2e_warm_exec.py /app/backend/tfc/views/e2e_warm_exec.py

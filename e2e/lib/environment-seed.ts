@@ -1,9 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { resolveBackendContainer } from './simulate-seed';
+import { runBackendPythonJson } from './backend-python';
 
 /**
  * Seeds a built, versioned Simulate environment in the caller's org and workspace.
@@ -303,28 +299,19 @@ export function seedEnvironment(opts: {
    */
   refuseSourceAtLaunch?: boolean;
 }): EnvironmentSeed {
-  const container = resolveBackendContainer();
   const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-env-seed-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/env-seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      '-e', `SEED_NAME=${opts.name}`,
-      '-e', `SEED_ENVIRONMENT_VERSIONS=${opts.environmentVersions ?? 1}`,
-      '-e', `SEED_OWNER_PROJECT_ID=${opts.owner?.projectId ?? ''}`,
-      '-e', `SEED_AGENT_VERSION=${opts.agentVersion ? 1 : 0}`,
-      '-e', `SEED_REFUSE_SOURCE_AT_LAUNCH=${opts.refuseSourceAtLaunch ? 1 : 0}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/env-seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as EnvironmentSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return runBackendPythonJson<EnvironmentSeed>({
+    code: SEED_SCRIPT,
+    filename: `/tmp/env-seed-${suffix}.py`,
+    env: {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+      SEED_NAME: opts.name,
+      SEED_ENVIRONMENT_VERSIONS: String(opts.environmentVersions ?? 1),
+      SEED_OWNER_PROJECT_ID: opts.owner?.projectId ?? '',
+      SEED_AGENT_VERSION: String(opts.agentVersion ? 1 : 0),
+      SEED_REFUSE_SOURCE_AT_LAUNCH: String(opts.refuseSourceAtLaunch ? 1 : 0),
+    },
+  });
 }

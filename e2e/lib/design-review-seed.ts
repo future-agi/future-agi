@@ -1,9 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { resolveBackendContainer } from './simulate-seed';
+import { runBackendPythonJson } from './backend-python';
 
 /**
  * Seeds an environment whose design waits for approval, in the caller's org and workspace.
@@ -134,24 +130,15 @@ export function seedDesignReview(opts: {
   workspaceId: string;
   name: string;
 }): DesignReviewSeed {
-  const container = resolveBackendContainer();
   const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-design-review-seed-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/design-review-seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      '-e', `SEED_NAME=${opts.name}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/design-review-seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as DesignReviewSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return runBackendPythonJson<DesignReviewSeed>({
+    code: SEED_SCRIPT,
+    filename: `/tmp/design-review-seed-${suffix}.py`,
+    env: {
+      SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId,
+      SEED_SUFFIX: suffix,
+      SEED_NAME: opts.name,
+    },
+  });
 }

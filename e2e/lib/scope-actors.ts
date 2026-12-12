@@ -89,12 +89,14 @@ export class ScopeActors {
     const owner = await this.provisionOwner(req, label);
     this.requests.delete(label);
     this.requests.set(owner.email, req);
-    const actor: ScopeActor = { userId: '', email: owner.email, tokens: owner.tokens,
+    const actor: ScopeActor = { userId: owner.userId ?? '', email: owner.email, tokens: owner.tokens,
       organizationId: owner.organizationId, workspaceId: owner.workspaceId, api: owner.api };
-    const info = await this.send<ScopeUserInfo>(actor, 'GET', '/accounts/user-info/');
-    expect(info.status).toBe(200);
-    expect(info.body.organization.id).toBe(actor.organizationId);
-    actor.userId = info.body.id;
+    if (!actor.userId) {
+      const info = await this.send<ScopeUserInfo>(actor, 'GET', '/accounts/user-info/');
+      expect(info.status).toBe(200);
+      expect(info.body.organization.id).toBe(actor.organizationId);
+      actor.userId = info.body.id;
+    }
     return { actor, owner };
   }
 

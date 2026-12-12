@@ -1,7 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { resolveBackendContainer, runSeedScript, seedSuffix } from './simulate-seed';
+import { runBackendPythonJson } from './backend-python';
+import { seedSuffix } from './simulate-seed';
 
 /**
  * Seeds a code agent connected on the Agents page before agents kept a workspace: its
@@ -114,19 +112,15 @@ export function seedSavedAgentWithoutWorkspace(opts: {
   workspaceId: string;
   name: string;
 }): SavedAgentSeed {
-  const container = resolveBackendContainer();
   const suffix = seedSuffix();
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-agent9-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    return runSeedScript(container, scriptPath, `saved-agent-seed-${suffix}.py`, {
+  return runBackendPythonJson<SavedAgentSeed>({
+    code: SEED_SCRIPT,
+    filename: `/tmp/saved-agent-seed-${suffix}.py`,
+    env: {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
       SEED_SUFFIX: suffix,
       SEED_NAME: opts.name,
-    }) as SavedAgentSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    },
+  });
 }

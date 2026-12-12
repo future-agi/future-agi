@@ -1,7 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { resolveBackendContainer, runSeedScript, seedSuffix } from './simulate-seed';
+import { runBackendPythonJson } from './backend-python';
+import { seedSuffix } from './simulate-seed';
 
 /**
  * Seeds one agent with two environment builds, for an agent's Environments tab: one
@@ -121,18 +119,14 @@ main()
 `;
 
 export function seedAgentBuilds(opts: { organizationId: string; workspaceId: string }): AgentBuildsSeed {
-  const container = resolveBackendContainer();
   const suffix = seedSuffix();
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-agent5-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    return runSeedScript(container, scriptPath, `agent-builds-seed-${suffix}.py`, {
+  return runBackendPythonJson<AgentBuildsSeed>({
+    code: SEED_SCRIPT,
+    filename: `/tmp/agent-builds-seed-${suffix}.py`,
+    env: {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
       SEED_SUFFIX: suffix,
-    }) as AgentBuildsSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    },
+  });
 }

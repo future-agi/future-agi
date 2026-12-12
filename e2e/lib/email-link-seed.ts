@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { E2E } from './env';
-import { resolveBackendContainer } from './simulate-seed';
+import { runBackendPythonJson } from './backend-python';
 
 /**
  * Mints the signed links a notification email carries, with the platform's own
@@ -38,10 +37,11 @@ export const EMAIL_LINK_PATHS = {
 } as const;
 
 function mint(args: Record<string, unknown>): string {
-  const stdout = execFileSync('docker', ['exec', '-e', `SEED_ARGS=${JSON.stringify(args)}`,
-    resolveBackendContainer(), 'sh', '-c', `cd /app/backend && PYTHONPATH=/app/backend python -c '${MINT}'`,
-  ], { encoding: 'utf-8' });
-  return (JSON.parse(stdout.trim().split('\n').pop() ?? '') as { token: string }).token;
+  return runBackendPythonJson<{ token: string }>({
+    code: MINT,
+    filename: '<email-link-mint>',
+    env: { SEED_ARGS: JSON.stringify(args) },
+  }).token;
 }
 
 /** The emailed unsubscribe link for one notification category (tfc.utils.email_unsubscribe). */
