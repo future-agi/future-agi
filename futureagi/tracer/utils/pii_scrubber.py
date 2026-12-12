@@ -772,6 +772,69 @@ def _dumps_json(value: Any) -> str:
     return text
 
 
+# How many layers of JSON encoding a single string value is decoded through
+# before a strict scrub treats deeper JSON encoding as unscannable.
+JSON_STRING_MAX_DEPTH = 4
+
+
+class _UnscannableJsonError(Exception):
+    """Raised internally when JSON text cannot be decoded or walked safely."""
+
+
+def _decode_json_layers(text: str) -> tuple[Any, int, bool] | None:
+    """Decode *text* through up to ``JSON_STRING_MAX_DEPTH`` JSON encodings.
+
+    Returns ``(decoded, layers, repeated_keys)`` when *text* is JSON (an
+    object, array, or JSON string literal), or ``None`` when *text* is not
+    JSON text. Raises ``_UnscannableJsonError`` when the parser refuses the
+    JSON or when a string remains JSON-encoded past ``JSON_STRING_MAX_DEPTH``
+    layers.
+    """
+    current: Any = text
+    layers = 0
+    repeated_keys = False
+    while isinstance(current, str):
+        stripped = current.lstrip()
+        if not stripped.startswith(("{", "[", '"')):
+            break
+        if layers >= JSON_STRING_MAX_DEPTH:
+            raise _UnscannableJsonError
+        try:
+            parsed, repeated = _loads_json(current)
+        except json.JSONDecodeError:
+            if layers == 0:
+                return None
+            break
+        except (ValueError, RecursionError) as exc:
+            raise _UnscannableJsonError from exc
+        repeated_keys = repeated_keys or repeated
+        layers += 1
+        current = parsed
+    if layers == 0:
+        return None
+    return current, layers, repeated_keys
+
+
+def _encode_json_layers(value: Any, layers: int) -> str:
+    """Encode *value* through *layers* JSON encodings, preserving UTF-8."""
+    encoded = _dumps_json(value)
+    for _ in range(layers - 1):
+        encoded = _dumps_json(encoded)
+    return encoded
+
+
+def _scrub_plain_string(text: str, strict: bool, cache: _ScrubCache | None) -> str:
+    """Scrub *text* as a string leaf (inline media prefix + text scan)."""
+    payload_start = _media_payload_start(text)
+    if payload_start is not None:
+        header = text[:payload_start]
+        scrubbed_header = _scrub_text(header, strict, cache)
+        if scrubbed_header == header:
+            return text
+        return scrubbed_header + text[payload_start:]
+    return _scrub_text(text, strict, cache)
+
+
 def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
         # Inline media: only a string that is wholly one base64 data URI whose
@@ -785,24 +848,35 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
             if scrubbed_header == header:
                 return value
             return scrubbed_header + value[payload_start:]
-        # Attempt JSON parse — attribute values are often JSON-encoded.
+        # Attempt JSON parse — attribute values are often JSON-encoded, and
+        # may be JSON-encoded multiple times as a JSON string literal.
         try:
-            parsed, repeated_keys = _loads_json(value)
-            if isinstance(parsed, (dict, list)):
-                scrubbed = _scrub_value(parsed, strict, cache)
+            decoded_layers = _decode_json_layers(value)
+        except _UnscannableJsonError:
+            # JSON the parser refuses (an integer past the digit limit, nesting
+            # past the recursion limit) or JSON encoded past
+            # ``JSON_STRING_MAX_DEPTH`` layers. Its leaves cannot be read, and
+            # a text scan misses values written with JSON escapes, so a strict
+            # scrub keeps none of it; a best-effort one scans the text.
+            if strict:
+                return UNSCANNABLE_VALUE
+            return _scrub_text(value, strict, cache)
+        if decoded_layers is not None:
+            parsed, layers, repeated_keys = decoded_layers
+            try:
+                if isinstance(parsed, dict | list):
+                    scrubbed = _scrub_value(parsed, strict, cache)
+                elif isinstance(parsed, str):
+                    scrubbed = _scrub_plain_string(parsed, strict, cache)
+                else:
+                    return _scrub_text(value, strict, cache)
                 if scrubbed == parsed and not repeated_keys:
                     # Nothing redacted: keep the text exactly as it came.
                     return value
-                return _dumps_json(scrubbed)
-        except (json.JSONDecodeError, TypeError):
-            pass  # not JSON: scan it as text
-        except (ValueError, RecursionError):
-            # JSON the parser refuses (an integer past the digit limit, nesting
-            # past the recursion limit). Its leaves cannot be read, and a text
-            # scan misses values written with JSON escapes, so a strict scrub
-            # keeps none of it; a best-effort one scans the text.
-            if strict:
-                return UNSCANNABLE_VALUE
+                return _encode_json_layers(scrubbed, layers)
+            except RecursionError:
+                if strict:
+                    return UNSCANNABLE_VALUE
         return _scrub_text(value, strict, cache)
     if isinstance(value, dict):
         scrubbed = {}
@@ -907,28 +981,29 @@ def _scrub_nested_text(
     path: str, text: str, strict: bool, cache: _ScrubCache | None, depth: int
 ) -> str:
     """*text*, sent under *path*, walked by ``_scrub_nested`` when it is the JSON
-    text of a dict or list; any other text, including text that is not JSON, is
-    kept. Text whose walk changed nothing, and that repeats no key, is returned
-    as it came. JSON the parser refuses (an integer past the digit limit,
-    nesting past the recursion limit) cannot be walked, so a strict scrub keeps
+    text of a dict or list, including JSON encoded as a JSON string literal up
+    to ``JSON_STRING_MAX_DEPTH`` layers; any other text, including text that is
+    not JSON, is kept. Text whose walk changed nothing, and that repeats no key,
+    is returned as it came. JSON the parser refuses (an integer past the digit
+    limit, nesting past the recursion limit) or JSON encoded past
+    ``JSON_STRING_MAX_DEPTH`` layers cannot be walked, so a strict scrub keeps
     none of it (``UNSCANNABLE_VALUE``, as ``_scrub_value``). The same holds for
     JSON the parser reads but that is nested too deep to walk, compare or write
     back."""
-    if not text.lstrip().startswith(("{", "[")):
-        return text
     try:
-        parsed, repeated_keys = _loads_json(text)
-    except json.JSONDecodeError:
-        return text
-    except (ValueError, RecursionError):
+        decoded_layers = _decode_json_layers(text)
+    except _UnscannableJsonError:
         return UNSCANNABLE_VALUE if strict else text
+    if decoded_layers is None:
+        return text
+    parsed, layers, repeated_keys = decoded_layers
     if not isinstance(parsed, dict | list):
         return text
     try:
         scrubbed = _scrub_nested(path, parsed, strict, cache, depth)
         if scrubbed == parsed and not repeated_keys:
             return text
-        return _dumps_json(scrubbed)
+        return _encode_json_layers(scrubbed, layers)
     except RecursionError:
         return UNSCANNABLE_VALUE if strict else text
 
