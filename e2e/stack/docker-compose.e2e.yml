@@ -316,8 +316,9 @@ services:
       AGENTCC_BASE_URL: http://agentcc-gateway:8080
       # Reading, bundle and benchmark sandboxes refuse to start without a harness
       # key of their own (agentcc_not_configured). bin/e2e generates this stack's
-      # random value; it reaches only mock-daytona, which runs no guest, and the
-      # gateway registers no such key. Empty outside bin/e2e: sandboxes refuse.
+      # random value, which the gateway registers nowhere; a run's sandbox gets a
+      # short-lived key the gateway mints for it, or this value when none is
+      # minted. Empty outside bin/e2e: sandboxes refuse.
       AGENTCC_HARNESS_API_KEY: ${E2E_HARNESS_API_KEY:-}
     depends_on:
       backend:

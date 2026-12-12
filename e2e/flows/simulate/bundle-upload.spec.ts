@@ -21,7 +21,9 @@ const JOB_SQL = `SELECT payload->'metadata'->>'provided_bundle' AS provided_bund
   FROM simulate_hosted_harness_job WHERE id = $1 AND organization_id = $2 AND workspace_id = $3`;
 const UI_READY = 60_000;
 // HostedHarnessJob.State: the states a job ends in. An ended job sends no further sandbox command.
-const JOB_ENDED = ['completed', 'failed', 'canceled'];
+// A job that completes between the journal read and this read has dispatched, so only
+// the states a job reaches without its sandbox command stop the wait early.
+const JOB_ENDED = ['failed', 'canceled'];
 const JOB_STATE_SQL = `SELECT state, failure->>'code' AS code FROM simulate_hosted_harness_job WHERE id = $1`;
 
 /** Stops a journal wait at once when the job has ended before its sandbox command, naming its failure. */

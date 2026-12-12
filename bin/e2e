@@ -94,13 +94,15 @@ export E2E_GATEWAY_ADMIN_TOKEN="$AGENTCC_ADMIN_TOKEN"
 export E2E_GATEWAY_INTERNAL_KEY="$AGENTCC_INTERNAL_API_KEY"
 # Sandbox runs (agent reading, bundle and benchmark jobs) need a harness key of
 # their own, never the internal key (hosted_harness_gateway.py
-# platform_model_gateway). The stack's sandbox is mock-daytona, which runs no
-# guest, so this per-stack random value is handed to it and is registered
-# nowhere: the gateway accepts no request made with it. It is exported as
-# E2E_HARNESS_API_KEY, which only worker-reading maps to AGENTCC_HARNESS_API_KEY
-# (e2e/stack/docker-compose.e2e.yml). docker-compose.distributed.yml passes the
-# caller's AGENTCC_HARNESS_API_KEY to every service, so it is unset here: a key
-# from the caller's shell never reaches this stack.
+# platform_model_gateway). This per-stack random value is registered nowhere.
+# When the gateway mints a short-lived, model-scoped key for a run
+# (sandbox_ephemeral_key.py), the sandbox gets that key instead; otherwise it
+# gets this value, which the gateway refuses. The stack's sandbox is
+# mock-daytona, which runs no guest. Only worker-reading maps it to
+# AGENTCC_HARNESS_API_KEY (e2e/stack/docker-compose.e2e.yml).
+# docker-compose.distributed.yml passes AGENTCC_HARNESS_API_KEY to every
+# service, so it is unset here: the caller's AGENTCC_HARNESS_API_KEY never
+# reaches this stack. An exported E2E_HARNESS_API_KEY is used as given.
 unset AGENTCC_HARNESS_API_KEY
 if [[ -z "${E2E_HARNESS_API_KEY:-}" ]]; then
   E2E_HARNESS_API_KEY="$(stack_secret e2e-harness-api-key)"
