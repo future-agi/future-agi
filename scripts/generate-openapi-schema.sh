@@ -10,21 +10,62 @@ ALLOW_SURFACE_SHRINK="${OPENAPI_ALLOW_SURFACE_SHRINK:-false}"
 mkdir -p "$(dirname "${OUTPUT_PATH}")"
 
 TEMP_OUTPUT_PATH="$(mktemp "${TMPDIR:-/tmp}/futureagi-openapi.XXXXXX.json")"
+GENERATION_ERRORS="$(mktemp "${TMPDIR:-/tmp}/futureagi-openapi-errors.XXXXXX")"
 cleanup() {
-  rm -f "${TEMP_OUTPUT_PATH}"
+  rm -f "${TEMP_OUTPUT_PATH}" "${GENERATION_ERRORS}"
 }
 trap cleanup EXIT
 
+# On failure in CI, name the failing stage in the step summary. The summary is
+# public: it carries only the exception's type name and the traceback frames
+# outside ee/ (file, line, function), never a message, source line or value.
+summarize_failure() {
+  local stage="$1"
+  [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
+  {
+    printf '### OpenAPI generation failed: %s\n\n```\n' "${stage}"
+    if [[ "${stage}" == "generate_swagger" && -s "${GENERATION_ERRORS}" ]]; then
+      { grep -E '^  File "' "${GENERATION_ERRORS}" || true; } \
+        | { grep -vE '(^|/)ee/' || true; } \
+        | sed -E 's/^  File "(.*)", line ([0-9]+), in ([A-Za-z0-9_<>.]+).*$/\1:\2 in \3/' \
+        | sed -E 's#^.*/(site-packages|futureagi)/#\1/#' \
+        | tail -n 25
+      local exception_type
+      exception_type="$(
+        { grep -E '^[A-Za-z_][A-Za-z0-9_.]*(: |$)' "${GENERATION_ERRORS}" || true; } \
+          | tail -n 1 | cut -d: -f1
+      )"
+      case "${exception_type}" in
+        "" | ee.* | *.ee.*) exception_type="(not shown)" ;;
+      esac
+      # Only a name shaped like an exception type, never another line's word.
+      case "${exception_type##*.}" in
+        *Error | *Exception | *Exit | *Interrupt | *Warning | *Failure) ;;
+        DoesNotExist | MultipleObjectsReturned) ;;
+        ImproperlyConfigured | AppRegistryNotReady) ;;
+        *) exception_type="(not shown)" ;;
+      esac
+      printf 'exception type: %s\n' "${exception_type}"
+    fi
+    printf '```\n'
+  } >>"${GITHUB_STEP_SUMMARY}"
+}
+
 cd "${ROOT_DIR}/futureagi"
-uv run python manage.py generate_swagger "${TEMP_OUTPUT_PATH}" \
+if ! uv run python manage.py generate_swagger "${TEMP_OUTPUT_PATH}" \
   --format json \
   --overwrite \
   --mock-request \
   --url "${API_URL}" \
   --settings "${DJANGO_SETTINGS}" \
-  --verbosity 0
+  --verbosity 0 2>"${GENERATION_ERRORS}"; then
+  cat "${GENERATION_ERRORS}" >&2
+  summarize_failure "generate_swagger"
+  exit 1
+fi
+cat "${GENERATION_ERRORS}" >&2
 
-node - "${TEMP_OUTPUT_PATH}" <<'NODE'
+node - "${TEMP_OUTPUT_PATH}" <<'NODE' || { summarize_failure "dangling \$ref check"; exit 1; }
 const fs = require("fs");
 const spec = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const defs = new Set(Object.keys(spec.definitions || {}));
@@ -51,7 +92,7 @@ if (dangling.size > 0) {
 NODE
 
 if [[ -f "${OUTPUT_PATH}" && "${ALLOW_SURFACE_SHRINK}" != "true" ]]; then
-  node - "${OUTPUT_PATH}" "${TEMP_OUTPUT_PATH}" <<'NODE'
+  node - "${OUTPUT_PATH}" "${TEMP_OUTPUT_PATH}" <<'NODE' || { summarize_failure "surface-shrink check"; exit 1; }
 const fs = require("fs");
 
 const [previousPath, generatedPath] = process.argv.slice(2);
