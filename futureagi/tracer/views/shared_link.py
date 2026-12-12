@@ -375,12 +375,18 @@ class SharedIssueSidebarView(APIView):
         trace_id = request.validated_query_data.get("trace_id") or None
 
         def _build():
+            from tracer.services.simulation_recordings import request_recording_memo
+
             scope = _shared_issue_scope(link, trace_id)
             if scope is None:
                 return None
             cluster_id, project_ids, _ = scope
             result = feed_service.get_sidebar(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=link.organization,
+                memo=request_recording_memo(request),
             )
             return FeedSidebarSerializer(result).data if result is not None else None
 
@@ -765,7 +771,13 @@ def _resolve_shared_error_issue(link):
         "trends": _tab(
             "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14
         ),
-        "sidebar": _tab("sidebar", FeedSidebarSerializer, feed_service.get_sidebar),
+        "sidebar": _tab(
+            "sidebar",
+            FeedSidebarSerializer,
+            feed_service.get_sidebar,
+            organization=link.organization,
+            memo={},
+        ),
     }
 
 
