@@ -36,10 +36,11 @@ filtered whole.
 
 A value is filtered wherever it is logged when its name is query_string,
 headers, subprotocols, cookie, cookies, set-cookie, authorization,
-proxy-authorization, x-api-key, x-secret-key, x-auth-token, token,
-access_token, api_key, password or sec-websocket-protocol: as a field, an
-added attribute, a mapping key or the name in a (name, value) pair, in any
-letter case and as text or bytes. So is the token of a "bearer." subprotocol.
+proxy-authorization, x-api-key, x-secret-key, x-auth-token,
+x-agentcc-provider-key, token, access_token, refresh_token, api_key, apikey,
+password or sec-websocket-protocol: as a field, an added attribute, a mapping
+key or the name in a (name, value) pair, in any letter case and as text or
+bytes. So is the token of a "bearer." subprotocol.
 Serialized JSON that names one of them, or spells a letter of a name as an
 escape, is decoded and its fields are projected, within the record's ceilings
 and a limit on JSON nested inside its text. Such JSON that does not decode
@@ -136,11 +137,14 @@ _CREDENTIAL_KEYS = frozenset(
         "x_api_key",
         "x_secret_key",
         "x_auth_token",
+        "x_agentcc_provider_key",
         "sec_websocket_protocol",
         "bearer",
         "token",
         "access_token",
+        "refresh_token",
         "api_key",
+        "apikey",
         "password",
     }
 )
@@ -151,8 +155,9 @@ _CREDENTIAL_NAME = re.compile(
     r"query[-_]string|headers|subprotocols|cookie|authorization"
     r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol|bearer"
     r"|(?:(?<![A-Za-z0-9_-])|(?<=\\u002[27]))"
-    r"(?:x[-_]secret[-_]key|x[-_]auth[-_]token|access[-_]token"
-    r"|api[-_]key|token|password)(?![A-Za-z0-9_-])",
+    r"(?:x[-_]secret[-_]key|x[-_]auth[-_]token|x[-_]agentcc[-_]provider[-_]key"
+    r"|access[-_]token|refresh[-_]token|api[-_]key|apikey|token|password)"
+    r"(?![A-Za-z0-9_-])",
     re.I,
 )
 # A quoted credential name followed by ":" (mapping entry) or "," (pair or
@@ -161,8 +166,9 @@ _QUOTED_CREDENTIAL = re.compile(
     r"b?(?P<quote>\\?['\"])"
     r"(?:query[-_]string|headers|subprotocols|set[-_]cookie|cookies?"
     r"|(?:proxy[-_])?authorization|x[-_]api[-_]key|x[-_]secret[-_]key"
-    r"|x[-_]auth[-_]token|sec[-_]websocket[-_]protocol|bearer"
-    r"|access[-_]token|api[-_]key|token|password)"
+    r"|x[-_]auth[-_]token|x[-_]agentcc[-_]provider[-_]key"
+    r"|sec[-_]websocket[-_]protocol|bearer|access[-_]token|refresh[-_]token"
+    r"|api[-_]key|apikey|token|password)"
     r"(?P=quote)\s*(?P<sep>[:,])\s*",
     re.I,
 )
@@ -179,17 +185,21 @@ _HEADER_VALUE = re.compile(
     r"(?:(?<![A-Za-z0-9_-])|(?<=\\[rn]))"
     r"(?:set[-_]cookie|cookies?|(?:proxy[-_])?authorization"
     r"|x[-_]api[-_]key|x[-_]secret[-_]key|x[-_]auth[-_]token"
-    r"|sec[-_]websocket[-_]protocol|access[-_]token|api[-_]key"
-    r"|token|password)"
+    r"|x[-_]agentcc[-_]provider[-_]key|sec[-_]websocket[-_]protocol"
+    r"|access[-_]token|refresh[-_]token|api[-_]key|apikey|token|password)"
     r":[ \t]*(?P<value>\S[^\r\n]*)",
     re.I,
 )
-# Assignment forms such as "cookie=<secret>", "cookies=..." or "set-cookie=...".
-_COOKIE_ASSIGN = re.compile(
-    r"(?:(?<![A-Za-z0-9_-])|(?<=\\[rn]))(?:set[-_])?cookies?[ \t]*=[ \t]*",
+# Assignment forms such as "cookie=<secret>", "authorization=Basic <secret>"
+# or "token=<secret>".
+_CREDENTIAL_ASSIGN = re.compile(
+    r"(?:(?<![A-Za-z0-9_-])|(?<=\\[rn]))"
+    r"(?P<name>(?:set[-_])?cookies?|(?:proxy[-_])?authorization"
+    r"|(?:access[-_]|refresh[-_])?token)[ \t]*=[ \t]*",
     re.I,
 )
-_COOKIE_UNQUOTED = re.compile(r"[^\s,;]+(?:;[ \t]*[^\s,;]*)*")
+_ASSIGN_UNQUOTED = re.compile(r"[^\s,;]+(?:;[ \t]*[^\s,;]*)*")
+_AUTH_SCHEME_WORD = frozenset({"basic", "bearer", "digest", "negotiate", "token"})
 # A JSON escape of a letter, "-" or "_". An encoder writes those characters as
 # they are, so an escape among them can spell one of the names above.
 _ESCAPED_NAME = re.compile(r"\\u00(?:2d|5f|[46][1-9a-f]|[57][0-9a])", re.I)
@@ -287,7 +297,7 @@ def sanitize_websocket_text(text: str) -> str:
         return _FILTERED  # A serialized ASGI scope, not a standalone URL.
     text = _project_quoted_credentials(text)
     text = _HEADER_VALUE.sub(_project_header_value, text)
-    text = _project_cookie_assignments(text)
+    text = _project_credential_assignments(text)
     text = _project_bearer_forms(text)
     if "?" not in text and "%" not in text and "\\u003f" not in text.lower():
         return text
@@ -370,6 +380,19 @@ def _preceding_non_space(text: str, index: int) -> str:
     return text[cursor] if cursor >= 0 else ""
 
 
+def _starts_quoted_literal(text: str, pos: int) -> bool:
+    ch = text[pos]
+    if ch in ("'", '"') or text[pos : pos + 2] in ('\\"', "\\'"):
+        return True
+    return ch in "bBrRuU" and pos + 1 < len(text) and text[pos + 1] in "'\""
+
+
+def _is_filtered_token(token: str, closing: str = _CLOSING) -> bool:
+    if not token.startswith(_FILTERED):
+        return False
+    return not token[len(_FILTERED) :].strip(closing)
+
+
 def _project_quoted_credentials(text: str) -> str:
     """Project values following a quoted credential name in rendered text."""
     if not _CREDENTIAL_NAME.search(text):
@@ -396,13 +419,8 @@ def _project_quoted_credentials(text: str) -> str:
             parts.append(text[pos:])
             break
         ch = text[val_pos]
-        two = text[val_pos : val_pos + 2]
         quote: str = match["quote"]
-        if (
-            ch in ("'", '"')
-            or two in ('\\"', "\\'")
-            or (ch in "bBrRuU" and val_pos + 1 < length and text[val_pos + 1] in "'\"")
-        ):
+        if _starts_quoted_literal(text, val_pos):
             end, replacement = _consume_quoted_literal(text, val_pos, quote)
         elif ch in ("{", "[", "("):
             end, replacement = _consume_container_literal(text, val_pos, quote)
@@ -420,23 +438,22 @@ def _project_quoted_credentials(text: str) -> str:
 
 def _project_header_value(match: re.Match[str]) -> str:
     value: str = match["value"]
-    stripped = value.strip()
-    rest = stripped[len(_FILTERED) :]
-    if stripped.startswith(_FILTERED) and not rest.strip(_CLOSING):
+    if _is_filtered_token(value.strip()):
         return match[0]
     return match[0][: -len(value)] + _FILTERED
 
 
-def _project_cookie_assignments(text: str) -> str:
-    """Project values following ``cookie=``, ``cookies=`` or ``set-cookie=``."""
-    if "cookie" not in text.lower():
+def _project_credential_assignments(text: str) -> str:
+    """Project values following cookie=, authorization= and token= forms."""
+    lower = text.lower()
+    if not any(word in lower for word in ("cookie", "authorization", "token")):
         return text
     parts: list[str] = []
     pos = 0
     length = len(text)
     changed = False
     while pos < length:
-        match = _COOKIE_ASSIGN.search(text, pos)
+        match = _CREDENTIAL_ASSIGN.search(text, pos)
         if match is None:
             parts.append(text[pos:])
             break
@@ -445,23 +462,39 @@ def _project_cookie_assignments(text: str) -> str:
             parts.append(text[pos:])
             break
         ch = text[val_pos]
-        two = text[val_pos : val_pos + 2]
-        if (
-            ch in ("'", '"')
-            or two in ('\\"', "\\'")
-            or (ch in "bBrRuU" and val_pos + 1 < length and text[val_pos + 1] in "'\"")
-        ):
+        if _starts_quoted_literal(text, val_pos):
             end, replacement = _consume_quoted_literal(text, val_pos, ch)
-        elif ch in ("{", "[", "("):
+        elif ch in ("{", "[", "(") and not text.startswith(_FILTERED, val_pos):
             end, replacement = _consume_container_literal(text, val_pos, "'")
         else:
-            val_match = _COOKIE_UNQUOTED.match(text, val_pos)
+            val_match = _ASSIGN_UNQUOTED.match(text, val_pos)
             if val_match is None:
                 parts.append(text[pos:val_pos])
                 pos = val_pos
                 continue
             token: str = val_match[0]
             end = val_match.end()
+            if _is_filtered_token(token):
+                parts.append(text[pos:end])
+                pos = end
+                continue
+            name = match["name"].lower().replace("-", "_")
+            if (
+                name in ("authorization", "proxy_authorization")
+                and token.lower() in _AUTH_SCHEME_WORD
+            ):
+                ws_pos = end
+                while ws_pos < length and text[ws_pos] in (" ", "\t"):
+                    ws_pos += 1
+                if ws_pos > end and ws_pos < length:
+                    if _starts_quoted_literal(text, ws_pos):
+                        end, _ = _consume_quoted_literal(text, ws_pos, text[ws_pos])
+                        token = text[val_pos:end]
+                    else:
+                        next_match = _ASSIGN_UNQUOTED.match(text, ws_pos)
+                        if next_match is not None:
+                            end = next_match.end()
+                            token = text[val_pos:end]
             word = token.rstrip(_CLOSING)
             if (
                 word.endswith("\\")
@@ -474,6 +507,8 @@ def _project_cookie_assignments(text: str) -> str:
                 pos = end
                 continue
             tail = token[len(word) :]
+            if word.endswith(_FILTERED[:-1]) and tail.startswith("]"):
+                tail = tail[1:]
             if tail and tail[0] in ("'", '"') and tail[0] in word:
                 tail = ""
             replacement = _FILTERED + tail
@@ -492,6 +527,8 @@ def _project_bearer_strict(match: re.Match[str]) -> str:
         if token == replacement:
             return match[0]
         return match[0][: -len(token)] + replacement
+    if _is_filtered_token(token):
+        return match[0]
     word = token.rstrip(_CLOSING)
     if word.endswith("\\") and len(word) < len(token) and token[len(word)] in "'\"":
         word = word[:-1]
@@ -524,6 +561,10 @@ def _project_bearer_spaced(text: str) -> str:
             parts.append(replacement)
             if replacement != token:
                 changed = True
+            pos = match.end()
+            continue
+        if _is_filtered_token(token, _CLOSING + ".!?"):
+            parts.append(text[pos : match.end()])
             pos = match.end()
             continue
         word = token.rstrip(_CLOSING + ".!?")

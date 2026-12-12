@@ -1359,17 +1359,27 @@ def test_unclosed_container_literal_filters_remaining_lines(tmp_path):
     assert sanitize_websocket_text(handler.lines[0]) == handler.lines[0]
 
 
-def test_repeated_unclosed_containers_scale_linearly():
-    from tfc.logging.ws_privacy import sanitize_websocket_text
+def test_repeated_unclosed_containers_scale_linearly(monkeypatch):
+    from tfc.logging import ws_privacy
 
+    calls = 0
+    original = ws_privacy._consume_container_literal
+
+    def counting_consume(text, pos, key_quote):
+        nonlocal calls
+        calls += 1
+        return original(text, pos, key_quote)
+
+    monkeypatch.setattr(ws_privacy, "_consume_container_literal", counting_consume)
     repeated = "'cookie': {\n" * 20_000
 
     start = time.perf_counter()
-    cleaned = sanitize_websocket_text(repeated)
+    cleaned = ws_privacy.sanitize_websocket_text(repeated)
     elapsed = time.perf_counter() - start
 
     assert cleaned == "'cookie': '[Filtered]'"
-    assert elapsed < 5.0
+    assert calls == 1
+    assert elapsed < 10.0
 
 
 @pytest.mark.parametrize(
@@ -1412,9 +1422,12 @@ def test_credential_headers_filter_values_to_end_of_line(
     [
         "X-Secret-Key",
         "X-Auth-Token",
+        "X-Agentcc-Provider-Key",
         "token",
         "access_token",
+        "refresh_token",
         "api_key",
+        "apikey",
         "password",
     ],
 )
@@ -1436,9 +1449,12 @@ def test_additional_credential_headers_are_filtered(tmp_path, header):
     "key",
     [
         "X-Secret-Key",
+        "x-agentcc-provider-key",
         "token",
         "access_token",
+        "refresh_token",
         "api_key",
+        "apikey",
         "password",
         "x-auth-token",
     ],
@@ -1487,6 +1503,10 @@ def test_additional_quoted_credential_keys_are_filtered(tmp_path, key):
             f"upstream set_cookie=sid={MARKER}",
             "upstream set_cookie=[Filtered]",
         ),
+        (
+            f"upstream cookie=[Filtered]{MARKER}",
+            "upstream cookie=[Filtered]",
+        ),
     ],
 )
 def test_cookie_assignment_forms_are_filtered(tmp_path, message, expected):
@@ -1496,6 +1516,76 @@ def test_cookie_assignment_forms_are_filtered(tmp_path, message, expected):
 
     assert handler.lines[-1] == expected
     assert "cookie=" in handler.lines[-1]
+    assert MARKER not in handler.lines[-1]
+
+    logger.info(handler.lines[-1])
+    assert handler.lines[-1] == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected", "prefix"),
+    [
+        (
+            f"upstream authorization=Basic {MARKER}",
+            "upstream authorization=[Filtered]",
+            "authorization=",
+        ),
+        (
+            f"upstream authorization=Bearer {MARKER} status=401",
+            "upstream authorization=[Filtered] status=401",
+            "authorization=",
+        ),
+        (
+            f'upstream authorization="Basic {MARKER}"',
+            'upstream authorization="[Filtered]"',
+            "authorization=",
+        ),
+        (
+            f"upstream authorization={MARKER}",
+            "upstream authorization=[Filtered]",
+            "authorization=",
+        ),
+        (
+            f"upstream proxy-authorization=Basic {MARKER}",
+            "upstream proxy-authorization=[Filtered]",
+            "proxy-authorization=",
+        ),
+        (
+            f"upstream token={MARKER}",
+            "upstream token=[Filtered]",
+            "token=",
+        ),
+        (
+            f"upstream token='{MARKER}'",
+            "upstream token='[Filtered]'",
+            "token=",
+        ),
+        (
+            f"connect(token={MARKER}, host='a')",
+            "connect(token=[Filtered], host='a')",
+            "token=",
+        ),
+        (
+            f"upstream access_token={MARKER}",
+            "upstream access_token=[Filtered]",
+            "access_token=",
+        ),
+        (
+            f"upstream refresh_token={MARKER}",
+            "upstream refresh_token=[Filtered]",
+            "refresh_token=",
+        ),
+    ],
+)
+def test_authorization_and_token_assignment_forms_are_filtered(
+    tmp_path, message, expected, prefix
+):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(message)
+
+    assert handler.lines[-1] == expected
+    assert prefix in handler.lines[-1]
     assert MARKER not in handler.lines[-1]
 
     logger.info(handler.lines[-1])
@@ -1542,13 +1632,21 @@ def test_non_credential_token_count_keys_stay_unchanged(tmp_path):
     bare_repr = "{'prompt_tokens': 10, 'max_tokens': 20}"
     prefixed_repr = f"usage {bare_repr}"
     valid_json = '{"prompt_tokens": 10, "max_tokens": 20}'
+    assign_line = "usage max_tokens=4096 token_count=12"
 
     logger.info(bare_repr)
     logger.info(prefixed_repr)
     logger.info(valid_json)
     logger.info("usage %s", {"prompt_tokens": 10, "max_tokens": 20})
+    logger.info(assign_line)
 
-    assert handler.lines == [bare_repr, prefixed_repr, valid_json, prefixed_repr]
+    assert handler.lines == [
+        bare_repr,
+        prefixed_repr,
+        valid_json,
+        prefixed_repr,
+        assign_line,
+    ]
     assert handler.records[3].args == {"prompt_tokens": 10, "max_tokens": 20}
 
 
