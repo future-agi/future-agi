@@ -162,10 +162,7 @@ def redaction_values(
     from simulate.services.harness_credentials import decode_credential_file
 
     selected = [
-        str(value)
-        for source in (values, *more)
-        for value in source.values()
-        if value
+        str(value) for source in (values, *more) for value in source.values() if value
     ]
     for value in tuple(selected):
         credential_file = decode_credential_file(value)

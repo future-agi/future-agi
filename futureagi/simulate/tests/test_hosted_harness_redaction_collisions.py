@@ -59,9 +59,7 @@ class _Process:
     def create_session(self, session_id: str) -> None:
         return None
 
-    def execute_session_command(
-        self, session_id: str, request: Any
-    ) -> SimpleNamespace:
+    def execute_session_command(self, session_id: str, request: Any) -> SimpleNamespace:
         return SimpleNamespace(cmd_id="command-1")
 
     def get_session_command(
