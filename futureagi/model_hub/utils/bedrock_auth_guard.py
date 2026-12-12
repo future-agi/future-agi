@@ -24,7 +24,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
-from typing import Any
+from typing import Any, cast
 
 _bedrock_bearer_auth_active: ContextVar[bool] = ContextVar(
     "bedrock_bearer_auth_active",
@@ -109,7 +109,7 @@ def install_bedrock_bearer_auth_guard() -> None:
             return orig_get_credentials(self, *args, **kwargs)
 
         setattr(_guarded_get_credentials, _GUARD_ATTR, True)
-        BaseAWSLLM.get_credentials = _guarded_get_credentials
+        cast(Any, BaseAWSLLM).get_credentials = _guarded_get_credentials
 
     orig_completion = BedrockConverseLLM.completion
     if not getattr(orig_completion, _GUARD_ATTR, False):
@@ -133,4 +133,4 @@ def install_bedrock_bearer_auth_guard() -> None:
                 return orig_completion(self, *args, **kwargs)
 
         setattr(_guarded_completion, _GUARD_ATTR, True)
-        BedrockConverseLLM.completion = _guarded_completion
+        cast(Any, BedrockConverseLLM).completion = _guarded_completion
