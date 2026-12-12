@@ -332,7 +332,14 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 // OpenAI: [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}]
 // OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
+// OpenAI: [{"type":"file","file":{"file_data":"data:application/pdf;base64,...","filename":"..."}}]
 // Anthropic: [{"type":"text","text":"..."}, {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}]
+//
+//	[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"..."}}]
+//
+// A file part whose file_data is an inline data: URI for a PDF or an image maps
+// onto an Anthropic base64 document or image block (see inlineFileBlock). Any
+// other file part keeps the file_id handling.
 func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 	if len(content) == 0 {
 		return nil
@@ -350,8 +357,9 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			Format string `json:"format"`
 		} `json:"input_audio"`
 		File *struct {
-			FileID string `json:"file_id"`
-			Format string `json:"format"`
+			FileID   string `json:"file_id"`
+			FileData string `json:"file_data"`
+			Format   string `json:"format"`
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
@@ -394,7 +402,14 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			}
 			continue
 		case "file":
-			if p.File == nil || p.File.FileID == "" {
+			if p.File == nil {
+				continue
+			}
+			if block := inlineFileBlock(p.File.FileData, p.File.Format); block != nil {
+				blocks = append(blocks, *block)
+				continue
+			}
+			if p.File.FileID == "" {
 				continue
 			}
 			// file_id holds the URL; format holds the MIME type (e.g. "video/mp4").
@@ -409,6 +424,45 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 		}
 	}
 	return blocks
+}
+
+// inlineFileBlock maps a file part's inline file_data onto an Anthropic base64
+// source block: application/pdf becomes a document block and an image/* type
+// an image block. The media type comes from the data: URI, then the part's
+// format, then application/pdf. It returns nil when file_data is not a data:
+// URI with data, or names another media type, so the part keeps the file_id
+// handling.
+func inlineFileBlock(fileData, format string) *anthropicContentBlock {
+	if !strings.HasPrefix(fileData, "data:") {
+		return nil
+	}
+	mediaType, data := parseDataURI(fileData)
+	if data == "" {
+		return nil
+	}
+	if mediaType == "" {
+		mediaType = format
+	}
+	if mediaType == "" {
+		mediaType = "application/pdf"
+	}
+	var blockType string
+	switch {
+	case mediaType == "application/pdf":
+		blockType = "document"
+	case strings.HasPrefix(mediaType, "image/"):
+		blockType = "image"
+	default:
+		return nil
+	}
+	return &anthropicContentBlock{
+		Type: blockType,
+		Source: &imageSource{
+			Type:      "base64",
+			MediaType: mediaType,
+			Data:      data,
+		},
+	}
 }
 
 // convertImageToAnthropic converts an image URL (data URI or HTTP URL) to Anthropic image block.

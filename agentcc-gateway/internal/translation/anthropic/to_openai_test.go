@@ -528,3 +528,129 @@ func TestRequestToCanonical_InvalidJSON(t *testing.T) {
 		t.Error("expected error for invalid JSON")
 	}
 }
+
+// ─── Inline document blocks ──────────────────────────────────────────────────
+
+func TestRequestToCanonical_DocumentBase64(t *testing.T) {
+	body := []byte(`{
+		"model": "claude-3-5-sonnet-20241022",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "user",
+			"content": [
+				{"type": "text", "text": "Analyze this:"},
+				{"type": "document", "source": {
+					"type": "base64",
+					"media_type": "application/pdf",
+					"data": "JVBERi0xLjQK"
+				}}
+			]
+		}]
+	}`)
+
+	req, _, err := tr.RequestToCanonical(body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(req.Messages) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(req.Messages))
+	}
+
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+		File *struct {
+			FileID   string  `json:"file_id"`
+			FileData string  `json:"file_data"`
+			Filename string  `json:"filename"`
+			Format   *string `json:"format"`
+		} `json:"file"`
+	}
+	if err := json.Unmarshal(req.Messages[0].Content, &parts); err != nil {
+		t.Fatalf("failed to unmarshal content parts: %v", err)
+	}
+	if len(parts) != 2 {
+		t.Fatalf("expected 2 parts, got %d", len(parts))
+	}
+	if parts[0].Text != "Analyze this:" {
+		t.Errorf("text part lost: %+v", parts[0])
+	}
+	if parts[1].Type != "file" || parts[1].File == nil {
+		t.Fatalf("expected file part, got %+v", parts[1])
+	}
+	if parts[1].File.FileData != "data:application/pdf;base64,JVBERi0xLjQK" {
+		t.Errorf("FileData = %q, want the data URI", parts[1].File.FileData)
+	}
+	if parts[1].File.Filename != "document.pdf" {
+		t.Errorf("Filename = %q, want document.pdf", parts[1].File.Filename)
+	}
+	if parts[1].File.Format != nil {
+		t.Errorf("Format = %q, want no format field on an OpenAI file part", *parts[1].File.Format)
+	}
+	if parts[1].File.FileID != "" {
+		t.Errorf("FileID = %q, want empty for a base64-source document", parts[1].File.FileID)
+	}
+}
+
+func TestRequestToCanonical_DocumentOnlyTurnIsNotEmpty(t *testing.T) {
+	// A document-only user turn used to become the empty string, so the model
+	// answered as if nothing was attached.
+	body := []byte(`{
+		"model": "claude-3-5-sonnet-20241022",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "user",
+			"content": [{"type": "document", "source": {
+				"type": "base64",
+				"media_type": "application/pdf",
+				"data": "JVBERi0xLjQK"
+			}}]
+		}]
+	}`)
+
+	req, _, err := tr.RequestToCanonical(body)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var s string
+	if err := json.Unmarshal(req.Messages[0].Content, &s); err == nil {
+		t.Fatalf("document-only turn collapsed to the string %q", s)
+	}
+	var parts []map[string]any
+	if err := json.Unmarshal(req.Messages[0].Content, &parts); err != nil {
+		t.Fatalf("content is neither a string nor a parts array: %v", err)
+	}
+	if len(parts) != 1 || parts[0]["type"] != "file" {
+		t.Fatalf("expected the file part to survive, got %+v", parts)
+	}
+}
+
+func TestRequestToCanonical_DocumentWithInvalidBase64IsAnError(t *testing.T) {
+	// The data is not base64 in either alphabet, so the request is answered
+	// with an error instead of being forwarded, and the error does not repeat
+	// the document's data.
+	const data = "not base64 at all %%% secret-document-text"
+	body := []byte(`{
+		"model": "claude-3-5-sonnet-20241022",
+		"max_tokens": 64,
+		"messages": [{
+			"role": "user",
+			"content": [{"type": "document", "source": {
+				"type": "base64",
+				"media_type": "application/pdf",
+				"data": "` + data + `"
+			}}]
+		}]
+	}`)
+
+	_, _, err := tr.RequestToCanonical(body)
+	if err == nil {
+		t.Fatal("expected an error for a document whose data is not base64")
+	}
+	if !strings.Contains(err.Error(), "not valid base64") {
+		t.Errorf("error = %q, want it to say the document data is not valid base64", err)
+	}
+	if strings.Contains(err.Error(), "secret-document-text") {
+		t.Errorf("error repeats the document data: %q", err)
+	}
+}
