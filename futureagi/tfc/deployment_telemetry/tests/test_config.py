@@ -4,9 +4,10 @@ import pytest
 
 from tfc.deployment_telemetry.config import (
     detect_deployment_type,
+    get_event_flush_seconds,
     get_telemetry_interval_hours,
     get_telemetry_jitter_seconds,
-    get_event_flush_seconds,
+    get_telemetry_url,
     get_version,
     is_self_hosted_deployment,
     telemetry_is_disabled,
@@ -53,6 +54,24 @@ def test_telemetry_is_disabled(monkeypatch, do_not_track, analytics, legacy, exp
             monkeypatch.setenv(name, value)
 
     assert telemetry_is_disabled() is expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, "https://api.futureagi.com"),
+        ("", "https://api.futureagi.com"),
+        ("   ", "https://api.futureagi.com"),
+        ("https://example.com/", "https://example.com"),
+        ("https://example.com", "https://example.com"),
+    ],
+)
+def test_telemetry_url_empty_means_unset(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("FUTURE_AGI_TELEMETRY_URL", raising=False)
+    else:
+        monkeypatch.setenv("FUTURE_AGI_TELEMETRY_URL", raw)
+    assert get_telemetry_url() == expected
 
 
 @pytest.mark.parametrize("interval", [1, 2, 3, 4, 6, 8, 12, 24])
