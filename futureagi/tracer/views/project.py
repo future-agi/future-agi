@@ -9,14 +9,16 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.services.organization_access import is_organization_admin
 from accounts.utils import get_request_organization
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
+from tfc.permissions.utils import is_workspace_admin
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -365,6 +367,22 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _soft_delete_projects(self, projects, project_type):
         soft_delete_projects(projects, project_type)
 
+    def _can_delete_observe_projects(self) -> bool:
+        """Org admins, or admins of the request's own workspace, as in the UI role matrix."""
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is None:
+            return is_organization_admin(
+                self.request.user, self._request_organization()
+            )
+        return is_workspace_admin(self.request.user, workspace)
+
+    def _ensure_can_delete(self, projects: models.QuerySet) -> None:
+        if (
+            projects.filter(trace_type="observe").exists()
+            and not self._can_delete_observe_projects()
+        ):
+            raise PermissionDenied("Only admins can delete Observe projects.")
+
     def _invalidate_pii_cache(self, project: Project, names: Iterable[str]) -> None:
         """Clear the PII setting cached for each name of *project* on commit."""
         try:
@@ -431,6 +449,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         ):
             raise ValidationError({"name": [RESERVED_PROJECT_NAME_MESSAGE]})
         previous_trace_type = serializer.instance.trace_type
+        next_trace_type = serializer.validated_data.get(
+            "trace_type", previous_trace_type
+        )
+        if (
+            previous_trace_type == "observe"
+            and next_trace_type != "observe"
+            and not self._can_delete_observe_projects()
+        ):
+            raise PermissionDenied("Only admins can change an Observe project's type.")
         instance = serializer.save()
         if instance.trace_type != previous_trace_type:
             # The collector caches each project's trace_type; drop it on commit,
@@ -604,6 +631,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not project_ids:
                 return self._gm.bad_request(get_error_message("PROJECT_ID_REQUIRED"))
             projects = self._project_scope_queryset().filter(id__in=project_ids)
+            self._ensure_can_delete(projects)
             if projects.exists():
                 self._soft_delete_projects(projects, project_type)
 
@@ -614,6 +642,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the project: {str(e)}")
 
@@ -622,16 +652,16 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @validated_request(
         responses={
             400: ApiErrorResponseSerializer,
+            403: ApiErrorResponseSerializer,
             404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
         }
     )
     def destroy(self, request, *args, **kwargs):
         project = self.get_object()
-        self._soft_delete_projects(
-            self._project_scope_queryset().filter(id=project.id),
-            project.trace_type,
-        )
+        projects = self._project_scope_queryset().filter(id=project.id)
+        self._ensure_can_delete(projects)
+        self._soft_delete_projects(projects, project.trace_type)
         return self._gm.success_response("Successfully deleted the project")
 
     @action(detail=False, methods=["post"])
