@@ -1,8 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  experimentRunRead,
-  experimentRunTracesList,
-} from "src/generated/api-contracts/api";
+import * as generatedApi from "src/generated/api-contracts/api";
+const experimentRunRead = (...args) => {
+  if (typeof generatedApi.experimentRunRead !== "function") {
+    throw new Error("Endpoint experimentRunRead is not available in this backend contract.");
+  }
+  return generatedApi.experimentRunRead(...args);
+};
+const experimentRunTracesList = (...args) => {
+  if (typeof generatedApi.experimentRunTracesList !== "function") {
+    throw new Error("Endpoint experimentRunTracesList is not available in this backend contract.");
+  }
+  return generatedApi.experimentRunTracesList(...args);
+};
 
 // One experiment run (SRV-3) and its traces, joined by run id:
 // GET /model-hub/experiment-runs/{run_id}/ and .../traces/. An SDK run's
