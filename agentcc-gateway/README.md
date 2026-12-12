@@ -580,7 +580,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Embeddings &amp; Rerank</b></td>
 <td><code>POST /v1/embeddings</code><br><code>POST /v1/rerank</code></td>
-<td>OpenAI, Cohere, Voyage, Jina; text + image embeddings; batch mode</td>
+<td>OpenAI, Cohere, Voyage, Jina, TwelveLabs Marengo (512-dim, text input); text + image embeddings; batch mode</td>
 </tr>
 <tr>
 <td><b>Decisions</b></td>
@@ -952,7 +952,9 @@ Call the gateway in one format, route to a different upstream. Translator packag
 | `translation/anthropic` | OpenAI ↔ Anthropic — `cache_control` blocks, tool_use / tool_result blocks, `finish_reason` mapping |
 | `translation/gemini` | OpenAI ↔ Gemini — multi-part content, `finish_reason` mapping |
 
-Azure OpenAI, Bedrock, Cohere, and Vertex AI are handled as **native provider packages** (not translators) — the gateway speaks each one directly via its package under [`internal/providers/`](./internal/providers/), preserving SigV4 signing, Azure deployment-name routing, and similar provider-specifics.
+Azure OpenAI, Bedrock, Cohere, TwelveLabs, and Vertex AI are handled as **native provider packages** (not translators) — the gateway speaks each one directly via its package under [`internal/providers/`](./internal/providers/), preserving SigV4 signing, Azure deployment-name routing, TwelveLabs video-understanding/embedding calls, and similar provider-specifics.
+
+The TwelveLabs package (`api_format: "twelvelabs"`) is opt-in and brings **video models** under the same OpenAI-compatible surfaces: **Pegasus** answers questions about a video (passed as a public URL or asset id) through `/v1/chat/completions`, and **Marengo** serves 512-dim embeddings for text input through `/v1/embeddings`, in the same space as Marengo's video embeddings. See [`config.example.yaml`](./config.example.yaml) for setup; API keys come from [twelvelabs.io](https://twelvelabs.io).
 
 ### 🔒 Secrets resolution
 
