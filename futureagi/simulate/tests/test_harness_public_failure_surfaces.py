@@ -774,7 +774,12 @@ def test_gateway_exit_78_tool_not_bound_renders_public_failure_and_summary(
         max_artifact_bytes=1024,
         deadline_at=deadline,
         scenario_count=1,
-        payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
+        payload={
+            "source": {"kind": "git", "url": "https://github.com/acme/bot"},
+            "agent": {"connector": "chat"},
+            "runtime": {"max_duration_seconds": 600, "parallelism": 1},
+            "metadata": {},
+        },
     )
     attempt = HostedHarnessAttempt.objects.create(
         job=job,
@@ -847,9 +852,12 @@ def test_gateway_exit_78_tool_not_bound_renders_public_failure_and_summary(
     assert "src/tools.ts:12" in pub["message"]
     assert "start the agent on your own machine" not in pub["message"].lower()
 
-    serialized = serialize_job(job, audience="customer")
-    assert serialized["status"]["public_failure"]["code"] == "tool_not_bound"
-    summary = serialized["status"]["failure_summary"]
+    customer_serialized = serialize_job(job, audience="customer")
+    assert customer_serialized["status"]["public_failure"]["code"] == "tool_not_bound"
+    assert customer_serialized["status"]["failure_summary"] is None
+
+    staff_serialized = serialize_job(job, audience="staff")
+    summary = staff_serialized["status"]["failure_summary"]
     assert summary is not None
     assert summary["owner"] == "agent_code"
     assert "Supported agents" in summary["action_hint"]

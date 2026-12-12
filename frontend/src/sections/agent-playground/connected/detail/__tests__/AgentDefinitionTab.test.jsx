@@ -1021,6 +1021,28 @@ describe("AgentDefinitionTab", () => {
     expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
     unmount();
 
+    // Also when tool_binding is explicitly null
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          ...STORED_AGENT,
+          agent: {
+            ...STORED_AGENT.agent,
+            extension: { tool_binding: null },
+          },
+        },
+      },
+    );
+    const { unmount: unmountNull } = renderAt(CODE_AGENT_DETAIL);
+    expect(await screen.findByText("Tools · 2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: /create_guest_rider|get_saved_places/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/can't be bound to the test world/i)).toBeNull();
+    unmountNull();
+
     // Also when tool_binding is absent
     serve(
       CODE_AGENT_DETAIL,

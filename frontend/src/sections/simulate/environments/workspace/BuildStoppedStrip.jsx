@@ -327,7 +327,7 @@ export default function BuildStoppedStrip({
               )}
               {(showWhatWeSupport || showToolShapes) && (
                 <Link
-                  href={C.whatWeSupportHref}
+                  href={showToolShapes ? C.toolShapesHref : C.whatWeSupportHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   underline="hover"

@@ -1,7 +1,10 @@
 import { frameworkLabel } from "../../connect/frameworkLabels";
 import { isLiveKitProvider } from "src/sections/agents/constants";
+import { TOOL_SHAPES_DOCS_HREF } from "src/sections/simulate/environments/workspace/workspace.constants";
 import { humanize, sourceLabel } from "../connectedAgentLabels";
 import { FLOW_NOT_DESCRIBED } from "./agentFlow";
+
+export { TOOL_SHAPES_DOCS_HREF };
 
 // Rows for the Definition cards. Each row is { label, value } or
 // { label, items }; `mono` and `multiline` shape how the value reads.
@@ -216,9 +219,6 @@ const modelRow = ({ kind, model, extension }) => {
   };
 };
 
-export const TOOL_SHAPES_DOCS_HREF =
-  "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes";
-
 const toolBindingFlags = (agent) => {
   const entries = agent?.extension?.tool_binding?.tools;
   if (!Array.isArray(entries)) return {};
@@ -246,9 +246,6 @@ const toolsRowOf = (agent) => {
   };
   if (Object.keys(flags).length > 0) {
     row.flags = flags;
-    if (agent.extension?.framework?.name) {
-      row.framework = agent.extension.framework.name;
-    }
   }
   return row;
 };

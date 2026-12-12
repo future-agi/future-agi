@@ -224,7 +224,6 @@ export default function AgentDetails({
   onStep,
   isFullscreen,
   toolFlags,
-  framework,
 }) {
   return (
     <Box
@@ -328,10 +327,7 @@ export default function AgentDetails({
                       {tool}
                     </Typography>
                     {toolFlags?.[tool] && (
-                      <ToolBindingFlag
-                        flag={toolFlags[tool]}
-                        framework={framework}
-                      />
+                      <ToolBindingFlag flag={toolFlags[tool]} />
                     )}
                   </Box>
                 ))}
@@ -412,5 +408,4 @@ AgentDetails.propTypes = {
   onStep: PropTypes.func.isRequired,
   isFullscreen: PropTypes.bool,
   toolFlags: PropTypes.object,
-  framework: PropTypes.string,
 };

@@ -106,25 +106,8 @@ EXPECTED_SHAPE: Mapping[str, str] = {
         "Define each Python tool as a module-level function, class method, "
         "or serve it over HTTP."
     ),
-    "node": ("Export each Node/TypeScript tool at module level or serve it over HTTP."),
-    "javascript": (
-        "Export each Node/TypeScript tool at module level or serve it over HTTP."
-    ),
-    "typescript": (
-        "Export each Node/TypeScript tool at module level or serve it over HTTP."
-    ),
-    "omega": (
-        "Export each Omega tool at module level (for example, "
-        "export const myTool = defineTool(...)) or serve it over HTTP."
-    ),
+    "node": "Export each Node/TypeScript tool at module level or serve it over HTTP.",
     "default": "Define each tool at module level or serve it over HTTP.",
-}
-
-_EXPECTED_SHAPE_ALIASES: Mapping[str, str] = {
-    "nodejs": "node",
-    "js": "javascript",
-    "ts": "typescript",
-    "py": "python",
 }
 
 # ALK diagnostics.RepairOwner values (src/fi/alk/harness/diagnostics.py:36-44).
@@ -485,22 +468,23 @@ def _validate_tool_entry(item: Any) -> GuestToolBinding | None:
         return None
     if not isinstance(binding, str) or binding not in TOOL_BINDING_CODES:
         return None
-    raw_path = item.get("path")
-    path: str | None = None
-    if raw_path is not None:
-        if (
-            not isinstance(raw_path, str)
-            or not _is_valid_relative_path(raw_path)
-            or _contains_secret_pattern(raw_path)
-        ):
-            return None
-        path = raw_path
     raw_line = item.get("line")
     line: int | None = None
     if raw_line is not None:
         if not isinstance(raw_line, int) or not _is_valid_line(raw_line):
             return None
         line = raw_line
+    raw_path = item.get("path")
+    path: str | None = None
+    if raw_path is not None:
+        if not isinstance(raw_path, str):
+            return None
+        if _is_valid_relative_path(raw_path) and not _contains_secret_pattern(raw_path):
+            path = raw_path
+        else:
+            # Strip paths that fail _SAFE_PATH_RE (e.g. scoped npm packages, route
+            # groups, or >128-char paths) without dropping the tool name or binding.
+            line = None
     return GuestToolBinding(
         name=name,
         binding=binding,
@@ -622,6 +606,9 @@ def _parse_v2_reason(
                     candidates.append(canonical_lang)
             elif code == "runtime_env_var_missing":
                 if _is_valid_env_name(item):
+                    candidates.append(item)
+            elif code == "tool_not_bound":
+                if _is_valid_relative_path(item):
                     candidates.append(item)
             else:
                 if not _is_valid_relative_path(item):
@@ -910,14 +897,7 @@ def _expected_shape_for(
     tools: Sequence[Mapping[str, Any]],
     *,
     path: str | None = None,
-    language: str | None = None,
 ) -> str:
-    if isinstance(language, str) and language.strip():
-        key = _EXPECTED_SHAPE_ALIASES.get(
-            language.strip().lower(), language.strip().lower()
-        )
-        if key in EXPECTED_SHAPE:
-            return EXPECTED_SHAPE[key]
     paths = [
         item["path"]
         for item in tools
@@ -927,10 +907,10 @@ def _expected_shape_for(
         paths.append(path)
     for item_path in paths:
         lower = item_path.lower()
-        if lower.endswith((".ts", ".tsx", ".mts", ".cts")):
-            return EXPECTED_SHAPE["typescript"]
-        if lower.endswith((".js", ".jsx", ".mjs", ".cjs")):
-            return EXPECTED_SHAPE["javascript"]
+        if lower.endswith(
+            (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+        ):
+            return EXPECTED_SHAPE["node"]
         if lower.endswith(".py"):
             return EXPECTED_SHAPE["python"]
     for item in tools:
@@ -961,7 +941,6 @@ def render_code_sentence(
         shape = _expected_shape_for(
             tools if isinstance(tools, list) else (),
             path=safe_fields.get("path"),
-            language=language,
         )
         if isinstance(tools, list) and tools:
             rendered_items: list[str] = []
@@ -970,9 +949,9 @@ def render_code_sentence(
                 tpath = entry.get("path")
                 tline = entry.get("line")
                 if tpath and tline is not None:
-                    detail = f"{words} at {tpath}:{tline}"
+                    detail = f"{words}; {tpath}:{tline}"
                 elif tpath:
-                    detail = f"{words} in {tpath}"
+                    detail = f"{words}; {tpath}"
                 else:
                     detail = words
                 rendered_items.append(f"{entry['name']} ({detail})")

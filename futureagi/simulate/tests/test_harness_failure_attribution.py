@@ -1178,15 +1178,13 @@ class TestToolNotBoundAttribution:
         assert pub["attribution"] == "user_actionable"
         assert pub["code"] == "tool_not_bound"
         assert "verify_requester" in pub["message"]
-        assert BINDING_WORDS["factory_created"] in pub["message"]
-        assert "src/tools.ts:12" in pub["message"]
+        assert f"{BINDING_WORDS['factory_created']}; src/tools.ts:12" in pub["message"]
         assert "get_leave_balance" in pub["message"]
-        assert BINDING_WORDS["not_module_level"] in pub["message"]
-        assert "src/tools.ts:28" in pub["message"]
-        assert EXPECTED_SHAPE["typescript"] in pub["message"]
+        assert f"{BINDING_WORDS['not_module_level']}; src/tools.ts:28" in pub["message"]
+        assert EXPECTED_SHAPE["node"] in pub["message"]
         assert "start the agent on your own machine" not in pub["message"].lower()
 
-        # Python and Omega shapes are selectable via path/binding or explicit language
+        # Python shape is chosen by .py path or Python-only binding codes
         py_msg = render_code_sentence(
             "tool_not_bound",
             {
@@ -1201,12 +1199,98 @@ class TestToolNotBoundAttribution:
             },
         )
         assert EXPECTED_SHAPE["python"] in py_msg
-        omega_msg = render_code_sentence(
-            "tool_not_bound",
-            {"tools": [{"name": "verify_requester", "binding": "factory_created"}]},
-            language="omega",
+
+    @pytest.mark.parametrize(
+        "unsafe_path",
+        [
+            "packages/@acme/hr/src/tools.ts",
+            "src/app/(agents)/tools.ts",
+            "a/" * 72 + "tools.ts",
+            "../etc/passwd",
+        ],
+        ids=["scoped_npm", "next_route_group", "over_128_chars", "traversal"],
+    )
+    def test_alk_payload_with_non_safe_path_strips_path_and_line_but_keeps_tools_and_reason(
+        self, unsafe_path
+    ):
+        from simulate.services.harness_failure_attribution import (
+            BINDING_WORDS,
+            EXPECTED_SHAPE,
+            GuestToolBinding,
+            public_failure_for_dict,
         )
-        assert EXPECTED_SHAPE["omega"] in omega_msg
+
+        # Matches ALK's build_failure_cause_payload shape where the same path sits in
+        # reason.candidates, evidence, and tools.
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {
+                    "code": "tool_not_bound",
+                    "owner": "source",
+                    "candidates": [unsafe_path],
+                },
+                "evidence": [{"path": unsafe_path, "line": 12}],
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": unsafe_path,
+                        "line": 12,
+                    },
+                    {
+                        "name": "get_leave_balance",
+                        "binding": "factory_created",
+                        "path": unsafe_path,
+                        "line": 28,
+                    },
+                ],
+                "kit_version": "1.5.0",
+            }
+        ).encode("utf-8")
+
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.candidates == ()
+        assert rec.evidence == ()
+        assert rec.tools == (
+            GuestToolBinding(
+                name="verify_requester",
+                binding="factory_created",
+                path=None,
+                line=None,
+            ),
+            GuestToolBinding(
+                name="get_leave_balance",
+                binding="factory_created",
+                path=None,
+                line=None,
+            ),
+        )
+
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        attempt = SimpleNamespace(
+            failure_attribution=verdict.attribution,
+            incident_ref=None,
+            terminal_failure={
+                "public_code": verdict.code,
+                "public_fields": verdict.fields,
+                "evidence_source": verdict.evidence_source,
+            },
+        )
+        pub = public_failure_for_dict({}, attempt=attempt)
+        assert pub is not None
+        assert "verify_requester" in pub["message"]
+        assert "get_leave_balance" in pub["message"]
+        assert BINDING_WORDS["factory_created"] in pub["message"]
+        assert unsafe_path not in pub["message"]
+        assert EXPECTED_SHAPE["default"] in pub["message"]
 
     @pytest.mark.parametrize(
         "bad_tools",
@@ -1221,7 +1305,7 @@ class TestToolNotBoundAttribution:
                 {
                     "name": "good_tool",
                     "binding": "factory_created",
-                    "path": "../etc/passwd",
+                    "path": 123,
                     "line": 1,
                 }
             ],

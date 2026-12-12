@@ -307,7 +307,11 @@ def _shown_tool_binding(
     raw_tools = part.get("tools")
     if not isinstance(raw_tools, list):
         return None
-    from simulate.services.harness_failure_attribution import TOOL_BINDING_CODES
+    from simulate.services.harness_failure_attribution import (
+        TOOL_BINDING_CODES,
+        _is_valid_line,
+        _is_valid_relative_path,
+    )
 
     allowed_names = frozenset(stored_tool_names)
     shown: list[dict[str, Any]] = []
@@ -323,19 +327,15 @@ def _shown_tool_binding(
             continue
         path = entry.get("path")
         line = entry.get("line")
+        valid_path = path if _is_valid_relative_path(path) else None
+        valid_line = line if valid_path is not None and _is_valid_line(line) else None
         seen.add(name)
         shown.append(
             {
                 "name": name,
                 "binding": binding,
-                "path": path if isinstance(path, str) and path else None,
-                "line": (
-                    line
-                    if isinstance(line, int)
-                    and not isinstance(line, bool)
-                    and line >= 1
-                    else None
-                ),
+                "path": valid_path,
+                "line": valid_line,
             }
         )
     if not shown:

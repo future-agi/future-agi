@@ -531,8 +531,8 @@ def test_tool_binding_is_projected_and_filtered_for_source_agents(version):
                     {
                         "name": "get_leave_balance",
                         "binding": "bound",
-                        "path": "",
-                        "line": 0,
+                        "path": "../etc/passwd",
+                        "line": 2_000_000,
                     },
                     {
                         "name": "unknown_tool",

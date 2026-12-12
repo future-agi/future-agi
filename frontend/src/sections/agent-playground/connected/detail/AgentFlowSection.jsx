@@ -27,7 +27,6 @@ function FlowSplitView({
   onExpand,
   isFullscreen,
   toolFlags,
-  framework,
 }) {
   return (
     <Box
@@ -84,7 +83,6 @@ function FlowSplitView({
           onStep={onStep}
           isFullscreen={isFullscreen}
           toolFlags={toolFlags}
-          framework={framework}
         />
       </Box>
     </Box>
@@ -103,15 +101,9 @@ FlowSplitView.propTypes = {
   onExpand: PropTypes.func,
   isFullscreen: PropTypes.bool,
   toolFlags: PropTypes.object,
-  framework: PropTypes.string,
 };
 
-export default function AgentFlowSection({
-  behaviour,
-  gaps,
-  toolFlags,
-  framework,
-}) {
+export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
   const flow = useMemo(
     () => buildAgentFlow(behaviour, gaps),
     [behaviour, gaps],
@@ -240,7 +232,6 @@ export default function AgentFlowSection({
           onExpand={() => setFullscreen(true)}
           isFullscreen={false}
           toolFlags={toolFlags}
-          framework={framework}
         />
       </Card>
 
@@ -284,7 +275,6 @@ export default function AgentFlowSection({
             onToggleDirection={handleToggleDirection}
             isFullscreen
             toolFlags={toolFlags}
-            framework={framework}
           />
         </DialogContent>
       </ClosableDialog>
@@ -296,5 +286,4 @@ AgentFlowSection.propTypes = {
   behaviour: PropTypes.array.isRequired,
   gaps: PropTypes.array,
   toolFlags: PropTypes.object,
-  framework: PropTypes.string,
 };

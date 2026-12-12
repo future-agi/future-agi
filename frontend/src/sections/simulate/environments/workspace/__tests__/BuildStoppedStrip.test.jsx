@@ -54,7 +54,7 @@ describe("BuildStoppedStrip attribution rendering", () => {
     const supportLink = screen.getByRole("link", { name: "What we support" });
     expect(supportLink).toHaveAttribute(
       "href",
-      "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
+      "https://docs.futureagi.com/docs/environments/reference/supported-agents",
     );
   });
 

@@ -109,10 +109,7 @@ function DefinitionRow({ row }) {
                   {item}
                 </Typography>
                 {row.flags?.[item] && (
-                  <ToolBindingFlag
-                    flag={row.flags[item]}
-                    framework={row.framework}
-                  />
+                  <ToolBindingFlag flag={row.flags[item]} />
                 )}
               </Box>
             ))}
@@ -560,7 +557,6 @@ export default function AgentDefinitionTab() {
               behaviour={flowRow.flow.behaviour}
               gaps={flowRow.flow.gaps}
               toolFlags={toolsRow?.flags}
-              framework={toolsRow?.framework}
             />
           )}
           {toolsRow && !isEmptyRow(toolsRow) && (

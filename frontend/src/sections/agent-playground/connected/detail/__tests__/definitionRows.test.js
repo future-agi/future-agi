@@ -631,10 +631,9 @@ describe("storedAgentRows", () => {
         line: 12,
       },
     });
-    expect(rows["Tools · 2"].framework).toBe("omega");
   });
 
-  it("omits flags when every tool is bound or tool_binding is absent", () => {
+  it("omits flags when every tool is bound or tool_binding is null or absent", () => {
     const allBound = byLabel(
       storedAgentRows({
         ...details,
@@ -661,7 +660,17 @@ describe("storedAgentRows", () => {
         },
       }),
     );
+    const nullBinding = byLabel(
+      storedAgentRows({
+        ...details,
+        agent: {
+          ...details.agent,
+          extension: { tool_binding: null },
+        },
+      }),
+    );
     expect(allBound["Tools · 2"].flags).toBeUndefined();
+    expect(nullBinding["Tools · 2"].flags).toBeUndefined();
     expect(byLabel(storedAgentRows(details))["Tools · 2"].flags).toBeUndefined();
   });
 });
