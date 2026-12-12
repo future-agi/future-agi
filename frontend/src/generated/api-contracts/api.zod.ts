@@ -68303,6 +68303,17 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
       "checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists.",
     ),
   failure: zod.union([zod.object({}).passthrough(), zod.null()]),
+  retry: zod
+    .union([
+      zod
+        .object({})
+        .passthrough()
+        .describe(
+          "For a failed adaptation: the request that starts it again (POST harness-adaptations/ with a new idempotency_key). Null otherwise.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
   composition_id: zod.union([zod.string().uuid(), zod.null()]),
   recovery: zod
     .union([
@@ -91812,6 +91823,14 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin = 0;
 
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionRequestedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionRunningMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackByMinOne = 0;
+
 export const simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin = 0;
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin = 0;
@@ -91914,13 +91933,67 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .number()
     .min(simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin)
     .describe(
-      "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
+      "Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.",
     ),
   scenario_keys: zod
     .array(zod.string().min(1))
     .optional()
     .describe(
-      "The scenarios a run of the split would run, in suite order; absent without a split.",
+      "The scenarios a split or ready-release run would run, in suite order.",
+    ),
+  selection: zod
+    .object({
+      requested: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunPlanResponseSelectionRequestedMin,
+        ),
+      running: zod
+        .number()
+        .min(simulateApiHarnessEnvironmentsRunPlanResponseSelectionRunningMin),
+      held_back: zod.object({
+        count: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackCountMin,
+          ),
+        keys: zod.array(zod.string().min(1)),
+        truncated: zod.boolean(),
+        names: zod
+          .record(zod.string(), zod.string().min(1))
+          .describe(
+            "Each listed case's current name, by its key; a case without one is shown by its key.",
+          ),
+        by: zod
+          .record(
+            zod.string(),
+            zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackByMinOne,
+              ),
+          )
+          .describe(
+            "Held-back cases per row that held them: a readiness row, worker:<id>, worker_limits, scenario_dropped, no_world_door, or a lifecycle row (not_validated, not_active, proof_failed, tool_not_on_agent, scenario_archived, and unreadable for a case whose cited seed records could not be read just now).",
+          ),
+        by_key: zod
+          .record(zod.string(), zod.string().min(1))
+          .optional()
+          .describe(
+            "The row each listed case is counted under in `by`, by its key; its words are in `reasons`.",
+          ),
+        reason_by_key: zod
+          .record(zod.string(), zod.string().min(1))
+          .optional()
+          .describe(
+            "Each listed case's own reason, by its key, where its lifecycle gives one (not validated, not active, proof failed, archived, seed records unread): show it for that case instead of the row's `reasons`.",
+          ),
+      }),
+      reasons: zod.record(zod.string(), zod.string().min(1)),
+    })
+    .optional()
+    .describe(
+      "For ready-release environments, runnable cases and the binding proof's held-back reasons.",
     ),
   trials: zod.number().describe("Trials per scenario, as asked."),
   calls: zod
@@ -102234,6 +102307,11 @@ export const SimulateApiHarnessReleasesCustomizeContinueCustomizationBody =
 the cases that pairing can measure. Nothing is built.
  */
 export const simulateApiHarnessReleasesFitBodyRetryReadingDefault = false;
+export const simulateApiHarnessReleasesFitBodyProgressIdMax = 64;
+
+export const simulateApiHarnessReleasesFitBodyProgressIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,64}$",
+);
 
 export const SimulateApiHarnessReleasesFitBody = zod.object({
   suite_id: zod.string().uuid(),
@@ -102242,6 +102320,15 @@ export const SimulateApiHarnessReleasesFitBody = zod.object({
     .boolean()
     .default(simulateApiHarnessReleasesFitBodyRetryReadingDefault),
   pairing: zod.record(zod.string(), zod.string().min(1)).optional(),
+  progress_id: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessReleasesFitBodyProgressIdMax)
+    .regex(simulateApiHarnessReleasesFitBodyProgressIdRegExp)
+    .optional()
+    .describe(
+      "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.",
+    ),
 });
 
 export const SimulateApiHarnessReleasesFitResponse = zod.object({
@@ -165031,4 +165118,31 @@ export const ApiPublicProjectsListResponse = zod.object({
       name: zod.string().min(1),
     }),
   ),
+});
+
+/**
+ * Where a fit asked with this `progress_id` has got, step by step, while it runs: the
+step under way, how many are finished, and the step that failed and why. Every step is
+pending until the fit starts.
+ */
+export const SimulateApiHarnessReleasesFitFitProgressParams = zod.object({
+  progress_id: zod.string(),
+});
+
+export const SimulateApiHarnessReleasesFitFitProgressResponse = zod.object({
+  steps: zod.array(
+    zod.object({
+      key: zod.enum(["agent", "map", "count"]),
+      label: zod.string().min(1),
+      state: zod.enum(["pending", "running", "done", "skipped", "failed"]),
+      detail: zod
+        .string()
+        .min(1)
+        .describe("What the step found, or why it failed."),
+    }),
+  ),
+  done: zod.number(),
+  total: zod.number(),
+  current: zod.string().min(1),
+  failed: zod.boolean(),
 });

@@ -326,7 +326,11 @@ export default function RunDialog({
     scenarioPick.pending ||
     readiness.isPlaceholderData ||
     plan.isPlaceholderData;
-  const selection = selectionSettled ? readiness.data?.selection : null;
+  const selection = selectionSettled
+    ? env?.composition
+      ? plan.data?.selection
+      : readiness.data?.selection
+    : null;
   const readyView = useMemo(
     () => (readiness.data ? readinessView(readiness.data) : null),
     [readiness.data],
@@ -418,7 +422,7 @@ export default function RunDialog({
       : 0;
   if (!blocked && pickedCount)
     blocked = runsProblem(
-      Math.max(0, pickedCount - dropped),
+      selection?.running ?? Math.max(0, pickedCount - dropped),
       effectiveTrials,
       maxRuns,
     );
@@ -546,7 +550,7 @@ export default function RunDialog({
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     const submitted = [
       picks,
-      runIds,
+      env?.composition ? plan.data?.scenario_keys ?? runIds : runIds,
       canPinRuns ? selected : picks,
       seedValue,
       runSplit,
@@ -830,7 +834,7 @@ export default function RunDialog({
           disabled={submitting}
           serverError={limitServerError}
         />
-        {!versioned && heldNotes}
+        {!authored && heldNotes}
         {checklist && (
           <ScenarioChecklist
             members={listed}

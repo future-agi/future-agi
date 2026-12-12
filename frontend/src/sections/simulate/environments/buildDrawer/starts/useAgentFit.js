@@ -57,5 +57,8 @@ export function useFit(choice) {
       query.isError && fitStillReading(query.error, query.errorUpdateCount),
     error: query.isError ? query.error : null,
     retry: query.retryReading,
+    // Where the fit has got while it runs, step by step (`AdaptProgress`).
+    progress: query.progress,
+    running: Boolean(query.isFetching && !query.isPlaceholderData),
   };
 }

@@ -1,8 +1,10 @@
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { officialBenchmarkScoreFromApi } from "src/api/harness/publicBenchmarks.adapters";
 
 // Released environments, adaptation and run reports (environment-releases.md §7.5-§7.7).
@@ -110,13 +112,28 @@ export const getHarnessRunReport = async (id, runId, baseline) =>
     )
   ).data;
 
-// Takes `{suite_id, agent_version_id, pairing}` and answers how the agent fits the suite: its
+// Takes `{suite_id, agent_version_id, pairing, progress_id?}` and answers how the agent fits the suite: its
 // tools paired with the world's and the cases that pairing measures. Older code agents
 // may first need a billed sandbox reading; this does not build an environment.
 export const fitHarnessRelease = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-releases/fit/"), payload))
     .data;
 
+// Where a fit asked with `progress_id` has got: `{steps: [{key, label, state, detail}], done,
+// total, current, failed}`. Every step is pending until the fit starts.
+export const getHarnessFitProgress = async (progressId) =>
+  (
+    await axios.get(
+      apiPath("/simulate/api/harness-releases/fit/progress/{progress_id}/", {
+        progress_id: progressId,
+      }),
+    )
+  ).data;
+
+const FIT_PROGRESS_POLL_MS = 400;
+
+// A code agent's tools are read from its code a few minutes after it connects; until then the
+// fit refuses with this code, so it's asked again for up to 10 minutes.
 // Stop automatic polling after ten minutes; an explicit Retry starts a new wait.
 const FIT_READ_POLL_MS = 10000;
 const FIT_READ_POLLS = 60;
@@ -125,6 +142,7 @@ export const fitStillReading = (error, errorCount) =>
   errorCount < FIT_READ_POLLS;
 
 export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
+  const [progressId, setProgressId] = useState(null);
   const retryRequest = useRef(null);
   const pollStart = useRef({ key: null, count: 0 });
   const choice = `${suiteId}:${agentVersionId}`;
@@ -137,9 +155,12 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
     queryFn: () => {
       const retryReading = retryRequest.current === choice;
       if (retryReading) retryRequest.current = null;
+      const id = harnessIdempotencyKey();
+      setProgressId(id);
       return fitHarnessRelease({
         suite_id: suiteId,
         agent_version_id: agentVersionId,
+        progress_id: id,
         ...(pairing ? { pairing } : {}),
         ...(retryReading ? { retry_reading: true } : {}),
       });
@@ -156,13 +177,32 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
         : undefined,
     retry: false,
     refetchInterval: ({ state }) =>
-      fitStillReading(state.error, state.errorUpdateCount - pollStart.current.count)
+      fitStillReading(
+        state.error,
+        state.errorUpdateCount - pollStart.current.count,
+      )
         ? FIT_READ_POLL_MS
         : false,
     meta: { errorHandled: true },
   });
+  // Read while the fit runs, and once more after it ends for the last step (or the failed one).
+  const progress = useQuery({
+    queryKey: ["harness-release-fit-progress", progressId],
+    queryFn: () => getHarnessFitProgress(progressId),
+    enabled: Boolean(progressId),
+    refetchInterval: query.isFetching ? FIT_PROGRESS_POLL_MS : false,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+  const { isFetching } = query;
+  const { refetch: readProgress } = progress;
+  useEffect(() => {
+    if (progressId && !isFetching) readProgress();
+  }, [progressId, isFetching, readProgress]);
   return {
     ...query,
+    progress: progress.data || null,
+    progressId,
     errorUpdateCount: query.errorUpdateCount - pollStart.current.count,
     retryReading: () => {
       pollStart.current.count = query.errorUpdateCount;
