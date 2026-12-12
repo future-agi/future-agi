@@ -156541,6 +156541,10 @@ export const TracerUserAlertsListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
+export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
+
 export const tracerUserAlertsListResponseResultsItemMetricMax = 2556;
 
 export const tracerUserAlertsListResponseResultsItemThresholdMetricValueMax = 255;
@@ -156555,10 +156559,6 @@ export const tracerUserAlertsListResponseResultsItemAlertFrequencyMax = 21474836
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsListResponseResultsItemWebhookUrlMax = 200;
-
 export const TracerUserAlertsListResponse = zod.object({
   count: zod.number(),
   next: zod.string().url().optional(),
@@ -156570,6 +156570,16 @@ export const TracerUserAlertsListResponse = zod.object({
       name: zod.string().min(1),
       metric_name: zod.string().optional(),
       notification_emails: zod.array(zod.string().email().min(1)).optional(),
+      slack_webhook_url: zod
+        .string()
+        .url()
+        .max(tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax)
+        .optional(),
+      webhook_url: zod
+        .string()
+        .url()
+        .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
+        .optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
       deleted: zod.boolean().optional(),
@@ -156636,17 +156646,7 @@ export const TracerUserAlertsListResponse = zod.object({
         .optional()
         .describe("The last time the monitor was checked for alerts."),
       last_derived_run_id: zod.string().uuid().optional(),
-      slack_webhook_url: zod
-        .string()
-        .url()
-        .max(tracerUserAlertsListResponseResultsItemSlackWebhookUrlMax)
-        .optional(),
       slack_notes: zod.string().optional(),
-      webhook_url: zod
-        .string()
-        .url()
-        .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
-        .optional(),
       is_mute: zod.boolean().optional(),
       filters: zod.object({}).passthrough().optional(),
       logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -156656,6 +156656,10 @@ export const TracerUserAlertsListResponse = zod.object({
     }),
   ),
 });
+
+export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsCreateBodyMetricMax = 2556;
 
@@ -156671,14 +156675,20 @@ export const tracerUserAlertsCreateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsCreateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsCreateBodyWebhookUrlMax = 200;
-
 export const TracerUserAlertsCreateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsCreateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsCreateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -156735,17 +156745,7 @@ export const TracerUserAlertsCreateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsCreateBodySlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsCreateBodyWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
@@ -156922,6 +156922,10 @@ export const TracerUserAlertsMetricOptionsResponse = zod.object({
 Accepts monitor configuration in the request body.
  */
 
+export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
+
 export const tracerUserAlertsPreviewGraphBodyMetricMax = 2556;
 
 export const tracerUserAlertsPreviewGraphBodyThresholdMetricValueMax = 255;
@@ -156936,14 +156940,20 @@ export const tracerUserAlertsPreviewGraphBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPreviewGraphBodyWebhookUrlMax = 200;
-
 export const TracerUserAlertsPreviewGraphBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -157000,17 +157010,7 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPreviewGraphBodySlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPreviewGraphBodyWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
@@ -157054,6 +157054,10 @@ export const TracerUserAlertsReadParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
+
 export const tracerUserAlertsReadResponseMetricMax = 2556;
 
 export const tracerUserAlertsReadResponseThresholdMetricValueMax = 255;
@@ -157068,16 +157072,22 @@ export const tracerUserAlertsReadResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsReadResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsReadResponseWebhookUrlMax = 200;
-
 export const TracerUserAlertsReadResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsReadResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsReadResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -157144,17 +157154,7 @@ export const TracerUserAlertsReadResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsReadResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsReadResponseWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -157166,6 +157166,10 @@ export const TracerUserAlertsReadResponse = zod.object({
 export const TracerUserAlertsUpdateParams = zod.object({
   id: zod.string(),
 });
+
+export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateBodyMetricMax = 2556;
 
@@ -157181,14 +157185,20 @@ export const tracerUserAlertsUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsUpdateBodyWebhookUrlMax = 200;
-
 export const TracerUserAlertsUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -157245,23 +157255,17 @@ export const TracerUserAlertsUpdateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateBodySlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateBodyWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
   workspace: zod.string().uuid().optional(),
   created_by: zod.string().uuid().optional(),
 });
+
+export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
 
 export const tracerUserAlertsUpdateResponseMetricMax = 2556;
 
@@ -157277,16 +157281,22 @@ export const tracerUserAlertsUpdateResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsUpdateResponseWebhookUrlMax = 200;
-
 export const TracerUserAlertsUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -157353,17 +157363,7 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -157375,6 +157375,10 @@ export const TracerUserAlertsUpdateResponse = zod.object({
 export const TracerUserAlertsPartialUpdateParams = zod.object({
   id: zod.string(),
 });
+
+export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateBodyMetricMax = 2556;
 
@@ -157390,14 +157394,20 @@ export const tracerUserAlertsPartialUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPartialUpdateBodyWebhookUrlMax = 200;
-
 export const TracerUserAlertsPartialUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
+    .optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -157454,23 +157464,17 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     .describe(
       "For auto-thresholding. The time window in minutes to calculate the historical mean",
     ),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateBodySlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateBodyWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   organization: zod.string().uuid(),
   workspace: zod.string().uuid().optional(),
   created_by: zod.string().uuid().optional(),
 });
+
+export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
 
 export const tracerUserAlertsPartialUpdateResponseMetricMax = 2556;
 
@@ -157486,16 +157490,22 @@ export const tracerUserAlertsPartialUpdateResponseAlertFrequencyMax = 2147483647
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsPartialUpdateResponseWebhookUrlMax = 200;
-
 export const TracerUserAlertsPartialUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -157562,17 +157572,7 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -157589,6 +157589,10 @@ export const TracerUserAlertsMonitorDetailsParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
+
+export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
+
 export const tracerUserAlertsMonitorDetailsResponseMetricMax = 2556;
 
 export const tracerUserAlertsMonitorDetailsResponseThresholdMetricValueMax = 255;
@@ -157603,16 +157607,22 @@ export const tracerUserAlertsMonitorDetailsResponseAlertFrequencyMax = 214748364
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax = 200;
-
-export const tracerUserAlertsMonitorDetailsResponseWebhookUrlMax = 200;
-
 export const TracerUserAlertsMonitorDetailsResponse = zod.object({
   id: zod.string().uuid().optional(),
   project: zod.string().uuid(),
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  slack_webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax)
+    .optional(),
+  webhook_url: zod
+    .string()
+    .url()
+    .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -157679,17 +157689,7 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     .optional()
     .describe("The last time the monitor was checked for alerts."),
   last_derived_run_id: zod.string().uuid().optional(),
-  slack_webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsMonitorDetailsResponseSlackWebhookUrlMax)
-    .optional(),
   slack_notes: zod.string().optional(),
-  webhook_url: zod
-    .string()
-    .url()
-    .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
-    .optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
