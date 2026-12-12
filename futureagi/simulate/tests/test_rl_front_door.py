@@ -96,6 +96,8 @@ class FakeSandbox:
         self.serve_refusal = serve_refusal
         self.served = None
         self.created = None
+        # Statuses the next `/create` calls fail with, before any episode is made.
+        self.create_failures = []
         self.sessions = {}
         self.seen_headers = []
         self.paths = []
@@ -146,6 +148,14 @@ class FakeSandbox:
             return _Response(200, {"status": "ok"})
         env = self.served["environment"]
         if path == "create":
+            if self.create_failures:
+                return _Response(
+                    self.create_failures.pop(0), {"detail": "create failed"}
+                )
+            # As ALK's sandbox: a session holds one episode, and a second `/create` is a 400.
+            if self.sessions[sid].get("episode"):
+                return _Response(400, {"detail": "Session already exists"})
+            self.sessions[sid]["episode"] = True
             self.created = json.loads(body)
             return _Response(200, {"sid": sid})
         if path == f"{env}/task_tools":
@@ -619,6 +629,115 @@ class TestStockClientFlow:
         stored = RlSession.no_workspace_objects.get(id=sid)
         assert stored.sandbox_token.startswith("enc::")
         assert stored.bearer() not in stored.sandbox_token
+
+
+class TestRepeatedCreate:
+    """`/create` sent again for a session's episode (a proxy's replay, a retry after a lost
+    answer) answers as the first did."""
+
+    BODY = {"split": "train", "index": 0}
+
+    def _task(self, sid):
+        return RlSession.no_workspace_objects.get(id=sid).task
+
+    def test_a_repeat_after_a_landed_create_is_the_same_200(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        first = _create(trainer, sid, self.BODY)
+        again = _call(trainer, "post", "/create", sid, self.BODY)
+        for response in (first, again):
+            assert (response.status_code, response.json()) == (200, {"sid": sid})
+        assert provider.server.paths.count("create") == 2
+        assert self._task(sid) == rl_sessions.Playable.of(lock).train_tasks()[0]
+        # The one episode plays on.
+        assert _call(trainer, "get", "/prompt", sid).status_code == 200
+
+    def test_a_repeat_records_the_task_a_lost_first_answer_never_did(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        relay, lost = rl_sessions.relay_buffered, []
+
+        def lose_the_first_create(session, method, path, body, **kwargs):
+            answer = relay(session, method, path, body, **kwargs)
+            if path == "create" and not lost:
+                lost.append(answer)
+                return 504, b"", "text/plain"
+            return answer
+
+        monkeypatch.setattr(rl_sessions, "relay_buffered", lose_the_first_create)
+        sid = _open(trainer)
+        assert _create(trainer, sid, self.BODY).status_code == 504
+        assert lost[0][0] == 200 and self._task(sid) == ""
+        again = _call(trainer, "post", "/create", sid, self.BODY)
+        assert (again.status_code, again.json()) == (200, {"sid": sid})
+        assert self._task(sid) == rl_sessions.Playable.of(lock).train_tasks()[0]
+
+    def test_a_retry_after_a_failed_create_creates_normally(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        _call(trainer, "post", "/create", sid, self.BODY)  # Boots the sandbox.
+        provider.server.create_failures = [500]
+        failed = _call(trainer, "post", "/create", sid, self.BODY)
+        assert failed.status_code == 500 and self._task(sid) == ""
+        assert provider.server.created is None
+        retried = _call(trainer, "post", "/create", sid, self.BODY)
+        assert (retried.status_code, retried.json()) == (200, {"sid": sid})
+        assert provider.server.created == self.BODY
+        assert self._task(sid) == rl_sessions.Playable.of(lock).train_tasks()[0]
+
+    def test_a_second_episode_on_the_session_stays_refused(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        assert _create(trainer, sid, self.BODY).status_code == 200
+        second = _call(trainer, "post", "/create", sid, {"split": "train", "index": 1})
+        assert second.status_code == 400
+        assert second.json() == {"detail": "Session already exists"}
+        assert self._task(sid) == rl_sessions.Playable.of(lock).train_tasks()[0]
+
+    def test_the_same_task_after_a_move_stays_refused(self, trainer, lock, provider):
+        sid = _open(trainer)
+        assert _create(trainer, sid, self.BODY).status_code == 200
+        step = _call(
+            trainer, "post", "/call", sid, {"name": "lookup_order", "input": {}}
+        )
+        assert step.status_code == 200 and _content(step)
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert len(session.moves) == 1 and session.finished_at is None
+        again = _call(trainer, "post", "/create", sid, self.BODY)
+        assert again.status_code == 400
+        assert again.json() == {"detail": "Session already exists"}
+
+    def test_the_same_task_after_the_episode_finished_stays_refused(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        assert _create(trainer, sid, self.BODY).status_code == 200
+        RlSession.no_workspace_objects.filter(id=sid).update(finished_at=timezone.now())
+        assert RlSession.no_workspace_objects.get(id=sid).moves == []
+        again = _call(trainer, "post", "/create", sid, self.BODY)
+        assert again.status_code == 400
+        assert again.json() == {"detail": "Session already exists"}
+
+    @pytest.mark.parametrize(
+        "status, body",
+        [
+            (400, {"detail": "Invalid index"}),
+            (409, {"detail": "Session already exists"}),
+            (400, b"Session already exists"),
+            (400, ["Session already exists"]),
+        ],
+    )
+    def test_any_other_refusal_is_not_taken_for_a_repeat(
+        self, trainer, lock, status, body
+    ):
+        session = RlSession(id=uuid.uuid4())
+        content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        assert not rl_sessions.episode_already_created(
+            session, status, content, {"index": 0}, rl_sessions.Playable.of(lock)
+        )
 
 
 class TestStarting:
