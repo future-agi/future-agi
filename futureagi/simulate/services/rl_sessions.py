@@ -3619,7 +3619,6 @@ def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:
             organization=environment.organization_id,
             type="rl_trainer",
             enabled=True,
-            deleted=False,
         )
         .order_by(F("simulation_environment_id").desc(nulls_last=True), "-created_at")
         .first()

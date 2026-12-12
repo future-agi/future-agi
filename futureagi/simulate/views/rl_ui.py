@@ -47,11 +47,12 @@ class _RlUiView(APIView):
         return super().handle_exception(exc)
 
     @staticmethod
-    def _target(request, environment_id=None, suite_release_id=None):
+    def _target(request, environment_id=None, suite_release_id=None, require_lock=True):
         return rl_ui_runs.resolve_ui_target(
             request,
             environment_id=environment_id,
             suite_release_id=suite_release_id,
+            require_lock=require_lock,
         )
 
     @staticmethod
@@ -210,10 +211,7 @@ class RlUiLocksView(_RlUiView):
 
     @validated_request(responses={200: RlUiLockListSerializer})
     def get(self, request, environment_id):
-        target = rl_ui_runs.resolve_ui_target(
-            request, environment_id=environment_id, require_lock=False
-        )
-        return Response(rl_ui_runs.list_locks(target))
+        return Response(rl_ui_runs.list_locks(request, environment_id))
 
 
 class RlUiRunsView(_RlUiView):
@@ -222,8 +220,12 @@ class RlUiRunsView(_RlUiView):
         responses={200: RlUiRunListSerializer},
     )
     def get(self, request, environment_id=None, suite_release_id=None):
+        # Past locks' runs stay readable after the environment is unlocked.
         target = self._target(
-            request, environment_id=environment_id, suite_release_id=suite_release_id
+            request,
+            environment_id=environment_id,
+            suite_release_id=suite_release_id,
+            require_lock=False,
         )
         page, page_size = self._page_args(request)
         return Response(
@@ -241,7 +243,10 @@ class RlUiRunDetailView(_RlUiView):
     @validated_request(responses={200: RlUiRunDetailSerializer})
     def get(self, request, run_ref, environment_id=None, suite_release_id=None):
         target = self._target(
-            request, environment_id=environment_id, suite_release_id=suite_release_id
+            request,
+            environment_id=environment_id,
+            suite_release_id=suite_release_id,
+            require_lock=False,
         )
         return Response(rl_ui_runs.get_run(request, target, run_ref))
 

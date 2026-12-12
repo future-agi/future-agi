@@ -25,6 +25,7 @@ from simulate.models.hosted_harness import (
     TaskSplit,
 )
 from simulate.selectors import rl_ready
+from simulate.selectors.agent_environments import LISTED
 from simulate.services import (
     rl_credits,
     rl_evaluations,
@@ -104,6 +105,29 @@ class UiTarget:
     ready_sessions: Any = None
 
 
+def _environment_target(
+    environment: HostedHarnessJob,
+    lock: HarnessLockedVersion | None,
+    *,
+    playable: Any = None,
+) -> UiTarget:
+    """An authored environment's target. Its keys are the same whoever builds it; ``playable``
+    (the lock's roster and public name) is only needed by pages that show scenarios."""
+    return UiTarget(
+        organization=environment.organization,
+        workspace=environment.workspace,
+        environment=environment,
+        lock=lock,
+        suite_release=None,
+        env_name=(playable.public_name if playable is not None else None)
+        or environment_name(environment),
+        target_key=f"lock:{lock.id}" if lock is not None else f"env:{environment.id}",
+        run_target_key=f"env:{environment.id}",
+        roster=dict(playable.roster) if playable is not None else {},
+        playable=playable,
+    )
+
+
 def resolve_ui_target(
     request,
     *,
@@ -127,30 +151,9 @@ def resolve_ui_target(
         if lock is None:
             if require_lock:
                 raise _refuse("not_locked", "This environment has no active lock.", 409)
-            return UiTarget(
-                organization=environment.organization,
-                workspace=environment.workspace,
-                environment=environment,
-                lock=None,
-                suite_release=None,
-                env_name=environment_name(environment),
-                target_key=f"env:{environment.id}",
-                run_target_key=f"env:{environment.id}",
-                roster={},
-                playable=None,
-            )
-        playable = rl_sessions.Playable.of(lock)
-        return UiTarget(
-            organization=environment.organization,
-            workspace=environment.workspace,
-            environment=environment,
-            lock=lock,
-            suite_release=None,
-            env_name=playable.public_name or environment_name(environment),
-            target_key=f"lock:{lock.id}",
-            run_target_key=f"env:{environment.id}",
-            roster=dict(playable.roster),
-            playable=playable,
+            return _environment_target(environment, None)
+        return _environment_target(
+            environment, lock, playable=rl_sessions.Playable.of(lock)
         )
 
     if suite_release_id is not None:
@@ -549,12 +552,11 @@ def _build_run_entries(
         tr_jobs = jobs_by_tr.get(tr.id, [])
         if lock is not None and not (tr_sessions or tr_jobs):
             continue
-        # The lock its first attempt was played on; none before any attempt.
-        first_lock = None
-        if tr_sessions:
-            first_lock = tr_sessions[0].locked_version
-        elif tr_jobs:
-            first_lock = tr_jobs[0].locked_version
+        # The lock its first attempt was played on, session or hosted job; none before any attempt.
+        first_attempt = min(
+            [*tr_sessions, *tr_jobs], key=lambda a: a.created_at, default=None
+        )
+        first_lock = first_attempt.locked_version if first_attempt else None
         points = [_session_point(s) for s in tr_sessions]
         for j in tr_jobs:
             points.extend(_job_points(j))
@@ -730,11 +732,14 @@ def list_runs(
     return paged
 
 
-def list_locks(target: UiTarget) -> dict[str, Any]:
+def list_locks(request, environment_id: uuid.UUID) -> dict[str, Any]:
     """Every lock the environment has had, newest first: each one's runs are
     ``runs/?lock=<id>``."""
+    environment = rl_sessions.rl_environments(request).filter(id=environment_id).first()
+    if environment is None:
+        raise _refuse("environment_not_found", "No such environment.", 404)
     locks = HarnessLockedVersion.no_workspace_objects.filter(
-        environment=target.environment
+        environment=environment
     ).order_by("-locked_at")
     return {"results": [lock_ref(lock) for lock in locks]}
 
@@ -756,7 +761,11 @@ def list_workspace_runs(
         HarnessLockedVersion.no_workspace_objects.filter(
             environment__in=rl_sessions.rl_environments(request)
         )
-        .select_related("environment")
+        .select_related(
+            "environment",
+            "environment__organization",
+            "environment__workspace",
+        )
         .order_by("-locked_at")
     ):
         locks_by_environment[lock.environment_id].append(lock)
@@ -766,17 +775,7 @@ def list_workspace_runs(
         environment = locks[0].environment
         active = next((lock for lock in locks if lock.unlocked_at is None), None)
         # Reading runs needs the target's keys only, not the lock's roster.
-        target = UiTarget(
-            organization=environment.organization,
-            workspace=environment.workspace,
-            environment=environment,
-            lock=active,
-            suite_release=None,
-            env_name=environment_name(environment),
-            target_key=f"lock:{active.id}" if active else f"env:{environment.id}",
-            run_target_key=f"env:{environment.id}",
-            roster={},
-        )
+        target = _environment_target(environment, active)
         shown = {
             "environment_id": str(environment.id),
             "environment_name": target.env_name,
@@ -788,9 +787,11 @@ def list_workspace_runs(
         if not entries:
             dated_rows.append((locks[0].locked_at, {**shown, "run": None}))
 
+    # Never-locked rows follow the Environments list, so benchmark jobs and finished
+    # adaptations stay hidden here too.
     for environment in (
         rl_sessions.rl_environments(request)
-        .filter(environment_version__isnull=False)
+        .filter(LISTED, environment_version__isnull=False)
         .exclude(id__in=locks_by_environment.keys())
     ):
         dated_rows.append(
@@ -1222,7 +1223,6 @@ __all__ = [
     "list_locks",
     "list_runs",
     "list_workspace_runs",
-    "lock_ref",
     "resolve_ui_target",
     "start_held_out",
 ]

@@ -96,10 +96,11 @@ def test_rl_ui_auth_tenancy_and_lock_guards(signed_in_client, trainer, lock, use
     assert ok.status_code == 200
     assert ok.json()["results"] == []
 
-    # Unlocked environment gets 409 not_locked.
+    # Unlocked environment: its runs stay readable, held-out needs a lock (409 not_locked).
     lock.unlocked_at = timezone.now()
     lock.save(update_fields=["unlocked_at"])
-    unlocked = signed_in_client.get(_ui_url(env_id, "runs/"))
+    assert signed_in_client.get(_ui_url(env_id, "runs/")).status_code == 200
+    unlocked = signed_in_client.get(_ui_url(env_id, "held-out/"))
     assert unlocked.status_code == 409
     assert unlocked.json()["error"] == "not_locked"
 
@@ -2375,6 +2376,13 @@ def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
     unlocked = signed_in_client.get(_ui_url(env.id, "locks/")).json()["results"]
     assert [one["id"] for one in unlocked] == [str(second.id), str(lock.id)]
     assert all(one["unlocked_at"] for one in unlocked)
+    # ...and each one's runs, and a run's page, still open.
+    past = signed_in_client.get(_ui_url(env.id, f"runs/?lock={lock.id}"))
+    assert past.status_code == 200
+    assert [row["name"] for row in past.json()["results"]] == ["on-first-lock"]
+    past_detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{first_run.id}/"))
+    assert past_detail.status_code == 200
+    assert past_detail.json()["lock"] == _lock_ref(lock)
 
 
 def test_workspace_runs_and_locks_refuse_trainer_keys_and_other_tenants(
