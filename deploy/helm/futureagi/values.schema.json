@@ -219,7 +219,7 @@
         },
         "telemetry": {
           "type": "boolean",
-          "description": "Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains)."
+          "description": "Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content."
         },
         "recaptcha": {
           "type": "boolean",
@@ -1596,6 +1596,12 @@
           "type": "string",
           "description": "PriorityClass of every worker pod. Empty: the top-level `priorityClassName`. A `queues` entry can set its own."
         },
+        "metricsPort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Optional port (for example `9091`) exposing Temporal SDK Prometheus `/metrics` [TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS]. `0`: disabled."
+        },
         "allQueues": {
           "type": "object",
           "additionalProperties": false,
@@ -1614,7 +1620,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "[TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner needs the separate simulation-runner image (a `queues` entry with its own image)."
+              "description": "[TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner, simulation_runner_launch and simulation_runner_poll need the separate simulation-runner image (`queues` entries with their own image)."
             },
             "excludeDedicatedQueues": {
               "type": "boolean",
@@ -1823,6 +1829,11 @@
               "preStopSleepSeconds": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "metricsPort": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
               },
               "pdb": {
                 "type": "object",

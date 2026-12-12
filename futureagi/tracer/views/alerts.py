@@ -4,17 +4,20 @@ from django.db import transaction
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from tfc.ee_gating import EEResource, check_ee_can_create
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.email_fields import IDNAEmailField
 from tracer.models.feed_alert import FeedAlertTrigger
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import FeedIssueStatus
 from tracer.serializers.monitor import UserAlertMonitorSerializer
 from tracer.services.feed_alerts.rules import (
+    MAX_EMAIL_RECIPIENTS,
     FeedAlertError,
     create_rule,
     delete_rule,
@@ -130,8 +133,15 @@ class AlertWriteRequestSerializer(serializers.Serializer):
         required=False, min_value=1, max_value=1_000_000
     )
     filters = serializers.JSONField(required=False)
-    slack_connection_id = serializers.UUIDField(required=False)
-    slack_channel_id = serializers.CharField(required=False)
+    slack_enabled = serializers.BooleanField(required=False)
+    slack_connection_id = serializers.UUIDField(required=False, allow_null=True)
+    slack_channel_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    email_enabled = serializers.BooleanField(required=False)
+    email_recipients = serializers.ListField(
+        child=IDNAEmailField(), required=False, max_length=MAX_EMAIL_RECIPIENTS
+    )
     cooldown_seconds = serializers.IntegerField(required=False, min_value=0)
     project = serializers.UUIDField(required=False, allow_null=True)
     metric_type = serializers.CharField(required=False)
@@ -152,14 +162,12 @@ class AlertWriteRequestSerializer(serializers.Serializer):
         required=False, allow_null=True, allow_blank=True
     )
     is_mute = serializers.BooleanField(required=False)
-    notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False
-    )
+    notification_emails = serializers.ListField(child=IDNAEmailField(), required=False)
 
 
 class AlertTestResultSerializer(serializers.Serializer):
     sent = serializers.BooleanField()
-    slack_ts = serializers.CharField()
+    slack_ts = serializers.CharField(allow_blank=True)
 
 
 class AlertTestResponseSerializer(serializers.Serializer):
@@ -185,9 +193,16 @@ class AlertItemSerializer(serializers.Serializer):
     )
     occurrence_threshold = serializers.IntegerField(required=False)
     filters = serializers.JSONField(required=False)
-    slack_connection_id = serializers.UUIDField(required=False)
-    slack_channel_id = serializers.CharField(required=False)
-    slack_channel_name = serializers.CharField(required=False)
+    slack_enabled = serializers.BooleanField(required=False)
+    slack_connection_id = serializers.UUIDField(required=False, allow_null=True)
+    slack_channel_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    slack_channel_name = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    email_enabled = serializers.BooleanField(required=False)
+    email_recipients = serializers.ListField(child=IDNAEmailField(), required=False)
     cooldown_seconds = serializers.IntegerField(required=False)
     last_triggered_at = serializers.DateTimeField(required=False, allow_null=True)
     health = serializers.CharField(required=False)
@@ -223,9 +238,7 @@ class AlertItemSerializer(serializers.Serializer):
     logs = serializers.ListField(
         child=serializers.JSONField(), required=False, allow_null=True
     )
-    notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False
-    )
+    notification_emails = serializers.ListField(child=IDNAEmailField(), required=False)
 
 
 class AlertListQuerySerializer(serializers.Serializer):
@@ -460,8 +473,14 @@ class AlertDetailView(APIView):
             return _error_response(exc)
 
 
+class ErrorFeedAlertTestRateThrottle(UserRateThrottle):
+    scope = "error_feed_alert_test"
+    rate = "5/min"
+
+
 class ErrorFeedAlertTestView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ErrorFeedAlertTestRateThrottle]
 
     @validated_request(
         AlertTestRequestSerializer,

@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -21,6 +22,14 @@ from agentcc.views.account_pools import (
 )
 
 factory = APIRequestFactory()
+
+
+@pytest.fixture(autouse=True)
+def _explicit_integration_encryption_key(settings):
+    from cryptography.fernet import Fernet
+
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
 
 
 def _fake_user(uid="user-1"):

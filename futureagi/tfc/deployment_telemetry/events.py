@@ -140,10 +140,20 @@ def build_event(
         "actor_type": actor_type,
         "actor_id": actor_id,
         "source": source,
-        "organization_id": str(organization_id)
+        "organization_id": (
+            str(organization_id)
+            if isinstance(organization_id, str) and organization_id.startswith("org:")
+            else pseudonymous_id(str(organization_id), "org", instance_id=instance_id)
+        )
         if organization_id is not None
         else None,
-        "workspace_id": str(workspace_id) if workspace_id is not None else None,
+        "workspace_id": (
+            str(workspace_id)
+            if isinstance(workspace_id, str) and workspace_id.startswith("ws:")
+            else pseudonymous_id(str(workspace_id), "ws", instance_id=instance_id)
+        )
+        if workspace_id is not None
+        else None,
         "operation_id": operation_id,
         "version": get_version(),
         "deployment_type": detect_deployment_type(),

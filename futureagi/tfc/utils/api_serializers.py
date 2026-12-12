@@ -240,9 +240,12 @@ class SdkUrlsSerializer(serializers.Serializer):
 
 class DeploymentInfoResultSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("oss", "ee", "cloud"))
+    total_spend_budgets_enforced = serializers.BooleanField()
+    budget_notices_delivered = serializers.BooleanField()
     host_update_status = serializers.BooleanField()
     # Null on production Future AGI Cloud, where the SDK defaults are right.
     sdk_urls = SdkUrlsSerializer(allow_null=True)
+    account_exists = serializers.BooleanField(required=False, allow_null=True)
 
 
 class DeploymentInfoResponseSerializer(serializers.Serializer):
@@ -289,6 +292,17 @@ class LangfuseTracesMetaSerializer(serializers.Serializer):
 class LangfuseTracesResponseSerializer(serializers.Serializer):
     data = serializers.ListField(child=serializers.JSONField())
     meta = LangfuseTracesMetaSerializer()
+
+
+class LangfuseProjectItemSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+
+
+class LangfuseProjectsResponseSerializer(serializers.Serializer):
+    data = serializers.ListField(  # type: ignore[assignment]
+        child=LangfuseProjectItemSerializer()
+    )
 
 
 class RelayMessageField(serializers.DictField):

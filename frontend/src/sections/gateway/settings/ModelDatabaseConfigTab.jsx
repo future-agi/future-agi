@@ -126,7 +126,7 @@ const ModelDatabaseConfigTab = ({ modelDatabase, onChange }) => {
               <TextField
                 {...params}
                 size="small"
-                placeholder="Model ID (e.g. gpt-4o, claude-sonnet-4-20250514)"
+                placeholder="Model ID (e.g. gpt-5.2, claude-sonnet-4-6)"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
