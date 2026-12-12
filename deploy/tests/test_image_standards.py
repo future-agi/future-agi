@@ -1327,6 +1327,27 @@ class NonRootBackend(unittest.TestCase):
                 if path.startswith("tfc/"):
                     self.assertIn(path, mkdir.split())
 
+    def test_the_code_directories_stay_root_owned(self):
+        # Code runs from /app/backend as root too (the standalone bootstrap),
+        # so only the paths above may be appuser's: never /app or the project
+        # root, where a new module would be imported.
+        runs = [rest for keyword, rest in final_stage(BACKEND) if keyword == "RUN"]
+        # Any spelling: options before the owner, and the user by name or uid.
+        owner = r"(?:appuser|1000)(?::(?:appuser|1000)?)?"
+        chowns = [
+            targets.split()
+            for run in runs
+            for targets in re.findall(
+                rf"\bchown\s+(?:-{{1,2}}[A-Za-z-]+\s+)*{owner}\s+([^&;|]+)", run
+            )
+        ]
+        code_dirs = (".", "./", "/app", "/app/", "/app/backend", "/app/backend/")
+        self.assertTrue(chowns)
+        for targets in chowns:
+            with self.subTest(targets=targets):
+                for code_dir in code_dirs:
+                    self.assertNotIn(code_dir, targets)
+
 
 class VerifyImageContents(unittest.TestCase):
     """scripts/verify-image-contents.sh picks its checks by variant; a fake
