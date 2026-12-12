@@ -2692,6 +2692,38 @@ def _scan_required_env_names(
     return _scan_required_env_spec(organization, payload, workspace_id=workspace_id)[0]
 
 
+def _picked_entry_text(payload: Mapping[str, Any]) -> str:
+    """The entry file the payload names, as written, so a path that can't be used is
+    reported rather than dropped."""
+    for value in (
+        (payload.get("metadata") or {}).get("agent_entry"),
+        ((payload.get("agent") or {}).get("config") or {}).get("entry"),
+        (payload.get("source") or {}).get("entry"),
+    ):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _entry_check(
+    organization, payload: Mapping[str, Any], entry: str, workspace_id=None
+) -> dict[str, Any] | None:
+    """The picked entry file's check when the source inspection didn't run."""
+    from simulate.services.harness_source_inspection import (
+        entry_finding,
+        finding_to_preflight_check,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    try:
+        archive = _acquire_preflight_source_archive(organization, payload, workspace_id)
+    except HostedHarnessError:
+        return None
+    subfolder = (payload.get("source") or {}).get("subfolder")
+    finding = entry_finding(archive, entry, subfolder)
+    return finding_to_preflight_check(finding) if finding is not None else None
+
+
 def run_preflight_checks(
     organization,
     secret_payload,
@@ -2734,7 +2766,11 @@ def run_preflight_checks(
             analysis = ([], [], 0, [], [], [])
         else:
             subfolder = secret_payload["source"].get("subfolder")
-            source_inspection = inspect_source(archive, subfolder=subfolder)
+            source_inspection = inspect_source(
+                archive,
+                subfolder=subfolder,
+                entry=_picked_entry_text(secret_payload),
+            )
             source_checks = [
                 finding_to_preflight_check(finding)
                 for finding in source_inspection.findings
@@ -2811,6 +2847,18 @@ def run_preflight_checks(
         credential_choices=secret_readiness["report"].get("credential_choices") or (),
         unverifiable_keys=secret_readiness.get("unverifiable") or (),
     )
+    picked_entry = _picked_entry_text(secret_payload)
+    if (
+        picked_entry
+        and source_inspection is None
+        and source_error is None
+        and source_kind in {"archive", "github"}
+    ):
+        entry_check = _entry_check(
+            organization, secret_payload, picked_entry, workspace_id
+        )
+        if entry_check is not None:
+            source_checks.append(entry_check)
     if source_checks:
         secret_checks = [*source_checks, *secret_checks]
     return (

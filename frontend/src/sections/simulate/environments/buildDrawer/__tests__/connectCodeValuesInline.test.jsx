@@ -356,26 +356,22 @@ describe("ConnectCodeForm entry file", () => {
     );
   });
 
-  it("builds from a typed entry file", async () => {
+  it("builds from the scan's entry when a path is typed instead of picked", async () => {
     createHarnessJob.mockResolvedValueOnce({ job: { job_id: "job-1" } });
     renderForm("upload", OFFERED);
-    fireEvent.change(entryInput(), { target: { value: "bin/run.ts" } });
+    fireEvent.change(entryInput(), { target: { value: "../server.ts" } });
 
     await preflightThenBuild();
 
     expect(createHarnessJob.mock.calls[0][0].metadata.agent_entry).toBe(
-      "bin/run.ts",
+      "src/main.ts",
     );
   });
 
-  it("keeps preflight off for a typed path that is not a relative file path", () => {
-    renderForm("upload", OFFERED);
-    fireEvent.change(entryInput(), { target: { value: "../server.ts" } });
+  it("shows no entry picker when the scan offered no entry", () => {
+    renderForm("upload", { ...UPLOAD_PICKED, entry: "", entryOptions: [] });
 
-    expect(entryInput()).toHaveAttribute("aria-invalid", "true");
-    expect(
-      screen.getByRole("button", { name: "Run preflight" }),
-    ).toBeDisabled();
+    expect(screen.queryByTestId("entry-picker")).toBeNull();
   });
 
   it("builds a new agent, not the connected one, once another entry is picked", () => {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import json
+import tarfile
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -4885,4 +4887,77 @@ def test_a_google_key_is_asked_for_as_the_agents_llm_key():
     assert CREDENTIAL_PURPOSES["GOOGLE_API_KEY"][:2] == (
         "Google",
         "Google key for the agent's LLM",
+    )
+
+
+def _source_tarball(files):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(f"source/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("payload", "entry"),
+    [
+        ({"source": {"entry": " src/server.ts "}}, "src/server.ts"),
+        ({"metadata": {"agent_entry": "../outside.ts"}}, "../outside.ts"),
+        ({"agent": {"config": {"entry": "main.py"}}}, "main.py"),
+        ({"metadata": {"agent_entry": "  "}, "source": {"entry": "app.py"}}, "app.py"),
+        ({"metadata": {"agent_entry": "a.py"}, "source": {"entry": "b.py"}}, "a.py"),
+        ({"source": {}, "metadata": {}}, ""),
+    ],
+)
+def test_the_picked_entry_is_read_as_written(payload, entry):
+    assert harness_provider._picked_entry_text(payload) == entry
+
+
+def test_the_entry_check_blocks_a_picked_file_missing_from_the_source(monkeypatch):
+    archive = _source_tarball({"src/server.ts": "export const s = 1;\n"})
+    monkeypatch.setattr(
+        harness_provider,
+        "_acquire_preflight_source_archive",
+        lambda *_args: archive,
+    )
+
+    check = harness_provider._entry_check(
+        None, {"source": {"kind": "archive"}}, "src/missing.ts"
+    )
+
+    assert check["status"] == "block"
+    assert check["detail"] == "We can't find src/missing.ts in the source."
+
+
+def test_the_entry_check_passes_a_picked_file_in_the_source(monkeypatch):
+    archive = _source_tarball({"src/server.ts": "export const s = 1;\n"})
+    monkeypatch.setattr(
+        harness_provider,
+        "_acquire_preflight_source_archive",
+        lambda *_args: archive,
+    )
+
+    check = harness_provider._entry_check(
+        None, {"source": {"kind": "archive"}}, "src/server.ts"
+    )
+
+    assert check["status"] == "pass"
+
+
+def test_the_entry_check_is_skipped_when_the_source_cannot_be_read(monkeypatch):
+    def unreadable(*_args):
+        raise HostedHarnessError("source_unavailable", "gone")
+
+    monkeypatch.setattr(
+        harness_provider, "_acquire_preflight_source_archive", unreadable
+    )
+
+    assert (
+        harness_provider._entry_check(
+            None, {"source": {"kind": "archive"}}, "src/server.ts"
+        )
+        is None
     )

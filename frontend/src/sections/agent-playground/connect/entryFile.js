@@ -12,9 +12,9 @@ export const ENTRY_REASON_LABELS = {
 };
 
 export const UPLOAD_ENTRY_HELP =
-  "The file that starts the agent, relative to the top of the folder. Pick one we found or type its path.";
+  "The file that starts the agent, relative to the top of the folder. Pick another file we found if this one is wrong.";
 export const REPO_ENTRY_HELP =
-  "The file that starts the agent, relative to the repository root. Pick one we found or type its path.";
+  "The file that starts the agent, relative to the repository root. Pick another file we found if this one is wrong.";
 
 export const ENTRY_PATH_ERROR =
   "Enter a relative file path, like src/server.ts. Leave out a leading / and any .. folder.";

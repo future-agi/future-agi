@@ -16,9 +16,10 @@ const AVAILABILITY_PATH = '/simulate/agents/connect/availability/';
 const FOUND_AGENT = 'support_agent';
 const SCAN_ENTRY = 'main.py';
 const PICKED_ENTRY = 'server.py';
-// frontend/src/sections/agent-playground/connect/entryFile.js ENTRY_REASON_LABELS and ENTRY_PATH_ERROR.
+// frontend/src/sections/agent-playground/connect/entryFile.js ENTRY_REASON_LABELS.
 const OFFERED = [`${SCAN_ENTRY}picked by the scan`, `${PICKED_ENTRY}Dockerfile start command`];
-const PATH_ERROR = 'Enter a relative file path, like src/server.ts. Leave out a leading / and any .. folder.';
+// frontend/src/sections/agent-playground/connect/EntryPicker.jsx noOptionsText.
+const NO_MATCH = 'No file we found matches';
 // frontend/src/sections/agent-playground/connect/UploadConnectFlow.jsx: rootLabel of the scan card.
 const SCAN_CARD_LINE = `the whole folder · ${SCAN_ENTRY}`;
 // frontend/src/sections/agent-playground/connect/ConnectAgentSteps.jsx AgentDetails: the Name
@@ -27,11 +28,11 @@ const NAME_PLACEHOLDER = 'Support agent';
 const UI_READY = 60_000;
 
 test(
-  'AGENT-E2E-017: connecting an uploaded folder lets the developer pick another entry file and the agent keeps it',
+  'AGENT-E2E-018: connecting an uploaded folder lets the developer pick another entry file and the agent keeps it',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-017',
+      id: 'AGENT-E2E-018',
       area: 'agents',
       userGoal:
         'A developer uploads an agent folder, sees the entry file the scan picked, switches it to another file the scan offered, and the connected agent is stored with that entry',
@@ -41,7 +42,7 @@ test(
         'upload the agent folder and see the found agent with the scan entry',
         'pick the agent and continue to the connect form',
         'see the folder and the scan entry on the source line and the offered entries with their reasons',
-        'type a path that climbs out of the folder and see preflight held back',
+        'type a path the scan did not find and see the entry stay on the scan entry',
         'pick the Dockerfile start command entry, name the agent and run preflight',
         'connect the agent and land on its page',
       ],
@@ -102,20 +103,21 @@ test(
       await page.keyboard.press('Escape');
     }, { timeout: UI_READY });
 
-    await test.step('a path that climbs out of the folder holds preflight back', async () => {
+    await test.step('a path the scan did not find is not taken', async () => {
       await entryInput.fill(`../${PICKED_ENTRY}`);
-      await expect(picker.getByText(PATH_ERROR, { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(page.getByRole('button', { name: 'Run preflight' })).toBeDisabled();
+      await expect(page.getByText(NO_MATCH, { exact: true })).toBeVisible({ timeout: UI_READY });
+      await page.keyboard.press('Tab');
+      await expect(entryInput).toHaveValue(SCAN_ENTRY);
+      await expect(page.getByTestId('form-source-line'))
+        .toHaveText(`${AGENT_SOURCE_NAME} · ${SCAN_ENTRY} · Change`);
     }, { timeout: UI_READY });
 
     await test.step('pick the Dockerfile start command entry', async () => {
-      await entryInput.fill('');
       await entryInput.click();
       await page.getByRole('option', { name: new RegExp(`^${PICKED_ENTRY.replace('.', '\\.')}`) }).click();
       await expect(entryInput).toHaveValue(PICKED_ENTRY);
       await expect(page.getByTestId('form-source-line'))
         .toHaveText(`${AGENT_SOURCE_NAME} · ${PICKED_ENTRY} · Change`);
-      await expect(picker.getByText(PATH_ERROR, { exact: true })).toHaveCount(0);
     }, { timeout: UI_READY });
 
     await test.step('name it and run preflight with the picked entry', async () => {

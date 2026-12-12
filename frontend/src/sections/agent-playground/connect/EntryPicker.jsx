@@ -4,24 +4,23 @@ import { Autocomplete, Box, TextField, Typography } from "@mui/material";
 import { ENTRY_REASON_LABELS } from "./entryFile";
 import { MONO } from "./connectStyles";
 
-const keepAll = (options) => options;
+const labelOf = (option) => option?.path || "";
 
-const labelOf = (option) =>
-  typeof option === "string" ? option : option?.path || "";
-
-/** The file the agent starts from: one the scan offered, or a path typed in. */
+/** The file the agent starts from, picked from the files the scan found. */
 export default function EntryPicker({
   value,
   onChange,
   options = [],
   placeholder = "src/server.ts",
-  helper = "The file that starts the agent. Pick one we found or type its path.",
+  helper = "The file that starts the agent. Pick another file we found if this one is wrong.",
   error = null,
   disabled = false,
 }) {
   const inputId = useId();
   const captionId = `${inputId}-caption`;
   const caption = error || helper;
+  if (!options.length) return null;
+  const selected = options.find((option) => option.path === value) || null;
   return (
     <Box data-testid="entry-picker" sx={{ minWidth: 0 }}>
       <Typography
@@ -33,19 +32,15 @@ export default function EntryPicker({
       </Typography>
       <Autocomplete
         id={inputId}
-        freeSolo
+        disableClearable={!!selected}
         size="small"
         disabled={disabled}
         options={options}
-        filterOptions={keepAll}
         getOptionLabel={labelOf}
-        isOptionEqualToValue={(option, picked) =>
-          option.path === labelOf(picked)
-        }
-        value={value || null}
-        inputValue={value}
-        onInputChange={(_event, next) => onChange(next ?? "")}
+        isOptionEqualToValue={(option, picked) => option.path === picked?.path}
+        value={selected}
         onChange={(_event, picked) => onChange(labelOf(picked))}
+        noOptionsText="No file we found matches"
         renderOption={(props, option) => (
           <Box component="li" {...props} key={option.path} sx={{ gap: 1 }}>
             <Box

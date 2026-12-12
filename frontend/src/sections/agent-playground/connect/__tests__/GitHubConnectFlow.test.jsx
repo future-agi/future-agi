@@ -1373,7 +1373,7 @@ describe("GitHubConnectFlow", () => {
     });
   });
 
-  it("refuses a typed entry outside the agent's folder", () => {
+  it("keeps the scan's entry when a path is typed instead of picked", () => {
     scanState.data = WITH_FOLDER;
     startAt({
       mode: "link",
@@ -1391,16 +1391,9 @@ describe("GitHubConnectFlow", () => {
     fireEvent.change(input, { target: { value: "agents/billing/main.py" } });
 
     expect(
-      screen.getAllByText(
-        "Pick a file inside agents/support/, the agent's folder.",
-      ).length,
-    ).toBeGreaterThan(0);
-    expect(
       screen.getByRole("button", { name: /^Connect agent/ }),
-    ).toBeDisabled();
-
-    fireEvent.change(input, { target: { value: "agents/support/app.py" } });
-    expect(connectBody().entry).toBe("agents/support/app.py");
+    ).toBeEnabled();
+    expect(connectBody().entry).toBe("agents/support/main.py");
   });
 
   it("connects an entry file typed for a folder named by hand", () => {

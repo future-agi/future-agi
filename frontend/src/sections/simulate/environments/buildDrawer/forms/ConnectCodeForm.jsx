@@ -23,6 +23,7 @@ import {
   REPO_ENTRY_HELP,
   UPLOAD_ENTRY_HELP,
   entryError,
+  entryOptionsOf,
   pickedEntry,
 } from "src/sections/agent-playground/connect/entryFile";
 import {
@@ -234,9 +235,10 @@ export default function ConnectCodeForm({
 
   const connectedAgentId = connectedAgentOf(kind, picked, form);
   const typedEntry = form.entry ?? picked.entry ?? "";
+  const entryOptions = entryOptionsOf(picked);
   const entryProblem = entryError(typedEntry, {
     folder: entryFolderOf(kind, picked),
-    options: picked.entryOptions || [],
+    options: entryOptions,
   });
   const toFix = connectedAgentId ? [] : build.valuesToFix || [];
   const toFixNames = (reason, fileRows) =>
@@ -358,7 +360,7 @@ export default function ConnectCodeForm({
       <EntryPicker
         value={typedEntry}
         onChange={set("entry")}
-        options={picked.entryOptions || []}
+        options={entryOptions}
         error={entryProblem}
         helper={kind === "upload" ? UPLOAD_ENTRY_HELP : REPO_ENTRY_HELP}
       />

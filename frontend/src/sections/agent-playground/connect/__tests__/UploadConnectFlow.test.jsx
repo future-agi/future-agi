@@ -923,52 +923,21 @@ describe("UploadConnectFlow", () => {
     });
   });
 
-  it("connects a typed entry file and preflights it", () => {
-    startAt(SERVER_SCAN);
-    const input = toEntry();
-    fireEvent.change(input, { target: { value: "bin/run.ts" } });
-
-    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
-    expect(checkState.run).toHaveBeenCalledWith(
-      expect.objectContaining({ entry: "bin/run.ts" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
-    expect(mockConnect.mock.calls[0][0].entry).toBe("bin/run.ts");
-  });
-
-  it.each(["../server.ts", "/src/server.ts", "src/my server.ts"])(
-    "refuses the typed entry %s and keeps Connect off",
+  it.each(["bin/run.ts", "../server.ts", "/src/server.ts", ""])(
+    "keeps the scan's entry when %j is typed instead of picked",
     (typed) => {
       startAt(SERVER_SCAN);
       const input = toEntry();
       fireEvent.change(input, { target: { value: typed } });
 
-      expect(input).toHaveAttribute("aria-invalid", "true");
-      expect(
-        screen.getAllByText(
-          "Enter a relative file path, like src/server.ts. Leave out a leading / and any .. folder.",
-        ).length,
-      ).toBeGreaterThan(0);
-      expect(
-        screen.getByRole("button", { name: /^Connect agent/ }),
-      ).toBeDisabled();
-      expect(
-        screen.getByRole("button", { name: "Run preflight" }),
-      ).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+      expect(checkState.run).toHaveBeenCalledWith(
+        expect.objectContaining({ entry: "src/main.ts" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+      expect(mockConnect.mock.calls[0][0].entry).toBe("src/main.ts");
     },
   );
-
-  it("falls back to the scan's entry when the field is cleared", () => {
-    startAt(SERVER_SCAN);
-    const input = toEntry();
-    fireEvent.change(input, { target: { value: "" } });
-
-    expect(
-      screen.getByRole("button", { name: /^Connect agent/ }),
-    ).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
-    expect(mockConnect.mock.calls[0][0].entry).toBe("src/main.ts");
-  });
 
   it("hands the picked agent's entry options to the build form", () => {
     const onComplete = vi.fn();
