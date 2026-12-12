@@ -33,6 +33,8 @@ services:
       # Runtime UI feature flags written to /srv/frontend/config.js by
       # deploy/standalone/bin/start so every E2E leg shares one frontend image.
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_TOPICS_TAB: ${VITE_TOPICS_TAB:-}
+      VITE_TOPICS_EXPLORE: ${VITE_TOPICS_EXPLORE:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       # Literal values: a value exported in the caller's shell would otherwise

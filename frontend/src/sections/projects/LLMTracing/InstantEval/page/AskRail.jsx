@@ -18,10 +18,12 @@ import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { unitWord } from "src/sections/projects/observePopulation";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
 import { answerText } from "../instantEvalAnswers";
 import { formatAgo } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
+import AskLiveGroup from "./AskLiveGroup";
 import { dayGroup } from "./askFormat";
 import { sourceViewTitle } from "./askLinks";
 import { displayQuestions, isNotFound } from "./useAskRun";
@@ -29,6 +31,8 @@ import { answeredSplit, savedAnswerCount } from "./askFilter";
 
 const ASK_RAIL_WIDTH = 320;
 const SEARCH_DEBOUNCE_MS = 250;
+// What the rail shows with nothing asked yet, as the `empty` preview.
+const NO_HISTORY = { runs: [], isLoading: false, isError: false };
 
 // The first question's answers as a thin bar, with the rows Jev couldn't
 // answer hatched in red at its end.
@@ -375,17 +379,20 @@ export default function AskRail({
   onOpen,
   onRecreate,
   openProgress,
+  empty = false,
 }) {
+  const { inHub } = useInsightsHub();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search]);
-  const history = useInstantEvalHistory(projectId, configsById, {
-    enabled: !collapsed,
+  const fetched = useInstantEvalHistory(projectId, configsById, {
+    enabled: !collapsed && !empty,
     search: query,
   });
+  const history = empty ? NO_HISTORY : fetched;
   const now = useNow(history.runs.some(isLiveRun));
   const groups = useMemo(() => {
     const out = [];
@@ -500,6 +507,8 @@ export default function AskRail({
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, pb: 2 }}>
+        {/* Live questions, above the day groups: in the Insights hub only. */}
+        {inHub && <AskLiveGroup projectId={projectId} query={query} />}
         {history.isLoading ? (
           <Stack spacing={1}>
             {[0, 1, 2, 3].map((key) => (
@@ -600,4 +609,6 @@ AskRail.propTypes = {
   // The open run's counts and state from its page: {taskId, settled, total,
   // counts, status}.
   openProgress: PropTypes.object,
+  // Shows the rail with nothing asked yet (the ?state=empty preview).
+  empty: PropTypes.bool,
 };

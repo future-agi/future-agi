@@ -2258,6 +2258,56 @@ describe("InsightsView", () => {
     );
   });
 
+  describe("a topic's hand-over", () => {
+    const BACK = {
+      label: "Back to topic",
+      href: "/dashboard/insights/p1/topics/short/t1",
+      from: "From Topics: Where it falls short · Refunds",
+    };
+    const stash = (key, seed) =>
+      sessionStorage.setItem(`observe-handoff:${key}`, JSON.stringify(seed));
+    const topicSeed = {
+      unit: "sessions",
+      population: population.slice(0, 12),
+      question: "Why do sessions end up in “Refunds”?",
+      label: "Refunds",
+      source: "Topics: Refunds",
+      back: BACK,
+    };
+
+    it("names the lens and topic in the hub, with the way back", async () => {
+      stash("seedtopic1", topicSeed);
+      renderAt("?new=1&seed=seedtopic1", { hub: true });
+      expect(
+        await screen.findByText("From Topics: Where it falls short · Refunds"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Back to topic" }),
+      ).toHaveAttribute("href", BACK.href);
+      expect(screen.queryByText("From Topics: Refunds · Refunds")).toBeNull();
+    });
+
+    it("keeps today's banner outside the hub", async () => {
+      stash("seedtopic2", topicSeed);
+      renderAt("?new=1&seed=seedtopic2");
+      expect(
+        await screen.findByText("From Topics: Refunds · Refunds"),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+    });
+
+    it("keeps today's banner in the hub for a seed with no way back", async () => {
+      const { back, ...noBack } = topicSeed;
+      expect(back).toBe(BACK);
+      stash("seedtopic3", noBack);
+      renderAt("?new=1&seed=seedtopic3", { hub: true });
+      expect(
+        await screen.findByText("From Topics: Refunds · Refunds"),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
+    });
+  });
+
   it("opens a Users hand-over on the view's date, filters and search", async () => {
     // Users checked one by one are counted a few seconds at a time.
     const counts = [
@@ -3212,5 +3262,40 @@ describe("InsightsView", () => {
       );
       await waitFor(() => expect(button).toBeEnabled());
     });
+  });
+});
+
+describe("InsightsView with ?state=empty", () => {
+  const listRead = () =>
+    mocks.readQuery.mock.calls.some(
+      ([url]) => url === "/tracer/insights/configs/",
+    );
+
+  it("previews the first visit in the Insights hub, over saved reports", async () => {
+    renderAt("?state=empty", { hub: true });
+    const main = await screen.findByRole("main");
+    expect(
+      within(main).getByRole("heading", { name: "No reports yet" }),
+    ).toBeInTheDocument();
+    expect(
+      within(main).getByRole("button", { name: "New report" }),
+    ).toBeInTheDocument();
+    // The rail beside it lists no reports, only the templates.
+    expect(screen.getByText("Start from a template")).toBeInTheDocument();
+    expect(screen.queryByText("sessions/failures test")).toBeNull();
+    // Once the saved list could have loaded, the latest report is not opened.
+    await waitFor(() => expect(listRead()).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByTestId("location").textContent).toBe("?state=empty");
+    expect(screen.queryByText("sessions/failures test")).toBeNull();
+  });
+
+  it("changes nothing on the Observe page", async () => {
+    renderAt("?state=empty");
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe(
+        `?report=${configsFixture.result.configs[0].id}&tab=insights`,
+      ),
+    );
   });
 });

@@ -2311,19 +2311,27 @@ class FrontendEntrypoint(unittest.TestCase):
 
         default_config = generate()
         self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_TAB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "",\n', default_config)
         self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
 
         enabled_config = generate(
             VITE_INSIGHTS_HUB="on",
+            VITE_TOPICS_TAB="on",
+            VITE_TOPICS_EXPLORE="on",
             VITE_SKILL_TRACES="true",
         )
         self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_TAB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "on",\n', enabled_config)
         self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
 
         tricky_hub = 'on";window.__pwned=1;//\\tail'
         tricky_skills = 'true\\"\\\\end'
         escaped_config = generate(
             VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_TOPICS_TAB=tricky_hub,
+            VITE_TOPICS_EXPLORE=tricky_skills,
             VITE_SKILL_TRACES=tricky_skills,
         )
         self.assertIn(
@@ -2331,7 +2339,15 @@ class FrontendEntrypoint(unittest.TestCase):
             escaped_config,
         )
         self.assertIn(
+            '  VITE_TOPICS_TAB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
             '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_TOPICS_EXPLORE: "true\\\\\\"\\\\\\\\end",\n',
             escaped_config,
         )
         if shutil.which("node"):
@@ -2352,6 +2368,8 @@ class FrontendEntrypoint(unittest.TestCase):
             values = json.loads(parsed.stdout)
             self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
             self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
+            self.assertEqual(values["VITE_TOPICS_TAB"], tricky_hub)
+            self.assertEqual(values["VITE_TOPICS_EXPLORE"], tricky_skills)
 
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(

@@ -103,6 +103,8 @@ describe("dashboard route registry", () => {
   });
 
   it.each([
+    ["topics", "insights"],
+    ["topics/:lens/:topicId", "insights"],
     ["ask", "instant_eval"],
     ["reports", "insights"],
   ])("gates the hub's %s tab on %s, as Observe does", (path, feature) => {
@@ -126,7 +128,7 @@ describe("Insights hub routes", () => {
     return matchRoutes(routes, url)?.map((match) => match.route.path);
   };
 
-  it.each(["ask", "reports"])(
+  it.each(["topics", "ask", "reports"])(
     "matches /dashboard/insights/%s as the pick-a-project page, not a project",
     (tab) => {
       expect(hubMatch(`/dashboard/insights/${tab}`)).toEqual([
@@ -144,6 +146,10 @@ describe("Insights hub routes", () => {
       ["dashboard", "insights", ":observeId", "reports"],
     ],
     ["/dashboard/insights/p1", ["dashboard", "insights", ":observeId"]],
+    [
+      "/dashboard/insights/p1/topics/short/t1",
+      ["dashboard", "insights", ":observeId", "topics/:lens/:topicId"],
+    ],
   ])("matches %s as a project's hub", (url, expected) => {
     expect(hubMatch(url)).toEqual(expected);
   });

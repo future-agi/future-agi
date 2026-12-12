@@ -58,6 +58,7 @@ export default function NavList({ data, depth, slotProps }) {
         info={data.info}
         roles={data.roles}
         caption={data.caption}
+        tooltip={data.tooltip}
         disabled={data.disabled}
         disabledTooltip={data.disabledTooltip}
         //

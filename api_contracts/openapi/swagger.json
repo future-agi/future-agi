@@ -99823,6 +99823,91 @@
                 }
             ]
         },
+        "/tracer/insights/runs/{run_id}/evals/": {
+            "post": {
+                "operationId": "tracer_insights_runs_evals_create",
+                "description": "Eval results for the sessions a report run kept, inside the\nwindow it read: per eval, the pass rate (pass/fail evals) or the mean\nscore (score evals) in percent, over all of them, per session and\nper UTC day. A kept session's evals count when written up to\nrun_session_evals.EVAL_LATE_DAYS days after the window's end, so a\nday can fall after the window.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunEvalsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/insights/runs/{run_id}/media/": {
             "get": {
                 "operationId": "tracer_insights_runs_media_list",
@@ -99850,6 +99935,97 @@
                         "description": "The image, downscaled and without metadata.",
                         "schema": {
                             "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/insights/runs/{run_id}/slice/": {
+            "post": {
+                "operationId": "tracer_insights_runs_slice_create",
+                "description": "The sessions a report run kept that also match Observe filters,\nin the run's order. The run's own window decides time. No filters\ngive every session the run kept.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunSliceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InsightRunSliceResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
                     "400": {
@@ -100577,6 +100753,88 @@
                 "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true,
                 "x-read-query-post": true
+            },
+            "parameters": []
+        },
+        "/tracer/instant-eval/recent/": {
+            "get": {
+                "operationId": "tracer_instant-eval_recent_list",
+                "description": "The latest Instant eval questions of each Observe project the caller\ncan open, one run each, as History lists them, with their project.",
+                "parameters": [
+                    {
+                        "name": "per_project",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2,
+                        "maximum": 5,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "projects",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 20,
+                        "maximum": 20,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InstantEvalRecentResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/InstantEvalRecentDenial"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -254890,6 +255148,10 @@
                     "title": "Progress",
                     "type": "string",
                     "readOnly": true
+                },
+                "reuse_existing": {
+                    "title": "Reuse existing",
+                    "type": "boolean"
                 }
             }
         },
@@ -254903,6 +255165,20 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "matched_status": {
+                    "title": "Matched status",
+                    "description": "Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "running",
+                        "completed",
+                        "failed",
+                        "paused",
+                        "deleted"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -260840,6 +261116,211 @@
                 }
             }
         },
+        "InsightRunEvalsRequest": {
+            "required": [
+                "config_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "config_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 5,
+                    "minItems": 1
+                }
+            }
+        },
+        "InsightRunEvalSession": {
+            "required": [
+                "unit_id",
+                "value",
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_id": {
+                    "title": "Unit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightRunEvalDay": {
+            "required": [
+                "day",
+                "value",
+                "units"
+            ],
+            "type": "object",
+            "properties": {
+                "day": {
+                    "title": "Day",
+                    "type": "string",
+                    "format": "date"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightRunEval": {
+            "required": [
+                "config_id",
+                "name",
+                "output",
+                "value",
+                "units",
+                "sessions",
+                "days"
+            ],
+            "type": "object",
+            "properties": {
+                "config_id": {
+                    "title": "Config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "string",
+                    "enum": [
+                        "PASS_FAIL",
+                        "SCORE"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "integer"
+                },
+                "sessions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightRunEvalSession"
+                    }
+                },
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightRunEvalDay"
+                    }
+                }
+            }
+        },
+        "InsightRunEvalsResult": {
+            "required": [
+                "evals",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "evals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InsightRunEval"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightRunEvalsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightRunEvalsResult"
+                }
+            }
+        },
+        "InsightRunSliceRequest": {
+            "type": "object",
+            "properties": {
+                "filters": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "InsightRunSliceResult": {
+            "required": [
+                "unit_ids",
+                "matched",
+                "total"
+            ],
+            "type": "object",
+            "properties": {
+                "unit_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "matched": {
+                    "title": "Matched",
+                    "type": "integer"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                }
+            }
+        },
+        "InsightRunSliceResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InsightRunSliceResult"
+                }
+            }
+        },
         "InsightRunStopResult": {
             "required": [
                 "id",
@@ -261801,6 +262282,318 @@
                     "title": "Sessions",
                     "type": "boolean",
                     "default": false
+                }
+            }
+        },
+        "InstantEvalRecentRun": {
+            "required": [
+                "task_id",
+                "name",
+                "created_at",
+                "status",
+                "run_type",
+                "unit",
+                "reads",
+                "rows",
+                "config_ids",
+                "questions",
+                "counts",
+                "answered",
+                "pending",
+                "project_id",
+                "project_name",
+                "answer_type",
+                "labels"
+            ],
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "run_type": {
+                    "title": "Run type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reads": {
+                    "title": "Reads",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer"
+                },
+                "config_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "questions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "counts": {
+                    "title": "Counts",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "answered": {
+                    "title": "Answered",
+                    "type": "integer"
+                },
+                "pending": {
+                    "title": "Pending",
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_activity_at": {
+                    "title": "Last activity at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "credits_estimate": {
+                    "title": "Credits estimate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "population": {
+                    "title": "Population",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "is_sample": {
+                    "title": "Is sample",
+                    "type": "boolean"
+                },
+                "date_preset": {
+                    "title": "Date preset",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_name": {
+                    "title": "Project name",
+                    "type": "string"
+                },
+                "answer_type": {
+                    "title": "Answer type",
+                    "type": "string",
+                    "enum": [
+                        "yes_no",
+                        "category"
+                    ]
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "InstantEvalRecentResult": {
+            "required": [
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InstantEvalRecentRun"
+                    }
+                }
+            }
+        },
+        "InstantEvalRecentResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/InstantEvalRecentResult"
+                }
+            }
+        },
+        "ApiErrorObject": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                }
+            }
+        },
+        "InstantEvalRecentDenial": {
+            "required": [
+                "error",
+                "upgrade_required"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/ApiErrorObject"
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "upgrade_required": {
+                    "title": "Upgrade required",
+                    "type": "boolean"
+                },
+                "upgrade_cta": {
+                    "title": "Upgrade cta",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
                 }
             }
         },
@@ -274472,30 +275265,6 @@
                     "title": "Result",
                     "type": "string",
                     "minLength": 1
-                }
-            }
-        },
-        "ApiErrorObject": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "detail": {
-                    "title": "Detail",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "object",
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
-                    }
                 }
             }
         },

@@ -217,6 +217,8 @@ jobs:
       # the profiled ordinary suite runs the Insights hub flows on the shared
       # default frontend image and :frontend layer cache.
       VITE_INSIGHTS_HUB: "on"
+      VITE_TOPICS_TAB: "on"
+      VITE_TOPICS_EXPLORE: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
     steps:

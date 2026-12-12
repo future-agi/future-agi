@@ -52934,10 +52934,28 @@ export interface EvalTaskApi {
   evals: string[];
   failed_spans?: EvalTaskApiFailedSpans;
   readonly progress?: string;
+  reuse_existing?: boolean;
 }
+
+/**
+ * Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.
+ */
+export type EvalTaskCreateResultApiMatchedStatus =
+  (typeof EvalTaskCreateResultApiMatchedStatus)[keyof typeof EvalTaskCreateResultApiMatchedStatus];
+
+export const EvalTaskCreateResultApiMatchedStatus = {
+  pending: "pending",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+  paused: "paused",
+  deleted: "deleted",
+} as const;
 
 export interface EvalTaskCreateResultApi {
   id: string;
+  /** Set only when reuse_existing handed back a matching live task instead of saving one: that task's status. */
+  matched_status?: EvalTaskCreateResultApiMatchedStatus;
 }
 
 export interface EvalTaskCreateResponseApi {
@@ -55213,6 +55231,72 @@ export interface InsightAskResponseApi {
   result: InsightAskResultApi;
 }
 
+export interface InsightRunEvalsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 5
+   */
+  config_ids: string[];
+}
+
+export type InsightRunEvalApiOutput =
+  (typeof InsightRunEvalApiOutput)[keyof typeof InsightRunEvalApiOutput];
+
+export const InsightRunEvalApiOutput = {
+  PASS_FAIL: "PASS_FAIL",
+  SCORE: "SCORE",
+} as const;
+
+export interface InsightRunEvalSessionApi {
+  /** @minLength 1 */
+  unit_id: string;
+  value: number;
+  units: number;
+}
+
+export interface InsightRunEvalDayApi {
+  day: string;
+  value: number;
+  units: number;
+}
+
+export interface InsightRunEvalApi {
+  config_id: string;
+  name: string;
+  output: InsightRunEvalApiOutput;
+  value: number;
+  units: number;
+  sessions: InsightRunEvalSessionApi[];
+  days: InsightRunEvalDayApi[];
+}
+
+export interface InsightRunEvalsResultApi {
+  evals: InsightRunEvalApi[];
+  total: number;
+}
+
+export interface InsightRunEvalsResponseApi {
+  status?: boolean;
+  result: InsightRunEvalsResultApi;
+}
+
+export type InsightRunSliceRequestApiFiltersItem = { [key: string]: unknown };
+
+export interface InsightRunSliceRequestApi {
+  filters?: InsightRunSliceRequestApiFiltersItem[];
+}
+
+export interface InsightRunSliceResultApi {
+  unit_ids: string[];
+  matched: number;
+  total: number;
+}
+
+export interface InsightRunSliceResponseApi {
+  status?: boolean;
+  result: InsightRunSliceResultApi;
+}
+
 export interface InsightRunStopResultApi {
   id: string;
   /** @minLength 1 */
@@ -55589,6 +55673,118 @@ export interface InstantEvalExportQueryApi {
   compact?: boolean;
   sort?: InstantEvalExportQueryApiSort;
   sessions?: boolean;
+}
+
+export type InstantEvalRecentRunApiAnswerType =
+  (typeof InstantEvalRecentRunApiAnswerType)[keyof typeof InstantEvalRecentRunApiAnswerType];
+
+export const InstantEvalRecentRunApiAnswerType = {
+  yes_no: "yes_no",
+  category: "category",
+} as const;
+
+export type InstantEvalRecentRunApiCounts = {
+  [key: string]: { [key: string]: number };
+};
+
+export type InstantEvalRecentRunApiWindow = { [key: string]: unknown };
+
+export interface InstantEvalRecentRunApi {
+  /** @minLength 1 */
+  task_id: string;
+  name: string;
+  /** @minLength 1 */
+  created_at: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  run_type: string;
+  /** @minLength 1 */
+  unit: string;
+  reads: string;
+  rows: number;
+  config_ids: string[];
+  questions: string[];
+  counts: InstantEvalRecentRunApiCounts;
+  answered: number;
+  pending: number;
+  /** @minLength 1 */
+  finished_at?: string;
+  /** @minLength 1 */
+  last_activity_at?: string;
+  /** @minLength 1 */
+  created_by?: string;
+  credits_estimate?: number;
+  population?: number;
+  is_sample?: boolean;
+  /** @minLength 1 */
+  date_preset?: string;
+  label?: string;
+  window?: InstantEvalRecentRunApiWindow;
+  sessions?: number;
+  /** @minLength 1 */
+  project_id: string;
+  project_name: string;
+  answer_type: InstantEvalRecentRunApiAnswerType;
+  labels: string[];
+}
+
+export interface InstantEvalRecentResultApi {
+  runs: InstantEvalRecentRunApi[];
+}
+
+export interface InstantEvalRecentResponseApi {
+  status?: boolean;
+  result: InstantEvalRecentResultApi;
+}
+
+export type InstantEvalRecentDenialApiType =
+  (typeof InstantEvalRecentDenialApiType)[keyof typeof InstantEvalRecentDenialApiType];
+
+export const InstantEvalRecentDenialApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type InstantEvalRecentDenialApiDetails = { [key: string]: string[] };
+
+export type InstantEvalRecentDenialApiUpgradeCta = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type ApiErrorObjectApiDetail = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface ApiErrorObjectApi {
+  code?: string;
+  message?: string;
+  detail?: ApiErrorObjectApiDetail;
+}
+
+export interface InstantEvalRecentDenialApi {
+  status?: boolean;
+  type?: InstantEvalRecentDenialApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error: ApiErrorObjectApi;
+  attr?: string;
+  details?: InstantEvalRecentDenialApiDetails;
+  upgrade_required: boolean;
+  upgrade_cta?: InstantEvalRecentDenialApiUpgradeCta;
 }
 
 export type InstantEvalRowsResultApiRowsItem = { [key: string]: unknown };
@@ -61319,16 +61515,6 @@ export type UserAlertMonitorEntitlementResponseApiDetails = {
 export type UserAlertMonitorEntitlementResponseApiUpgradeCta = {
   [key: string]: unknown;
 };
-
-export type ApiErrorObjectApiDetail = {
-  [key: string]: { [key: string]: unknown };
-};
-
-export interface ApiErrorObjectApi {
-  code?: string;
-  message?: string;
-  detail?: ApiErrorObjectApiDetail;
-}
 
 export interface UserAlertMonitorEntitlementResponseApi {
   status?: boolean;
@@ -69819,6 +70005,19 @@ export const TracerInstantEvalExportListSort = {
   "-time": "-time",
   confidence: "confidence",
 } as const;
+
+export type TracerInstantEvalRecentListParams = {
+  /**
+   * @minimum 1
+   * @maximum 5
+   */
+  per_project?: number;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  projects?: number;
+};
 
 export type TracerInstantEvalRowsListParams = {
   project_id: string;

@@ -135,6 +135,27 @@ describe("useTopicsOverview", () => {
     expect(urlsRead()).not.toContain("/configs/c2");
   });
 
+  it("keeps the lens's report when only its run read fails", async () => {
+    serve({ "/configs": () => ok({ configs: [item] }) });
+    const { result } = renderHook(() => useTopicsOverview("p1", "short"), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.listOk).toBe(true);
+    expect(result.current.source.run).toEqual(latest);
+    expect(result.current.run).toBeNull();
+  });
+
+  it("is not settled when the report list fails", async () => {
+    serve({});
+    const { result } = renderHook(() => useTopicsOverview("p1", "short"), {
+      wrapper: wrapper(),
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.listOk).toBe(false);
+    expect(result.current.source).toBeNull();
+  });
+
   it("has no overview for a lens with no report", async () => {
     serve({ "/configs": () => ok({ configs: [item] }) });
     const { result } = renderHook(() => useTopicsOverview("p1", "want"), {

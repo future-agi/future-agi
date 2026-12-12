@@ -132163,6 +132163,7 @@ export const TracerEvalTaskListResponse = zod.object({
       evals: zod.array(zod.string().uuid()),
       failed_spans: zod.object({}).passthrough().optional(),
       progress: zod.string().optional(),
+      reuse_existing: zod.boolean().optional(),
     }),
   ),
 });
@@ -132740,6 +132741,7 @@ export const TracerEvalTaskCreateBody = zod.object({
   evals_details: zod.object({}).passthrough().optional(),
   evals: zod.array(zod.string().uuid()),
   failed_spans: zod.object({}).passthrough().optional(),
+  reuse_existing: zod.boolean().optional(),
 });
 
 export const tracerEvalTaskCreateResponseStatusDefault = true;
@@ -132748,6 +132750,12 @@ export const TracerEvalTaskCreateResponse = zod.object({
   status: zod.boolean().default(tracerEvalTaskCreateResponseStatusDefault),
   result: zod.object({
     id: zod.string().uuid(),
+    matched_status: zod
+      .enum(["pending", "running", "completed", "failed", "paused", "deleted"])
+      .optional()
+      .describe(
+        "Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.",
+      ),
   }),
 });
 
@@ -134100,6 +134108,7 @@ export const TracerEvalTaskGetEvalTaskLogsResponse = zod.object({
       evals: zod.array(zod.string().uuid()),
       failed_spans: zod.object({}).passthrough().optional(),
       progress: zod.string().optional(),
+      reuse_existing: zod.boolean().optional(),
     }),
   ),
 });
@@ -137291,6 +137300,7 @@ export const TracerEvalTaskReadResponse = zod.object({
   evals: zod.array(zod.string().uuid()),
   failed_spans: zod.object({}).passthrough().optional(),
   progress: zod.string().optional(),
+  reuse_existing: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskUpdateParams = zod.object({
@@ -137870,6 +137880,7 @@ export const TracerEvalTaskUpdateBody = zod.object({
   evals_details: zod.object({}).passthrough().optional(),
   evals: zod.array(zod.string().uuid()),
   failed_spans: zod.object({}).passthrough().optional(),
+  reuse_existing: zod.boolean().optional(),
 });
 
 export const tracerEvalTaskUpdateResponseNameMax = 255;
@@ -138459,6 +138470,7 @@ export const TracerEvalTaskUpdateResponse = zod.object({
   evals: zod.array(zod.string().uuid()),
   failed_spans: zod.object({}).passthrough().optional(),
   progress: zod.string().optional(),
+  reuse_existing: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskPartialUpdateParams = zod.object({
@@ -139072,6 +139084,7 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
   evals_details: zod.object({}).passthrough().optional(),
   evals: zod.array(zod.string().uuid()),
   failed_spans: zod.object({}).passthrough().optional(),
+  reuse_existing: zod.boolean().optional(),
 });
 
 export const tracerEvalTaskPartialUpdateResponseNameMax = 255;
@@ -139711,6 +139724,7 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
   evals: zod.array(zod.string().uuid()),
   failed_spans: zod.object({}).passthrough().optional(),
   progress: zod.string().optional(),
+  reuse_existing: zod.boolean().optional(),
 });
 
 export const TracerEvalTaskDeleteParams = zod.object({
@@ -141876,6 +141890,61 @@ export const TracerInsightsRunsAskCreateResponse = zod.object({
 });
 
 /**
+ * Eval results for the sessions a report run kept, inside the
+window it read: per eval, the pass rate (pass/fail evals) or the mean
+score (score evals) in percent, over all of them, per session and
+per UTC day. A kept session's evals count when written up to
+run_session_evals.EVAL_LATE_DAYS days after the window's end, so a
+day can fall after the window.
+ */
+export const TracerInsightsRunsEvalsCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const tracerInsightsRunsEvalsCreateBodyConfigIdsMax = 5;
+
+export const TracerInsightsRunsEvalsCreateBody = zod.object({
+  config_ids: zod
+    .array(zod.string().uuid())
+    .min(1)
+    .max(tracerInsightsRunsEvalsCreateBodyConfigIdsMax),
+});
+
+export const tracerInsightsRunsEvalsCreateResponseStatusDefault = true;
+
+export const TracerInsightsRunsEvalsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerInsightsRunsEvalsCreateResponseStatusDefault),
+  result: zod.object({
+    evals: zod.array(
+      zod.object({
+        config_id: zod.string().uuid(),
+        name: zod.string(),
+        output: zod.enum(["PASS_FAIL", "SCORE"]),
+        value: zod.number(),
+        units: zod.number(),
+        sessions: zod.array(
+          zod.object({
+            unit_id: zod.string().min(1),
+            value: zod.number(),
+            units: zod.number(),
+          }),
+        ),
+        days: zod.array(
+          zod.object({
+            day: zod.string().date(),
+            value: zod.number(),
+            units: zod.number(),
+          }),
+        ),
+      }),
+    ),
+    total: zod.number(),
+  }),
+});
+
+/**
  * An image an analysed unit's evidence cites, as the agent viewed it
 (at most 1,568 px on its longest side and 5 MiB), for the example
 panel. Only a unit of this organization's run that the report kept,
@@ -141897,6 +141966,36 @@ export const TracerInsightsRunsMediaListQueryParams = zod.object({
 });
 
 export const TracerInsightsRunsMediaListResponse = zod.instanceof(File);
+
+/**
+ * The sessions a report run kept that also match Observe filters,
+in the run's order. The run's own window decides time. No filters
+give every session the run kept.
+ */
+export const TracerInsightsRunsSliceCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const tracerInsightsRunsSliceCreateBodyFiltersDefault = [];
+
+export const TracerInsightsRunsSliceCreateBody = zod.object({
+  filters: zod
+    .array(zod.object({}).passthrough())
+    .default(tracerInsightsRunsSliceCreateBodyFiltersDefault),
+});
+
+export const tracerInsightsRunsSliceCreateResponseStatusDefault = true;
+
+export const TracerInsightsRunsSliceCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerInsightsRunsSliceCreateResponseStatusDefault),
+  result: zod.object({
+    unit_ids: zod.array(zod.string().min(1)),
+    matched: zod.number(),
+    total: zod.number(),
+  }),
+});
 
 /**
  * Stop a run in flight: it reads nothing more and isn't written. The
@@ -142427,6 +142526,73 @@ export const TracerInstantEvalExportCreateBody = zod.object({
 export const TracerInstantEvalExportCreateResponse =
   TracerInstantEvalExportListResponse;
 
+export const tracerInstantEvalRecentListQueryPerProjectDefault = 2;
+export const tracerInstantEvalRecentListQueryPerProjectMax = 5;
+
+export const tracerInstantEvalRecentListQueryProjectsDefault = 20;
+export const tracerInstantEvalRecentListQueryProjectsMax = 20;
+
+export const TracerInstantEvalRecentListQueryParams = zod.object({
+  per_project: zod
+    .number()
+    .min(1)
+    .max(tracerInstantEvalRecentListQueryPerProjectMax)
+    .default(tracerInstantEvalRecentListQueryPerProjectDefault),
+  projects: zod
+    .number()
+    .min(1)
+    .max(tracerInstantEvalRecentListQueryProjectsMax)
+    .default(tracerInstantEvalRecentListQueryProjectsDefault),
+});
+
+export const tracerInstantEvalRecentListResponseStatusDefault = true;
+
+export const TracerInstantEvalRecentListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerInstantEvalRecentListResponseStatusDefault),
+  result: zod.object({
+    runs: zod.array(
+      zod.object({
+        task_id: zod.string().min(1),
+        name: zod.string(),
+        created_at: zod.string().min(1),
+        status: zod.string().min(1),
+        run_type: zod.string().min(1),
+        unit: zod.string().min(1),
+        reads: zod.string(),
+        rows: zod.number(),
+        config_ids: zod.array(zod.string().min(1)),
+        questions: zod.array(zod.string().min(1)),
+        counts: zod.record(
+          zod.string(),
+          zod.record(zod.string(), zod.number()),
+        ),
+        answered: zod.number(),
+        pending: zod.number(),
+        finished_at: zod.string().min(1).optional(),
+        last_activity_at: zod.string().min(1).optional(),
+        created_by: zod.string().min(1).optional(),
+        credits_estimate: zod.number().optional(),
+        population: zod.number().optional(),
+        is_sample: zod.boolean().optional(),
+        date_preset: zod.string().min(1).optional(),
+        label: zod.string().optional(),
+        window: zod.object({}).passthrough().optional(),
+        sessions: zod.number().optional(),
+        project_id: zod.string().min(1),
+        project_name: zod.string(),
+        answer_type: zod.enum(["yes_no", "category"]),
+        labels: zod.array(zod.string().min(1)),
+      }),
+    ),
+  }),
+});
+
+/**
+ * One page of a run's rows with their answers, filtered by what the
+charts select: an answer, a time range, a group, unsure answers or text.
+ */
 export const tracerInstantEvalRowsListQueryConfigIdsMax = 2000;
 
 export const tracerInstantEvalRowsListQueryTzDefault = `UTC`;

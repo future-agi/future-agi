@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -9,14 +15,35 @@ import { palette } from "src/theme/palette";
 const state = vi.hoisted(() => ({
   projects: { data: [], isLoading: false, isError: false },
   workspace: { currentWorkspaceId: "ws-1", isReady: true },
+  recent: { runs: [], isLoading: false, isError: false, hidden: false },
 }));
 
+// One fixture of catalog rows for both hooks, as they share one query.
 vi.mock("src/api/errorFeed/error-feed", () => ({
-  useObserveProjectList: () => state.projects,
+  useObserveProjectCatalog: () => state.projects,
+  useObserveProjectList: () => ({
+    ...state.projects,
+    data: state.projects.data?.map((p) => ({ value: p.id, label: p.name })),
+  }),
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: () => false,
+  useFeatureAllowed: () => ({
+    allowed: true,
+    reasonCode: null,
+    isLoading: false,
+    isError: false,
+  }),
+}));
+// The card's own read and states are in RecentQuestions.test.jsx.
+vi.mock("../recentQuestions.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRecentQuestions: () => state.recent,
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -29,9 +56,12 @@ vi.mock("src/components/loading-screen", () => ({
   LoadingScreen: () => <div>loading</div>,
 }));
 
+import { enqueueSnackbar } from "notistack";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import PickProject from "../PickProject";
 import InsightsHubLanding from "../InsightsHubLanding";
+import { recentRun } from "../recentQuestions.js";
+import { setTopicsTabOverride } from "../topicsTabFlag";
 
 const theme = createTheme({ palette: palette("light") });
 
@@ -46,6 +76,10 @@ const hubTree = (url) => (
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route path="/dashboard/insights" element={<InsightsHubLanding />} />
+          <Route
+            path="/dashboard/insights/topics"
+            element={<PickProject tab="topics" />}
+          />
           <Route
             path="/dashboard/insights/ask"
             element={<PickProject tab="ask" />}
@@ -68,24 +102,50 @@ const renderAt = (url) => render(hubTree(url));
 
 const location = () => screen.getByTestId("location").textContent;
 const refetch = vi.fn();
+const NOW = new Date("2026-12-07T12:00:00Z");
+// The server sends null activity when it could not read it, and 0 for a
+// project with no traces in the window.
+const project = (id, name, activity = {}) => ({
+  id,
+  name,
+  last_30_days_vol: null,
+  daily_volume: null,
+  last_active: null,
+  ...activity,
+});
+const card = (name) =>
+  within(screen.getByRole("list", { name: "Projects" })).getByRole("link", {
+    name,
+  });
 
 beforeEach(() => {
   state.projects = {
     data: [
-      { value: "p1", label: "Alpha" },
-      { value: "p2", label: "Beta" },
+      project("p1", "Alpha", {
+        last_30_days_vol: 1234,
+        daily_volume: [...Array(29).fill(0), 1234],
+        last_active: "2026-12-07T09:00:00Z",
+      }),
+      project("p2", "Beta"),
+      project("p3", "Gamma", {
+        last_30_days_vol: 0,
+        daily_volume: Array(30).fill(0),
+      }),
     ],
     isLoading: false,
     isError: false,
     refetch,
   };
   state.workspace = { currentWorkspaceId: "ws-1", isReady: true };
+  state.recent = { runs: [], isLoading: false, isError: false, hidden: false };
   refetch.mockClear();
   vi.mocked(trackEvent).mockClear();
+  vi.mocked(enqueueSnackbar).mockClear();
   window.localStorage.clear();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   window.localStorage.clear();
 });
 
@@ -96,6 +156,35 @@ describe("PickProject", () => {
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/ask");
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Alpha", {
+      variant: "info",
+    });
+  });
+
+  it("shows a card per project with its 30-day count and last activity", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    renderAt("/dashboard/insights/reports");
+    expect(
+      screen.getByRole("heading", { name: "Pick a project" }),
+    ).toBeInTheDocument();
+    const cards = within(
+      screen.getByRole("list", { name: "Projects" }),
+    ).getAllByRole("link");
+    expect(cards.map((link) => link.getAttribute("aria-label"))).toEqual([
+      "Alpha",
+      "Beta",
+      "Gamma",
+    ]);
+    const alpha = card("Alpha");
+    expect(within(alpha).getByText("1,234")).toBeInTheDocument();
+    expect(
+      within(alpha).getByText("Active about 3 hours ago"),
+    ).toBeInTheDocument();
+    // No trace in the window is a real zero, not a missing count.
+    const gamma = card("Gamma");
+    expect(within(gamma).getByText("0")).toBeInTheDocument();
+    expect(within(gamma).getByText("No recent traces")).toBeInTheDocument();
   });
 
   it("renders the hub and its project menu as blocked boxes for Session Replay", () => {
@@ -111,6 +200,40 @@ describe("PickProject", () => {
     expect(root.contains(menu)).toBe(false);
     expect(menu.parentElement).toBe(document.body);
   });
+
+  it("reads a trace in the current hour as this hour, not an hour ago", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-07T12:55:00Z"));
+    state.projects.data[0].last_active = "2026-12-07T12:00:00Z";
+    renderAt("/dashboard/insights/reports");
+    expect(
+      within(card("Alpha")).getByText("Active within the last hour"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a dash, not zero, when a project's activity could not be read", () => {
+    renderAt("/dashboard/insights/reports");
+    const beta = card("Beta");
+    // The count and the last activity.
+    expect(within(beta).getAllByText("—")).toHaveLength(2);
+    expect(within(beta).queryByText("0")).toBeNull();
+  });
+
+  it.each(["ask", "reports"])(
+    "opens the %s tab for the card clicked and remembers the project",
+    (tab) => {
+      renderAt(`/dashboard/insights/${tab}`);
+      expect(card("Beta")).toHaveAttribute(
+        "href",
+        `/dashboard/insights/p2/${tab}`,
+      );
+      fireEvent.click(card("Beta"));
+      expect(location()).toBe(`/dashboard/insights/p2/${tab}`);
+      expect(
+        window.localStorage.getItem("insights-hub-last-project:ws-1"),
+      ).toBe("p2");
+    },
+  );
 
   it("switches to the other tab's pick page", () => {
     renderAt("/dashboard/insights/ask");
@@ -171,6 +294,67 @@ describe("PickProject", () => {
   });
 });
 
+describe("Recent questions on the pick pages", () => {
+  beforeEach(() => {
+    state.recent = {
+      ...state.recent,
+      runs: [
+        recentRun({
+          task_id: "t1",
+          project_id: "p2",
+          project_name: "Beta",
+          name: "Instant eval · Was the issue resolved?",
+          created_at: "2026-12-07T09:00:00Z",
+          status: "completed",
+          run_type: "historical",
+          unit: "sessions",
+          config_ids: ["c1"],
+          questions: ["Was the issue resolved?"],
+          counts: { c1: { Yes: 3, No: 1 } },
+          answered: 4,
+          pending: 0,
+          answer_type: "yes_no",
+          labels: ["Yes", "No"],
+        }),
+      ],
+    };
+  });
+
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("lists them under the project cards on the Ask pick page", () => {
+    renderAt("/dashboard/insights/ask");
+    expect(screen.getByRole("list", { name: "Projects" })).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Recent questions" });
+    const [row] = within(list).getAllByRole("link");
+    expect(row).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p2/ask?run=t1&unit=sessions",
+    );
+    fireEvent.click(row);
+    expect(location()).toBe("/dashboard/insights/p2/ask");
+    expect(screen.getByText("project hub")).toBeInTheDocument();
+  });
+
+  it.each(["reports", "topics"])(
+    "does not list them on the %s pick page",
+    (tab) => {
+      setTopicsTabOverride(true);
+      renderAt(`/dashboard/insights/${tab}`);
+      expect(location()).toBe(`/dashboard/insights/${tab}`);
+      expect(
+        screen.getByRole("list", { name: "Projects" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Recent questions")).toBeNull();
+      expect(screen.queryByText("Was the issue resolved?")).toBeNull();
+    },
+  );
+});
+
 describe("InsightsHubLanding", () => {
   it("opens the Reports pick page when no project is remembered", () => {
     renderAt("/dashboard/insights");
@@ -188,6 +372,68 @@ describe("InsightsHubLanding", () => {
     window.localStorage.setItem("insights-hub-last-project:ws-2", "p2");
     renderAt("/dashboard/insights");
     expect(location()).toBe("/dashboard/insights/reports");
+  });
+});
+
+describe("the Topics pick page and landing, by the topicsTab flag", () => {
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("sends the Topics pick page to the Reports one while the flag is off", () => {
+    renderAt("/dashboard/insights/topics");
+    expect(location()).toBe("/dashboard/insights/reports");
+    expect(screen.getByText("Pick a project")).toBeInTheDocument();
+    const tabs = screen.getByRole("navigation", { name: "Insights tabs" });
+    expect(within(tabs).queryByRole("button", { name: "Topics" })).toBeNull();
+  });
+
+  it("shows the Topics pick page, Topics first, with the flag on", () => {
+    setTopicsTabOverride(true);
+    renderAt("/dashboard/insights/topics");
+    expect(location()).toBe("/dashboard/insights/topics");
+    const tabs = screen.getByRole("navigation", { name: "Insights tabs" });
+    expect(
+      within(tabs)
+        .getAllByRole("button")
+        .map((tab) => tab.getAttribute("aria-label")),
+    ).toEqual(["Topics", "Ask", "Reports"]);
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+  });
+
+  it("lands on the Topics pick page with the flag on and no remembered project", () => {
+    setTopicsTabOverride(true);
+    renderAt("/dashboard/insights");
+    expect(location()).toBe("/dashboard/insights/topics");
+  });
+
+  it("disables the How they fit together links until a project is picked", async () => {
+    setTopicsTabOverride(true);
+    renderAt("/dashboard/insights/topics");
+    fireEvent.click(
+      screen.getByRole("button", { name: "How they fit together" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "How they fit together",
+    });
+    const links = within(dialog).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+      "Topics, What's happening?",
+      "Ask, Is this happening?",
+      "Reports, Why is it happening?",
+    ]);
+    links.forEach((link) => {
+      expect(link).toHaveAttribute("aria-disabled", "true");
+      expect(link).not.toHaveAttribute("href");
+    });
+    fireEvent.click(links[2]);
+    expect(location()).toBe("/dashboard/insights/topics");
+    fireEvent.mouseOver(links[2]);
+    expect(await screen.findByText("Pick a project first")).toBeInTheDocument();
   });
 });
 

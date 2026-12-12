@@ -12,6 +12,8 @@ describe("Insights hub events", () => {
   it.each([
     ["insightsHubViewed", "insights_hub_viewed"],
     ["insightsHubTabChanged", "insights_hub_tab_changed"],
+    ["topicsTopicOpened", "topics_topic_opened"],
+    ["topicsBridgeClicked", "topics_bridge_clicked"],
   ])("defines %s as %s, used by no other event", (key, name) => {
     expect(Events[key]).toBe(name);
     expect(allNames(Events).filter((value) => value === name)).toHaveLength(1);

@@ -465,6 +465,8 @@ services:
     # ordinary, Skills and Error Feed E2E legs share one frontend image.
     environment:
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_TOPICS_TAB: ${VITE_TOPICS_TAB:-}
+      VITE_TOPICS_EXPLORE: ${VITE_TOPICS_EXPLORE:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
 
 networks:

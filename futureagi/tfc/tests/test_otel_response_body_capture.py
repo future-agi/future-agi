@@ -49,7 +49,12 @@ DETAIL_FORMS = [
 # Original routes plus one path under every configured excluded prefix, so a
 # prefix added later is covered for responses as well as requests.
 EXCLUDED_PATHS = sorted(
-    {"/saml2_auth/complete/", "/telemetry/register/", LANGFUSE_INGESTION}
+    {
+        "/saml2_auth/complete/",
+        "/telemetry/register/",
+        "/tracer/instant-eval/recent/",
+        LANGFUSE_INGESTION,
+    }
     | {prefix.rstrip("/") + "/example/" for prefix in ROUTED_PREFIXES}
 )
 

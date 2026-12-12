@@ -902,7 +902,11 @@ import type {
   InsightPreviewResponseApi,
   InsightRunCreateApi,
   InsightRunCreatedResponseApi,
+  InsightRunEvalsRequestApi,
+  InsightRunEvalsResponseApi,
   InsightRunResponseApi,
+  InsightRunSliceRequestApi,
+  InsightRunSliceResponseApi,
   InsightRunStopResponseApi,
   InsightUnitsResponseApi,
   InstantEvalBadRequestApi,
@@ -912,6 +916,8 @@ import type {
   InstantEvalEstimateResponseApi,
   InstantEvalExportQueryApi,
   InstantEvalLimitErrorApi,
+  InstantEvalRecentDenialApi,
+  InstantEvalRecentResponseApi,
   InstantEvalRowsQueryApi,
   InstantEvalRowsResponseApi,
   InstantEvalRunsResponseApi,
@@ -1987,6 +1993,7 @@ import type {
   TracerInsightsRunsMediaListParams,
   TracerInsightsRunsUnitsListParams,
   TracerInstantEvalExportListParams,
+  TracerInstantEvalRecentListParams,
   TracerInstantEvalRowsListParams,
   TracerInstantEvalRunsListParams,
   TracerInstantEvalSummaryListParams,
@@ -111484,6 +111491,103 @@ export const tracerInsightsRunsAskCreate = async (
   );
 };
 
+export type tracerInsightsRunsEvalsCreateResponse200 = {
+  data: InsightRunEvalsResponseApi;
+  status: 200;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerInsightsRunsEvalsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type tracerInsightsRunsEvalsCreateResponseSuccess =
+  tracerInsightsRunsEvalsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerInsightsRunsEvalsCreateResponseError = (
+  | tracerInsightsRunsEvalsCreateResponse400
+  | tracerInsightsRunsEvalsCreateResponse402
+  | tracerInsightsRunsEvalsCreateResponse403
+  | tracerInsightsRunsEvalsCreateResponse404
+  | tracerInsightsRunsEvalsCreateResponse429
+  | tracerInsightsRunsEvalsCreateResponse500
+  | tracerInsightsRunsEvalsCreateResponse503
+  | tracerInsightsRunsEvalsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerInsightsRunsEvalsCreateResponse =
+  | tracerInsightsRunsEvalsCreateResponseSuccess
+  | tracerInsightsRunsEvalsCreateResponseError;
+
+export const getTracerInsightsRunsEvalsCreateUrl = (runId: string) => {
+  return `/tracer/insights/runs/${runId}/evals/`;
+};
+
+/**
+ * Eval results for the sessions a report run kept, inside the
+window it read: per eval, the pass rate (pass/fail evals) or the mean
+score (score evals) in percent, over all of them, per session and
+per UTC day. A kept session's evals count when written up to
+run_session_evals.EVAL_LATE_DAYS days after the window's end, so a
+day can fall after the window.
+ */
+export const tracerInsightsRunsEvalsCreate = async (
+  runId: string,
+  insightRunEvalsRequestApi: InsightRunEvalsRequestApi,
+  options?: RequestInit,
+): Promise<tracerInsightsRunsEvalsCreateResponse> => {
+  return apiMutator<tracerInsightsRunsEvalsCreateResponse>(
+    getTracerInsightsRunsEvalsCreateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(insightRunEvalsRequestApi),
+    },
+  );
+};
+
 export type tracerInsightsRunsMediaListResponse200 = {
   data: Blob;
   status: 200;
@@ -111592,6 +111696,106 @@ export const tracerInsightsRunsMediaList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerInsightsRunsSliceCreateResponse200 = {
+  data: InsightRunSliceResponseApi;
+  status: 200;
+};
+
+export type tracerInsightsRunsSliceCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerInsightsRunsSliceCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerInsightsRunsSliceCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerInsightsRunsSliceCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerInsightsRunsSliceCreateResponse422 = {
+  data: ApiErrorResponseApi;
+  status: 422;
+};
+
+export type tracerInsightsRunsSliceCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerInsightsRunsSliceCreateResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerInsightsRunsSliceCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerInsightsRunsSliceCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 422 | 429 | 500 | 503
+  >;
+};
+
+export type tracerInsightsRunsSliceCreateResponseSuccess =
+  tracerInsightsRunsSliceCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerInsightsRunsSliceCreateResponseError = (
+  | tracerInsightsRunsSliceCreateResponse400
+  | tracerInsightsRunsSliceCreateResponse402
+  | tracerInsightsRunsSliceCreateResponse403
+  | tracerInsightsRunsSliceCreateResponse404
+  | tracerInsightsRunsSliceCreateResponse422
+  | tracerInsightsRunsSliceCreateResponse429
+  | tracerInsightsRunsSliceCreateResponse500
+  | tracerInsightsRunsSliceCreateResponse503
+  | tracerInsightsRunsSliceCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerInsightsRunsSliceCreateResponse =
+  | tracerInsightsRunsSliceCreateResponseSuccess
+  | tracerInsightsRunsSliceCreateResponseError;
+
+export const getTracerInsightsRunsSliceCreateUrl = (runId: string) => {
+  return `/tracer/insights/runs/${runId}/slice/`;
+};
+
+/**
+ * The sessions a report run kept that also match Observe filters,
+in the run's order. The run's own window decides time. No filters
+give every session the run kept.
+ */
+export const tracerInsightsRunsSliceCreate = async (
+  runId: string,
+  insightRunSliceRequestApi: InsightRunSliceRequestApi,
+  options?: RequestInit,
+): Promise<tracerInsightsRunsSliceCreateResponse> => {
+  return apiMutator<tracerInsightsRunsSliceCreateResponse>(
+    getTracerInsightsRunsSliceCreateUrl(runId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(insightRunSliceRequestApi),
     },
   );
 };
@@ -112157,6 +112361,105 @@ export const tracerInstantEvalExportCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(instantEvalExportQueryApi),
+    },
+  );
+};
+
+export type tracerInstantEvalRecentListResponse200 = {
+  data: InstantEvalRecentResponseApi;
+  status: 200;
+};
+
+export type tracerInstantEvalRecentListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerInstantEvalRecentListResponse402 = {
+  data: InstantEvalRecentDenialApi;
+  status: 402;
+};
+
+export type tracerInstantEvalRecentListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerInstantEvalRecentListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerInstantEvalRecentListResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerInstantEvalRecentListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerInstantEvalRecentListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 500 | 503>;
+};
+
+export type tracerInstantEvalRecentListResponseSuccess =
+  tracerInstantEvalRecentListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerInstantEvalRecentListResponseError = (
+  | tracerInstantEvalRecentListResponse400
+  | tracerInstantEvalRecentListResponse402
+  | tracerInstantEvalRecentListResponse403
+  | tracerInstantEvalRecentListResponse404
+  | tracerInstantEvalRecentListResponse500
+  | tracerInstantEvalRecentListResponse503
+  | tracerInstantEvalRecentListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerInstantEvalRecentListResponse =
+  | tracerInstantEvalRecentListResponseSuccess
+  | tracerInstantEvalRecentListResponseError;
+
+export const getTracerInstantEvalRecentListUrl = (
+  params?: TracerInstantEvalRecentListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/instant-eval/recent/?${stringifiedParams}`
+    : `/tracer/instant-eval/recent/`;
+};
+
+/**
+ * The latest Instant eval questions of each Observe project the caller
+can open, one run each, as History lists them, with their project.
+ */
+export const tracerInstantEvalRecentList = async (
+  params?: TracerInstantEvalRecentListParams,
+  options?: RequestInit,
+): Promise<tracerInstantEvalRecentListResponse> => {
+  return apiMutator<tracerInstantEvalRecentListResponse>(
+    getTracerInstantEvalRecentListUrl(params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

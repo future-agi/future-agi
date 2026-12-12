@@ -495,6 +495,12 @@ const InsightsHubPage = lazyWithRetry(
 const InsightsHubPickProject = lazyWithRetry(
   () => import("src/sections/insights-hub/PickProject"),
 );
+const TopicsOverview = lazyWithRetry(
+  () => import("src/sections/insights-hub/topics/TopicsOverview"),
+);
+const TopicPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/topics/TopicPage"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -1607,6 +1613,11 @@ export const dashboardRoutes = (
       element: <InsightsHubGate />,
       children: [
         { index: true, element: <InsightsHubLanding /> },
+        // Topics needs the topicsTab flag too (PickProject, InsightsHubPage).
+        {
+          path: HUB_TABS.TOPICS,
+          element: <InsightsHubPickProject tab={HUB_TABS.TOPICS} />,
+        },
         {
           path: HUB_TABS.ASK,
           element: <InsightsHubPickProject tab={HUB_TABS.ASK} />,
@@ -1619,6 +1630,22 @@ export const dashboardRoutes = (
           path: ":observeId",
           element: <InsightsHubPage />,
           children: [
+            {
+              path: HUB_TABS.TOPICS,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicsOverview />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: `${HUB_TABS.TOPICS}/:lens/:topicId`,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicPage />
+                </CapabilityGate>
+              ),
+            },
             {
               path: HUB_TABS.ASK,
               element: (

@@ -1,6 +1,14 @@
 import React, { useEffect } from "react";
 import PropTypes from "prop-types";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
   MemoryRouter,
   Route,
@@ -20,6 +28,8 @@ const state = vi.hoisted(() => ({
   mounted: [],
   broken: new Set(),
   refetch: null,
+  // Each project's Topics report, by project id, where a test gives one.
+  topics: {},
 }));
 
 vi.mock("src/api/project/project-detail", () => ({
@@ -31,8 +41,17 @@ vi.mock("src/api/project/project-detail", () => ({
       refetch: state.refetch,
     },
 }));
+// One fixture of catalog rows for both hooks, as they share one query.
 vi.mock("src/api/errorFeed/error-feed", () => ({
-  useObserveProjectList: () => state.projects,
+  useObserveProjectCatalog: () => state.projects,
+  useObserveProjectList: () => ({
+    ...state.projects,
+    data: state.projects.data?.map((p) => ({ value: p.id, label: p.name })),
+  }),
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -48,11 +67,45 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
 vi.mock("src/components/loading-screen", () => ({
   LoadingScreen: () => <div>loading</div>,
 }));
+// The Topics tab's reads, already answered: each project's report is at
+// hand, as it is once read.
+vi.mock("../topics/topicsApi", () => ({
+  useTopicSources: () => ({ sources: {} }),
+  useTopicsOverview: (projectId) =>
+    state.topics[projectId] ?? {
+      source: null,
+      run: null,
+      overview: null,
+      isLoading: false,
+      isError: false,
+      refetch: () => {},
+    },
+}));
+// Records each tooltip's title, then renders the real tooltip: the header's
+// ⓘ is an icon jsdom does not draw, so hovering it is not a reliable check.
+const tooltipSpy = vi.hoisted(() => vi.fn());
+vi.mock("@mui/material", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement, forwardRef } = await import("react");
+  return {
+    ...actual,
+    Tooltip: forwardRef(function Tooltip(props, ref) {
+      tooltipSpy(props.title);
+      return createElement(actual.Tooltip, { ...props, ref });
+    }),
+  };
+});
 
+import { enqueueSnackbar } from "notistack";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { CAPABILITY } from "src/hooks/useCapabilities";
+import configsFixture from "src/sections/projects/Insights/__tests__/fixtures/configs.json";
+import runFixture from "src/sections/projects/Insights/__tests__/fixtures/run_sessions_failures_v2.json";
 import InsightsHubPage from "../InsightsHubPage";
+import TopicsOverview from "../topics/TopicsOverview";
+import { topicsOverview } from "../topics/topicsFromInsights";
 import { useInsightsHub } from "../hubContext";
+import { setTopicsTabOverride } from "../topicsTabFlag";
 
 const theme = createTheme({ palette: palette("light") });
 const LAST_PROJECT = "insights-hub-last-project:ws-1";
@@ -85,7 +138,8 @@ function LocationProbe() {
   return <output data-testid="location">{`${pathname}${search}`}</output>;
 }
 
-const hubTree = (url) => (
+// `topics`: the Topics tab's page, a stand-in unless a test mounts the real one.
+const hubTree = (url, topics = <Tab name="topics" />) => (
   <HelmetProvider>
     <ThemeProvider theme={theme}>
       <MemoryRouter initialEntries={[url]}>
@@ -108,6 +162,12 @@ const hubTree = (url) => (
               }
             />
             <Route path="reports" element={<ReportsTab />} />
+            {/* As routes/sections/dashboard.jsx registers them. */}
+            <Route path="topics" element={topics} />
+            <Route
+              path="topics/:lens/:topicId"
+              element={<Tab name="topic" />}
+            />
           </Route>
         </Routes>
         <LocationProbe />
@@ -136,8 +196,9 @@ beforeEach(() => {
   state.details = { p1: loaded(), p2: loaded() };
   state.projects = {
     data: [
-      { value: "p1", label: "Alpha" },
-      { value: "p2", label: "Beta" },
+      { id: "p1", name: "Alpha", last_30_days_vol: 10 },
+      { id: "p2", name: "Beta", last_30_days_vol: 20 },
+      { id: "p3", name: "Alpine", last_30_days_vol: null },
     ],
     isLoading: false,
     isError: false,
@@ -146,7 +207,9 @@ beforeEach(() => {
   state.mounted = [];
   state.broken = new Set();
   state.refetch = vi.fn();
+  state.topics = {};
   vi.mocked(trackEvent).mockClear();
+  vi.mocked(enqueueSnackbar).mockClear();
   window.localStorage.clear();
 });
 
@@ -281,6 +344,15 @@ describe("InsightsHubPage", () => {
     expect(state.mounted).toEqual([]);
   });
 
+  it.each(["reports", "ask"])(
+    "leaves ?state=empty to the %s tab, which previews its own",
+    (tab) => {
+      renderHub(`/dashboard/insights/p1/${tab}?state=empty`);
+      expect(location()).toBe(`/dashboard/insights/p1/${tab}?state=empty`);
+      expect(state.mounted).toEqual([tab]);
+    },
+  );
+
   it("switches tabs by path and records the change once", () => {
     renderHub("/dashboard/insights/p1/reports?report=r1");
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
@@ -336,6 +408,50 @@ describe("InsightsHubPage", () => {
     renderHub("/dashboard/insights/p1/ask");
     pickProject("Beta");
     expect(location()).toBe("/dashboard/insights/p2/ask");
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Beta", {
+      variant: "info",
+    });
+  });
+
+  it("shows the open project in the picker and does nothing when it is picked again", () => {
+    renderHub("/dashboard/insights/p1/ask?run=r1");
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue(
+      "Alpha",
+    );
+    pickProject("Alpha");
+    expect(location()).toBe("/dashboard/insights/p1/ask?run=r1");
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("filters the picker by name as you type", async () => {
+    const user = userEvent.setup();
+    renderHub("/dashboard/insights/p1/reports");
+    const input = screen.getByRole("combobox", { name: "Project" });
+    await user.clear(input);
+    await user.type(input, "alp");
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Alpha", "Alpine"]);
+    await user.clear(input);
+    await user.type(input, "zz");
+    expect(screen.queryAllByRole("option")).toEqual([]);
+    expect(screen.getByText("No matching project")).toBeInTheDocument();
+  });
+
+  it("switches project from the keyboard", async () => {
+    const user = userEvent.setup();
+    renderHub("/dashboard/insights/p1/reports");
+    const input = screen.getByRole("combobox", { name: "Project" });
+    input.focus();
+    await user.clear(input);
+    await user.keyboard("bet");
+    // The first match is highlighted, so Enter picks it.
+    await user.keyboard("{Enter}");
+    expect(location()).toBe("/dashboard/insights/p2/reports");
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Showing Beta", {
+      variant: "info",
+    });
   });
 
   describe("a tab that fails to render", () => {
@@ -405,5 +521,394 @@ describe("useInsightsHub", () => {
   it("tells a page outside the hub that it is not in it", () => {
     render(<HubReader />);
     expect(screen.getByText("in hub: false null")).toBeInTheDocument();
+  });
+});
+
+describe("InsightsHubPage with the topicsTab flag", () => {
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("adds Topics first and opens it for a link that names no tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1");
+    expect(location()).toBe("/dashboard/insights/p1/topics");
+    const tabs = within(tabRow()).getAllByRole("button");
+    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "Topics",
+      "Ask",
+      "Reports",
+    ]);
+  });
+
+  it("mounts the Topics tab for its link", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics?lens=short");
+    expect(location()).toBe("/dashboard/insights/p1/topics?lens=short");
+    expect(state.mounted).toEqual(["topics"]);
+  });
+
+  it("opens the picked project's Topics unfiltered by the last project's Find", () => {
+    setTopicsTabOverride(true);
+    const run = runFixture.result;
+    const config = configsFixture.result.configs.find(
+      (c) => c.id === run.config_id,
+    );
+    // A project's report of these topics ([id, name, sessions]), read.
+    const report = (topics) => {
+      const overview = topicsOverview("want", config, {
+        ...run,
+        result: {
+          totals: { count: topics.reduce((sum, [, , n]) => sum + n, 0) },
+          categories: topics.map(([id, name, count]) => ({
+            id,
+            name,
+            level: 1,
+            stats: { count },
+          })),
+        },
+      });
+      return {
+        source: { config, run },
+        run,
+        overview,
+        isLoading: false,
+        isError: false,
+        refetch: () => {},
+      };
+    };
+    // Both projects' details and reports are at hand, so the picker opens
+    // the second in place, the Topics tab still mounted.
+    state.topics = {
+      p1: report([
+        ["bill", "Billing", 3],
+        ["refund", "Refunds", 1],
+      ]),
+      p2: report([
+        ["ship", "Shipping", 3],
+        ["order", "Orders", 1],
+      ]),
+    };
+    const FIND = "Find a topic by name";
+    // The topic ids of a project's rows, top to bottom.
+    const rows = (projectId) =>
+      screen
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+        .filter((href) =>
+          href?.startsWith(`/dashboard/insights/${projectId}/topics/want/`),
+        )
+        .map((href) => href.split("/").pop());
+    render(hubTree("/dashboard/insights/p1/topics", <TopicsOverview />));
+    expect(rows("p1")).toEqual(["bill", "refund"]);
+    fireEvent.click(screen.getByRole("button", { name: FIND }));
+    fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+      target: { value: "Bill" },
+    });
+    expect(rows("p1")).toEqual(["bill"]);
+
+    pickProject("Beta");
+    expect(location()).toBe("/dashboard/insights/p2/topics");
+    // Every one of its topics, Find closed, and empty when opened.
+    expect(rows("p2")).toEqual(["ship", "order"]);
+    expect(screen.queryByText(/No topic name contains/)).toBeNull();
+    expect(screen.queryByRole("textbox", { name: FIND })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: FIND }));
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("");
+
+    // Within a project, a lens switch keeps the search.
+    fireEvent.change(screen.getByRole("textbox", { name: FIND }), {
+      target: { value: "Ship" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^How it feels/ }));
+    expect(location()).toBe("/dashboard/insights/p2/topics?lens=feel");
+    expect(screen.getByRole("textbox", { name: FIND })).toHaveValue("Ship");
+  });
+
+  it("mounts a topic page under the Topics tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics/short/t1?example=u1");
+    expect(location()).toBe("/dashboard/insights/p1/topics/short/t1?example=u1");
+    expect(state.mounted).toEqual(["topic"]);
+  });
+
+  it.each(["loading", "error"])(
+    "leaves a topic page's %s preview to the topic page",
+    (preview) => {
+      setTopicsTabOverride(true);
+      renderHub(`/dashboard/insights/p1/topics/short/t1?state=${preview}`);
+      expect(state.mounted).toEqual(["topic"]);
+      expect(screen.queryByText("Could not load this project")).toBeNull();
+    },
+  );
+
+  it("still previews its own states on the Topics tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics?state=error");
+    expect(screen.getByText("Could not load this project")).toBeInTheDocument();
+    expect(state.mounted).toEqual([]);
+  });
+
+  it("goes back to the topic's lens from a topic page through the Topics tab", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics/short/t1");
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics?lens=short");
+    expect(trackEvent).not.toHaveBeenCalledWith(
+      Events.insightsHubTabChanged,
+      expect.anything(),
+    );
+  });
+
+  it("sends a topic page link to Reports while the flag is off", () => {
+    renderHub("/dashboard/insights/p1/topics/short/t1?example=u1");
+    expect(location()).toBe("/dashboard/insights/p1/reports?example=u1");
+    expect(state.mounted).toEqual(["reports"]);
+  });
+
+  it("sends Topics links to Reports while the flag is off", () => {
+    renderHub("/dashboard/insights/p1/topics?lens=short");
+    expect(location()).toBe("/dashboard/insights/p1/reports?lens=short");
+    expect(state.mounted).toEqual(["reports"]);
+    const tabs = within(tabRow()).getAllByRole("button");
+    expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "Ask",
+      "Reports",
+    ]);
+  });
+
+  it("gives voice projects no Topics tab", () => {
+    setTopicsTabOverride(true);
+    state.details.p1 = loaded("simulator");
+    renderHub("/dashboard/insights/p1/topics");
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+  });
+
+  it("leaves ?state=empty to the Topics tab, which previews its own", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/topics?state=empty");
+    expect(location()).toBe("/dashboard/insights/p1/topics?state=empty");
+    expect(state.mounted).toEqual(["topics"]);
+  });
+
+  it.each([
+    ["Topics", "What's happening?"],
+    ["Ask", "Is this happening?"],
+    ["Reports", "Why is it happening?"],
+  ])(
+    "gives the %s tab its question as a tooltip, keeping its name",
+    async (name, question) => {
+      setTopicsTabOverride(true);
+      renderHub("/dashboard/insights/p1/ask");
+      const tab = within(tabRow()).getByRole("button", { name });
+      await userEvent.hover(tab);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(question);
+      expect(tab).toHaveAccessibleName(name);
+    },
+  );
+});
+
+// With Topics on, the ⓘ beside the title opens "How they fit together".
+describe("the hub's How they fit together popover", () => {
+  const NAME = "How they fit together";
+  // While the popover is open the page behind it is aria-hidden.
+  const infoButton = () =>
+    screen.getByRole("button", { name: NAME, hidden: true });
+  const fit = () => screen.getByRole("dialog", { name: NAME });
+  const linksIn = (dialog) =>
+    within(dialog)
+      .getAllByRole("link")
+      .map((link) => [
+        link.getAttribute("aria-label"),
+        link.getAttribute("href"),
+      ]);
+
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("keeps the Ask and Reports tooltip, with no popover button, while the topicsTab flag is off", () => {
+    setTopicsTabOverride(false);
+    tooltipSpy.mockClear();
+    renderHub("/dashboard/insights/p1/reports");
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+    expect(tooltipSpy).toHaveBeenCalledWith(
+      "Ask answers one question for every row. Reports find patterns in a sample.",
+    );
+  });
+
+  it("opens on click with a link to each tab and the hand-offs", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/ask");
+    expect(infoButton()).toHaveAttribute("aria-expanded", "false");
+    expect(infoButton()).toHaveAttribute("aria-haspopup", "dialog");
+    fireEvent.click(infoButton());
+
+    const dialog = fit();
+    expect(infoButton()).toHaveAttribute("aria-expanded", "true");
+    expect(linksIn(dialog)).toEqual([
+      ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
+      ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+      ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
+    ]);
+    expect(
+      within(dialog).getByRole("link", { name: /^Ask/ }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(within(dialog).getByText("Checked on every row")).toBeInTheDocument();
+    const handOffs = within(
+      within(dialog).getByRole("list", { name: "Hand-offs" }),
+    ).getAllByRole("listitem");
+    expect(handOffs).toHaveLength(2);
+    expect(handOffs[0]).toHaveTextContent("Topics to Ask");
+    expect(handOffs[0]).toHaveTextContent("Check one thing");
+    expect(handOffs[1]).toHaveTextContent("Topics to Reports");
+    expect(handOffs[1]).toHaveTextContent("Explain a topic");
+    // No cost line: those numbers are not measured for Topics.
+    expect(within(dialog).queryByText(/Credits/)).toBeNull();
+  });
+
+  it("opens a tab from its link, records the change and closes", async () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/ask");
+    vi.mocked(trackEvent).mockClear();
+    fireEvent.click(infoButton());
+    fireEvent.click(within(fit()).getByRole("link", { name: /^Reports/ }));
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    expect(eventCalls(Events.insightsHubTabChanged)).toEqual([
+      [
+        Events.insightsHubTabChanged,
+        { project_id: "p1", from_tab: "ask", to_tab: "reports" },
+      ],
+    ]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps the open tab's URL when its own link is picked", async () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/reports?report=r1");
+    fireEvent.click(infoButton());
+    fireEvent.click(within(fit()).getByRole("link", { name: /^Reports/ }));
+    expect(location()).toBe("/dashboard/insights/p1/reports?report=r1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("links the open tab to the page as it stands, report and all", () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/reports?report=r1#summary");
+    fireEvent.click(infoButton());
+    expect(linksIn(fit())).toEqual([
+      ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
+      ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+      [
+        "Reports, Why is it happening?",
+        "/dashboard/insights/p1/reports?report=r1#summary",
+      ],
+    ]);
+  });
+
+  it("marks a link whose feature the organization does not have", () => {
+    setTopicsTabOverride(true);
+    state.denied = new Set([CAPABILITY.INSIGHTS]);
+    renderHub("/dashboard/insights/p1/ask");
+    fireEvent.click(infoButton());
+    const dialog = fit();
+    const reports = within(dialog).getByRole("link", {
+      name: "Reports, Why is it happening?, Enterprise feature",
+    });
+    // Still a link, as the marked tab is still a tab: it opens onto the gate.
+    expect(reports).toHaveAttribute("href", "/dashboard/insights/p1/reports");
+    expect(
+      within(reports).getByRole("img", { name: "Enterprise feature" }),
+    ).toBeInTheDocument();
+    const ask = within(dialog).getByRole("link", {
+      name: "Ask, Is this happening?",
+    });
+    expect(
+      within(ask).queryByRole("img", { name: "Enterprise feature" }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["Cmd", { metaKey: true }],
+    ["Ctrl", { ctrlKey: true }],
+    ["Shift", { shiftKey: true }],
+  ])("leaves a %s-click on a link to the browser", (_label, init) => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/ask");
+    fireEvent.click(infoButton());
+    vi.mocked(trackEvent).mockClear();
+    const link = within(fit()).getByRole("link", { name: /^Reports/ });
+    // Read last, then cancelled, so jsdom does not try to follow the link.
+    let prevented;
+    const record = (event) => {
+      prevented = event.defaultPrevented;
+      event.preventDefault();
+    };
+    window.addEventListener("click", record);
+    try {
+      fireEvent.click(link, init);
+    } finally {
+      window.removeEventListener("click", record);
+    }
+    expect(prevented).toBe(false);
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    expect(fit()).toBeInTheDocument();
+    expect(eventCalls(Events.insightsHubTabChanged)).toEqual([]);
+  });
+
+  it("opens from the keyboard, holds focus inside, closes on Escape and returns focus", async () => {
+    setTopicsTabOverride(true);
+    const user = userEvent.setup();
+    renderHub("/dashboard/insights/p1/reports");
+    await user.tab();
+    expect(infoButton()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const dialog = fit();
+    await waitFor(() =>
+      expect(dialog).toContainElement(document.activeElement),
+    );
+
+    // Tab and Shift+Tab wrap between the first and the last link.
+    const links = within(dialog).getAllByRole("link");
+    const first = links[0];
+    const last = links[links.length - 1];
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(last).toHaveFocus();
+    await user.tab();
+    expect(first).toHaveFocus();
+    expect(dialog).toContainElement(document.activeElement);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(infoButton()).toHaveFocus());
+    expect(infoButton()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes on Escape pressed inside it", async () => {
+    setTopicsTabOverride(true);
+    renderHub("/dashboard/insights/p1/reports");
+    infoButton().focus();
+    fireEvent.click(infoButton());
+    fireEvent.keyDown(fit(), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(infoButton()).toHaveFocus());
+  });
+
+  it("shows only Ask, with no hand-offs, for a voice project", () => {
+    setTopicsTabOverride(true);
+    state.details.p1 = loaded("simulator");
+    renderHub("/dashboard/insights/p1/ask");
+    fireEvent.click(infoButton());
+    const dialog = fit();
+    expect(linksIn(dialog)).toEqual([
+      ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
+    ]);
+    expect(within(dialog).queryByRole("list", { name: "Hand-offs" })).toBeNull();
   });
 });
