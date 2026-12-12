@@ -911,10 +911,14 @@ def _create_job(
     job.suite_version = suite_version
     job.assembled_bundle = bundle
     job.bundle_digest = locked.bundle_digest
-    job.stage_outputs = overlay_stage_outputs(
+    from simulate.services.harness_releases import world_cache_value
+
+    outputs = overlay_stage_outputs(
         list(locked.stage_outputs or []),
         pinned_stage_outputs(environment_version, suite_version),
     )
+    # The copied release samples keep their REAL marker through the save.
+    job.stage_outputs = world_cache_value(outputs)
     job.save(
         update_fields=[
             "environment",
@@ -928,6 +932,7 @@ def _create_job(
             "updated_at",
         ]
     )
+    job.stage_outputs = outputs
     return job
 
 

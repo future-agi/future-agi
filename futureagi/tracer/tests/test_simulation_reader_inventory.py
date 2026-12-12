@@ -938,6 +938,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "simulate.services.harness_releases": {
+        "_world_sample_cell": filed(
+            NO_SPAN_TABLE,
+            why="reads one size-bounded cell of a release's own SQLite world file",
+            table="world.sqlite",
+        ),
         "_world_tables": filed(
             NO_SPAN_TABLE,
             why="lists the tables of a release's own SQLite world file",
