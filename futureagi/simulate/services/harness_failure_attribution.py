@@ -1,0 +1,1213 @@
+"""Harness failure attribution, customer-safe projection, and text sanitization.
+
+Implements the PLAT-1 contract (C1–C4, D1–D4, D7):
+- C1: ``/run/futureagi/failure-cause.json`` v1/v2 parsing (8 KiB cap).
+- C2: ``REASON_ATTRIBUTION`` pinned byte-for-byte to ALK's ``alk_failure_buckets.v1.json``.
+- C3: ``public_failure`` closed projection with strict ``fields`` validation.
+- C4: Platform-owned customer copy tables (guest/ALK text is never shown to customers).
+- D7: Secret-pattern redaction byte-equal to ALK ``public_material.py:23-31``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any, Literal
+
+from django.conf import settings
+from django.db import models
+
+from simulate.services.harness_source_inspection import (
+    SECRET_CONTENT_PATTERNS as SECRET_CONTENT_PATTERNS,
+)
+from simulate.services.harness_source_inspection import (
+    SECRET_CONTENT_STR_PATTERNS,
+)
+from simulate.services.hosted_harness_diagnostics import (
+    _secret_fragments,
+    cached_attempt_redaction_values,
+)
+
+Audience = Literal["customer", "staff"]
+
+MAX_FAILURE_CAUSE_BYTES = 8192
+MAX_CANDIDATES = 12
+MAX_EVIDENCE = 8
+MAX_PATH_LENGTH = 128
+MAX_LINE_NUMBER = 1_000_000
+
+_CROCKFORD_BASE32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+# D7: Single source of truth imported from harness_source_inspection (pinned byte-for-byte
+# to ALK src/fi/alk/harness/public_material.py:23-31 by PLAT-2's contract test).
+_PEM_HEADER_RE = SECRET_CONTENT_STR_PATTERNS[0]
+_PEM_FULL_BLOCK_RE = re.compile(
+    SECRET_CONTENT_STR_PATTERNS[0].pattern + r"[\s\S]*?(?:-----END (?P=kind)-----|$)"
+)
+_TEXT_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = SECRET_CONTENT_STR_PATTERNS[1:]
+
+# Strict safe character class for interpolated paths/candidates (no whitespace, newlines,
+# URL schemes, or prose injection into platform copy).
+_SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./:-]{1,128}$")
+_UNTRUSTED_PUBLIC_KEYS = frozenset(
+    {"public_code", "public_fields", "public_language", "evidence_source"}
+)
+
+_INTERNAL_PATH_RE = re.compile(
+    r"(?<![\w/])(?:/work|/run/futureagi)(?:/[^\s'\",;:\)\]\}]*|(?=$|[\s'\",;:\)\]]))"
+)
+_ALK_MODULE_RE = re.compile(r"\bfi\.alk(?:\.[A-Za-z0-9_]+)*\b")
+_ALK_FILE_PATH_RE = re.compile(
+    r"(?:[^\s'\",;:\)\]\}]*/|(?<![A-Za-z0-9_]))fi/alk(?:/[^\s'\",;:\)\]\}]*|(?=$|[\s'\",;:\)\]]))"
+)
+_TRACEBACK_BLOCK_RE = re.compile(
+    r"Traceback \(most recent call last\):(?:\r?\n(?:[ \t]+.*|\s*))*",
+    re.IGNORECASE,
+)
+_TRACEBACK_WORD_RE = re.compile(r"\bTraceback\b", re.IGNORECASE)
+
+_ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+_CLOSED_FIELD_KEYS = frozenset({"name", "path", "line", "options"})
+
+# ALK diagnostics.RepairOwner values (src/fi/alk/harness/diagnostics.py:36-44).
+VALID_REPAIR_OWNERS: frozenset[str] = frozenset(
+    {
+        "compiler",
+        "authoring",
+        "infrastructure",
+        "source",
+        "agent",
+        "unsupported",
+    }
+)
+
+_SAFE_LANGUAGE_NAMES: frozenset[str] = frozenset(
+    {
+        "Go",
+        "Rust",
+        "Java",
+        "Ruby",
+        "PHP",
+        "C#",
+        "C++",
+        "C",
+        "Swift",
+        "Kotlin",
+        "Elixir",
+        "Scala",
+        "Dart",
+        "Zig",
+    }
+)
+_SAFE_LANGUAGE_CANONICAL: Mapping[str, str] = {
+    **{lang.lower(): lang for lang in _SAFE_LANGUAGE_NAMES},
+    "golang": "Go",
+    "csharp": "C#",
+    "cpp": "C++",
+}
+
+
+class Attribution(models.TextChoices):
+    OUTSIDE_SCOPE = "outside_scope", "Outside scope"
+    USER_ACTIONABLE = "user_actionable", "User actionable"
+    PLATFORM_INTERNAL = "platform_internal", "Platform internal"
+
+
+# C2: Must stay identical to tests/fixtures/alk_failure_buckets.v1.json (D8).
+REASON_ATTRIBUTION: Mapping[str, Attribution] = {
+    "agent_crashed_on_start": Attribution.USER_ACTIONABLE,
+    "build_cache_unavailable": Attribution.PLATFORM_INTERNAL,
+    "callback_entrypoint_ambiguous": Attribution.USER_ACTIONABLE,
+    "compose_dependency_exited": Attribution.USER_ACTIONABLE,
+    "depends_on_timeout": Attribution.PLATFORM_INTERNAL,
+    "generated_runtime_entrypoint_ambiguous": Attribution.USER_ACTIONABLE,
+    "generated_runtime_extra_omitted": Attribution.USER_ACTIONABLE,
+    "npm_lockfile_out_of_sync": Attribution.USER_ACTIONABLE,
+    "python_version_unsupported": Attribution.USER_ACTIONABLE,
+    "repair_exhausted": Attribution.PLATFORM_INTERNAL,
+    "runtime_env_var_missing": Attribution.USER_ACTIONABLE,
+    "runtime_language_unsupported": Attribution.OUTSIDE_SCOPE,
+    "source_schema_unsupported": Attribution.OUTSIDE_SCOPE,
+    "unsupported_chat_ingress": Attribution.OUTSIDE_SCOPE,
+    "voice_transport_unsupported": Attribution.OUTSIDE_SCOPE,
+}
+
+# C2 reason code -> C4 PublicFailureCode.
+PUBLIC_CODE_FOR_REASON: Mapping[str, str] = {
+    "agent_crashed_on_start": "agent_crashed_on_start",
+    "build_cache_unavailable": "internal_error",
+    "callback_entrypoint_ambiguous": "entrypoint_ambiguous",
+    "compose_dependency_exited": "dependency_exited",
+    "depends_on_timeout": "internal_error",
+    "generated_runtime_entrypoint_ambiguous": "entrypoint_ambiguous",
+    "generated_runtime_extra_omitted": "python_extra_missing",
+    "npm_lockfile_out_of_sync": "lockfile_out_of_sync",
+    "python_version_unsupported": "python_version_unsupported",
+    "repair_exhausted": "internal_error",
+    "runtime_env_var_missing": "env_var_missing",
+    "runtime_language_unsupported": "language_unsupported",
+    "source_schema_unsupported": "source_schema_unsupported",
+    "unsupported_chat_ingress": "chat_ingress_unsupported",
+    "voice_transport_unsupported": "voice_transport_unsupported",
+}
+
+# C4: Platform-owned copy templates per PublicFailureCode.
+COPY: Mapping[str, str] = {
+    "language_unsupported": "We can build Python and Node.js agents; this repo is {language}.",
+    "voice_transport_unsupported": "This agent's voice transport isn't one we can connect to yet.",
+    "chat_ingress_unsupported": "We couldn't find a chat endpoint we know how to call.",
+    "source_schema_unsupported": "We couldn't extract this agent's database schema statically yet.",
+    "compose_unsupported": "This agent doesn't call any environment tools we can simulate yet.",
+    "entrypoint_ambiguous": "We found more than one way to start your agent: {options}.",
+    "env_var_missing": "Your code reads {name} at {path}:{line}, but it isn't set.",
+    "lockfile_out_of_sync": "package-lock.json doesn't match package.json.",
+    "python_version_unsupported": "Your project doesn't build on the Python versions we support (3.11–3.14).",
+    "python_extra_missing": "Your agent needs optional dependencies that weren't installed.",
+    "dependency_exited": "A service in your docker-compose file stopped while starting.",
+    "agent_crashed_on_start": "Your agent stopped while starting up.",
+    "credentials_missing": "{name} is required and wasn't provided.",
+    "credentials_rejected": "{name} was rejected by the provider.",
+    "secret_in_repo": "A secret-looking value is committed at {path}:{line}. Remove it and rotate the key.",
+    "source_unreachable": "We couldn't read the repository. Check the URL and access.",
+    "source_folder_unusable": "The folder you picked doesn't contain an agent we can build.",
+    "question_unanswered": "The build waited 7 days for your answer and stopped. Start it again any time.",
+    "internal_error": "",
+}
+
+# Customer-safe copy for per-trial receipt / grading failure codes (L4, L7) so
+# grading and scenario issues are never misrendered as platform build failures.
+_RECEIPT_FAILURE_COPY: Mapping[str, str] = {
+    "check_broken": "This scenario can't be graded. Fix the scenario's sub-goals.",
+    "actor_missing": "Inconclusive: an actor required by this scenario couldn't participate.",
+    "worker_limits_not_enforced": "Inconclusive: this scenario's worker limits couldn't be enforced.",
+    "target_agent_stalled": "The agent stopped responding during the trial.",
+    "agent_stalled": "The agent stopped responding during the trial.",
+    "evidence_unmeasured": "This trial couldn't be scored because required evidence wasn't recorded.",
+}
+
+ATTRIBUTION_TITLES: Mapping[Attribution, str] = {
+    Attribution.OUTSIDE_SCOPE: "This agent isn't supported yet",
+    Attribution.USER_ACTIONABLE: "Your repo needs a change",
+    Attribution.PLATFORM_INTERNAL: "Something went wrong on our side",
+}
+
+# Truly platform-observed infrastructure failure codes / causes (Precedence 1 -> PI, platform).
+# Guest-controlled exit/delivery failures (guest_crashed, authoring_failed,
+# evidence_undeliverable [exit 4], terminal_delivery_incomplete [exit 0],
+# certify_incomplete [exit 0], attempt_expired [guest hang]) are intentionally excluded
+# so a guest process running as the same OS user cannot self-waive its build charge (D3);
+# they still attribute to PLATFORM_INTERNAL (D1) with evidence_source="guest".
+_PLATFORM_INFRA_CAUSES: frozenset[str] = frozenset(
+    {
+        "build_cache_unavailable",
+        "depends_on_timeout",
+        "github_clone_timed_out",
+        "hosted_launch_failed",
+        "isolation_unavailable",
+        "platform_reconcile_error",
+        "sandbox_create_failed",
+        "sandbox_disappeared",
+        "sandbox_isolation_unavailable",
+        "sandbox_launch_failed",
+        "sandbox_lost",
+        "sandbox_sdk_missing",
+        "sandbox_unreachable",
+        "scheduler_unavailable",
+        "storage_error",
+        "ttl_exceeded",
+    }
+)
+
+# Platform preflight reason -> (Attribution, PublicFailureCode) (Precedence 2).
+_PREFLIGHT_REASON_MAP: Mapping[str, tuple[Attribution, str]] = {
+    "language_unsupported": (Attribution.OUTSIDE_SCOPE, "language_unsupported"),
+    "runtime_language_unsupported": (Attribution.OUTSIDE_SCOPE, "language_unsupported"),
+    "source_schema_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "source_schema_unsupported",
+    ),
+    "voice_transport_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "voice_transport_unsupported",
+    ),
+    "chat_ingress_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "chat_ingress_unsupported",
+    ),
+    "unsupported_chat_ingress": (
+        Attribution.OUTSIDE_SCOPE,
+        "chat_ingress_unsupported",
+    ),
+    "secret_in_repo": (Attribution.USER_ACTIONABLE, "secret_in_repo"),
+    "source_folder_unusable": (Attribution.USER_ACTIONABLE, "source_folder_unusable"),
+    "source_unreachable": (Attribution.USER_ACTIONABLE, "source_unreachable"),
+    "credentials_missing": (Attribution.USER_ACTIONABLE, "credentials_missing"),
+    "credentials_rejected": (Attribution.USER_ACTIONABLE, "credentials_rejected"),
+    "entrypoint_ambiguous": (Attribution.USER_ACTIONABLE, "entrypoint_ambiguous"),
+    "env_var_missing": (Attribution.USER_ACTIONABLE, "env_var_missing"),
+    "lockfile_out_of_sync": (Attribution.USER_ACTIONABLE, "lockfile_out_of_sync"),
+    "python_version_unsupported": (
+        Attribution.USER_ACTIONABLE,
+        "python_version_unsupported",
+    ),
+    "python_extra_missing": (Attribution.USER_ACTIONABLE, "python_extra_missing"),
+    "question_unanswered": (Attribution.USER_ACTIONABLE, "question_unanswered"),
+}
+
+# Platform FailureCause / platform-set code with a fixed mapping (Precedence 3).
+_PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
+    "voice_transport_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "voice_transport_unsupported",
+    ),
+    "chat_ingress_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "chat_ingress_unsupported",
+    ),
+    "unsupported_chat_ingress": (
+        Attribution.OUTSIDE_SCOPE,
+        "chat_ingress_unsupported",
+    ),
+    "source_schema_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "source_schema_unsupported",
+    ),
+    "compose_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "compose_unsupported",
+    ),
+    "language_unsupported": (Attribution.OUTSIDE_SCOPE, "language_unsupported"),
+    "runtime_language_unsupported": (Attribution.OUTSIDE_SCOPE, "language_unsupported"),
+    "credentials_missing": (Attribution.USER_ACTIONABLE, "credentials_missing"),
+    "credentials_rejected": (Attribution.USER_ACTIONABLE, "credentials_rejected"),
+    "secret_in_repo": (Attribution.USER_ACTIONABLE, "secret_in_repo"),
+    "source_unreachable": (Attribution.USER_ACTIONABLE, "source_unreachable"),
+    "github_ref_not_found": (Attribution.USER_ACTIONABLE, "source_unreachable"),
+    "github_repo_not_found": (Attribution.USER_ACTIONABLE, "source_unreachable"),
+    "source_fetch_failed": (Attribution.USER_ACTIONABLE, "source_unreachable"),
+    "source_folder_unusable": (Attribution.USER_ACTIONABLE, "source_folder_unusable"),
+    "question_unanswered": (Attribution.USER_ACTIONABLE, "question_unanswered"),
+    "agent_exited_before_ready": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "agent_not_ready_in_time": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+}
+
+# Guest v1 cause fallback when no v2 reason.code is present (Precedence 4).
+_GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
+    "voice_transport_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "voice_transport_unsupported",
+    ),
+    "chat_ingress_unsupported": (
+        Attribution.OUTSIDE_SCOPE,
+        "chat_ingress_unsupported",
+    ),
+    "agent_exited_before_ready": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "agent_not_ready_in_time": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+}
+
+
+@dataclass(frozen=True)
+class GuestFailureRecord:
+    cause: str
+    reason_code: str | None = None
+    candidates: tuple[str, ...] = ()
+    evidence: tuple[tuple[str, int], ...] = ()
+    kit_version: str | None = None
+    kit_sha: str | None = None
+    name: str | None = None
+    language: str | None = None
+
+
+@dataclass(frozen=True)
+class FailureVerdict:
+    attribution: Attribution
+    code: str
+    fields: dict[str, Any]
+    evidence_source: Literal["platform", "guest"]
+    signature: str
+    language: str | None = None
+
+
+def attribution_enabled() -> bool:
+    return bool(getattr(settings, "HARNESS_FAILURE_ATTRIBUTION_ENABLED", False))
+
+
+def viewer_audience(request_or_user: Any) -> Audience:
+    user = getattr(request_or_user, "user", request_or_user)
+    if getattr(user, "is_staff", False):
+        return "staff"
+    return "customer"
+
+
+def new_incident_ref() -> str:
+    """Return a customer-safe incident reference ``HX-`` + 8 Crockford base32 chars."""
+    return "HX-" + "".join(secrets.choice(_CROCKFORD_BASE32) for _ in range(8))
+
+
+def _is_valid_relative_path(value: Any) -> bool:
+    if not isinstance(value, str) or not value or len(value) > MAX_PATH_LENGTH:
+        return False
+    if "\\" in value or "://" in value or not _SAFE_PATH_RE.fullmatch(value):
+        return False
+    if value.startswith("/") or value.startswith(("/work/", "/run/")):
+        return False
+    parsed = PurePosixPath(value)
+    if parsed.is_absolute() or not parsed.parts or ".." in parsed.parts:
+        return False
+    return True
+
+
+def _is_valid_line(value: Any) -> bool:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 1 <= value <= MAX_LINE_NUMBER
+    )
+
+
+def _is_valid_env_name(value: Any) -> bool:
+    return isinstance(value, str) and bool(_ENV_NAME_RE.fullmatch(value))
+
+
+def _canonical_safe_language(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return _SAFE_LANGUAGE_CANONICAL.get(value.strip().lower())
+
+
+def strip_untrusted_public_keys(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Drop platform-reserved ``public_*`` and ``evidence_source`` keys from untrusted payloads."""
+    if not isinstance(payload, Mapping):
+        return {}
+    return {k: v for k, v in payload.items() if k not in _UNTRUSTED_PUBLIC_KEYS}
+
+
+def validate_public_fields(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate and filter C3 ``public_failure.fields`` to closed keys and safe shapes."""
+    if not isinstance(raw, Mapping):
+        return {}
+    cleaned: dict[str, Any] = {}
+    name = raw.get("name")
+    if _is_valid_env_name(name):
+        cleaned["name"] = name
+    path = raw.get("path")
+    if _is_valid_relative_path(path):
+        cleaned["path"] = path
+    line = raw.get("line")
+    if _is_valid_line(line):
+        cleaned["line"] = line
+    options = raw.get("options")
+    if isinstance(options, (list, tuple)):
+        valid_options: list[str] = []
+        for item in options:
+            if len(valid_options) >= MAX_CANDIDATES:
+                break
+            if (
+                _is_valid_relative_path(item)
+                and not any(pat.search(item) for pat in _TEXT_SECRET_PATTERNS)
+                and not _PEM_HEADER_RE.search(item)
+            ):
+                valid_options.append(item)
+        if valid_options:
+            cleaned["options"] = valid_options
+    return cleaned
+
+
+def _parse_v2_reason(
+    data: Mapping[str, Any],
+) -> tuple[
+    str | None,
+    tuple[str, ...],
+    tuple[tuple[str, int], ...],
+    str | None,
+    str | None,
+]:
+    """Validate C1 v2 ``reason`` and ``evidence``; drop the whole reason if any check fails."""
+    reason = data.get("reason")
+    if not isinstance(reason, Mapping):
+        return None, (), (), None, None
+
+    code = reason.get("code")
+    owner = reason.get("owner")
+    if not isinstance(code, str) or code not in REASON_ATTRIBUTION:
+        return None, (), (), None, None
+    if not isinstance(owner, str) or owner not in VALID_REPAIR_OWNERS:
+        return None, (), (), None, None
+
+    raw_candidates = reason.get("candidates")
+    candidates: list[str] = []
+    if raw_candidates is not None:
+        if not isinstance(raw_candidates, list) or len(raw_candidates) > MAX_CANDIDATES:
+            return None, (), (), None, None
+        for item in raw_candidates:
+            if code == "runtime_language_unsupported":
+                canonical_lang = _canonical_safe_language(item)
+                if canonical_lang is not None:
+                    candidates.append(canonical_lang)
+            elif code == "runtime_env_var_missing":
+                if _is_valid_env_name(item):
+                    candidates.append(item)
+            else:
+                if not _is_valid_relative_path(item):
+                    return None, (), (), None, None
+                candidates.append(item)
+
+    raw_evidence = data.get("evidence")
+    if raw_evidence is None:
+        raw_evidence = reason.get("evidence")
+    evidence: list[tuple[str, int]] = []
+    if raw_evidence is not None:
+        if not isinstance(raw_evidence, list) or len(raw_evidence) > MAX_EVIDENCE:
+            return None, (), (), None, None
+        for item in raw_evidence:
+            if not isinstance(item, Mapping):
+                return None, (), (), None, None
+            epath = item.get("path")
+            eline = item.get("line")
+            if not _is_valid_line(eline):
+                return None, (), (), None, None
+            if not _is_valid_relative_path(epath):
+                # Drop invalid evidence path (e.g. path containing spaces) without
+                # discarding the entire FailureReason so customer copy still renders.
+                continue
+            evidence.append((epath, eline))
+
+    # P1-5: ALK C1 encodes missing env var name in candidates[0] for runtime_env_var_missing
+    # and safe display language in candidates[0] for runtime_language_unsupported.
+    env_name = reason.get("name")
+    validated_name = env_name if _is_valid_env_name(env_name) else None
+    if validated_name is None and code == "runtime_env_var_missing" and candidates:
+        if _is_valid_env_name(candidates[0]):
+            validated_name = candidates[0]
+
+    validated_language = _canonical_safe_language(reason.get("language"))
+    if (
+        validated_language is None
+        and code == "runtime_language_unsupported"
+        and candidates
+    ):
+        validated_language = _canonical_safe_language(candidates[0])
+
+    return (
+        code,
+        tuple(candidates),
+        tuple(evidence),
+        validated_name,
+        validated_language,
+    )
+
+
+def parse_guest_failure_record(raw: bytes) -> GuestFailureRecord | None:
+    """Parse ``/run/futureagi/failure-cause.json`` (C1, v1 and v2, 8 KiB cap)."""
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        return None
+    if len(raw) > MAX_FAILURE_CAUSE_BYTES:
+        return None
+    try:
+        data = json.loads(bytes(raw).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    if "cause" not in data:
+        return None
+    raw_cause = data.get("cause")
+    if raw_cause is not None and not isinstance(raw_cause, str):
+        return None
+    cause = raw_cause.strip() if isinstance(raw_cause, str) else ""
+
+    kit_version_raw = data.get("kit_version")
+    kit_version = (
+        kit_version_raw.strip()
+        if isinstance(kit_version_raw, str) and 0 < len(kit_version_raw.strip()) <= 64
+        else None
+    )
+    kit_sha_raw = data.get("kit_sha")
+    kit_sha = (
+        kit_sha_raw.strip()
+        if isinstance(kit_sha_raw, str) and 0 < len(kit_sha_raw.strip()) <= 64
+        else None
+    )
+
+    schema_version = data.get("schema_version")
+    if schema_version == 2:
+        reason_code, candidates, evidence, name, language = _parse_v2_reason(data)
+        if not cause and reason_code is None:
+            return None
+        return GuestFailureRecord(
+            cause=cause or "unknown",
+            reason_code=reason_code,
+            candidates=candidates,
+            evidence=evidence,
+            kit_version=kit_version,
+            kit_sha=kit_sha,
+            name=name,
+            language=language,
+        )
+
+    # v1 (or future unknown schema_version): ignore extra keys; cause alone counts.
+    if not cause:
+        return None
+    return GuestFailureRecord(
+        cause=cause,
+        reason_code=None,
+        candidates=(),
+        evidence=(),
+        kit_version=kit_version,
+        kit_sha=kit_sha,
+    )
+
+
+def _compute_signature(
+    *,
+    exit_code: int | None,
+    platform_cause: str | None,
+    reason_code: str | None,
+    kit_version: str | None,
+) -> str:
+    payload = "|".join(
+        [
+            str(exit_code),
+            platform_cause or "",
+            reason_code or "",
+            kit_version or "",
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _fields_from_guest(
+    guest: GuestFailureRecord, extra_fields: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    raw: dict[str, Any] = dict(extra_fields or {})
+    if guest.name and "name" not in raw:
+        raw["name"] = guest.name
+    elif (
+        guest.reason_code == "runtime_env_var_missing"
+        and guest.candidates
+        and "name" not in raw
+        and _is_valid_env_name(guest.candidates[0])
+    ):
+        raw["name"] = guest.candidates[0]
+    if (
+        guest.candidates
+        and "options" not in raw
+        and guest.reason_code
+        not in ("runtime_env_var_missing", "runtime_language_unsupported")
+    ):
+        raw["options"] = list(guest.candidates)
+    if guest.evidence:
+        first_path, first_line = guest.evidence[0]
+        raw.setdefault("path", first_path)
+        raw.setdefault("line", first_line)
+    return validate_public_fields(raw)
+
+
+def _language_from_guest(guest: GuestFailureRecord) -> str | None:
+    if guest.language:
+        return _canonical_safe_language(guest.language)
+    if guest.reason_code == "runtime_language_unsupported" and guest.candidates:
+        return _canonical_safe_language(guest.candidates[0])
+    return None
+
+
+def attribute(
+    *,
+    exit_code: int | None,
+    platform_cause: str | None,
+    guest: GuestFailureRecord | None,
+    preflight_reason: str | None,
+    fields: Mapping[str, Any] | None = None,
+) -> FailureVerdict:
+    """Compute a deterministic FailureVerdict following D1/D3 precedence."""
+    reason_code = guest.reason_code if guest is not None else None
+    kit_version = guest.kit_version if guest is not None else None
+    signature = _compute_signature(
+        exit_code=exit_code,
+        platform_cause=platform_cause,
+        reason_code=reason_code,
+        kit_version=kit_version,
+    )
+    clean_fields = validate_public_fields(fields)
+
+    # 1a. Truly platform-observed infrastructure (sandbox lost/disappeared, provider API
+    # error, storage/archive error, TTL/timeout, isolation unavailable) -> PI + platform evidence.
+    if platform_cause in _PLATFORM_INFRA_CAUSES:
+        return FailureVerdict(
+            attribution=Attribution.PLATFORM_INTERNAL,
+            code="internal_error",
+            fields={},
+            evidence_source="platform",
+            signature=signature,
+        )
+
+    # 1b. Bare guest nonzero exit (including exit 2 or crash with no failure record and
+    # no platform-observed infra cause): still PI (D1: never misblame user, log incident
+    # + Sentry), but evidence_source="guest" so a user process cannot kill the harness
+    # for a free waived build (D3).
+    if exit_code == 2 or (
+        exit_code is not None
+        and exit_code != 0
+        and guest is None
+        and platform_cause is None
+        and preflight_reason is None
+    ):
+        return FailureVerdict(
+            attribution=Attribution.PLATFORM_INTERNAL,
+            code="internal_error",
+            fields={},
+            evidence_source="guest",
+            signature=signature,
+        )
+
+    # 2. Platform preflight reason (PLAT-2).
+    if preflight_reason:
+        mapped = _PREFLIGHT_REASON_MAP.get(preflight_reason)
+        if mapped is not None:
+            attr, pub_code = mapped
+            return FailureVerdict(
+                attribution=attr,
+                code=pub_code,
+                fields=clean_fields,
+                evidence_source="platform",
+                signature=signature,
+            )
+        return FailureVerdict(
+            attribution=Attribution.PLATFORM_INTERNAL,
+            code="internal_error",
+            fields={},
+            evidence_source="platform",
+            signature=signature,
+        )
+
+    # 3. Platform FailureCause with a fixed mapping.
+    if platform_cause and platform_cause in _PLATFORM_CAUSE_MAP:
+        attr, pub_code = _PLATFORM_CAUSE_MAP[platform_cause]
+        return FailureVerdict(
+            attribution=attr,
+            code=pub_code,
+            fields=clean_fields,
+            evidence_source="platform",
+            signature=signature,
+        )
+
+    # 4. Guest reason code in the C2 registry (or v1 guest cause fallback).
+    if guest is not None:
+        if guest.reason_code and guest.reason_code in REASON_ATTRIBUTION:
+            return FailureVerdict(
+                attribution=REASON_ATTRIBUTION[guest.reason_code],
+                code=PUBLIC_CODE_FOR_REASON[guest.reason_code],
+                fields=_fields_from_guest(guest, fields),
+                evidence_source="guest",
+                signature=signature,
+                language=_language_from_guest(guest),
+            )
+        if guest.reason_code is None and guest.cause in _GUEST_V1_CAUSE_MAP:
+            attr, pub_code = _GUEST_V1_CAUSE_MAP[guest.cause]
+            return FailureVerdict(
+                attribution=attr,
+                code=pub_code,
+                fields=_fields_from_guest(guest, fields),
+                evidence_source="guest",
+                signature=signature,
+                language=_language_from_guest(guest),
+            )
+
+    # 5. Anything else -> platform_internal (D1).
+    # Never waive charges on an unclassified fallback (D3).
+    return FailureVerdict(
+        attribution=Attribution.PLATFORM_INTERNAL,
+        code="internal_error",
+        fields={},
+        evidence_source="guest",
+        signature=signature,
+    )
+
+
+def render_code_sentence(
+    code: str,
+    fields: Mapping[str, Any] | None = None,
+    *,
+    language: str | None = None,
+) -> str:
+    """Render the platform-owned C4 sentence for ``code`` using validated closed fields only."""
+    safe_fields = validate_public_fields(fields)
+    if code == "language_unsupported":
+        if language and language in _SAFE_LANGUAGE_NAMES:
+            return COPY[code].format(language=language)
+        return "We can build Python and Node.js agents; this repo uses an unsupported language."
+    if code == "entrypoint_ambiguous":
+        options = safe_fields.get("options")
+        if options:
+            return COPY[code].format(options=", ".join(options))
+        return "We found more than one way to start your agent."
+    if code == "env_var_missing":
+        name = safe_fields.get("name")
+        path = safe_fields.get("path")
+        line = safe_fields.get("line")
+        if name and path and line is not None:
+            return COPY[code].format(name=name, path=path, line=line)
+        if name:
+            return f"Your code reads {name}, but it isn't set."
+        return "Your code needs an environment variable that isn't set."
+    if code == "credentials_missing":
+        name = safe_fields.get("name")
+        if name:
+            return COPY[code].format(name=name)
+        return "A required credential wasn't provided."
+    if code == "credentials_rejected":
+        name = safe_fields.get("name")
+        if name:
+            return COPY[code].format(name=name)
+        return "A credential was rejected by the provider."
+    if code == "secret_in_repo":
+        path = safe_fields.get("path")
+        line = safe_fields.get("line")
+        if path and line is not None:
+            return COPY[code].format(path=path, line=line)
+        return "A secret-looking value is committed in the repository. Remove it and rotate the key."
+    return COPY.get(code, "")
+
+
+def _format_public_failure(
+    *,
+    attribution: Attribution,
+    code: str,
+    fields: Mapping[str, Any] | None,
+    incident_ref: str | None,
+    charge_waived: bool,
+    has_open_question: bool = False,
+    language: str | None = None,
+    can_retry: bool = True,
+) -> dict[str, Any]:
+    clean_fields = validate_public_fields(fields)
+    if code not in COPY:
+        code = "internal_error"
+    title = ATTRIBUTION_TITLES[attribution]
+
+    if attribution == Attribution.OUTSIDE_SCOPE:
+        sentence = render_code_sentence(code, clean_fields, language=language)
+        message = (
+            f"{sentence} Changing the repo won't fix this today."
+            if sentence
+            else "Changing the repo won't fix this today."
+        )
+        return {
+            "attribution": str(attribution),
+            "code": code,
+            "title": title,
+            "message": message,
+            "fields": clean_fields,
+            "actions": ["contact_support"],
+            "incident_ref": None,
+            "charge_waived": False,
+            "retryable": False,
+        }
+
+    if attribution == Attribution.USER_ACTIONABLE:
+        sentence = render_code_sentence(code, clean_fields, language=language)
+        message = sentence or "Check your agent repository and try again."
+        if has_open_question:
+            actions = ["answer"]
+        elif can_retry:
+            actions = ["edit_source", "retry"]
+        else:
+            actions = ["edit_source"]
+        return {
+            "attribution": str(attribution),
+            "code": code,
+            "title": title,
+            "message": message,
+            "fields": clean_fields,
+            "actions": actions,
+            "incident_ref": None,
+            "charge_waived": False,
+            "retryable": bool(can_retry),
+        }
+
+    # PLATFORM_INTERNAL
+    parts = [
+        f"We've logged it as {incident_ref}."
+        if incident_ref
+        else "We've logged this issue."
+    ]
+    if charge_waived:
+        parts.append("This build won't count toward your usage.")
+    if can_retry:
+        parts.append("Retrying usually works.")
+    actions = ["retry", "contact_support"] if can_retry else ["contact_support"]
+    return {
+        "attribution": str(Attribution.PLATFORM_INTERNAL),
+        "code": code if code in COPY else "internal_error",
+        "title": title,
+        "message": " ".join(parts),
+        "fields": clean_fields,
+        "actions": actions,
+        "incident_ref": incident_ref,
+        "charge_waived": bool(charge_waived),
+        "retryable": bool(can_retry),
+    }
+
+
+def _verdict_from_failure_dict(
+    failure: Mapping[str, Any],
+    *,
+    exit_code: int | None = None,
+) -> FailureVerdict:
+    # Strip any untrusted platform-reserved keys before deriving a verdict.
+    safe_failure = strip_untrusted_public_keys(failure)
+    raw_code = str(safe_failure.get("code") or "").strip() or None
+    raw_cause = str(safe_failure.get("cause") or "").strip() or None
+    raw_preflight = str(safe_failure.get("preflight_reason") or "").strip() or None
+    raw_fields = safe_failure.get("fields")
+    fields = raw_fields if isinstance(raw_fields, Mapping) else None
+
+    guest: GuestFailureRecord | None = None
+    reason_code = str(safe_failure.get("reason_code") or "").strip() or None
+    if reason_code:
+        guest = GuestFailureRecord(
+            cause=raw_cause or "unknown",
+            reason_code=reason_code,
+        )
+    elif raw_cause and raw_cause != "unknown":
+        # Treat cause on a failure dict as a platform cause when it matches a fixed mapping.
+        if raw_cause in _PLATFORM_CAUSE_MAP:
+            return attribute(
+                exit_code=exit_code,
+                platform_cause=raw_cause,
+                guest=None,
+                preflight_reason=raw_preflight,
+                fields=fields,
+            )
+        guest = GuestFailureRecord(cause=raw_cause)
+
+    platform_cause: str | None = None
+    if raw_code in _PLATFORM_INFRA_CAUSES or raw_code in _PLATFORM_CAUSE_MAP:
+        platform_cause = raw_code
+    elif raw_code in REASON_ATTRIBUTION and guest is None:
+        guest = GuestFailureRecord(cause=raw_cause or "unknown", reason_code=raw_code)
+    elif raw_code in COPY and raw_code != "internal_error":
+        # Direct PublicFailureCode stored on failure dict (e.g. from preflight or adaptation).
+        return attribute(
+            exit_code=exit_code,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=raw_code,
+            fields=fields,
+        )
+    elif safe_failure.get("domain") == "infrastructure":
+        platform_cause = raw_code if raw_code in _PLATFORM_INFRA_CAUSES else None
+
+    return attribute(
+        exit_code=exit_code,
+        platform_cause=platform_cause,
+        guest=guest,
+        preflight_reason=raw_preflight,
+        fields=fields,
+    )
+
+
+def _attempt_matches_failure(attempt: Any, failure: Mapping[str, Any]) -> bool:
+    """Return True only when ``attempt`` actually produced ``failure``.
+
+    Prevents a stale attempt from a prior retry cycle (e.g. attempt 1 failed with a
+    platform fault and incident HX-A) from overriding a newer job-level launch or
+    preflight failure set before a new attempt existed.
+    """
+    if attempt is None:
+        return False
+    attempt_state = getattr(attempt, "state", None)
+    if attempt_state is not None and attempt_state != "failed":
+        return False
+    attempt_terminal = getattr(attempt, "terminal_failure", None)
+    if not isinstance(attempt_terminal, Mapping) or not attempt_terminal:
+        return False
+    if not failure:
+        return True
+    if failure.get("code") is None and attempt_terminal.get("code"):
+        return False
+    for key in ("code", "domain", "stage", "message", "preflight_reason"):
+        val = failure.get(key)
+        if val and attempt_terminal.get(key) != val:
+            return False
+    return True
+
+
+def _current_cycle_attempt(job: Any, attempt: Any) -> Any:
+    """Return ``attempt`` only if it belongs to ``job``'s active attempt cycle."""
+    if attempt is None:
+        return None
+    payload = getattr(job, "payload", None)
+    metadata = payload.get("metadata") if isinstance(payload, Mapping) else None
+    cycle_start = (
+        metadata.get("attempt_cycle_start") if isinstance(metadata, Mapping) else None
+    )
+    if type(cycle_start) is int and cycle_start > 1:
+        attempt_num = getattr(attempt, "attempt_number", None)
+        if type(attempt_num) is int and attempt_num < cycle_start:
+            return None
+    return attempt
+
+
+def public_failure_for_dict(
+    failure: Mapping[str, Any] | None,
+    *,
+    attempt: Any = None,
+    has_open_question: bool = False,
+    can_retry: bool = True,
+) -> dict[str, Any] | None:
+    """Build C3 ``public_failure`` from a failure dictionary (and optional attempt)."""
+    explicit_failure = isinstance(failure, Mapping) and bool(failure)
+    if not explicit_failure:
+        if attempt is None or not getattr(attempt, "failure_attribution", None):
+            return None
+        failure = getattr(attempt, "terminal_failure", None) or {}
+        effective_attempt = attempt
+    else:
+        effective_attempt = (
+            attempt if _attempt_matches_failure(attempt, failure) else None
+        )
+
+    stored_attr = (
+        getattr(effective_attempt, "failure_attribution", None)
+        if effective_attempt is not None
+        else None
+    )
+    stored_ref = (
+        getattr(effective_attempt, "incident_ref", None)
+        if effective_attempt is not None
+        else None
+    )
+    attempt_terminal = (
+        getattr(effective_attempt, "terminal_failure", None)
+        if effective_attempt is not None
+        else None
+    )
+    trusted_terminal = attempt_terminal if isinstance(attempt_terminal, Mapping) else {}
+
+    if stored_attr in Attribution.values:
+        attr = Attribution(stored_attr)
+        # Only trust platform-written public_* / evidence_source metadata from the
+        # attributed attempt's stored terminal_failure, never from an untrusted dict.
+        evidence_source = trusted_terminal.get("evidence_source")
+        pub_code = trusted_terminal.get("public_code")
+        if not isinstance(pub_code, str) or pub_code not in COPY:
+            derived = _verdict_from_failure_dict(failure)
+            pub_code = (
+                derived.code
+                if derived.attribution == attr
+                else (
+                    "internal_error"
+                    if attr == Attribution.PLATFORM_INTERNAL
+                    else derived.code
+                )
+            )
+        raw_fields = trusted_terminal.get("public_fields")
+        pub_language = _canonical_safe_language(trusted_terminal.get("public_language"))
+        charge_waived = (
+            attr == Attribution.PLATFORM_INTERNAL and evidence_source == "platform"
+        )
+        return _format_public_failure(
+            attribution=attr,
+            code=pub_code,
+            fields=raw_fields if isinstance(raw_fields, Mapping) else {},
+            incident_ref=stored_ref if attr == Attribution.PLATFORM_INTERNAL else None,
+            charge_waived=charge_waived,
+            has_open_question=has_open_question,
+            language=pub_language,
+            can_retry=can_retry,
+        )
+
+    verdict = _verdict_from_failure_dict(failure)
+    # D3: Never claim charge_waived=True unless an attributed attempt explicitly
+    # recorded PLATFORM_INTERNAL with platform evidence.
+    return _format_public_failure(
+        attribution=verdict.attribution,
+        code=verdict.code,
+        fields=verdict.fields,
+        incident_ref=(
+            stored_ref if verdict.attribution == Attribution.PLATFORM_INTERNAL else None
+        ),
+        charge_waived=False,
+        has_open_question=has_open_question,
+        language=verdict.language,
+        can_retry=can_retry,
+    )
+
+
+def _job_can_retry(job: Any) -> bool:
+    """Whether the server would accept a build retry for ``job`` (mirrors ``retry_from``)."""
+    from simulate.models import HostedHarnessJob
+
+    if not isinstance(job, HostedHarnessJob):
+        return True
+    from simulate.services.harness_build_retry import retryable
+
+    return bool(retryable(job))
+
+
+def public_failure(
+    job: Any, attempt: Any = None, *, can_retry: bool | None = None
+) -> dict[str, Any] | None:
+    """Build C3 ``status.public_failure`` for a harness job. Returns ``None`` when not failed."""
+    if job is None:
+        return None
+    if attempt is None and getattr(job, "pk", None) is not None:
+        attempts_mgr = getattr(job, "attempts", None)
+        if attempts_mgr is not None:
+            attempt = attempts_mgr.order_by("-attempt_number").first()
+    attempt = _current_cycle_attempt(job, attempt)
+
+    job_state = getattr(job, "state", None)
+    job_failure = getattr(job, "failure", None)
+    attempt_failure = (
+        getattr(attempt, "terminal_failure", None) if attempt is not None else None
+    )
+    attempt_state = getattr(attempt, "state", None) if attempt is not None else None
+
+    is_failed = (
+        job_state == "failed"
+        or bool(job_failure)
+        or (attempt_state == "failed" and bool(attempt_failure))
+    )
+    if not is_failed:
+        return None
+
+    failure_dict: Mapping[str, Any] = (
+        job_failure
+        if isinstance(job_failure, Mapping) and job_failure
+        else (attempt_failure if isinstance(attempt_failure, Mapping) else {})
+    )
+    resolved_can_retry = _job_can_retry(job) if can_retry is None else bool(can_retry)
+    return public_failure_for_dict(
+        failure_dict, attempt=attempt, can_retry=resolved_can_retry
+    )
+
+
+def public_sentence_for_code(
+    code: str | None,
+    fields: Mapping[str, Any] | None = None,
+) -> str:
+    """Return the C4 customer sentence for a receipt/failure code, falling back to internal_error."""
+    if isinstance(code, str) and code:
+        if code in _RECEIPT_FAILURE_COPY:
+            return _RECEIPT_FAILURE_COPY[code]
+        if code in COPY and code != "internal_error":
+            return render_code_sentence(code, fields)
+        if code in PUBLIC_CODE_FOR_REASON:
+            mapped = PUBLIC_CODE_FOR_REASON[code]
+            if mapped != "internal_error":
+                return render_code_sentence(mapped, fields)
+        if code in _PLATFORM_CAUSE_MAP:
+            attr, mapped = _PLATFORM_CAUSE_MAP[code]
+            if attr != Attribution.PLATFORM_INTERNAL and mapped != "internal_error":
+                return render_code_sentence(mapped, fields)
+    return ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL] + "."
+
+
+def public_sentence_for_receipt_failure(
+    failure: Mapping[str, Any] | None,
+) -> str:
+    """Return customer-safe copy for a per-trial receipt or grading failure (L4, L7)."""
+    if not isinstance(failure, Mapping) or not failure:
+        return ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL] + "."
+    code = str(failure.get("code") or "").strip() or None
+    if code in _RECEIPT_FAILURE_COPY:
+        return _RECEIPT_FAILURE_COPY[code]
+    return public_sentence_for_code(code)
+
+
+def public_sentence_for_failure(
+    failure: Mapping[str, Any] | None,
+    *,
+    attempt: Any = None,
+) -> str:
+    """Return the platform-owned customer message for a failure dict."""
+    pub = public_failure_for_dict(failure, attempt=attempt)
+    if pub and pub.get("message"):
+        return str(pub["message"])
+    return ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL] + "."
+
+
+def sanitize_public_text(
+    text: str,
+    *,
+    attempt_id: Any = None,
+    limit: int = 2000,
+) -> str:
+    """Scrub secrets, internal paths, ALK module paths, and tracebacks from customer-visible text."""
+    result = str(text or "")
+    if not result:
+        return ""
+
+    # 1. Mask cached per-attempt redaction values from hosted_harness_diagnostics.
+    if attempt_id is not None:
+        cached = cached_attempt_redaction_values(attempt_id)
+        if cached:
+            for secret in _secret_fragments(cached):
+                result = result.replace(secret, "[REDACTED]")
+
+    # 2. Mask D7 secret patterns (copied from ALK public_material.py:23-31).
+    result = _PEM_FULL_BLOCK_RE.sub("[REDACTED]", result)
+    for pattern in _TEXT_SECRET_PATTERNS:
+        result = pattern.sub("[REDACTED]", result)
+
+    # 3. Strip internal sandbox paths, fi.alk.* module/file paths, and tracebacks.
+    result = _TRACEBACK_BLOCK_RE.sub("[internal error omitted]\n", result)
+    result = _TRACEBACK_WORD_RE.sub("[internal]", result)
+    result = _INTERNAL_PATH_RE.sub("[path]", result)
+    result = _ALK_MODULE_RE.sub("[internal]", result)
+    result = _ALK_FILE_PATH_RE.sub("[internal]", result)
+
+    # 4. Cap length.
+    if limit > 0 and len(result) > limit:
+        result = result[:limit]
+    return result
+
+
+def sanitize_payload_strings(
+    value: Any,
+    *,
+    attempt_id: Any = None,
+    limit: int = 2000,
+) -> Any:
+    """Recursively apply ``sanitize_public_text`` to all string values in a JSON-like structure."""
+    if isinstance(value, str):
+        return sanitize_public_text(value, attempt_id=attempt_id, limit=limit)
+    if isinstance(value, dict):
+        return {
+            key: sanitize_payload_strings(val, attempt_id=attempt_id, limit=limit)
+            for key, val in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            sanitize_payload_strings(item, attempt_id=attempt_id, limit=limit)
+            for item in value
+        ]
+    return value

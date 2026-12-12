@@ -1,5 +1,8 @@
+import { useSyncExternalStore } from "react";
 import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
+import { unmetChoices } from "src/sections/simulate/environments/panels/preflightCopy";
 import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
+import { ZIP_KIND, kindOf, uploadDetailsOf, uploadIconOf } from "./uploadKind";
 
 const DRAFT_KEYS = {
   [GITHUB_SOURCE]: "agents.connect.github.draft",
@@ -9,6 +12,21 @@ const DRAFT_KEYS = {
 // Only GitHub and the upload keep a draft. Any other source (Vapi, Retell,
 // LiveKit, phone) has none, so it never reads or clears GitHub's.
 const keyOf = (source = GITHUB_SOURCE) => DRAFT_KEYS[source] || null;
+
+// sessionStorage fires no event in its own tab, so saves and clears announce themselves.
+const DRAFTS_CHANGED = "connect-drafts-changed";
+let draftsVersion = 0;
+export function announceDraftsChanged() {
+  draftsVersion += 1;
+  window.dispatchEvent(new Event(DRAFTS_CHANGED));
+}
+const onDraftsChanged = (notify) => {
+  window.addEventListener(DRAFTS_CHANGED, notify);
+  return () => window.removeEventListener(DRAFTS_CHANGED, notify);
+};
+/** Re-renders the caller whenever a connect or build draft is saved or cleared. */
+export const useDraftsVersion = () =>
+  useSyncExternalStore(onDraftsChanged, () => draftsVersion);
 
 export function readConnectDraft(source, key) {
   const storageKey = key || keyOf(source);
@@ -27,6 +45,7 @@ export function saveConnectDraft(draft, source, key) {
   if (!storageKey) return false;
   try {
     sessionStorage.setItem(storageKey, JSON.stringify(draft));
+    announceDraftsChanged();
     return true;
   } catch {
     return false;
@@ -38,6 +57,7 @@ export function clearConnectDraft(source, key) {
   if (!storageKey) return false;
   try {
     sessionStorage.removeItem(storageKey);
+    announceDraftsChanged();
     return true;
   } catch {
     return false;
@@ -96,6 +116,12 @@ export const preflightMissingFileNames = (result) =>
 
 export const preflightRejectedNames = (result) => keyGate(result).rejected;
 
+export const preflightChoiceGroups = (result) =>
+  unmetChoices(result).map((choice) => ({
+    names: [...new Set(choice.options.flat().map(String))],
+    label: choice.options.map((option) => option.join(" + ")).join(" or "),
+  }));
+
 export const draftHasProgress = (draft) =>
   draft.stage === "details" ||
   !!draft.scanId ||
@@ -103,3 +129,38 @@ export const draftHasProgress = (draft) =>
   !!draft.link?.trim() ||
   !!draft.repository ||
   !!draft.name?.trim();
+
+/** A strip row for a kept upload or GitHub connect draft, keyed by its source. */
+export function connectDraftRow(source, draft) {
+  if (!draft || !draftHasProgress(draft)) return null;
+  if (source === UPLOAD_SOURCE) {
+    const { folder } = draft;
+    return {
+      key: source,
+      icon: uploadIconOf(folder),
+      name: folder?.name || draft.name?.trim() || "Upload",
+      details: folder ? uploadDetailsOf(folder) : "",
+      scanId: draft.scanId || null,
+      doneLabel: "Uploaded and read",
+      idleLabel: folder ? "Uploaded" : "",
+      discardLabel:
+        kindOf(folder) === ZIP_KIND
+          ? "Discard this ZIP"
+          : "Discard this folder",
+    };
+  }
+  if (source !== GITHUB_SOURCE) return null;
+  return {
+    key: source,
+    icon: "mdi:github",
+    name:
+      draft.repository?.full_name ||
+      draft.link?.trim() ||
+      draft.name?.trim() ||
+      "GitHub",
+    // The flow only resumes a scan it knows the source of.
+    scanId: draft.scanSource ? draft.scanId || null : null,
+    doneLabel: "Repository read",
+    discardLabel: "Discard this repository",
+  };
+}
