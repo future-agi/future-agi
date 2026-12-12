@@ -36,9 +36,10 @@ filtered whole.
 
 A value is filtered wherever it is logged when its name is query_string,
 headers, subprotocols, cookie, cookies, set-cookie, authorization,
-proxy-authorization, x-api-key or sec-websocket-protocol: as a field, an added
-attribute, a mapping key or the name in a (name, value) pair, in any letter
-case and as text or bytes. So is the token of a "bearer." subprotocol.
+proxy-authorization, x-api-key, x-secret-key, x-auth-token, token,
+access_token, api_key, password or sec-websocket-protocol: as a field, an
+added attribute, a mapping key or the name in a (name, value) pair, in any
+letter case and as text or bytes. So is the token of a "bearer." subprotocol.
 Serialized JSON that names one of them, or spells a letter of a name as an
 escape, is decoded and its fields are projected, within the record's ceilings
 and a limit on JSON nested inside its text. Such JSON that does not decode
@@ -133,14 +134,25 @@ _CREDENTIAL_KEYS = frozenset(
         "proxy_authorization",
         "set_cookie",
         "x_api_key",
+        "x_secret_key",
+        "x_auth_token",
         "sec_websocket_protocol",
         "bearer",
+        "token",
+        "access_token",
+        "api_key",
+        "password",
     }
 )
 # The same names, as they appear in serialized JSON before it is decoded.
+# Newly added generic names stay bounded so non-credential keys such as
+# prompt_tokens or max_tokens do not trigger whole-message filtering.
 _CREDENTIAL_NAME = re.compile(
     r"query[-_]string|headers|subprotocols|cookie|authorization"
-    r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol|bearer",
+    r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol|bearer"
+    r"|(?:(?<![A-Za-z0-9_-])|(?<=\\u002[27]))"
+    r"(?:x[-_]secret[-_]key|x[-_]auth[-_]token|access[-_]token"
+    r"|api[-_]key|token|password)(?![A-Za-z0-9_-])",
     re.I,
 )
 # A quoted credential name followed by ":" (mapping entry) or "," (pair or
@@ -148,20 +160,36 @@ _CREDENTIAL_NAME = re.compile(
 _QUOTED_CREDENTIAL = re.compile(
     r"b?(?P<quote>\\?['\"])"
     r"(?:query[-_]string|headers|subprotocols|set[-_]cookie|cookies?"
-    r"|(?:proxy[-_])?authorization|x[-_]api[-_]key"
-    r"|sec[-_]websocket[-_]protocol|bearer)"
+    r"|(?:proxy[-_])?authorization|x[-_]api[-_]key|x[-_]secret[-_]key"
+    r"|x[-_]auth[-_]token|sec[-_]websocket[-_]protocol|bearer"
+    r"|access[-_]token|api[-_]key|token|password)"
     r"(?P=quote)\s*(?P<sep>[:,])\s*",
     re.I,
 )
+# Calls whose second argument is a key or attribute name and third argument is
+# its default or assigned value (e.g. getattr(scope, "query_string", ...)).
+_LOOKUP_CALL_ARG = re.compile(
+    r"(?<![A-Za-z0-9_])(?:getattr|setattr|[A-Za-z_][A-Za-z0-9_]*\.get)"
+    r"\(\s*[^(),\r\n]+,\s*$"
+)
 # Unquoted HTTP credential header rendered in text ("Cookie: ...",
-# "Authorization: Bearer ...").
+# "Authorization: Bearer ...", "X-Secret-Key: ..."), including right after a
+# quote or a literal \r/\n escape in a repr. Captures to end of line.
 _HEADER_VALUE = re.compile(
-    r"(?<![A-Za-z0-9_'\"-])"
+    r"(?:(?<![A-Za-z0-9_-])|(?<=\\[rn]))"
     r"(?:set[-_]cookie|cookies?|(?:proxy[-_])?authorization"
-    r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol)"
-    r":[ \t]*(?P<value>[^\r\n'\"\]})]+)",
+    r"|x[-_]api[-_]key|x[-_]secret[-_]key|x[-_]auth[-_]token"
+    r"|sec[-_]websocket[-_]protocol|access[-_]token|api[-_]key"
+    r"|token|password)"
+    r":[ \t]*(?P<value>\S[^\r\n]*)",
     re.I,
 )
+# Assignment forms such as "cookie=<secret>", "cookies=..." or "set-cookie=...".
+_COOKIE_ASSIGN = re.compile(
+    r"(?:(?<![A-Za-z0-9_-])|(?<=\\[rn]))(?:set[-_])?cookies?[ \t]*=[ \t]*",
+    re.I,
+)
+_COOKIE_UNQUOTED = re.compile(r"[^\s,;]+(?:;[ \t]*[^\s,;]*)*")
 # A JSON escape of a letter, "-" or "_". An encoder writes those characters as
 # they are, so an escape among them can spell one of the names above.
 _ESCAPED_NAME = re.compile(r"\\u00(?:2d|5f|[46][1-9a-f]|[57][0-9a])", re.I)
@@ -259,6 +287,7 @@ def sanitize_websocket_text(text: str) -> str:
         return _FILTERED  # A serialized ASGI scope, not a standalone URL.
     text = _project_quoted_credentials(text)
     text = _HEADER_VALUE.sub(_project_header_value, text)
+    text = _project_cookie_assignments(text)
     text = _project_bearer_forms(text)
     if "?" not in text and "%" not in text and "\\u003f" not in text.lower():
         return text
@@ -331,8 +360,7 @@ def _consume_container_literal(text: str, pos: int, key_quote: str) -> tuple[int
     plain = '"' if '"' in key_quote else "'"
     if not stack:
         return cursor, plain + _FILTERED + plain
-    end = text.find("\n", pos)
-    return (length if end == -1 else end), plain + _FILTERED + plain
+    return length, plain + _FILTERED + plain
 
 
 def _preceding_non_space(text: str, index: int) -> str:
@@ -357,9 +385,12 @@ def _project_quoted_credentials(text: str) -> str:
             break
         prev = _preceding_non_space(text, match.start())
         if match["sep"] == "," and prev not in ("(", "["):
-            parts.append(text[pos : match.end()])
-            pos = match.end()
-            continue
+            if prev != "," or not _LOOKUP_CALL_ARG.search(
+                text[max(0, match.start() - 128) : match.start()]
+            ):
+                parts.append(text[pos : match.end()])
+                pos = match.end()
+                continue
         val_pos = match.end()
         if val_pos >= length:
             parts.append(text[pos:])
@@ -394,6 +425,64 @@ def _project_header_value(match: re.Match[str]) -> str:
     if stripped.startswith(_FILTERED) and not rest.strip(_CLOSING):
         return match[0]
     return match[0][: -len(value)] + _FILTERED
+
+
+def _project_cookie_assignments(text: str) -> str:
+    """Project values following ``cookie=``, ``cookies=`` or ``set-cookie=``."""
+    if "cookie" not in text.lower():
+        return text
+    parts: list[str] = []
+    pos = 0
+    length = len(text)
+    changed = False
+    while pos < length:
+        match = _COOKIE_ASSIGN.search(text, pos)
+        if match is None:
+            parts.append(text[pos:])
+            break
+        val_pos = match.end()
+        if val_pos >= length:
+            parts.append(text[pos:])
+            break
+        ch = text[val_pos]
+        two = text[val_pos : val_pos + 2]
+        if (
+            ch in ("'", '"')
+            or two in ('\\"', "\\'")
+            or (ch in "bBrRuU" and val_pos + 1 < length and text[val_pos + 1] in "'\"")
+        ):
+            end, replacement = _consume_quoted_literal(text, val_pos, ch)
+        elif ch in ("{", "[", "("):
+            end, replacement = _consume_container_literal(text, val_pos, "'")
+        else:
+            val_match = _COOKIE_UNQUOTED.match(text, val_pos)
+            if val_match is None:
+                parts.append(text[pos:val_pos])
+                pos = val_pos
+                continue
+            token: str = val_match[0]
+            end = val_match.end()
+            word = token.rstrip(_CLOSING)
+            if (
+                word.endswith("\\")
+                and len(word) < len(token)
+                and token[len(word)] in "'\""
+            ):
+                word = word[:-1]
+            if not word or word == _FILTERED:
+                parts.append(text[pos:end])
+                pos = end
+                continue
+            tail = token[len(word) :]
+            if tail and tail[0] in ("'", '"') and tail[0] in word:
+                tail = ""
+            replacement = _FILTERED + tail
+        parts.append(text[pos:val_pos])
+        parts.append(replacement)
+        if replacement != text[val_pos:end]:
+            changed = True
+        pos = end
+    return "".join(parts) if changed else text
 
 
 def _project_bearer_strict(match: re.Match[str]) -> str:
