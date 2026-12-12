@@ -122,9 +122,15 @@ class _GitHub:
         self.heads: dict[tuple[str, str], str] = {}
         self.ids: dict[str, int] = {}
         self.calls: list[tuple[str, str, str | None]] = []
+        self.anonymous: _GitHub | None = None
 
     def __call__(self, url, headers=None, timeout=None):
+        if self.anonymous is not None and "Authorization" not in (headers or {}):
+            return self.anonymous._get(url, headers)
         assert (headers or {}).get("Authorization") == "Bearer test-token"
+        return self._get(url, headers)
+
+    def _get(self, url, headers):
         named = _REPOSITORY.match(url)
         if named:
             self.calls.append((named[1].lower(), "", None))
@@ -1982,7 +1988,8 @@ class TestRefsAndBudget:
         credentials = []
 
         @contextlib.contextmanager
-        def credential(organization_id=None, workspace_id=None):
+        def credential(organization_id=None, workspace_id=None, *, allow_public=False):
+            assert allow_public
             made.append(workspace_id)
             yield ReadCredential(f"tok-{workspace_id}", workspace_id)
 
@@ -2068,6 +2075,46 @@ class TestRepositoryId:
         assert row.agent_payload["source_access"]["repository_id"] == 77
         assert gh.calls[-1][:2] == ("id:77", "main")
         assert _defaults(environment) == [a1.id]
+
+    @pytest.mark.parametrize("read", ["poll", "direct"])
+    def test_public_watch_without_installations_identifies_then_versions(
+        self, read, user, workspace, storage, gh, scheduled
+    ):
+        environment = _environment(user, workspace, "rid-public", storage)
+        before = AgentVersion._base_manager.count()
+        gh.anonymous = _GitHub()
+        gh.anonymous.ids["acme/agent"] = 77
+        gh.anonymous.heads[("acme/agent", "main")] = HEAD_X
+        gh.anonymous.heads[("id:77", "main")] = HEAD_Y
+
+        def check(outcome):
+            if read == "poll":
+                assert poll_repository_heads(budget=10) == {outcome: 1}
+            else:
+                assert _observe(environment) == {str(environment.id): outcome}
+
+        with patch(
+            "integrations.services.github_app.fallback_read_token",
+            return_value=None,
+        ):
+            check("skipped_unidentified")
+            assert AgentVersion._base_manager.count() == before
+            environment.refresh_from_db()
+            assert environment.payload["metadata"][changes._REPOSITORY_ID_KEY] == {
+                "repository": "acme/agent",
+                "id": 77,
+            }
+            check("created")
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == [
+            ("acme/agent", "main", None),
+            ("acme/agent", "", None),
+            ("id:77", "main", None),
+        ]
+        [row] = _push_rows(environment)
+        assert row.source["commit_sha"] == HEAD_Y
+        assert row.agent_payload["source_access"]["repository_id"] == 77
 
     def test_a_push_from_another_repository_by_the_same_name_is_ignored(
         self, user, workspace, storage, gh
@@ -2347,6 +2394,7 @@ class TestHeadsPerInstallation:
         self._connection(connected, user, "55", ConnectionStatus.ACTIVE)
         for agent in (unconnected, connected):
             TestConnectedAgentsWithNoEnvironment._production(agent, repository_id=77)
+        gh.anonymous = _GitHub()  # Only the installation can see this head.
         gh.heads[("id:77", "main")] = HEAD_Y
 
         with (
@@ -2369,6 +2417,7 @@ class TestHeadsPerInstallation:
         assert _push_versions(unconnected.id) == []
         assert {call.args for call in token.call_args_list} == {("55",)}
         assert len(gh.calls) == 1
+        assert [call[:2] for call in gh.anonymous.calls] == [("id:77", "main")]
 
 
 class TestDisconnectedInstallation:

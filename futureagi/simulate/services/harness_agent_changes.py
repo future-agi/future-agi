@@ -292,9 +292,8 @@ def read_head(
     purpose: str,
     credential: ReadCredential | None = None,
 ) -> HeadResult:
-    """The head of a watched source: a private one through its installation, any
-    other with the workspace's read credential (``credential`` when the caller holds
-    it already)."""
+    """Read private heads through their installation. For public heads, use the
+    caller's credential or request one with anonymous fallback."""
     if watched.installation_id is None:
         if credential is not None:
             return github_head(
@@ -304,7 +303,9 @@ def read_head(
                 purpose=purpose,
                 repository_id=watched.repository_id,
             )
-        with read_credential(watched.organization_id, watched.workspace_id) as held:
+        with read_credential(
+            watched.organization_id, watched.workspace_id, allow_public=True
+        ) as held:
             return github_head(
                 watched.repository,
                 watched.ref,
@@ -631,7 +632,11 @@ def _identified(
     key = f"harness:gh-repo-id:{watched.repository.lower()}"
     found = cache.get(key)
     if found is None:
-        with read_credential(watched.organization_id, watched.workspace_id) as held:
+        with read_credential(
+            watched.organization_id,
+            watched.workspace_id,
+            allow_public=watched.installation_id is None,
+        ) as held:
             found = _repository_id(
                 github_repository(watched.repository, credential=held, purpose=purpose)
             )
@@ -946,7 +951,9 @@ def _held_credential(
         return None
     scope = (watched.organization_id, watched.workspace_id)
     if scope not in credentials:
-        credentials[scope] = held.enter_context(read_credential(*scope))
+        credentials[scope] = held.enter_context(
+            read_credential(*scope, allow_public=True)
+        )
     return credentials[scope]
 
 
