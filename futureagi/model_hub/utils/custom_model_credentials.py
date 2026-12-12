@@ -21,6 +21,7 @@ Three layers use the helpers here:
 
 import json
 from collections.abc import Mapping
+from typing import Any
 
 import structlog
 
@@ -113,6 +114,9 @@ _PAYLOAD_CREDENTIAL_FIELDS = (
     "api_version",
     "azure_ad_token",
     "azure_endpoint",
+    "vertex_credentials",
+    "vertex_project",
+    "vertex_location",
     *_AWS_STATIC_FIELDS,
     *_AWS_ROLE_FIELDS,
 )
@@ -308,12 +312,44 @@ def service_account_info(config):
 
 def vertex_location(config):
     """The saved Vertex AI location, from the config or its ``config_json``."""
-    if not isinstance(config, Mapping):
+    parsed = config
+    if isinstance(parsed, str):
+        try:
+            parsed = json.loads(parsed)
+        except ValueError:
+            return None
+    if not isinstance(parsed, Mapping):
         return None
-    for layer in _credential_layers(config):
-        if layer.get("location"):
-            return layer["location"]
+    for layer in _credential_layers(parsed):
+        for field in ("location", "vertex_location"):
+            value = layer.get(field)
+            if is_filled_secret(value):
+                return value
     return None
+
+
+def vertex_credential_kwargs(config):
+    """The caller's Vertex AI service account credentials as LiteLLM kwargs.
+
+    Only a ``service_account`` key with its private key, client email and
+    project ID is accepted. ``vertex_project`` comes from the validated
+    service account, and ``vertex_location`` from the saved config when set.
+    """
+    creds = service_account_info(config)
+    if creds is None:
+        raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
+    if any(is_secret_reference(value) for value in creds.values()):
+        raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
+    kwargs: dict[str, Any] = {
+        "vertex_credentials": json.dumps(creds),
+        "vertex_project": creds["project_id"],
+    }
+    location = vertex_location(config)
+    if location is not None:
+        if is_secret_reference(location):
+            raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
+        kwargs["vertex_location"] = location
+    return kwargs
 
 
 def aws_credential_kwargs(config, provider):
@@ -518,10 +554,10 @@ def audio_api_key(api_key, provider, model):
     """The credential to pass to a speech or transcription call.
 
     A custom endpoint model is refused, and a saved credential dict must
-    carry its own API key, which is passed as the string. Vertex AI speech
-    and transcription never pass saved credentials to Google, so they would
-    run on the platform's identity: a saved Vertex AI credential is refused,
-    and only the platform's own call (no credential) goes through.
+    carry its own API key, which is passed as the string. A single API key
+    string cannot carry a Vertex AI service account, so saved Vertex AI
+    credentials are refused here; callers that support Vertex AI audio use
+    ``audio_credential_kwargs``.
     """
     provider = _normalized_provider(provider)
     if _is_custom_http_provider(provider):
@@ -547,33 +583,40 @@ def audio_credential_kwargs(api_key, provider, model):
     checked like any other LiteLLM payload, so a model name LiteLLM would
     route elsewhere (for example a bare Gemini name to Vertex AI) can't pull
     it onto the platform's credentials. Vertex AI speech and transcription
-    never pass saved credentials to Google, so a saved one is refused there.
+    receive the saved service account as ``vertex_credentials``,
+    ``vertex_project`` and ``vertex_location``.
     """
     provider = _normalized_provider(provider)
     if _is_custom_http_provider(provider):
         raise CustomModelCredentialError(CUSTOM_ENDPOINT_NOT_SUPPORTED)
-    routed = model_name_provider(model)
-    is_vertex = _provider_family(provider) == "vertex_ai" or (
-        routed is not None and _provider_family(routed) == "vertex_ai"
-    )
     if api_key in (None, ""):
         return {"api_key": api_key}
-    if is_vertex:
-        raise CustomModelCredentialError(VERTEX_AUDIO_NOT_SUPPORTED)
     if not provider:
         raise CustomModelCredentialError(PROVIDER_UNKNOWN)
-    kwargs = {"custom_llm_provider": provider}
     if isinstance(api_key, Mapping):
-        kwargs["api_key"] = require_string_api_key(api_key)
-        kwargs.update(
-            {
-                field: api_key[field]
-                for field in ("api_base", "api_version")
-                if is_filled_secret(api_key.get(field))
-            }
-        )
+        log_dropped_credential_fields(api_key, provider, "audio_credential_kwargs")
+    kwargs: dict[str, Any]
+    if _provider_family(provider) == "vertex_ai":
+        kwargs = {
+            "custom_llm_provider": "vertex_ai",
+            **vertex_credential_kwargs(api_key),
+        }
     else:
-        kwargs["api_key"] = api_key
+        routed = model_name_provider(model)
+        if routed is not None and _provider_family(routed) == "vertex_ai":
+            raise CustomModelCredentialError(MODEL_PROVIDER_MISMATCH)
+        kwargs = {"custom_llm_provider": provider}
+        if isinstance(api_key, Mapping):
+            kwargs["api_key"] = require_string_api_key(api_key)
+            kwargs.update(
+                {
+                    field: api_key[field]
+                    for field in ("api_base", "api_version")
+                    if is_filled_secret(api_key.get(field))
+                }
+            )
+        else:
+            kwargs["api_key"] = api_key
     check_litellm_payload_credentials(
         {"model": model, **kwargs}, provider, org_credential=True
     )
