@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mezmo"
+version: "1.0.0"
+name: "Mezmo"
+description: "Operate Mezmo telemetry pipelines, saved log views, exclusion rules, and streaming log exports."
+vendor:
+  name: "Mezmo"
+  domains:
+    - "mezmo.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "telemetry-pipeline"
+  - "observability"
+tags:
+  - "mezmo"
+  - "logdna"
+  - "pipelines"
+  - "logs"
+docsUrl: "https://docs.mezmo.com/log-analysis-api/ref"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mezmo.com/log-analysis-api/ref"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

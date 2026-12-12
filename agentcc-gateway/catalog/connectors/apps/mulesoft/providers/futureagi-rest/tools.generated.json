@@ -1,0 +1,723 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.mulesoft.com",
+    "sha256": "509dfc7b009e4c2fa6b24837c8fdc90c7fbd6223fafa867e29e0fb1453e08b14"
+  },
+  "tools": [
+    {
+      "name": "list_mule_applications",
+      "title": "List MuleSoft Anypoint mule applications",
+      "description": "Retrieve a paginated list of mule applications from MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudhub/api/v2/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mule applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mule_application",
+      "title": "Get MuleSoft Anypoint mule application",
+      "description": "Fetch full details for one MuleSoft Anypoint mule application by mule_application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloudhub/api/v2/applications/{mule_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mule_application_id": {
+            "type": "string",
+            "description": "MuleSoft Anypoint mule application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "mule_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mule_application",
+      "title": "Create MuleSoft Anypoint mule application",
+      "description": "Create a new mule application record in MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloudhub/api/v2/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Application domain slug"
+          },
+          "mule_version": {
+            "type": "string",
+            "description": "Mule runtime version"
+          },
+          "workers": {
+            "type": "object",
+            "description": "Worker type and count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "domain",
+          "mule_version",
+          "workers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mule_application",
+      "title": "Update MuleSoft Anypoint mule application",
+      "description": "Update fields on an existing MuleSoft Anypoint mule application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/cloudhub/api/v2/applications/{mule_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mule_application_id": {
+            "type": "string",
+            "description": "MuleSoft Anypoint mule application identifier"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Application domain slug"
+          },
+          "mule_version": {
+            "type": "string",
+            "description": "Mule runtime version"
+          },
+          "workers": {
+            "type": "object",
+            "description": "Worker type and count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "mule_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mule_application",
+      "title": "Delete MuleSoft Anypoint mule application",
+      "description": "Permanently delete a mule application from MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloudhub/api/v2/applications/{mule_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mule_application_id": {
+            "type": "string",
+            "description": "MuleSoft Anypoint mule application identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "mule_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exchange_assets",
+      "title": "List MuleSoft Anypoint exchange assets",
+      "description": "Retrieve a paginated list of exchange assets from MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/exchange/api/v2/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exchange assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exchange_asset",
+      "title": "Get MuleSoft Anypoint exchange asset",
+      "description": "Fetch full details for one MuleSoft Anypoint exchange asset by exchange_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/exchange/api/v2/assets/{exchange_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange_asset_id": {
+            "type": "string",
+            "description": "MuleSoft Anypoint exchange asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "exchange_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exchange_asset",
+      "title": "Create MuleSoft Anypoint exchange asset",
+      "description": "Create a new exchange asset record in MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/exchange/api/v2/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Org group ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Asset slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Semver version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "group_id",
+          "asset_id",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exchange_asset",
+      "title": "Update MuleSoft Anypoint exchange asset",
+      "description": "Update fields on an existing MuleSoft Anypoint exchange asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/exchange/api/v2/assets/{exchange_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange_asset_id": {
+            "type": "string",
+            "description": "MuleSoft Anypoint exchange asset identifier"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Org group ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Asset slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Semver version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "exchange_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_api_instances",
+      "title": "List MuleSoft Anypoint api instances",
+      "description": "Retrieve a paginated list of api instances from MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apimanager/api/v1/organizations/{org_id}/environments/{env_id}/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum api instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "org_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_api_instance",
+      "title": "Get MuleSoft Anypoint api instance",
+      "description": "Fetch full details for one MuleSoft Anypoint api instance by api_instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apimanager/api/v1/organizations/{org_id}/environments/{env_id}/apis/{api_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "api_instance_id": {
+            "type": "string",
+            "description": "MuleSoft Anypoint api instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_api_instance",
+      "title": "Create MuleSoft Anypoint api instance",
+      "description": "Create a new api instance record in MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apimanager/api/v1/organizations/{org_id}/environments/{env_id}/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Exchange API asset ID"
+          },
+          "endpoint_uri": {
+            "type": "string",
+            "description": "Upstream target URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "org_id",
+          "env_id",
+          "asset_id",
+          "endpoint_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_api_instance",
+      "title": "Update MuleSoft Anypoint api instance",
+      "description": "Update fields on an existing MuleSoft Anypoint api instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apimanager/api/v1/organizations/{org_id}/environments/{env_id}/apis/{api_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "api_instance_id": {
+            "type": "string",
+            "description": "MuleSoft Anypoint api instance identifier"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Exchange API asset ID"
+          },
+          "endpoint_uri": {
+            "type": "string",
+            "description": "Upstream target URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_runtime_alerts",
+      "title": "List MuleSoft Anypoint runtime alerts",
+      "description": "Retrieve a paginated list of runtime alerts from MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/armui/api/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum runtime alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_runtime_alert",
+      "title": "Get MuleSoft Anypoint runtime alert",
+      "description": "Fetch full details for one MuleSoft Anypoint runtime alert by runtime_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/armui/api/v1/alerts/{runtime_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime_alert_id": {
+            "type": "string",
+            "description": "MuleSoft Anypoint runtime alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "runtime_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_runtime_alert",
+      "title": "Create MuleSoft Anypoint runtime alert",
+      "description": "Create a new runtime alert record in MuleSoft Anypoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/armui/api/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Alert rule name"
+          },
+          "severity": {
+            "type": "string",
+            "description": "INFO, WARNING, or CRITICAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "name",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_mule_app",
+      "title": "Restart CloudHub Mule app",
+      "description": "Restart a running MuleSoft CloudHub integration application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloudhub/api/v2/applications/{domain}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Application domain"
+          },
+          "status": {
+            "type": "string",
+            "description": "restart, start, or stop"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "domain",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_api_policy",
+      "title": "Apply Anypoint API policy",
+      "description": "Attach rate-limiting or OAuth policy to a managed MuleSoft API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apimanager/api/v1/organizations/{org_id}/environments/{env_id}/apis/{api_id}/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "api_id": {
+            "type": "integer",
+            "description": "API instance ID"
+          },
+          "policy_template_id": {
+            "type": "string",
+            "description": "Policy slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://anypoint.mulesoft.com",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id",
+          "policy_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

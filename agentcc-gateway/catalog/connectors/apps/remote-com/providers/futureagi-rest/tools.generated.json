@@ -1,0 +1,717 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://remote.com/resources/api",
+    "sha256": "c33b5cf2b61aa4f9536bae62748954b99eca0d30406e7a64a0076fe8c7609ab2"
+  },
+  "tools": [
+    {
+      "name": "list_eor_employments",
+      "title": "List Remote eor employments",
+      "description": "Retrieve a paginated list of eor employments from Remote.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eor employments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eor_employment",
+      "title": "Get Remote eor employment",
+      "description": "Fetch full details for one Remote eor employment by eor_employment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employments/{eor_employment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eor_employment_id": {
+            "type": "string",
+            "description": "Remote eor employment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "eor_employment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eor_employment",
+      "title": "Create Remote eor employment",
+      "description": "Create a new eor employment record in Remote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "description": "Employee full name"
+          },
+          "personal_email": {
+            "type": "string",
+            "description": "Personal email"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "ISO-3 country code"
+          },
+          "job_title": {
+            "type": "string",
+            "description": "Job title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "full_name",
+          "personal_email",
+          "country_code",
+          "job_title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eor_employment",
+      "title": "Update Remote eor employment",
+      "description": "Update fields on an existing Remote eor employment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employments/{eor_employment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eor_employment_id": {
+            "type": "string",
+            "description": "Remote eor employment identifier"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Employee full name"
+          },
+          "personal_email": {
+            "type": "string",
+            "description": "Personal email"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "ISO-3 country code"
+          },
+          "job_title": {
+            "type": "string",
+            "description": "Job title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "eor_employment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eor_employment",
+      "title": "Delete Remote eor employment",
+      "description": "Permanently delete a eor employment from Remote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/employments/{eor_employment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eor_employment_id": {
+            "type": "string",
+            "description": "Remote eor employment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "eor_employment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_remote_expenses",
+      "title": "List Remote remote expenses",
+      "description": "Retrieve a paginated list of remote expenses from Remote.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum remote expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_remote_expense",
+      "title": "Get Remote remote expense",
+      "description": "Fetch full details for one Remote remote expense by remote_expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses/{remote_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "remote_expense_id": {
+            "type": "string",
+            "description": "Remote remote expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "remote_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_remote_expense",
+      "title": "Create Remote remote expense",
+      "description": "Create a new remote expense record in Remote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employment_id": {
+            "type": "string",
+            "description": "Employment UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Expense title"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in minor currency"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "employment_id",
+          "title",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_remote_expense",
+      "title": "Update Remote remote expense",
+      "description": "Update fields on an existing Remote remote expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/expenses/{remote_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "remote_expense_id": {
+            "type": "string",
+            "description": "Remote remote expense identifier"
+          },
+          "employment_id": {
+            "type": "string",
+            "description": "Employment UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Expense title"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in minor currency"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "remote_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_remote_timeoffs",
+      "title": "List Remote remote timeoffs",
+      "description": "Retrieve a paginated list of remote timeoffs from Remote.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/timeoff"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum remote timeoffs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_remote_timeoff",
+      "title": "Get Remote remote timeoff",
+      "description": "Fetch full details for one Remote remote timeoff by remote_timeoff_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/timeoff/{remote_timeoff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "remote_timeoff_id": {
+            "type": "string",
+            "description": "Remote remote timeoff identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "remote_timeoff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_remote_timeoff",
+      "title": "Create Remote remote timeoff",
+      "description": "Create a new remote timeoff record in Remote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/timeoff"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employment_id": {
+            "type": "string",
+            "description": "Employment UUID"
+          },
+          "timeoff_type": {
+            "type": "string",
+            "description": "paid_time_off or sick_leave"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "employment_id",
+          "timeoff_type",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_remote_timeoff",
+      "title": "Update Remote remote timeoff",
+      "description": "Update fields on an existing Remote remote timeoff.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/timeoff/{remote_timeoff_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "remote_timeoff_id": {
+            "type": "string",
+            "description": "Remote remote timeoff identifier"
+          },
+          "employment_id": {
+            "type": "string",
+            "description": "Employment UUID"
+          },
+          "timeoff_type": {
+            "type": "string",
+            "description": "paid_time_off or sick_leave"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "remote_timeoff_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_global_payslips",
+      "title": "List Remote global payslips",
+      "description": "Retrieve a paginated list of global payslips from Remote.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payslips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employment_id": {
+            "type": "string",
+            "description": "Employment UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum global payslips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_global_payslip",
+      "title": "Get Remote global payslip",
+      "description": "Fetch full details for one Remote global payslip by global_payslip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payslips/{global_payslip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employment_id": {
+            "type": "string",
+            "description": "Employment UUID"
+          },
+          "global_payslip_id": {
+            "type": "string",
+            "description": "Remote global payslip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "global_payslip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_global_payslips",
+      "title": "Search Remote global payslips",
+      "description": "Search and filter Remote global payslips by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payslips/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employment_id": {
+            "type": "string",
+            "description": "Employment UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for global payslips"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "estimate_eor_cost",
+      "title": "Estimate Remote global hiring cost",
+      "description": "Calculate statutory employer taxes and total EOR cost by country.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cost-calculator/estimation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employer_currency_slug": {
+            "type": "string",
+            "description": "Billing currency"
+          },
+          "employments": {
+            "type": "array",
+            "description": "Country and annual salary array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "employer_currency_slug",
+          "employments"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_remote_expense",
+      "title": "Approve Remote EOR expense",
+      "description": "Approve a submitted employee expense claim for next payroll cycle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/expenses/{expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expense_id": {
+            "type": "string",
+            "description": "Expense UUID"
+          },
+          "status": {
+            "type": "string",
+            "description": "approved or declined"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.remote.com",
+        "required": [
+          "expense_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shogun-ecom"
+version: "1.0.0"
+name: "Shogun"
+description: "Visual storefront page builder and A/B testing platform engineered for Shopify and BigCommerce."
+vendor:
+  name: "Shogun Labs"
+  domains:
+    - "getshogun.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "storefront-builder"
+  - "ecommerce-cms"
+  - "dtc"
+tags:
+  - "page-builder"
+  - "shopify"
+  - "ab-testing"
+  - "personalization"
+docsUrl: "https://developers.getshogun.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.getshogun.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

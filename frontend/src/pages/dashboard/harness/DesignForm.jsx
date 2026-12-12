@@ -9,6 +9,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  Link,
   Radio,
   RadioGroup,
   MenuItem,
@@ -19,6 +20,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 
+import { useConnectAvailability } from "src/api/agents/agentConnect";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   createHarnessDesign,
@@ -70,6 +72,13 @@ export default function DesignForm({
   const sources = useBuildSources();
   const [privacy, setPrivacy] = useState("synthetic_replace");
   const { canEdit } = useSimulationAccess();
+  const { data: availability } = useConnectAvailability();
+  const runnerBlockers =
+    availability && availability.hostedRunnerReady === false
+      ? availability.hostedRunnerBlockers || []
+      : [];
+  const runnerBlocked =
+    availability?.hostedRunnerReady === false && runnerBlockers.length > 0;
   const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     onBusyChange?.(submitting);
@@ -79,10 +88,39 @@ export default function DesignForm({
   const request = useRef(null);
   const ready =
     canEdit &&
+    !runnerBlocked &&
     Boolean((scratch || name.trim()) && requirements.trim()) &&
     (!chosen || Boolean(suiteId)) &&
     !sources.blocked &&
     !submitting;
+
+  const runnerBlockerAlert = runnerBlocked ? (
+    <Alert
+      severity="warning"
+      variant="outlined"
+      data-testid="design-runner-prerequisites-alert"
+    >
+      <Stack spacing={0.5}>
+        {runnerBlockers.map((blocker) => (
+          <Typography key={blocker.code} variant="body2">
+            {blocker.message}
+          </Typography>
+        ))}
+        {runnerBlockers[0]?.docs_path && (
+          <Link
+            href={`https://docs.futureagi.com${runnerBlockers[0].docs_path}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            underline="hover"
+            variant="body2"
+            data-testid="design-runner-prerequisites-docs-link"
+          >
+            Self-hosting setup documentation
+          </Link>
+        )}
+      </Stack>
+    </Alert>
+  ) : null;
 
   const choose = (release) => {
     setChosen(release);
@@ -128,6 +166,7 @@ export default function DesignForm({
   if (scratch) {
     return (
       <Stack spacing={2}>
+        {runnerBlockerAlert}
         <Typography variant="body2" color="text.secondary">
           No agent yet? Fine. Connect it later.
         </Typography>
@@ -206,6 +245,7 @@ export default function DesignForm({
 
   return (
     <Stack spacing={2}>
+      {runnerBlockerAlert}
       <TextField
         size="small"
         label="Name"

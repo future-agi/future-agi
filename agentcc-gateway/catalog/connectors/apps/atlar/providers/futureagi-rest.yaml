@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "atlar"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/atlar/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Atlar API key"
+      help: "API credential from your Atlar developer settings."
+      helpUrl: "https://docs.atlar.com/reference/introduction"
+  verify:
+    tool: "list_atlar_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.atlar.com/reference/introduction"
+    format: "openapi-3"
+    sha256: "08d6b3bf638d4f8d5b99c7c3b4bed23c1a00e137f5ffd93f504d209dd5037d44"
+    licence: "Vendor API specification at atlar.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.atlar.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

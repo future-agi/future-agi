@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tyk-gateway"
+version: "1.0.0"
+name: "Tyk API Gateway"
+description: "Configure Tyk API Gateway proxy definitions, security access policies, API keys, and GraphQL UDG."
+vendor:
+  name: "Tyk Technologies"
+  domains:
+    - "tyk.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-gateway"
+  - "api-management"
+  - "devops"
+tags:
+  - "tyk"
+  - "apis"
+  - "policies"
+  - "rate-limiting"
+docsUrl: "https://tyk.io/docs/tyk-apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tyk.io/docs/tyk-apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

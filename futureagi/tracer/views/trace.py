@@ -4411,9 +4411,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 eval_configs_by_project[str(selected_project_id)] = eval_configs
                 return eval_config_ids
 
+            analytics = V2AnalyticsQueryService()
             read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
             detail = read_trace_detail(
-                analytics=V2AnalyticsQueryService(),
+                analytics=analytics,
                 project_ids=project_ids,
                 trace_id=str(trace_id),
                 eval_config_ids_resolver=resolve_eval_config_ids,
@@ -4431,6 +4432,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 detail,
                 eval_configs,
                 read_deadline=read_deadline,
+                analytics=analytics,
             )
         except TraceDetailNotFound:
             return self._gm.not_found("trace_id not found")
@@ -4470,13 +4472,24 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
 
     def _voice_call_detail_clickhouse(
-        self, request, trace_id, detail, eval_configs, *, read_deadline=None
+        self,
+        request,
+        trace_id,
+        detail,
+        eval_configs,
+        *,
+        read_deadline=None,
+        analytics=None,
     ):
         """Return heavy voice-call detail fields from ClickHouse.
 
-        ``read_deadline`` is the wall the detail read started; the recording
-        evidence read runs under what is left of it (a wall of its own where
-        none is given)."""
+        ``read_deadline`` is the wall the detail read started, and
+        ``analytics`` the service it read with. The recording evidence read
+        and its candidate probe run under what is left of that wall, the
+        probe through that service; where no wall is given, one of their own
+        starts only where a statement (the probe or the read) is sent, and
+        where no service is given, the probe gets one of its own only where
+        the trace has a stored row the detail does not serve."""
         # Eval navigation must prove its evaluated span in the exact snapshot
         # rendered below, on every load/retry. An earlier readiness read cannot
         # authorize a changed tree, and this payload omits some root ancestry.
@@ -4912,30 +4925,35 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # A deleted or superseded stored row of the trace is not served, yet
         # the recording verdict of the trace detail and the lists reads every
         # stored row: read their evidence, not their content, as the trace
-        # detail does. A read that fails leaves the detail unavailable.
-        span_evidence: tuple[simulation_recordings.SpanEvidence, ...] = ()
-        evidence_strict = False
-        if (
-            not hasattr(detail, "has_unserved_span_rows")
-            or detail.has_unserved_span_rows
-        ):
-            key = simulation_recordings.trace_evidence_key(project_id, trace_id)
-            if read_deadline is None:
-                read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
-            try:
-                evidence = simulation_recordings.read_trace_evidence(
-                    [key],
-                    execute=simulation_recordings.evidence_execute,
-                    deadline=read_deadline,
-                )
-            except simulation_recordings.TraceEvidenceUnavailable as exc:
-                raise TraceDetailReadUnavailable(
-                    "recording_evidence_unavailable"
-                ) from exc
-            evidence_strict = key in evidence.strict
-            if not evidence_strict:
-                span_evidence = tuple(evidence.elements.get(key, ()))
+        # detail does, where the rows served, the organization or one probe
+        # of every stored row start the read (the same gate as the trace
+        # detail and the span detail, ``read_detail_trace_evidence``). Where
+        # no wall is given, one starts only where a statement, the probe or
+        # the read, is sent. A read or a probe that fails leaves the detail
+        # unavailable. A detail read that does not say whether every stored
+        # row was served is treated as one that left some unserved.
         organization = request_organization(request)
+        unserved_rows = not hasattr(detail, "has_unserved_span_rows") or bool(
+            detail.has_unserved_span_rows
+        )
+        if analytics is None and unserved_rows:
+            analytics = V2AnalyticsQueryService()
+        trace_evidence = simulation_recordings.read_detail_trace_evidence(
+            organization,
+            list(zip(gate_attributes, gate_metadata, gate_resources, strict=True)),
+            project_id,
+            trace_id,
+            unserved_rows=unserved_rows,
+            deadline=(
+                read_deadline
+                if read_deadline is not None
+                else lambda: ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
+            ),
+            analytics=analytics,
+            memo=simulation_recordings.request_recording_memo(request),
+        )
+        evidence_strict = trace_evidence.strict
+        span_evidence = trace_evidence.elements
         recording_gate = PageRecordingGate(
             organization,
             gate_attributes,

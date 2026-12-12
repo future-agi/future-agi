@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import Enum
+from enum import StrEnum
 
 
-class DeploymentFlavor(str, Enum):
+class DeploymentFlavor(StrEnum):
     """Physical image flavor — what code is available on disk."""
 
     OSS = "oss_image"
@@ -24,14 +24,14 @@ class DeploymentFlavor(str, Enum):
     CLOUD = "cloud_image"
 
 
-class DeploymentLocation(str, Enum):
+class DeploymentLocation(StrEnum):
     """Where this instance runs."""
 
     SELF_HOSTED = "self_hosted"
     CLOUD = "cloud"
 
 
-class LicenseState(str, Enum):
+class LicenseState(StrEnum):
     """License validation states for self-hosted EE deployments.
 
     Cloud deployments use NOT_APPLICABLE. OSS deployments without the EE
@@ -48,14 +48,14 @@ class LicenseState(str, Enum):
     TRIAL_EXPIRED = "trial_expired"
 
 
-class LicenseType(str, Enum):
+class LicenseType(StrEnum):
     """License issuance type."""
 
     PRODUCTION = "production"
     TRIAL = "trial"
 
 
-class DisplayMode(str, Enum):
+class DisplayMode(StrEnum):
     """Externally displayed deployment mode (derived from flavor + license)."""
 
     OSS = "oss"
@@ -64,7 +64,7 @@ class DisplayMode(str, Enum):
     CLOUD = "cloud"
 
 
-class DenialReason(str, Enum):
+class DenialReason(StrEnum):
     """Stable reason codes for capability denials.
 
     These are the canonical codes returned in CapabilityDecision and surfaced
@@ -103,6 +103,11 @@ class DenialReason(str, Enum):
 
     # Runtime compatibility
     LICENSE_VERSION_UNSUPPORTED = "LICENSE_VERSION_UNSUPPORTED"
+
+    # Controlled rollout of the hosted Omega products (READINESS 3.13): the org or workspace is not
+    # admitted (the product stays hidden), or it is admitted and the product is paused (kill switch).
+    PRODUCT_NOT_ADMITTED = "PRODUCT_NOT_ADMITTED"
+    PRODUCT_PAUSED = "PRODUCT_PAUSED"
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "hologram-iot"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/hologram-iot/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Hologram API key"
+      help: "API credential from your Hologram developer settings."
+      helpUrl: "https://www.hologram.io/references/http/"
+  verify:
+    tool: "list_cellular_links"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.hologram.io/references/http/"
+    format: "openapi-3"
+    sha256: "ad58fba45aa558594ca811a3e70cb85b90ceaf5847137a961a1034df3a5e5ab6"
+    licence: "Vendor API specification at hologram.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.hologram.io/references/http/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

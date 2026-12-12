@@ -548,6 +548,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     csat_score = serializers.SerializerMethodField()
     processing_skipped = serializers.SerializerMethodField()
     processing_skip_reason = serializers.SerializerMethodField()
+    ttfw_ms = serializers.SerializerMethodField()
+    media_connected_offset_ms = serializers.SerializerMethodField()
+    provider_end_reason = serializers.SerializerMethodField()
 
     # Rerun snapshots field - only show call_and_eval reruns
     rerun_snapshots = serializers.SerializerMethodField()
@@ -615,6 +618,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "csat_score",
             "processing_skipped",
             "processing_skip_reason",
+            "ttfw_ms",
+            "media_connected_offset_ms",
+            "provider_end_reason",
             # Rerun snapshots
             "rerun_snapshots",
             # Snapshot metadata fields
@@ -1609,6 +1615,40 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     def get_processing_skip_reason(self, obj):
         _, reason = self._get_processing_skip(obj)
         return reason
+
+    def _call_metadata_dict(self, obj) -> dict:
+        if isinstance(obj, dict):
+            meta = obj.get("call_metadata")
+        else:
+            meta = getattr(obj, "call_metadata", None)
+        return meta if isinstance(meta, dict) else {}
+
+    def _metadata_ms(self, obj, key: str) -> int | None:
+        value = self._call_metadata_dict(obj).get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return int(round(value))
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_ttfw_ms(self, obj):
+        return self._metadata_ms(obj, "ttfw_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_media_connected_offset_ms(self, obj):
+        return self._metadata_ms(obj, "media_connected_offset_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
+    def get_provider_end_reason(self, obj):
+        value = self._call_metadata_dict(obj).get("provider_end_reason")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
 
 
 class TestExecutionDetailResponseSerializer(serializers.Serializer):

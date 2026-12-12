@@ -173,13 +173,13 @@ def old_server(monkeypatch):
         if url == OLD_SERVER_URL and state.status != 200:
             return httpx.Response(state.status)
         if url == OLD_SERVER_URL:
-            # The proxy numbers its requests; a connector answers each by its id.
-            request_id = json.loads(request.content or b"{}").get("id")
+            # An answer carries the id of the request it answers.
+            body = json.loads(request.content or b"{}")
             return httpx.Response(
                 200,
                 json={
                     "jsonrpc": "2.0",
-                    "id": request_id,
+                    "id": body.get("id"),
                     "result": {"tools": [{"name": SERVER_TOOL}]},
                 },
             )

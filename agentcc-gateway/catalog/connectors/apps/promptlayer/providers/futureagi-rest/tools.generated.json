@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.promptlayer.com",
+    "sha256": "ae0fed62579191e650bdf78a113c596152a20eaad522772730f5929854f52d73"
+  },
+  "tools": [
+    {
+      "name": "list_prompt_templates",
+      "title": "List PromptLayer prompt templates",
+      "description": "Retrieve a paginated list of prompt templates from PromptLayer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/prompt-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prompt templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prompt_template",
+      "title": "Get PromptLayer prompt template",
+      "description": "Fetch full details for one PromptLayer prompt template by prompt_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/prompt-templates/{prompt_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_template_id": {
+            "type": "string",
+            "description": "PromptLayer prompt template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "prompt_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prompt_template",
+      "title": "Create PromptLayer prompt template",
+      "description": "Create a new prompt template record in PromptLayer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/prompt-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_name": {
+            "type": "string",
+            "description": "Registry prompt name"
+          },
+          "prompt_template": {
+            "type": "object",
+            "description": "Chat or completion template"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Release labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "prompt_name",
+          "prompt_template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prompt_template",
+      "title": "Update PromptLayer prompt template",
+      "description": "Update fields on an existing PromptLayer prompt template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/prompt-templates/{prompt_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_template_id": {
+            "type": "string",
+            "description": "PromptLayer prompt template identifier"
+          },
+          "prompt_name": {
+            "type": "string",
+            "description": "Registry prompt name"
+          },
+          "prompt_template": {
+            "type": "object",
+            "description": "Chat or completion template"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Release labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "prompt_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prompt_template",
+      "title": "Delete PromptLayer prompt template",
+      "description": "Permanently delete a prompt template from PromptLayer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/prompt-templates/{prompt_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_template_id": {
+            "type": "string",
+            "description": "PromptLayer prompt template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "prompt_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pl_eval_pipelines",
+      "title": "List PromptLayer pl eval pipelines",
+      "description": "Retrieve a paginated list of pl eval pipelines from PromptLayer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/eval-pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pl eval pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pl_eval_pipeline",
+      "title": "Get PromptLayer pl eval pipeline",
+      "description": "Fetch full details for one PromptLayer pl eval pipeline by pl_eval_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/eval-pipelines/{pl_eval_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pl_eval_pipeline_id": {
+            "type": "string",
+            "description": "PromptLayer pl eval pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "pl_eval_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pl_eval_pipeline",
+      "title": "Create PromptLayer pl eval pipeline",
+      "description": "Create a new pl eval pipeline record in PromptLayer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/eval-pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Evaluation pipeline name"
+          },
+          "dataset_id": {
+            "type": "integer",
+            "description": "Dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "name",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pl_eval_pipeline",
+      "title": "Update PromptLayer pl eval pipeline",
+      "description": "Update fields on an existing PromptLayer pl eval pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/eval-pipelines/{pl_eval_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pl_eval_pipeline_id": {
+            "type": "string",
+            "description": "PromptLayer pl eval pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Evaluation pipeline name"
+          },
+          "dataset_id": {
+            "type": "integer",
+            "description": "Dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "pl_eval_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pl_request_logs",
+      "title": "List PromptLayer pl request logs",
+      "description": "Retrieve a paginated list of pl request logs from PromptLayer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_name": {
+            "type": "string",
+            "description": "Prompt filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pl request logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pl_request_log",
+      "title": "Get PromptLayer pl request log",
+      "description": "Fetch full details for one PromptLayer pl request log by pl_request_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/requests/{pl_request_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_name": {
+            "type": "string",
+            "description": "Prompt filter"
+          },
+          "pl_request_log_id": {
+            "type": "string",
+            "description": "PromptLayer pl request log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "pl_request_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pl_request_logs",
+      "title": "Search PromptLayer pl request logs",
+      "description": "Search and filter PromptLayer pl request logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/requests/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_name": {
+            "type": "string",
+            "description": "Prompt filter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pl request logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prompt_labels",
+      "title": "List PromptLayer prompt labels",
+      "description": "Retrieve a paginated list of prompt labels from PromptLayer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/prompt-templates/{prompt_name}/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_name": {
+            "type": "string",
+            "description": "Prompt name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prompt labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "prompt_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prompt_label",
+      "title": "Get PromptLayer prompt label",
+      "description": "Fetch full details for one PromptLayer prompt label by prompt_label_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/prompt-templates/{prompt_name}/labels/{prompt_label_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_name": {
+            "type": "string",
+            "description": "Prompt name"
+          },
+          "prompt_label_id": {
+            "type": "string",
+            "description": "PromptLayer prompt label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "prompt_name",
+          "prompt_label_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prompt_label",
+      "title": "Create PromptLayer prompt label",
+      "description": "Create a new prompt label record in PromptLayer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/prompt-templates/{prompt_name}/labels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_name": {
+            "type": "string",
+            "description": "Prompt name"
+          },
+          "label": {
+            "type": "string",
+            "description": "Release label (prod, staging)"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Target version number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "prompt_name",
+          "label",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_promptlayer_template",
+      "title": "Run PromptLayer template",
+      "description": "Fetch a labeled prompt version, bind variables, and execute LLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_name": {
+            "type": "string",
+            "description": "Prompt name"
+          },
+          "input_variables": {
+            "type": "object",
+            "description": "Template variables"
+          },
+          "prompt_release_label": {
+            "type": "string",
+            "description": "Release label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "prompt_name",
+          "input_variables"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "score_promptlayer_request",
+      "title": "Score PromptLayer request",
+      "description": "Attach a 0-100 quality score and metadata to a logged LLM request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/track-score"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "integer",
+            "description": "PromptLayer request ID"
+          },
+          "score": {
+            "type": "integer",
+            "description": "Score 0-100"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.promptlayer.com",
+        "required": [
+          "request_id",
+          "score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

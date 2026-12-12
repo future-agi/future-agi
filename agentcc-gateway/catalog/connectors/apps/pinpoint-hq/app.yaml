@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pinpoint-hq"
+version: "1.0.0"
+name: "Pinpoint"
+description: "Modern applicant tracking for open roles, applications, interviews, and offers."
+vendor:
+  name: "Pinpoint"
+  domains:
+    - "pinpointhq.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ats"
+  - "recruiting"
+  - "onboarding"
+tags:
+  - "pinpoint"
+  - "ats"
+  - "applications"
+  - "interviews"
+docsUrl: "https://developers.pinpointhq.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.pinpointhq.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

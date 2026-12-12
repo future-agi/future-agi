@@ -13,6 +13,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from omega_hub.tests.helpers import session_client
 from omega_rollout import ops
 from omega_rollout import products as p
 from tfc.constants.levels import Level
@@ -102,6 +103,8 @@ class Tenants:
 def tenants(db):
     t = Tenants()
     t.operator = make_person("rollout-operator", org_level=Level.OWNER)
+    t.operator.user.is_staff = True
+    t.operator.user.save(update_fields=["is_staff"])
     t.operator.user.user_permissions.add(
         Permission.objects.get(
             content_type__app_label="omega_rollout", codename="operate_rollout"
@@ -158,3 +161,24 @@ def admit(tenants, product, *, stage=p.S1, deny_a2=True):
             actor=actor,
             reason="test workspace deny",
         )
+
+
+def key_client(api_key, secret_key):
+    """A client that signs in with an org API key pair, as an SDK or a script does."""
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=api_key, HTTP_X_SECRET_KEY=secret_key)
+    return client
+
+
+def client_for(person, workspace=None):
+    client = session_client(person)
+    if workspace is not None:
+        client.credentials(
+            **{
+                **client._credentials,
+                "HTTP_X_WORKSPACE_ID": str(workspace.pk),
+            }
+        )
+    return client

@@ -51,6 +51,7 @@ def active_license(preserve_capability_service):
     )
 
 
+@pytest.mark.django_db
 def test_capabilities_view_handles_missing_organization_for_staff_user(active_license):
     request = APIRequestFactory().get("/api/capabilities/")
     request.user = SimpleNamespace(is_authenticated=True, is_staff=True)
@@ -63,6 +64,7 @@ def test_capabilities_view_handles_missing_organization_for_staff_user(active_li
     assert response.data["license"]["issued_to"] == "View Corp"
 
 
+@pytest.mark.django_db
 def test_capabilities_view_hides_license_details_for_non_admin_user(active_license):
     request = APIRequestFactory().get("/api/capabilities/")
     request.user = SimpleNamespace(is_authenticated=True, is_staff=False)

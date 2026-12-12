@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "terra-health"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/terra-health/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Terra API key"
+      help: "API credential from your Terra developer settings."
+      helpUrl: "https://docs.tryterra.co/"
+  verify:
+    tool: "list_terra_connections"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.tryterra.co/"
+    format: "openapi-3"
+    sha256: "a51a192b5c3f2f19324f9e506485dee1e709aa82c2a18c0d2cbf766c002e149e"
+    licence: "Vendor API specification at tryterra.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.tryterra.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -23,6 +23,7 @@ export const mapScan = (raw) => ({
     name: a.name,
     subfolder: a.subfolder ?? "",
     entry: a.entry,
+    entryOptions: Array.isArray(a.entry_options) ? a.entry_options : [],
     framework: a.framework ?? null,
     confidence: a.confidence,
     evidence: a.evidence ?? [],
@@ -134,7 +135,16 @@ export function useConnectAvailability() {
       unwrap(
         (await axios.get(endpoints.agentDefinitions.connectAvailability)).data,
       ),
-    select: (raw) => ({ readingEnabled: raw?.reading_enabled === true }),
+    select: (raw) => ({
+      readingEnabled: raw?.reading_enabled === true,
+      hostedRunnerReady:
+        raw?.hosted_runner_ready === undefined
+          ? true
+          : raw.hosted_runner_ready === true,
+      hostedRunnerBlockers: Array.isArray(raw?.hosted_runner_blockers)
+        ? raw.hosted_runner_blockers
+        : [],
+    }),
     staleTime: Infinity,
   });
 }

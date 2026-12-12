@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "qase"
+version: "1.0.0"
+name: "Qase"
+description: "Automate Qase test cases, test plans, CI execution runs, test results, and QA defect tracking."
+vendor:
+  name: "Qase"
+  domains:
+    - "qase.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "devtools"
+tags:
+  - "qase"
+  - "test-cases"
+  - "runs"
+  - "defects"
+docsUrl: "https://developers.qase.io/reference/introduction-to-the-qase-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.qase.io/reference/introduction-to-the-qase-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

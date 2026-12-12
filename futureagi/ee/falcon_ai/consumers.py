@@ -740,9 +740,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         rows: list[QuerySet[Any]] = []
         token: QuerySet[Any] | None = None
         if getattr(self, "scope", {}).get("auth_scope") is not None:
-            token = AuthToken.objects.filter(
-                pk=getattr(self, "scope", {}).get("auth_token_id")
-            )
+            # The ASGI scope is untyped; the lookup takes whatever id it carries.
+            auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
+            token = AuthToken.objects.filter(pk=auth_token_id)
             idp_id = token.values_list("origin_idp_id", flat=True).first()
             rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
         rows.extend(
@@ -1424,8 +1424,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         user = self.user
         if user is None:
             return False
+        # The ASGI scope is untyped; the lookup takes whatever id it carries.
+        auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
         token_row = (
-            AuthToken.objects.filter(id=getattr(self, "scope", {}).get("auth_token_id"))
+            AuthToken.objects.filter(id=auth_token_id)
             .values(
                 "id",
                 "user_id",

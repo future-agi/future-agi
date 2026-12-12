@@ -1,0 +1,297 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/",
+    "sha256": "18ebe2846f4e167910fa08bf58fabb3ba79e442e0d951c71ee0cd8d3cd723ea8"
+  },
+  "tools": [
+    {
+      "name": "get_myself",
+      "title": "Get current Jira user",
+      "description": "Verify Jira credentials and return the authenticated user profile.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/api/3/myself"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_issues_jql",
+      "title": "Search Jira issues (JQL)",
+      "description": "Search Jira issues using JQL via the Jira Cloud v3 search/jql endpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/api/3/search/jql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jql": {
+            "type": "string",
+            "description": "JQL query expression"
+          },
+          "maxResults": {
+            "type": "integer",
+            "description": "Max issues",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "fields": {
+            "type": "array",
+            "description": "Fields to return",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "jql"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_issue",
+      "title": "Get Jira issue",
+      "description": "Retrieve a Jira issue's fields, status, and metadata by issue key or ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/api/3/issue/{issueIdOrKey}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issueIdOrKey": {
+            "type": "string",
+            "description": "Issue key (e.g. ENG-123) or ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "issueIdOrKey"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_issue",
+      "title": "Create Jira issue",
+      "description": "Create a new Jira issue in a project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/api/3/issue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": "object",
+            "description": "Jira issue fields: project, summary, issuetype, description, priority",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "fields"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_issue",
+      "title": "Update Jira issue",
+      "description": "Edit fields on an existing Jira issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/rest/api/3/issue/{issueIdOrKey}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issueIdOrKey": {
+            "type": "string",
+            "description": "Issue key or ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Updated fields",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "issueIdOrKey",
+          "fields"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "transition_issue",
+      "title": "Transition Jira issue status",
+      "description": "Move a Jira issue to a new workflow status via transition ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/api/3/issue/{issueIdOrKey}/transitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issueIdOrKey": {
+            "type": "string",
+            "description": "Issue key or ID"
+          },
+          "transition": {
+            "type": "object",
+            "description": "Transition object with id",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "issueIdOrKey",
+          "transition"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_comment",
+      "title": "Comment on Jira issue",
+      "description": "Add an Atlassian Document Format comment to a Jira issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/api/3/issue/{issueIdOrKey}/comment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issueIdOrKey": {
+            "type": "string",
+            "description": "Issue key or ID"
+          },
+          "body": {
+            "type": "object",
+            "description": "ADF comment document",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "issueIdOrKey",
+          "body"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_issue",
+      "title": "Delete Jira issue",
+      "description": "Permanently delete a Jira issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/api/3/issue/{issueIdOrKey}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issueIdOrKey": {
+            "type": "string",
+            "description": "Issue key or ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "issueIdOrKey"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

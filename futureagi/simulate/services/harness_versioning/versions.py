@@ -2196,8 +2196,20 @@ def move_agent_default(
                 status_code=422,
                 details={"piece": "agent"},
             )
-        require_not_busy(locked, "agent")
-        return _move_agent_default(locked, version_id, expected_default_id, user)
+        from simulate.services.harness_versioning.first_build import (
+            follow_default,
+            never_built_failed,
+        )
+
+        stopped_first_build = never_built_failed(locked)
+        if not stopped_first_build:
+            require_not_busy(locked, "agent")
+        moved, validation = _move_agent_default(
+            locked, version_id, expected_default_id, user
+        )
+        if stopped_first_build and validation is None:
+            follow_default(moved, user=user)
+        return moved, validation
 
 
 def move_default(

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "salt-security"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/salt-security/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Salt Security API key"
+      help: "API credential from your Salt Security developer settings."
+      helpUrl: "https://docs.salt.security/docs/api-overview"
+  verify:
+    tool: "list_salt_discovered_apis"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.salt.security/docs/api-overview"
+    format: "openapi-3"
+    sha256: "a1bbbc22d96a4bb1e41ff3e75b977073ace70682482a50a5e609df5dfd179ef5"
+    licence: "Vendor API specification at salt.security"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.salt.security/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -44,11 +44,17 @@ class PayloadStorage:
         Initialize payload storage.
 
         Args:
-            redis_url: Redis connection URL. Defaults to REDIS_URL env var.
+            redis_url: Redis connection URL. Defaults to PAYLOAD_STORAGE_REDIS_URL,
+                then REDIS_URL. Standalone points it at the evicting cache Redis,
+                so payloads never fill the gateway's non-evicting store.
             key_prefix: Prefix for all payload keys in Redis.
         """
         self.key_prefix = key_prefix
-        self._redis_url = redis_url or os.getenv("REDIS_URL")
+        self._redis_url = (
+            redis_url
+            or os.getenv("PAYLOAD_STORAGE_REDIS_URL")
+            or os.getenv("REDIS_URL")
+        )
         self._redis_client: redis.Redis | None = None
         self._redis_available = False
 

@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.datastax.com/en/astra-api-docs/",
+    "sha256": "a4d4561961c89f3579b59d552e1f5b07693cdc3d7ac56d7e88faeb28c7813477"
+  },
+  "tools": [
+    {
+      "name": "list_astra_databases",
+      "title": "List DataStax Astra DB astra databases",
+      "description": "Retrieve a paginated list of astra databases from DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum astra databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_astra_database",
+      "title": "Get DataStax Astra DB astra database",
+      "description": "Fetch full details for one DataStax Astra DB astra database by database_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "DataStax Astra DB astra database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_astra_database",
+      "title": "Create DataStax Astra DB astra database",
+      "description": "Create a new astra database record in DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Database name"
+          },
+          "keyspace": {
+            "type": "string",
+            "description": "Default keyspace"
+          },
+          "cloudProvider": {
+            "type": "string",
+            "description": "AWS, GCP, or AZURE"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "name",
+          "keyspace",
+          "cloudProvider",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_astra_database",
+      "title": "Delete DataStax Astra DB astra database",
+      "description": "Permanently delete a astra database from DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "DataStax Astra DB astra database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_astra_keyspaces",
+      "title": "List DataStax Astra DB astra keyspaces",
+      "description": "Retrieve a paginated list of astra keyspaces from DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/databases/{database_id}/keyspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum astra keyspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_astra_keyspace",
+      "title": "Create DataStax Astra DB astra keyspace",
+      "description": "Create a new astra keyspace record in DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/databases/{database_id}/keyspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          },
+          "keyspaceName": {
+            "type": "string",
+            "description": "CQL keyspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id",
+          "keyspaceName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_astra_keyspace",
+      "title": "Delete DataStax Astra DB astra keyspace",
+      "description": "Permanently delete a astra keyspace from DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/databases/{database_id}/keyspaces/{keyspace_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          },
+          "keyspace_name": {
+            "type": "string",
+            "description": "DataStax Astra DB astra keyspace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id",
+          "keyspace_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_astra_cdc_streams",
+      "title": "List DataStax Astra DB astra cdc streams",
+      "description": "Retrieve a paginated list of astra cdc streams from DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/streaming/tenants/{tenant}/cdc"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Astra Streaming tenant"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum astra cdc streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "tenant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_astra_cdc_stream",
+      "title": "Get DataStax Astra DB astra cdc stream",
+      "description": "Fetch full details for one DataStax Astra DB astra cdc stream by cdc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/streaming/tenants/{tenant}/cdc/{cdc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Astra Streaming tenant"
+          },
+          "cdc_id": {
+            "type": "string",
+            "description": "DataStax Astra DB astra cdc stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "tenant",
+          "cdc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_astra_cdc_stream",
+      "title": "Create DataStax Astra DB astra cdc stream",
+      "description": "Create a new astra cdc stream record in DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/streaming/tenants/{tenant}/cdc"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Astra Streaming tenant"
+          },
+          "databaseId": {
+            "type": "string",
+            "description": "Source database UUID"
+          },
+          "keyspace": {
+            "type": "string",
+            "description": "Keyspace name"
+          },
+          "table": {
+            "type": "string",
+            "description": "Table name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "tenant",
+          "databaseId",
+          "keyspace",
+          "table"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_astra_cdc_stream",
+      "title": "Delete DataStax Astra DB astra cdc stream",
+      "description": "Permanently delete a astra cdc stream from DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/streaming/tenants/{tenant}/cdc/{cdc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant": {
+            "type": "string",
+            "description": "Astra Streaming tenant"
+          },
+          "cdc_id": {
+            "type": "string",
+            "description": "DataStax Astra DB astra cdc stream identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "tenant",
+          "cdc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_astra_access_lists",
+      "title": "List DataStax Astra DB astra access lists",
+      "description": "Retrieve a paginated list of astra access lists from DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/databases/{database_id}/access-list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum astra access lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_astra_access_list",
+      "title": "Create DataStax Astra DB astra access list",
+      "description": "Create a new astra access list record in DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/databases/{database_id}/access-list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          },
+          "addresses": {
+            "type": "array",
+            "description": "IP/CIDR allow list entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id",
+          "addresses"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_astra_access_list",
+      "title": "Update DataStax Astra DB astra access list",
+      "description": "Update fields on an existing DataStax Astra DB astra access list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/databases/{database_id}/access-list/{access_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          },
+          "access_list_id": {
+            "type": "string",
+            "description": "DataStax Astra DB astra access list identifier"
+          },
+          "addresses": {
+            "type": "array",
+            "description": "IP/CIDR allow list entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id",
+          "access_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_astra_access_list",
+      "title": "Delete DataStax Astra DB astra access list",
+      "description": "Permanently delete a astra access list from DataStax Astra DB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/databases/{database_id}/access-list/{access_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          },
+          "access_list_id": {
+            "type": "string",
+            "description": "DataStax Astra DB astra access list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id",
+          "access_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "park_astra_database",
+      "title": "Park Astra DB database",
+      "description": "Suspend compute resources for a classic Astra DB instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/databases/{database_id}/park"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_astra_bundle",
+      "title": "Get Astra secure connect bundle",
+      "description": "Generate signed download URLs for Astra DB mTLS secure connect bundles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/databases/{database_id}/secureBundleURL"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Astra database UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.astra.datastax.com",
+        "required": [
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

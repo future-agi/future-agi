@@ -6,6 +6,8 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 
+from accounts.services.auth_cache import revoke_cached_access_token
+
 
 class Command(BaseCommand):
     help = (
@@ -34,7 +36,7 @@ class Command(BaseCommand):
         try:
             validate_password(password, user)
         except ValidationError as exc:
-            raise CommandError("\n".join(exc.messages))
+            raise CommandError("\n".join(exc.messages)) from exc
 
         user.password = make_password(password)
         user.is_active = True
@@ -47,7 +49,7 @@ class Command(BaseCommand):
         )
         try:
             for token_id in token_ids:
-                cache.delete(f"access_token_{token_id}")
+                revoke_cached_access_token(token_id, cache_backend=cache)
         except Exception:
             pass
         AuthToken.objects.filter(id__in=token_ids).update(is_active=False)

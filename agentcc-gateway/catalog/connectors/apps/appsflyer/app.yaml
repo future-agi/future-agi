@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appsflyer"
+version: "1.0.0"
+name: "AppsFlyer"
+description: "Mobile measurement partner for app attribution, SKAdNetwork, and LTV cohorts."
+vendor:
+  name: "AppsFlyer"
+  domains:
+    - "appsflyer.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "mobile-attribution"
+  - "mmp"
+  - "marketing-analytics"
+tags:
+  - "appsflyer"
+  - "mmp"
+  - "skadnetwork"
+  - "attribution"
+docsUrl: "https://dev.appsflyer.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.appsflyer.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

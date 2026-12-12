@@ -405,10 +405,13 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
 @pytest.mark.asyncio
 async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
     fetch_thread_id = None
+    loop = asyncio.get_running_loop()
+    fetch_started = asyncio.Event()
 
     def fetch(message):
         nonlocal fetch_thread_id
         fetch_thread_id = threading.get_ident()
+        loop.call_soon_threadsafe(fetch_started.set)
         return "Fetched context"
 
     monkeypatch.setattr("ee.falcon_ai.url_fetcher.fetch_urls_from_message", fetch)
@@ -428,5 +431,7 @@ async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
         )
     )
     database_thread_id = await database_sync_to_async(threading.get_ident)()
+    # The turn makes its own database checks before it fetches.
+    await asyncio.wait_for(fetch_started.wait(), timeout=5)
     assert fetch_thread_id is not None
     assert fetch_thread_id != database_thread_id

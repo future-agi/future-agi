@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://quip.com/dev/automation/documentation",
+    "sha256": "446a67357082b2c7ea5f3e059dba9e3bc8d4b5c943bb727d0b960cf6282fafd0"
+  },
+  "tools": [
+    {
+      "name": "list_quip_threads",
+      "title": "List Quip quip threads",
+      "description": "Retrieve a paginated list of quip threads from Quip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quip threads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quip_thread",
+      "title": "Get Quip quip thread",
+      "description": "Fetch full details for one Quip quip thread by quip_thread_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/threads/{quip_thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quip_thread_id": {
+            "type": "string",
+            "description": "Quip quip thread identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "quip_thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quip_thread",
+      "title": "Create Quip quip thread",
+      "description": "Create a new quip thread record in Quip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Document or spreadsheet title"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML or Markdown content"
+          },
+          "type": {
+            "type": "string",
+            "description": "document or spreadsheet"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quip_thread",
+      "title": "Update Quip quip thread",
+      "description": "Update fields on an existing Quip quip thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1/threads/{quip_thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quip_thread_id": {
+            "type": "string",
+            "description": "Quip quip thread identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document or spreadsheet title"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML or Markdown content"
+          },
+          "type": {
+            "type": "string",
+            "description": "document or spreadsheet"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "quip_thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_quip_thread",
+      "title": "Delete Quip quip thread",
+      "description": "Permanently delete a quip thread from Quip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1/threads/{quip_thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quip_thread_id": {
+            "type": "string",
+            "description": "Quip quip thread identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "quip_thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quip_folders",
+      "title": "List Quip quip folders",
+      "description": "Retrieve a paginated list of quip folders from Quip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quip folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quip_folder",
+      "title": "Get Quip quip folder",
+      "description": "Fetch full details for one Quip quip folder by quip_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/folders/{quip_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quip_folder_id": {
+            "type": "string",
+            "description": "Quip quip folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "quip_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quip_folder",
+      "title": "Create Quip quip folder",
+      "description": "Create a new quip folder record in Quip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Folder name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quip_folder",
+      "title": "Update Quip quip folder",
+      "description": "Update fields on an existing Quip quip folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1/folders/{quip_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quip_folder_id": {
+            "type": "string",
+            "description": "Quip quip folder identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Folder name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "quip_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_thread_messages",
+      "title": "List Quip thread messages",
+      "description": "Retrieve a paginated list of thread messages from Quip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/messages/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum thread messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_thread_message",
+      "title": "Get Quip thread message",
+      "description": "Fetch full details for one Quip thread message by thread_message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/messages/{thread_id}/{thread_message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "thread_message_id": {
+            "type": "string",
+            "description": "Quip thread message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id",
+          "thread_message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_thread_message",
+      "title": "Create Quip thread message",
+      "description": "Create a new thread message record in Quip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/messages/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "Chat message text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_thread_members",
+      "title": "List Quip thread members",
+      "description": "Retrieve a paginated list of thread members from Quip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/threads/{thread_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum thread members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_thread_member",
+      "title": "Get Quip thread member",
+      "description": "Fetch full details for one Quip thread member by thread_member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/threads/{thread_id}/members/{thread_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "thread_member_id": {
+            "type": "string",
+            "description": "Quip thread member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id",
+          "thread_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_thread_member",
+      "title": "Create Quip thread member",
+      "description": "Create a new thread member record in Quip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/threads/{thread_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "member_ids": {
+            "type": "array",
+            "description": "User or folder IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id",
+          "member_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_thread_member",
+      "title": "Delete Quip thread member",
+      "description": "Permanently delete a thread member from Quip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1/threads/{thread_id}/members/{thread_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "thread_member_id": {
+            "type": "string",
+            "description": "Quip thread member identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id",
+          "thread_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "edit_quip_section",
+      "title": "Edit Quip document section",
+      "description": "Replace or append HTML content to a specific section in a Quip doc.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/threads/edit-document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "content": {
+            "type": "string",
+            "description": "HTML content"
+          },
+          "location": {
+            "type": "integer",
+            "description": "Append or replace mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id",
+          "content",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_quip_docx",
+      "title": "Export Quip doc to DOCX",
+      "description": "Convert a Quip living document into a Microsoft Word DOCX export.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/1/threads/{thread_id}/export/docx"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://platform.quip.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "amadeus-travel"
+version: "1.0.0"
+name: "Amadeus Travel"
+description: "Search global GDS flight offers, book PNRs, compare hotel rates, and airport stats on Amadeus."
+vendor:
+  name: "Amadeus IT Group"
+  domains:
+    - "amadeus.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "travel"
+  - "flights"
+  - "hotels"
+tags:
+  - "amadeus"
+  - "gds"
+  - "pnr"
+  - "airlines"
+docsUrl: "https://developers.amadeus.com/self-service"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.amadeus.com/self-service"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
