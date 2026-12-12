@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ecobee"
+version: "1.0.0"
+name: "ecobee"
+description: "Monitor and control smart HVAC thermostats, remote room sensors, and runtime telemetry via ecobee."
+vendor:
+  name: "Generac ecobee"
+  domains:
+    - "ecobee.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "smart-building"
+  - "hvac"
+  - "energy-iot"
+tags:
+  - "ecobee"
+  - "thermostats"
+  - "sensors"
+  - "demand-response"
+docsUrl: "https://www.ecobee.com/home/developer/api/documentation/v1/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.ecobee.com/home/developer/api/documentation/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

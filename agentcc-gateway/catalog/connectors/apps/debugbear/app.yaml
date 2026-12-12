@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "debugbear"
+version: "1.0.0"
+name: "DebugBear"
+description: "Automate DebugBear Lighthouse monitoring, CI build audits, CrUX metrics, and perf budgets."
+vendor:
+  name: "DebugBear"
+  domains:
+    - "debugbear.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "web-performance"
+  - "synthetic-monitoring"
+  - "observability"
+tags:
+  - "debugbear"
+  - "lighthouse"
+  - "cwv"
+  - "rum"
+docsUrl: "https://www.debugbear.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.debugbear.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

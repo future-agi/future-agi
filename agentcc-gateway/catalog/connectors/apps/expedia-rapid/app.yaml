@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "expedia-rapid"
+version: "1.0.0"
+name: "Expedia Rapid"
+description: "Shop 700,000+ global hotels, room rate plans, and manage lodging itineraries via Expedia Rapid."
+vendor:
+  name: "Expedia Group"
+  domains:
+    - "expediagroup.com"
+    - "ean.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "travel"
+  - "hospitality"
+  - "hotels"
+tags:
+  - "expedia"
+  - "lodging"
+  - "itineraries"
+  - "rates"
+docsUrl: "https://developers.expediagroup.com/rapid"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.expediagroup.com/rapid"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

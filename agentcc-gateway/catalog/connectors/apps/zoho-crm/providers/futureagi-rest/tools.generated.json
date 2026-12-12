@@ -1,0 +1,234 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.zoho.com/crm/developer/docs/api/v6/",
+    "sha256": "4a890dbd2024101629abbe0d512ade240d051d4dd4c30efb937334d0b958781a"
+  },
+  "tools": [
+    {
+      "name": "list_records",
+      "title": "List Zoho CRM module records",
+      "description": "List records from a Zoho CRM module (Leads, Contacts, Deals, Accounts).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "ZohoCRM.modules.ALL"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/crm/v6/{module_api_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_api_name": {
+            "type": "string",
+            "description": "Module API name (e.g. Leads, Deals)"
+          },
+          "fields": {
+            "type": "string",
+            "description": "Comma-separated field names"
+          },
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "module_api_name",
+          "fields"
+        ],
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_records",
+      "title": "Search Zoho CRM records",
+      "description": "Search records in a Zoho CRM module by criteria, email, or phone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "ZohoCRM.modules.ALL"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/crm/v6/{module_api_name}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_api_name": {
+            "type": "string",
+            "description": "Module API name"
+          },
+          "criteria": {
+            "type": "string",
+            "description": "Zoho search criteria"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email filter"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "module_api_name"
+        ],
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_records",
+      "title": "Insert Zoho CRM records",
+      "description": "Create one or more records in a Zoho CRM module.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "ZohoCRM.modules.ALL"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/crm/v6/{module_api_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_api_name": {
+            "type": "string",
+            "description": "Module API name"
+          },
+          "data": {
+            "type": "array",
+            "description": "Record objects",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "module_api_name",
+          "data"
+        ],
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_record",
+      "title": "Update Zoho CRM record",
+      "description": "Update fields on a specific Zoho CRM record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "ZohoCRM.modules.ALL"
+      ],
+      "operation": {
+        "method": "PUT",
+        "path": "/crm/v6/{module_api_name}/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_api_name": {
+            "type": "string",
+            "description": "Module API name"
+          },
+          "id": {
+            "type": "string",
+            "description": "Record ID"
+          },
+          "data": {
+            "type": "array",
+            "description": "Updated field object",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "module_api_name",
+          "id",
+          "data"
+        ],
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_record",
+      "title": "Delete Zoho CRM record",
+      "description": "Delete a Zoho CRM record by module and ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "scopes": [
+        "ZohoCRM.modules.ALL"
+      ],
+      "operation": {
+        "method": "DELETE",
+        "path": "/crm/v6/{module_api_name}/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_api_name": {
+            "type": "string",
+            "description": "Module API name"
+          },
+          "id": {
+            "type": "string",
+            "description": "Record ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "module_api_name",
+          "id"
+        ],
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

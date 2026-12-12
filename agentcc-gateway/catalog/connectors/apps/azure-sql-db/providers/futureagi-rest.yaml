@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "azure-sql-db"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/azure-sql-db/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Azure SQL Database API key"
+      help: "API credential from your Azure SQL Database developer settings."
+      helpUrl: "https://learn.microsoft.com/en-us/rest/api/sql/"
+  verify:
+    tool: "list_azsql_servers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/rest/api/sql/"
+    format: "openapi-3"
+    sha256: "5ae842d71a52e62b3e59f671f54bcdfc0125a18eb72ced75cc5c18e559b61c1c"
+    licence: "Vendor API specification at azure.microsoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/rest/api/sql/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

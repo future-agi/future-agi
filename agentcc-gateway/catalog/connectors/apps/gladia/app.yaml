@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gladia"
+version: "1.0.0"
+name: "Gladia"
+description: "Multilingual real-time and async speech-to-text with diarization and summaries."
+vendor:
+  name: "Gladia"
+  domains:
+    - "gladia.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "speech-to-text"
+  - "audio-ai"
+  - "transcription"
+tags:
+  - "gladia"
+  - "asr"
+  - "transcription"
+  - "diarization"
+docsUrl: "https://docs.gladia.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.gladia.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

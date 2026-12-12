@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "oncehub"
+version: "1.0.0"
+name: "OnceHub"
+description: "Lead scheduling and qualification platform routing high-intent buyers to sales calendars."
+vendor:
+  name: "OnceHub"
+  domains:
+    - "oncehub.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "scheduling"
+  - "lead-qualification"
+  - "sales"
+tags:
+  - "scheduling"
+  - "booking-pages"
+  - "inbound"
+  - "demos"
+docsUrl: "https://developers.oncehub.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.oncehub.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

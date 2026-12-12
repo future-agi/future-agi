@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "intrinio"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/intrinio/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Intrinio API key"
+      help: "API credential from your Intrinio developer settings."
+      helpUrl: "https://docs.intrinio.com/documentation/api_v2"
+  verify:
+    tool: "list_intrinio_companies"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.intrinio.com/documentation/api_v2"
+    format: "openapi-3"
+    sha256: "9ac7638f5587b4b14bcbc227025b8bd6bd4ff89472763b841ce9d92a605b91ee"
+    licence: "Vendor API specification at intrinio.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.intrinio.com/documentation/api_v2"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

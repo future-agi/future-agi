@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.nebius.com/api/",
+    "sha256": "842518130d380501c25e36f1d5a0ec1cb9fd62a3a608dae5df930be4c6291237"
+  },
+  "tools": [
+    {
+      "name": "list_nebius_instances",
+      "title": "List Nebius AI Cloud nebius instances",
+      "description": "Retrieve a paginated list of nebius instances from Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nebius instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nebius_instance",
+      "title": "Get Nebius AI Cloud nebius instance",
+      "description": "Fetch full details for one Nebius AI Cloud nebius instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nebius_instance",
+      "title": "Create Nebius AI Cloud nebius instance",
+      "description": "Create a new nebius instance record in Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "gpu-h200-sxm"
+          },
+          "preset": {
+            "type": "string",
+            "description": "8gpu-128vcpu-1600gb"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "parent_id",
+          "name",
+          "platform",
+          "preset"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nebius_instance",
+      "title": "Update Nebius AI Cloud nebius instance",
+      "description": "Update fields on an existing Nebius AI Cloud nebius instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/compute/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius instance identifier"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "gpu-h200-sxm"
+          },
+          "preset": {
+            "type": "string",
+            "description": "8gpu-128vcpu-1600gb"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nebius_instance",
+      "title": "Delete Nebius AI Cloud nebius instance",
+      "description": "Permanently delete a nebius instance from Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nebius_disks",
+      "title": "List Nebius AI Cloud nebius disks",
+      "description": "Retrieve a paginated list of nebius disks from Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/disks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nebius disks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nebius_disk",
+      "title": "Get Nebius AI Cloud nebius disk",
+      "description": "Fetch full details for one Nebius AI Cloud nebius disk by disk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/disks/{disk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disk_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius disk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "disk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nebius_disk",
+      "title": "Create Nebius AI Cloud nebius disk",
+      "description": "Create a new nebius disk record in Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/disks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Disk name"
+          },
+          "size_gibibytes": {
+            "type": "integer",
+            "description": "Disk GiB"
+          },
+          "type": {
+            "type": "string",
+            "description": "NETWORK_SSD_NON_REPLICATED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "parent_id",
+          "name",
+          "size_gibibytes",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nebius_disk",
+      "title": "Delete Nebius AI Cloud nebius disk",
+      "description": "Permanently delete a nebius disk from Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/v1/disks/{disk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disk_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius disk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "disk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nebius_mk8s",
+      "title": "List Nebius AI Cloud nebius mk8s",
+      "description": "Retrieve a paginated list of nebius mk8s from Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/mk8s/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nebius mk8s per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nebius_mk8s_cluster",
+      "title": "Get Nebius AI Cloud nebius mk8s cluster",
+      "description": "Fetch full details for one Nebius AI Cloud nebius mk8s cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/mk8s/v1/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius mk8s cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nebius_mk8s_cluster",
+      "title": "Create Nebius AI Cloud nebius mk8s cluster",
+      "description": "Create a new nebius mk8s cluster record in Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/mk8s/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "MK8s cluster name"
+          },
+          "subnet_id": {
+            "type": "string",
+            "description": "VPC subnet ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "parent_id",
+          "name",
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nebius_mk8s_cluster",
+      "title": "Delete Nebius AI Cloud nebius mk8s cluster",
+      "description": "Permanently delete a nebius mk8s cluster from Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/v1/mk8s/v1/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius mk8s cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nebius_filesystems",
+      "title": "List Nebius AI Cloud nebius filesystems",
+      "description": "Retrieve a paginated list of nebius filesystems from Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/filesystems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nebius filesystems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nebius_filesystem",
+      "title": "Get Nebius AI Cloud nebius filesystem",
+      "description": "Fetch full details for one Nebius AI Cloud nebius filesystem by fs_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/compute/v1/filesystems/{fs_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius filesystem identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "fs_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nebius_filesystem",
+      "title": "Create Nebius AI Cloud nebius filesystem",
+      "description": "Create a new nebius filesystem record in Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/filesystems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared filesystem name"
+          },
+          "size_gibibytes": {
+            "type": "integer",
+            "description": "Filesystem GiB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "parent_id",
+          "name",
+          "size_gibibytes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nebius_filesystem",
+      "title": "Delete Nebius AI Cloud nebius filesystem",
+      "description": "Permanently delete a nebius filesystem from Nebius AI Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/compute/v1/filesystems/{fs_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fs_id": {
+            "type": "string",
+            "description": "Nebius AI Cloud nebius filesystem identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "fs_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_nebius_instance",
+      "title": "Start Nebius GPU instance",
+      "description": "Boot a stopped Nebius AI Cloud GPU compute instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/instances/{instance_id}:start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Nebius instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_nebius_instance",
+      "title": "Stop Nebius GPU instance",
+      "description": "Power down a running Nebius AI Cloud GPU compute instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/compute/v1/instances/{instance_id}:stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Nebius instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nebius.cloud",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

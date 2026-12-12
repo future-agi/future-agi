@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://primer.io/docs/api",
+    "sha256": "bd26cfddca95e7a0cb73500ebf9f1d59e8196a31f9980c75dfb9a2b66880cfe7"
+  },
+  "tools": [
+    {
+      "name": "list_primer_payments",
+      "title": "List Primer primer payments",
+      "description": "Retrieve a paginated list of primer payments from Primer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/SETTLED/DECLINED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum primer payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_primer_payment",
+      "title": "Get Primer primer payment",
+      "description": "Fetch full details for one Primer primer payment by primer_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{primer_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/SETTLED/DECLINED"
+          },
+          "primer_payment_id": {
+            "type": "string",
+            "description": "Primer primer payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "primer_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_primer_payments",
+      "title": "Search Primer primer payments",
+      "description": "Search and filter Primer primer payments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/SETTLED/DECLINED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for primer payments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_primer_payment",
+      "title": "Create Primer primer payment",
+      "description": "Create a new primer payment record in Primer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/SETTLED/DECLINED"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Minor unit amount"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "payment_method_token": {
+            "type": "string",
+            "description": "Primer token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "order_id",
+          "amount",
+          "currency_code",
+          "payment_method_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_primer_payment",
+      "title": "Update Primer primer payment",
+      "description": "Update fields on an existing Primer primer payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{primer_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "AUTHORIZED/SETTLED/DECLINED"
+          },
+          "primer_payment_id": {
+            "type": "string",
+            "description": "Primer primer payment identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Minor unit amount"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "payment_method_token": {
+            "type": "string",
+            "description": "Primer token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "primer_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_primer_vault_methods",
+      "title": "List Primer primer vault methods",
+      "description": "Retrieve a paginated list of primer vault methods from Primer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment-instruments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum primer vault methods per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_primer_vault_method",
+      "title": "Get Primer primer vault method",
+      "description": "Fetch full details for one Primer primer vault method by primer_vault_method_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment-instruments/{primer_vault_method_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "primer_vault_method_id": {
+            "type": "string",
+            "description": "Primer primer vault method identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "primer_vault_method_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_primer_vault_method",
+      "title": "Delete Primer primer vault method",
+      "description": "Permanently delete a primer vault method from Primer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/payment-instruments/{primer_vault_method_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "primer_vault_method_id": {
+            "type": "string",
+            "description": "Primer primer vault method identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "primer_vault_method_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_primer_client_sessions",
+      "title": "List Primer primer client sessions",
+      "description": "Retrieve a paginated list of primer client sessions from Primer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client-session"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum primer client sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_primer_client_session",
+      "title": "Get Primer primer client session",
+      "description": "Fetch full details for one Primer primer client session by primer_client_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/client-session/{primer_client_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "primer_client_session_id": {
+            "type": "string",
+            "description": "Primer primer client session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "primer_client_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_primer_client_session",
+      "title": "Create Primer primer client session",
+      "description": "Create a new primer client session record in Primer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/client-session"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Checkout order ID"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "order_id",
+          "currency_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_primer_client_session",
+      "title": "Update Primer primer client session",
+      "description": "Update fields on an existing Primer primer client session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/client-session/{primer_client_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "primer_client_session_id": {
+            "type": "string",
+            "description": "Primer primer client session identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Checkout order ID"
+          },
+          "currency_code": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "primer_client_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_primer_routing_rules",
+      "title": "List Primer primer routing rules",
+      "description": "Retrieve a paginated list of primer routing rules from Primer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active routes"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum primer routing rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_primer_routing_rule",
+      "title": "Get Primer primer routing rule",
+      "description": "Fetch full details for one Primer primer routing rule by primer_routing_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/{primer_routing_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active routes"
+          },
+          "primer_routing_rule_id": {
+            "type": "string",
+            "description": "Primer primer routing rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "primer_routing_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_primer_routing_rule",
+      "title": "Create Primer primer routing rule",
+      "description": "Create a new primer routing rule record in Primer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active routes"
+          },
+          "name": {
+            "type": "string",
+            "description": "Payment routing rule"
+          },
+          "processor_id": {
+            "type": "string",
+            "description": "Target PSP ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "name",
+          "processor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_primer_routing_rule",
+      "title": "Update Primer primer routing rule",
+      "description": "Update fields on an existing Primer primer routing rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workflows/{primer_routing_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active routes"
+          },
+          "primer_routing_rule_id": {
+            "type": "string",
+            "description": "Primer primer routing rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Payment routing rule"
+          },
+          "processor_id": {
+            "type": "string",
+            "description": "Target PSP ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "primer_routing_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "capture_primer_payment",
+      "title": "Capture Primer Payment",
+      "description": "Capture funds across the routed underlying PSP via Primer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/{payment_id}/capture"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Primer payment ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Optional partial capture"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refund_primer_payment",
+      "title": "Refund Primer Payment",
+      "description": "Execute a unified refund through the originating PSP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/{payment_id}/refund"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Primer payment ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Minor unit refund"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.primer.io",
+        "required": [
+          "payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "humanitec"
+version: "1.0.0"
+name: "Humanitec"
+description: "Orchestrate Humanitec Platform Orchestrator apps, Score workloads, resource definitions, and deltas."
+vendor:
+  name: "Humanitec"
+  domains:
+    - "humanitec.com"
+    - "humanitec.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "platform-engineering"
+  - "internal-developer-platform"
+  - "devops"
+tags:
+  - "humanitec"
+  - "score"
+  - "orchestrator"
+  - "workloads"
+docsUrl: "https://api-docs.humanitec.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.humanitec.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

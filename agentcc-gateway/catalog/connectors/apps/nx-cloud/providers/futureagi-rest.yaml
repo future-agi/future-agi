@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "nx-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nx-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Nx Cloud API key"
+      help: "API credential from your Nx Cloud developer settings."
+      helpUrl: "https://nx.dev/ci/intro/ci-with-nx"
+  verify:
+    tool: "list_nx_workspaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://nx.dev/ci/intro/ci-with-nx"
+    format: "openapi-3"
+    sha256: "b7ec504a0c3043d2b73697089f6d0075f8de00b5334a0ae8e1dd32a030db8ecf"
+    licence: "Vendor API specification at nx.app"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://nx.dev/ci/intro/ci-with-nx"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

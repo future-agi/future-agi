@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "windsor-ai"
+version: "1.0.0"
+name: "Windsor.ai"
+description: "Multi-touch marketing attribution and cross-channel ad performance query MCP."
+vendor:
+  name: "Windsor.ai"
+  domains:
+    - "windsor.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "marketing-attribution"
+  - "marketing-analytics"
+  - "bi"
+tags:
+  - "windsor"
+  - "attribution"
+  - "blended-roas"
+  - "marketing"
+docsUrl: "https://windsor.ai/api-fields"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://windsor.ai/api-fields"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

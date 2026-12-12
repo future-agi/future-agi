@@ -1,0 +1,711 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.elevio.help/",
+    "sha256": "269b449addc8fa8e0d9504fe8ef18b62c5edf0e9cfbbb8882da7929b6049ce3c"
+  },
+  "tools": [
+    {
+      "name": "list_contextual_articles",
+      "title": "List Elevio contextual articles",
+      "description": "Retrieve a paginated list of contextual articles from Elevio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum contextual articles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_contextual_article",
+      "title": "Get Elevio contextual article",
+      "description": "Fetch full details for one Elevio contextual article by article_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Elevio contextual article identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_contextual_article",
+      "title": "Create Elevio contextual article",
+      "description": "Create a new contextual article record in Elevio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/articles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Help article title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML help content"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "title",
+          "body",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_contextual_article",
+      "title": "Update Elevio contextual article",
+      "description": "Update fields on an existing Elevio contextual article.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Elevio contextual article identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Help article title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML help content"
+          },
+          "category_id": {
+            "type": "integer",
+            "description": "Category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_contextual_article",
+      "title": "Delete Elevio contextual article",
+      "description": "Permanently delete a contextual article from Elevio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/articles/{article_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Elevio contextual article identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_help_triggers",
+      "title": "List Elevio help triggers",
+      "description": "Retrieve a paginated list of help triggers from Elevio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum help triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_help_trigger",
+      "title": "Get Elevio help trigger",
+      "description": "Fetch full details for one Elevio help trigger by trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "Elevio help trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_help_trigger",
+      "title": "Create Elevio help trigger",
+      "description": "Create a new help trigger record in Elevio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "URL trigger rule name"
+          },
+          "url_pattern": {
+            "type": "string",
+            "description": "App page route pattern"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "name",
+          "url_pattern"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_help_trigger",
+      "title": "Update Elevio help trigger",
+      "description": "Update fields on an existing Elevio help trigger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "Elevio help trigger identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "URL trigger rule name"
+          },
+          "url_pattern": {
+            "type": "string",
+            "description": "App page route pattern"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_article_translations",
+      "title": "List Elevio article translations",
+      "description": "Retrieve a paginated list of article translations from Elevio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/articles/{article_id}/translations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Elevio article id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum article translations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_article_translation",
+      "title": "Get Elevio article translation",
+      "description": "Fetch full details for one Elevio article translation by lang_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/articles/{article_id}/translations/{lang_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Elevio article id parameter"
+          },
+          "lang_code": {
+            "type": "string",
+            "description": "Elevio article translation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "article_id",
+          "lang_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_article_translation",
+      "title": "Create Elevio article translation",
+      "description": "Create a new article translation record in Elevio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/articles/{article_id}/translations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Elevio article id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Translated heading"
+          },
+          "body": {
+            "type": "string",
+            "description": "Translated body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "article_id",
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_article_translation",
+      "title": "Update Elevio article translation",
+      "description": "Update fields on an existing Elevio article translation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/articles/{article_id}/translations/{lang_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "string",
+            "description": "Elevio article id parameter"
+          },
+          "lang_code": {
+            "type": "string",
+            "description": "Elevio article translation identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Translated heading"
+          },
+          "body": {
+            "type": "string",
+            "description": "Translated body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "article_id",
+          "lang_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_support_modules",
+      "title": "List Elevio support modules",
+      "description": "Retrieve a paginated list of support modules from Elevio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/modules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum support modules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_support_module",
+      "title": "Get Elevio support module",
+      "description": "Fetch full details for one Elevio support module by module_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/modules/{module_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_id": {
+            "type": "string",
+            "description": "Elevio support module identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "module_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_support_module",
+      "title": "Create Elevio support module",
+      "description": "Create a new support module record in Elevio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/modules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Assistant module name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active in widget"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_support_module",
+      "title": "Delete Elevio support module",
+      "description": "Permanently delete a support module from Elevio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/modules/{module_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "module_id": {
+            "type": "string",
+            "description": "Elevio support module identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "module_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_elevio_articles",
+      "title": "Search Elevio contextual articles",
+      "description": "Query in-app help articles filtered by language and user access group.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/search/{lang}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lang": {
+            "type": "string",
+            "description": "ISO language code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "lang",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_elevio_article",
+      "title": "Publish Elevio article draft",
+      "description": "Promote a drafted Elevio support article into live production.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/articles/{article_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "article_id": {
+            "type": "integer",
+            "description": "Article ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.elev.io",
+        "required": [
+          "article_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

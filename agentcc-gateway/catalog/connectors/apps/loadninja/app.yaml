@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "loadninja"
+version: "1.0.0"
+name: "SmartBear LoadNinja"
+description: "Automate SmartBear LoadNinja real-browser load tests, scenarios, projects, and VU KPIs."
+vendor:
+  name: "SmartBear"
+  domains:
+    - "loadninja.com"
+    - "smartbear.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "load-testing"
+  - "browser-testing"
+  - "qa-testing"
+tags:
+  - "loadninja"
+  - "smartbear"
+  - "real-browsers"
+  - "vu"
+docsUrl: "https://support.smartbear.com/loadninja/docs/api/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.smartbear.com/loadninja/docs/api/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

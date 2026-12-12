@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.worldpay.com/products/access",
+    "sha256": "ce8bffd3e8c396dd17889f8fc7894deb6b878f0358067640e18540e5b1a8a2d0"
+  },
+  "tools": [
+    {
+      "name": "list_wp_authorizations",
+      "title": "List Worldpay wp authorizations",
+      "description": "Retrieve a paginated list of wp authorizations from Worldpay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/payments/authorizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "Merchant entity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wp authorizations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wp_authorization",
+      "title": "Get Worldpay wp authorization",
+      "description": "Fetch full details for one Worldpay wp authorization by wp_authorization_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/payments/authorizations/{wp_authorization_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "Merchant entity"
+          },
+          "wp_authorization_id": {
+            "type": "string",
+            "description": "Worldpay wp authorization identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "wp_authorization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wp_authorization",
+      "title": "Create Worldpay wp authorization",
+      "description": "Create a new wp authorization record in Worldpay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/payments/authorizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "Merchant entity"
+          },
+          "transaction_reference": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "value_amount": {
+            "type": "integer",
+            "description": "Amount in minor units"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "transaction_reference",
+          "value_amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wp_authorization",
+      "title": "Update Worldpay wp authorization",
+      "description": "Update fields on an existing Worldpay wp authorization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/payments/authorizations/{wp_authorization_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "Merchant entity"
+          },
+          "wp_authorization_id": {
+            "type": "string",
+            "description": "Worldpay wp authorization identifier"
+          },
+          "transaction_reference": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "value_amount": {
+            "type": "integer",
+            "description": "Amount in minor units"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "wp_authorization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wp_verified_tokens",
+      "title": "List Worldpay wp verified tokens",
+      "description": "Retrieve a paginated list of wp verified tokens from Worldpay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wp verified tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wp_verified_token",
+      "title": "Get Worldpay wp verified token",
+      "description": "Fetch full details for one Worldpay wp verified token by wp_verified_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tokens/{wp_verified_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wp_verified_token_id": {
+            "type": "string",
+            "description": "Worldpay wp verified token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "wp_verified_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wp_verified_token",
+      "title": "Create Worldpay wp verified token",
+      "description": "Create a new wp verified token record in Worldpay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_instrument": {
+            "type": "object",
+            "description": "Card or network token data"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "Token vault namespace"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "payment_instrument",
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wp_verified_token",
+      "title": "Delete Worldpay wp verified token",
+      "description": "Permanently delete a wp verified token from Worldpay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/tokens/{wp_verified_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wp_verified_token_id": {
+            "type": "string",
+            "description": "Worldpay wp verified token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "wp_verified_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wp_dispute_cases",
+      "title": "List Worldpay wp dispute cases",
+      "description": "Retrieve a paginated list of wp dispute cases from Worldpay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/disputes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/underReview/resolved"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wp dispute cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wp_dispute_case",
+      "title": "Get Worldpay wp dispute case",
+      "description": "Fetch full details for one Worldpay wp dispute case by wp_dispute_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/disputes/{wp_dispute_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/underReview/resolved"
+          },
+          "wp_dispute_case_id": {
+            "type": "string",
+            "description": "Worldpay wp dispute case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "wp_dispute_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wp_dispute_cases",
+      "title": "Search Worldpay wp dispute cases",
+      "description": "Search and filter Worldpay wp dispute cases by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/disputes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/underReview/resolved"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for wp dispute cases"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wp_payout_orders",
+      "title": "List Worldpay wp payout orders",
+      "description": "Retrieve a paginated list of wp payout orders from Worldpay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wp payout orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wp_payout_order",
+      "title": "Get Worldpay wp payout order",
+      "description": "Fetch full details for one Worldpay wp payout order by wp_payout_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/payouts/{wp_payout_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "wp_payout_order_id": {
+            "type": "string",
+            "description": "Worldpay wp payout order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "wp_payout_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wp_payout_order",
+      "title": "Create Worldpay wp payout order",
+      "description": "Create a new wp payout order record in Worldpay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "destination_token": {
+            "type": "string",
+            "description": "Recipient card token"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Minor unit payout"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "destination_token",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wp_payout_order",
+      "title": "Update Worldpay wp payout order",
+      "description": "Update fields on an existing Worldpay wp payout order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/payouts/{wp_payout_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          },
+          "wp_payout_order_id": {
+            "type": "string",
+            "description": "Worldpay wp payout order identifier"
+          },
+          "destination_token": {
+            "type": "string",
+            "description": "Recipient card token"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Minor unit payout"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "wp_payout_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "settle_wp_payment",
+      "title": "Settle Worldpay Payment",
+      "description": "Trigger partial or full settlement on an authorized payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/payments/settlements/full/{link_data}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_data": {
+            "type": "string",
+            "description": "Worldpay link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "link_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_wp_authorization",
+      "title": "Cancel Worldpay Authorization",
+      "description": "Reverse an uncaptured Worldpay payment authorization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/payments/authorizations/cancellations/{link_data}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_data": {
+            "type": "string",
+            "description": "Worldpay link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "link_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_wp_card_3ds",
+      "title": "Initiate Worldpay 3DS Challenge",
+      "description": "Run EMV 3DS2 authentication prior to card authorization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/verifications/customers/3ds/authentication"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_reference": {
+            "type": "string",
+            "description": "Merchant reference"
+          },
+          "card_token": {
+            "type": "string",
+            "description": "Tokenized card"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://access.worldpay.com",
+        "required": [
+          "transaction_reference",
+          "card_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.polytomic.com",
+    "sha256": "5ab34a38764e753123821f0362fa95e70f973feeed823af25c1ddf385b1d91f7"
+  },
+  "tools": [
+    {
+      "name": "list_model_syncs",
+      "title": "List Polytomic model syncs",
+      "description": "Retrieve a paginated list of model syncs from Polytomic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/syncs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum model syncs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_model_sync",
+      "title": "Get Polytomic model sync",
+      "description": "Fetch full details for one Polytomic model sync by model_sync_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/syncs/{model_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_sync_id": {
+            "type": "string",
+            "description": "Polytomic model sync identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "model_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_model_sync",
+      "title": "Create Polytomic model sync",
+      "description": "Create a new model sync record in Polytomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/syncs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Model sync name"
+          },
+          "mode": {
+            "type": "string",
+            "description": "create, update, or updateOrCreate"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Field mapping definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "name",
+          "mode",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_model_sync",
+      "title": "Update Polytomic model sync",
+      "description": "Update fields on an existing Polytomic model sync.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/syncs/{model_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_sync_id": {
+            "type": "string",
+            "description": "Polytomic model sync identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Model sync name"
+          },
+          "mode": {
+            "type": "string",
+            "description": "create, update, or updateOrCreate"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Field mapping definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "model_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_model_sync",
+      "title": "Delete Polytomic model sync",
+      "description": "Permanently delete a model sync from Polytomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/syncs/{model_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_sync_id": {
+            "type": "string",
+            "description": "Polytomic model sync identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "model_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bulk_syncs",
+      "title": "List Polytomic bulk syncs",
+      "description": "Retrieve a paginated list of bulk syncs from Polytomic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/bulk/syncs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bulk syncs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bulk_sync",
+      "title": "Get Polytomic bulk sync",
+      "description": "Fetch full details for one Polytomic bulk sync by bulk_sync_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/bulk/syncs/{bulk_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bulk_sync_id": {
+            "type": "string",
+            "description": "Polytomic bulk sync identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "bulk_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bulk_sync",
+      "title": "Create Polytomic bulk sync",
+      "description": "Create a new bulk sync record in Polytomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/bulk/syncs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Bulk sync name"
+          },
+          "source_connection_id": {
+            "type": "string",
+            "description": "Source connection ID"
+          },
+          "destination_connection_id": {
+            "type": "string",
+            "description": "Destination connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "name",
+          "source_connection_id",
+          "destination_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bulk_sync",
+      "title": "Update Polytomic bulk sync",
+      "description": "Update fields on an existing Polytomic bulk sync.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/bulk/syncs/{bulk_sync_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bulk_sync_id": {
+            "type": "string",
+            "description": "Polytomic bulk sync identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bulk sync name"
+          },
+          "source_connection_id": {
+            "type": "string",
+            "description": "Source connection ID"
+          },
+          "destination_connection_id": {
+            "type": "string",
+            "description": "Destination connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "bulk_sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_polytomic_models",
+      "title": "List Polytomic polytomic models",
+      "description": "Retrieve a paginated list of polytomic models from Polytomic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum polytomic models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_polytomic_model",
+      "title": "Get Polytomic polytomic model",
+      "description": "Fetch full details for one Polytomic polytomic model by polytomic_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/models/{polytomic_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "polytomic_model_id": {
+            "type": "string",
+            "description": "Polytomic polytomic model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "polytomic_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_polytomic_model",
+      "title": "Create Polytomic polytomic model",
+      "description": "Create a new polytomic model record in Polytomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Model name"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "Connection ID"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "Model query config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "name",
+          "connection_id",
+          "configuration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_polytomic_model",
+      "title": "Update Polytomic polytomic model",
+      "description": "Update fields on an existing Polytomic polytomic model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/models/{polytomic_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "polytomic_model_id": {
+            "type": "string",
+            "description": "Polytomic polytomic model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Model name"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "Connection ID"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "Model query config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "polytomic_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_polytomic_connections",
+      "title": "List Polytomic polytomic connections",
+      "description": "Retrieve a paginated list of polytomic connections from Polytomic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum polytomic connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_polytomic_connection",
+      "title": "Get Polytomic polytomic connection",
+      "description": "Fetch full details for one Polytomic polytomic connection by polytomic_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connections/{polytomic_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "polytomic_connection_id": {
+            "type": "string",
+            "description": "Polytomic polytomic connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "polytomic_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_polytomic_connection",
+      "title": "Create Polytomic polytomic connection",
+      "description": "Create a new polytomic connection record in Polytomic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Connection label"
+          },
+          "type": {
+            "type": "string",
+            "description": "Connector type slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_polytomic_sync",
+      "title": "Start Polytomic sync",
+      "description": "Execute a Polytomic model sync immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/syncs/{sync_id}/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sync_id": {
+            "type": "string",
+            "description": "Model sync ID"
+          },
+          "resync": {
+            "type": "boolean",
+            "description": "Re-process all records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "sync_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "test_polytomic_connection",
+      "title": "Test Polytomic connection",
+      "description": "Validate credentials for a Polytomic connection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/connections/test"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "description": "Connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.polytomic.com",
+        "required": [
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

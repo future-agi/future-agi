@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "phoenixnap-bmc"
+version: "1.0.0"
+name: "phoenixNAP Bare Metal Cloud"
+description: "Deploy phoenixNAP Bare Metal Cloud servers, private VLANs, IP blocks, and storage networks."
+vendor:
+  name: "phoenixNAP"
+  domains:
+    - "phoenixnap.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bare-metal"
+  - "cloud-compute"
+  - "infrastructure"
+tags:
+  - "phoenixnap"
+  - "bmc"
+  - "dedicated"
+  - "rancher"
+docsUrl: "https://developers.phoenixnap.com/apis"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.phoenixnap.com/apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

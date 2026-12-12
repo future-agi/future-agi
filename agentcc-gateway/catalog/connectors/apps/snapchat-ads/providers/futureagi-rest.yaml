@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "snapchat-ads"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/snapchat-ads/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Snapchat Marketing API key"
+      help: "API credential from your Snapchat Marketing developer settings."
+      helpUrl: "https://marketingapi.snapchat.com/docs/"
+  verify:
+    tool: "list_snap_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://marketingapi.snapchat.com/docs/"
+    format: "openapi-3"
+    sha256: "4853b91725b63758b4ff859353b706e3d0ef6eb5157b4650dda8a6f4c5ef2825"
+    licence: "Vendor API specification at forbusiness.snapchat.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://marketingapi.snapchat.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

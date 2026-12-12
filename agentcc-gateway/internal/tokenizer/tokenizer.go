@@ -52,25 +52,49 @@ func EstimateTokens(messages []models.Message) int {
 // a hundredfold.
 const MediaPartTokens = 765
 
+// maxNonImageMediaTokens bounds the pre-hold estimate for a single inline
+// audio/file/document part so malformed or huge payloads stay bounded while
+// preventing budget under-reservation.
+const maxNonImageMediaTokens = 200_000
+
 // estimateContentTokens estimates message content: a string, or an array of
-// parts, whose text parts count as text and other parts as MediaPartTokens.
+// parts, whose text parts count as text, image parts count as MediaPartTokens,
+// and inline audio/file/document parts scale conservatively with payload size.
+// Content that is neither counts from its raw JSON length, as before.
 func estimateContentTokens(raw json.RawMessage) int {
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		return estimateStringTokens(s)
 	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err != nil {
+	var rawParts []json.RawMessage
+	if err := json.Unmarshal(raw, &rawParts); err != nil {
 		return estimateStringTokens(string(raw))
 	}
 	total := 0
-	for _, part := range parts {
+	for _, rawPart := range rawParts {
+		var part struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(rawPart, &part); err != nil {
+			total += MediaPartTokens
+			continue
+		}
 		if part.Type == "text" || part.Text != "" {
 			total += estimateStringTokens(part.Text)
-		} else {
+			continue
+		}
+		switch part.Type {
+		case "input_audio", "audio", "file", "document", "input_file":
+			est := len(rawPart) / 256
+			if est < MediaPartTokens {
+				est = MediaPartTokens
+			}
+			if est > maxNonImageMediaTokens {
+				est = maxNonImageMediaTokens
+			}
+			total += est
+		default:
 			total += MediaPartTokens
 		}
 	}
