@@ -155,6 +155,8 @@ from agentcc.services.settings_errors import (
     log_failure,
 )
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
+from tfc.constants.roles import OrganizationRoles
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import _reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
@@ -610,6 +612,26 @@ class AgentccGatewayViewSet(ViewSet):
         organization = self._current_org(request)
         return str(organization.id) if organization else ""
 
+    def _batch_visible(self, request, batch_id):
+        """Whether the caller submitted the batch or is an org Owner/Admin.
+
+        A batch with no recorded submitter is reachable by Owner/Admin only.
+        A request with no organization reaches none: the role lookup would fall
+        back to the caller's primary organization.
+        A workspace-bound API key reaches only the batches it submitted.
+        """
+        organization = self._current_org(request)
+        if not organization:
+            return False
+        submitter = cache.get(f"agentcc_batch_user:{batch_id}")
+        if submitter is not None and submitter == str(request.user.id):
+            return True
+        # A batch names no workspace, so the role would reach past the key's own.
+        if _is_workspace_bound_key(request):
+            return False
+        role = request.user.get_organization_role(organization)
+        return role in (OrganizationRoles.OWNER.value, OrganizationRoles.ADMIN.value)
+
     def _failed(self, event, error, message=SAVE_FAILED):
         """The 400 answer to an action that raised ``error``.
 
@@ -644,7 +666,7 @@ class AgentccGatewayViewSet(ViewSet):
 
             org = self._current_org(request)
             if org:
-                self._enrich_with_org_provider_counts(data, org)
+                self._enrich_with_org_provider_counts(request, data, org)
             return self._gm.success_response([data])
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("gateway_list_error", e, READ_FAILED)
@@ -671,17 +693,21 @@ class AgentccGatewayViewSet(ViewSet):
 
             org = self._current_org(request)
             if org:
-                self._enrich_with_org_provider_counts(data, org)
+                self._enrich_with_org_provider_counts(request, data, org)
             return self._gm.success_response(data)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             log_failure(logger, "gateway_retrieve_error", e)
             return self._gm.not_found("Gateway not found")
 
-    def _enrich_with_org_provider_counts(self, data, org):
-        providers = AgentccProviderCredential.no_workspace_objects.filter(
-            organization=org,
-            is_active=True,
-            deleted=False,
+    def _enrich_with_org_provider_counts(self, request, data, org):
+        # Counts the providers the request may see, as health_check lists them.
+        providers = _providers_in_scope(
+            request,
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=org,
+                is_active=True,
+                deleted=False,
+            ),
         )
         provider_count = providers.count()
         model_count = sum(len(p.models_list or []) for p in providers)
@@ -717,8 +743,13 @@ class AgentccGatewayViewSet(ViewSet):
                 # This is the live probe's completion time, not persisted history.
                 last_health_check = timezone.now().isoformat()
 
-                db_providers = AgentccProviderCredential.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
+                # The providers the request may see, as the config read lists
+                # them: organization-level and the request workspace's own.
+                db_providers = _providers_in_scope(
+                    request,
+                    AgentccProviderCredential.no_workspace_objects.filter(
+                        organization=org, is_active=True, deleted=False
+                    ),
                 )
                 provider_health = {
                     "providers": [
@@ -2105,6 +2136,11 @@ class AgentccGatewayViewSet(ViewSet):
             if batch_id:
                 try:
                     cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
+                    cache.set(
+                        f"agentcc_batch_user:{batch_id}",
+                        str(request.user.id),
+                        timeout=86400,
+                    )
                 except Exception as e:  # noqa: BLE001 - cache errors vary by backend
                     # The gateway has the batch either way: answer with what it
                     # said, never the cache's error text or a prompt to resubmit.
@@ -2142,6 +2178,8 @@ class AgentccGatewayViewSet(ViewSet):
             # (None) never authorized access, even for a caller with no org.
             if owner is None or owner != self._current_org_id(request):
                 return self._gm.not_found("Batch not found")
+            if not self._batch_visible(request, batch_id):
+                return self._gm.not_found("Batch not found")
             result = client.get_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -2167,6 +2205,8 @@ class AgentccGatewayViewSet(ViewSet):
             # (None) never authorized access, even for a caller with no org.
             if owner is None or owner != self._current_org_id(request):
                 return self._gm.not_found("Batch not found")
+            if not self._batch_visible(request, batch_id):
+                return self._gm.not_found("Batch not found")
             result = client.cancel_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -2186,8 +2226,12 @@ class AgentccGatewayViewSet(ViewSet):
             org = getattr(request, "organization", None)
             db_credentials = {}
             if org:
-                for cred in AgentccProviderCredential.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
+                # The providers the request may see, as health_check lists them.
+                for cred in _providers_in_scope(
+                    request,
+                    AgentccProviderCredential.no_workspace_objects.filter(
+                        organization=org, is_active=True, deleted=False
+                    ),
                 ):
                     db_credentials[cred.provider_name] = {
                         "id": str(cred.id),

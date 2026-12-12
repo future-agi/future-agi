@@ -70,7 +70,7 @@ def test_create_user_says_an_existing_email_already_exists(db):
 
 
 @pytest.mark.unit
-def test_create_user_defaults_to_non_staff_non_superuser():
+def test_create_user_defaults_to_non_staff_non_superuser(db):
     user = User(email="regular@example.com", name="Regular Owner")
     out = StringIO()
     with (
@@ -101,7 +101,7 @@ def test_create_user_defaults_to_non_staff_non_superuser():
 
 
 @pytest.mark.unit
-def test_create_user_staff_flag_sets_staff_only():
+def test_create_user_staff_flag_sets_staff_only(db):
     user = User(email="staff@example.com", name="Staff Operator")
     with (
         patch("accounts.utils.create_owner_account", return_value=user),
@@ -125,7 +125,7 @@ def test_create_user_staff_flag_sets_staff_only():
 
 
 @pytest.mark.unit
-def test_create_user_staff_and_superuser_flags():
+def test_create_user_staff_and_superuser_flags(db):
     user = User(email="super@example.com", name="Super Operator")
     out = StringIO()
     with (
@@ -152,7 +152,7 @@ def test_create_user_staff_and_superuser_flags():
 
 
 @pytest.mark.unit
-def test_create_user_superuser_flag_implies_staff():
+def test_create_user_superuser_flag_implies_staff(db):
     user = User(email="root@example.com", name="Root Operator")
     with (
         patch("accounts.utils.create_owner_account", return_value=user),

@@ -2937,6 +2937,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 identifier,
                 answer=request.validated_data["answer"],
                 user=request.user,
+                request=request,
             )
         )
 

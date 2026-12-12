@@ -12,7 +12,7 @@ import { recordLandingInventory, reconcileLandingInventory } from '../flows/auth
 const scopes = (a: string, b: string) => ({ ownerA: { organizationId: a }, ownerB: { organizationId: b } }) as never;
 const write = (cell: string, a: string, b: string) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'inventory-audit-'));
-  const info = { title: `AUTH-E2E-018: ${cell}`, retry: 0, repeatEachIndex: 0, project: { name: 'chromium' },
+  const info = { title: `AUTH-E2E-022: ${cell}`, retry: 0, repeatEachIndex: 0, project: { name: 'chromium' },
     outputPath: (name: string) => path.join(dir, name) } as never;
   recordLandingInventory(info, 'chromium', cell as never, scopes(a, b), []);
   return path.join(dir, `landing-inventory-${cell}.json`);

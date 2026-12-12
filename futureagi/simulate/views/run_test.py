@@ -58,6 +58,7 @@ from simulate.models import (
 from simulate.models.agent_version import AgentVersion
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.scenario_graph import ScenarioGraph
+from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.models.test_execution import (
     CallExecutionSnapshot,
     EvalExplanationSummaryStatus,
@@ -871,6 +872,20 @@ class CreateRunTestView(APIView):
                 if forbidden is not None:
                     return forbidden
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_configs_knowledge_bases,
+            )
+
+            try:
+                validate_eval_configs_knowledge_bases(
+                    validated_data.get("evaluations_config", []),
+                    organization=user_organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self.gm.bad_request(str(exc))
+
             # Evaluation groups come only from the request's organization and
             # current workspace, plus the sample groups. Any other id answers
             # 404 before anything is created.
@@ -1068,6 +1083,7 @@ class RunTestDetailView(APIView):
 
                 if "simulator_agent_id" in validated_data:
                     simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test),
                         id=validated_data["simulator_agent_id"],
                         organization=user_organization,
                     )
@@ -1280,7 +1296,9 @@ class RunTestExecutionView(APIView):
                         "message": (
                             "Saved harness environment restart and full simulation rerun queued"
                         ),
-                        "execution_id": str(repository_execution.id),
+                        "execution_id": _queued_execution_id(
+                            queued, repository_execution.id
+                        ),
                         "run_test_id": str(run_test.id),
                         "status": queued.get("status", {}).get("stage", "queued"),
                         "total_scenarios": len(final_scenario_ids),
@@ -1321,6 +1339,16 @@ class RunTestExecutionView(APIView):
                         status=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     )
                 resolved_max_credits = None
+
+            # A requested simulator agent must be in the run test's organization
+            # and workspace scope; any other id answers as a missing agent.
+            if (
+                simulator_id
+                and not SimulatorAgent.objects.filter(
+                    run_test_simulator_agent_scope(run_test), id=simulator_id
+                ).exists()
+            ):
+                return self.gm.not_found("Simulator agent not found")
 
             # Route to the hosted runner (released SDK) when enabled and the run
             # is eligible; otherwise fall through to the native Temporal/Celery
@@ -1402,8 +1430,13 @@ class RunTestExecutionView(APIView):
             simulator_agent = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test), id=simulator_id
+                    )
                 except SimulatorAgent.DoesNotExist:
+                    # An id outside the run test's scope is not forwarded;
+                    # the run test's own agent is used.
+                    simulator_id = None
                     simulator_agent = run_test.simulator_agent
             else:
                 simulator_agent = run_test.simulator_agent
@@ -1519,8 +1552,13 @@ class RunTestExecutionView(APIView):
             simulator_agent = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.objects.get(
+                        run_test_simulator_agent_scope(run_test), id=simulator_id
+                    )
                 except SimulatorAgent.DoesNotExist:
+                    # An id outside the run test's scope is not forwarded;
+                    # the run test's own agent is used.
+                    simulator_id = None
                     simulator_agent = run_test.simulator_agent
             else:
                 simulator_agent = run_test.simulator_agent
@@ -4808,15 +4846,22 @@ class TestExecutionBulkDeleteView(APIView):
             count = len(deleted_ids)
 
             with transaction.atomic():
+                now = timezone.now()
                 # The delete leaves an environment's run without its execution, like
                 # a run not begun yet; hide each finished one with it.
                 HostedHarnessJob.no_workspace_objects.filter(
                     test_execution_id__in=deleted_ids,
                     environment__isnull=False,
                     state__in=finished,
-                ).update(deleted=True, deleted_at=timezone.now())
-                # Hard delete (cascades to call executions)
-                test_executions.delete()
+                ).update(deleted=True, deleted_at=now)
+                # Soft delete like the single delete: a queryset delete would
+                # cascade away calls, receipts and investigations.
+                CallExecution.objects.filter(
+                    test_execution_id__in=deleted_ids, deleted=False
+                ).update(deleted=True, deleted_at=now)
+                TestExecution.objects.filter(id__in=deleted_ids).update(
+                    deleted=True, deleted_at=now
+                )
 
             logger.info(
                 f"Bulk deleted {count} test executions from run test {run_test_id}"
@@ -5048,6 +5093,7 @@ class RunTestComponentsUpdateView(APIView):
                     simulator_agent_id = data["simulator_agent_id"]
                     try:
                         simulator_agent = SimulatorAgent.objects.get(
+                            run_test_simulator_agent_scope(run_test),
                             id=simulator_agent_id,
                             organization=user_organization,
                             deleted=False,
@@ -5384,6 +5430,20 @@ class AddEvalConfigView(APIView):
             )
 
             evaluations_config = request.validated_data["evaluations_config"]
+
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_configs_knowledge_bases,
+            )
+
+            try:
+                validate_eval_configs_knowledge_bases(
+                    evaluations_config,
+                    organization=user_organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self.gm.bad_request(str(exc))
 
             # Get existing eval config names for this run test
             existing_eval_configs = SimulateEvalConfig.objects.filter(
@@ -7388,6 +7448,15 @@ def _dispatch_repository_harness_rerun(
     )
 
 
+def _queued_execution_id(queued, source_execution_id) -> str:
+    """The execution a saved-environment rerun queued, so a caller polls the new run
+    rather than the finished one it was started from. A provider reply that names no
+    execution keeps the source execution's id."""
+    job = queued.get("job") if isinstance(queued, dict) else None
+    new_id = job.get("test_execution_id") if isinstance(job, dict) else None
+    return str(new_id or source_execution_id)
+
+
 def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
     """Re-dispatch a hosted execution's rerun via the simulation runner, reusing
     the existing TestExecution id. The reset CallExecution rows (PENDING, cleared
@@ -8311,7 +8380,9 @@ class CallExecutionRerunView(APIView):
                         "message": (
                             "Saved harness environment restart and full simulation rerun queued"
                         ),
-                        "test_execution_id": str(test_execution.id),
+                        "test_execution_id": _queued_execution_id(
+                            queued, test_execution.id
+                        ),
                         "rerun_type": rerun_type,
                         "total_processed": 0,
                         "harness_job_id": repository_job_id,
@@ -8789,7 +8860,9 @@ class TestExecutionRerunView(APIView):
                             "total_test_executions": len(execution_ids),
                             "results": [
                                 {
-                                    "test_execution_id": str(source_execution.id),
+                                    "test_execution_id": _queued_execution_id(
+                                        queued, source_execution.id
+                                    ),
                                     "success_count": len(execution_ids),
                                     "failure_count": 0,
                                     "successful_reruns": execution_ids,

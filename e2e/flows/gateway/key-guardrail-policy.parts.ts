@@ -1,4 +1,5 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { E2E } from '../../lib/env';
 import { expect } from '../../lib/fixtures';
 import { POLL } from '../../lib/state-probe';
 
@@ -7,8 +8,8 @@ export const POLICIES_ROUTE = '/dashboard/gateway/guardrails/policies';
 // agentcc/urls.py: AgentccGuardrailPolicyViewSet and AgentccOrgConfigViewSet.
 export const POLICIES = '/agentcc/guardrail-policies/';
 export const CONFIGS = '/agentcc/org-configs/';
-// docker-compose.distributed.yml default admin token, as in GW-E2E-004.
-export const ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
+// The stack's generated gateway admin token (bin/e2e), as in GW-E2E-004.
+export const ADMIN_TOKEN = E2E.gatewayAdminToken;
 // The AWS documentation's example key; the built-in Secret Detection finds it
 // (agentcc-gateway/internal/server/guardrail_routes_test.go awsKey).
 export const AWS_KEY = 'AKIAIOSFODNN7EXAMPLE';

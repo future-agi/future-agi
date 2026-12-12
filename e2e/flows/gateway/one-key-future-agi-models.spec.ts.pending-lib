@@ -214,7 +214,7 @@ test(
         await testInfo.attach('refusals', { contentType: 'application/json', body: JSON.stringify(refusals) });
       });
       // Logged refusals: every status the poll saw but a 403, which is refused
-      // before the request is logged (GW-E2E-007). A 503 account_state_missing
+      // before the request is logged (GW-E2E-045). A 503 account_state_missing
       // between the config push and the account push would be logged too.
       const loggedRefusals = refusals.filter((status) => status !== 403);
 

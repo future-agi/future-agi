@@ -201,6 +201,7 @@ func (s *Server) SetEnvelopeNonceStore(store auth.NonceStore) {
 // batch's owner is this node's cluster id.
 func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Processor {
 	opts := []batch.Option{batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled)}
+	handler := batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler })
 	if redisClient != nil {
 		prefix := s.cfg.Redis.Prefix
 		if prefix == "" {
@@ -219,8 +220,9 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		}
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
 		warnIfRedisEvicts(redisClient, "batch")
+		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v1:"), opts...)
 	}
-	return batch.NewProcessor(batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler }), opts...)
+	return batch.NewProcessor(handler, opts...)
 }
 
 // PriceTableName is the name the price table keys a provider's models under,

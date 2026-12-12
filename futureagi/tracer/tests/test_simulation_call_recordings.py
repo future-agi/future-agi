@@ -283,7 +283,11 @@ def span_detail(auth_client, observe_project, monkeypatch):
             monkeypatch.setattr(
                 trace_detail_reads,
                 "read_span_detail",
-                lambda **_: SimpleNamespace(spans=trace_rows, evals=[]),
+                # A complete read, as TraceDetailRead reports one: every
+                # stored row of the trace is among the spans served.
+                lambda **_: SimpleNamespace(
+                    spans=trace_rows, evals=[], has_unserved_span_rows=False
+                ),
             )
             query = {}
         else:

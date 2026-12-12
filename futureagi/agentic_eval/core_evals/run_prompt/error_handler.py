@@ -111,23 +111,48 @@ def litellm_try_except(
         yield
     except tuple(LITELLM_EXCEPTION_ERROR_CODES.keys()) as exc:
         root_exc = _find_root_api_error(exc)
-        error_message = format_concise_error(parse_api_error(root_exc))
-        if len(error_message) > 500:
-            error_message = error_message[:500] + "..."
-        _logger.error(f"{root_exc.__class__.__name__}: {root_exc}")
+        sign_in_message = _vertex_sign_in_message(exc)
+        if sign_in_message:
+            error_message = sign_in_message
+        else:
+            error_message = format_concise_error(parse_api_error(root_exc))
+            if len(error_message) > 500:
+                error_message = error_message[:500] + "..."
+            _logger.error(f"{root_exc.__class__.__name__}: {root_exc}")
         if on_error:
             on_error(error_message)
         raise Exception(error_message) from root_exc
     except Exception as exc:
         root_exc = _find_root_api_error(exc)
-        if root_exc is not exc:
-            error_message = format_concise_error(parse_api_error(root_exc))
+        sign_in_message = _vertex_sign_in_message(exc)
+        if sign_in_message:
+            error_message = sign_in_message
         else:
-            error_message = get_error_message("FAILED_TO_PROCESS_ROW")
-        _logger.error(f"Exception: {root_exc}")
+            if root_exc is not exc:
+                error_message = format_concise_error(parse_api_error(root_exc))
+            else:
+                error_message = get_error_message("FAILED_TO_PROCESS_ROW")
+            _logger.error(f"Exception: {root_exc}")
         if default:
             default()
         raise Exception(error_message) from root_exc
+
+
+def _vertex_sign_in_message(exception: BaseException) -> Optional[str]:
+    """The fixed message when Google's service account sign-in failed.
+
+    The token endpoint's own reply is not shown to the user, and only the
+    exception's type name is logged here.
+    """
+    from model_hub.utils.custom_model_credentials import (
+        VERTEX_SIGN_IN_FAILED,
+        vertex_sign_in_failed,
+    )
+
+    if not vertex_sign_in_failed(exception):
+        return None
+    _logger.warning("vertex_sign_in_failed", error_type=exception.__class__.__name__)
+    return VERTEX_SIGN_IN_FAILED
 
 
 _API_ERROR_MESSAGE_PATTERNS = (
@@ -566,6 +591,12 @@ def handle_api_error(
         Concise error string suitable for cell values
     """
     context = _as_context_dict(context)
+
+    # A failed Vertex AI service account sign-in gets one fixed message; the
+    # token endpoint's reply is not shown to the user.
+    sign_in_message = _vertex_sign_in_message(exception)
+    if sign_in_message:
+        return sign_in_message
 
     # Recover the real API error if the exception was masked by an
     # instrumentation bug (e.g. traceai_litellm __exit__ arg-order issue).
