@@ -158,3 +158,156 @@ test('SKILLS-E2E-004: a developer finds skills by a SKILL.md frontmatter value i
     await context.close();
   }
 });
+
+// serializers/skills_hub.py:SkillLibraryQuery.content_search; selectors/skills_library_content.py.
+// Literal text of 3–128 characters, matched ignoring case in each latest version's files.
+const PHRASE = 'quarterly ledger reconciliation window';
+// Only the second version of one skill holds this phrase.
+const UNIQUE_PHRASE = 'escalate to the regional ledger desk';
+// Near miss: PHRASE with its last word changed, so it is in no file.
+const ABSENT_PHRASE = 'quarterly ledger reconciliation door';
+// serializers/skills_hub.py:ContentMatch.snippet max_length (limits.MAX_CONTENT_SNIPPET).
+const MAX_SNIPPET = 160;
+const NOTES = 'references/notes.md';
+// Both sides of a phrase outrun the snippet window, so a hit is cut with an ellipsis at each end.
+const FILLER = 'Synthetic reference text for the library search flow only; it holds nothing to run. '.repeat(3);
+
+type ContentMatch = { path: string; version: number; snippet: string };
+type SearchPage = {
+  count: number; page: number; page_size: number; total_pages: number; stats: { total: number };
+  results: { id: string; name: string; content_matches?: ContentMatch[] }[];
+  content_search_incomplete?: boolean; content_search_withheld?: number;
+};
+
+test('SKILLS-E2E-005: a developer finds skills by a frontmatter prefix or suffix and by text in their other files', {
+  tag: ['@flow'],
+  annotation: flowAnnotation({
+    id: 'SKILLS-E2E-005', area: 'skills',
+    userGoal: 'A developer using the Skills library API narrows the library by a SKILL.md frontmatter prefix or suffix, and finds skills by text that is only in their other files, with the file, version and an excerpt for each hit',
+    steps: [
+      'publish four skills whose SKILL.md metadata.owner is alpha-core, alpha-edge, beta-core and core-alpha, each with a reference file, the first three holding a shared phrase',
+      'publish a second version of the beta-core skill whose reference file adds a phrase no other file holds',
+      'list the library with metadata.owner starts_with alpha, then with ends_with core',
+      'search file text for the phrase only the second version holds',
+      'search file text for the shared phrase, sorted by name, two skills per page, and read both pages',
+      'search file text for a phrase no file holds',
+    ],
+    backendChecks: [
+      'the actor workspace library is empty before publishing, then holds exactly the four skill ids, with the beta-core skill at version 2',
+      'starts_with alpha returns exactly the alpha-core and alpha-edge ids and ends_with core exactly the alpha-core and beta-core ids, each with count 2',
+      'the phrase only in the second version returns only the beta-core id with count 1 and one match at references/notes.md, version 2, with an excerpt of at most 160 characters cut from that file around the phrase',
+      'the shared phrase returns count 3 and total_pages 2 on both pages, the first two ids by name on page 1 and the third on page 2, each with one match at references/notes.md, its latest version and an excerpt',
+      'every file-text search reports content_search_incomplete false and content_search_withheld 0, and the absent phrase returns no ids with count 0',
+    ],
+  }),
+}, async ({ scopeActors }, testInfo) => {
+  test.setTimeout(360_000); // 5 API stages × 60s + provisioning/cleanup 60s.
+  // OwnerB has one empty default workspace (see SKILLS-E2E-001), so the four
+  // skills below are the whole library and exact id sets and counts are meaningful.
+  const actor = scopeActors.ownerB;
+  const prefix = `e2e-skills5-${testInfo.workerIndex}-${Date.now().toString(36)}`;
+  const owners = ['alpha-core', 'alpha-edge', 'beta-core', 'core-alpha'];
+  // Name order is owner order, so a page sorted by name is known in advance.
+  const names = owners.map((_, index) => `${prefix}-${'abcd'[index]}`);
+  const read = async <T>(path: string, params?: Record<string, string | number>): Promise<T> => {
+    const body = await actor.api.get<Envelope<T>>(path, params);
+    expect(body.status).toBe(true);
+    return body.result;
+  };
+  // checks.py: metadata must be a string-to-string map. No phrase above is in any SKILL.md.
+  const skillMd = (name: string, owner: string) =>
+    `---\nname: ${name}\ndescription: Use when a synthetic ${owner} request needs the library search flow.\n` +
+    `metadata:\n  owner: ${owner}\n---\n# Synthetic ${owner} skill\nSynthetic fixture only; do not execute.\n`;
+  // checks.py:safe_search_text searches a plain Markdown file whole; nothing here reads as a credential.
+  const notes = (owner: string, ...phrases: string[]) =>
+    `# Synthetic ${owner} reference\n${FILLER}\n${phrases.map(phrase => `${phrase}.\n${FILLER}\n`).join('')}`;
+  const skillIds: string[] = [];
+  // The reference file text of each skill's latest version, by skill id.
+  const latestNotes = new Map<string, string>();
+  // selectors/skills_library_content.py:_first_hit: one match, from the first file holding the phrase.
+  const expectHit = (row: SearchPage['results'][number], version: number, phrase: string) => {
+    const matches = row.content_matches ?? [];
+    expect(matches.map(match => [match.path, match.version])).toEqual([[NOTES, version]]);
+    const snippet = matches[0].snippet;
+    expect(snippet.length).toBeLessThanOrEqual(MAX_SNIPPET);
+    expect(snippet).toContain(phrase);
+    expect([snippet.startsWith('…'), snippet.endsWith('…')]).toEqual([true, true]);
+    expect(latestNotes.get(row.id)).toContain(snippet.slice(1, -1));
+  };
+  // A release left out of file-text search would also look like a miss.
+  const expectComplete = (page: SearchPage) =>
+    expect([page.content_search_incomplete, page.content_search_withheld]).toEqual([false, 0]);
+  const observed: Record<string, string[][]> = {};
+
+  await test.step('Publish four skills and a second version of the beta-core skill', async () => {
+    const initial = await read<Library>(SKILLS);
+    expect(initial.results).toEqual([]);
+    for (const [index, owner] of owners.entries()) {
+      const content = notes(owner, ...(owner === 'core-alpha' ? [] : [PHRASE]));
+      // PushRequest (SKILLS-E2E-001 long-file fixture): a new identity publishes at release revision 0.
+      const published = await actor.api.post<Envelope<Published>>(`${SKILLS}publish/`, {
+        files: [{ path: 'SKILL.md', content: skillMd(names[index], owner) }, { path: NOTES, content }],
+        labels: ['production'], acknowledge_warnings: true, expected_release_revision: 0,
+      });
+      expect(published.result.version.number).toBe(1);
+      skillIds.push(published.result.skill.id);
+      latestNotes.set(published.result.skill.id, content);
+    }
+    // PushRequest by SKILL.md name publishes onto the existing skill. It moves no
+    // label, so governance.py:authorize_release_locked needs no release revision.
+    const betaNotes = notes('beta-core', PHRASE, UNIQUE_PHRASE);
+    const second = await actor.api.post<Envelope<Published>>(`${SKILLS}publish/`, {
+      files: [{ path: 'SKILL.md', content: skillMd(names[2], 'beta-core') }, { path: NOTES, content: betaNotes }],
+      acknowledge_warnings: true,
+    });
+    expect([second.result.skill.id, second.result.version.number]).toEqual([skillIds[2], 2]);
+    latestNotes.set(skillIds[2], betaNotes);
+    await testInfo.attach('library-search-fixtures', { contentType: 'application/json', body: JSON.stringify({
+      skillIds, names, owners, organizationId: actor.organizationId, workspaceId: actor.workspaceId,
+    }) });
+    expect(ids(await read<Library>(SKILLS))).toEqual([...skillIds].sort());
+  }, { timeout: UI_READY });
+
+  await test.step('List the library by metadata.owner starts_with alpha, then ends_with core', async () => {
+    // selectors/skills_hub.py:_frontmatter_q. A contains match would also return core-alpha.
+    const prefixed = await read<SearchPage>(SKILLS, { frontmatter_key: KEY, frontmatter_op: 'starts_with', frontmatter_value: 'alpha' });
+    expect(ids(prefixed)).toEqual([skillIds[0], skillIds[1]].sort());
+    expect(prefixed.count).toBe(2);
+    const suffixed = await read<SearchPage>(SKILLS, { frontmatter_key: KEY, frontmatter_op: 'ends_with', frontmatter_value: 'core' });
+    expect(ids(suffixed)).toEqual([skillIds[0], skillIds[2]].sort());
+    expect(suffixed.count).toBe(2);
+    observed.prefixed = [ids(prefixed)];
+    observed.suffixed = [ids(suffixed)];
+  }, { timeout: UI_READY });
+
+  await test.step('Search file text for the phrase only the second version holds', async () => {
+    const found = await read<SearchPage>(SKILLS, { content_search: UNIQUE_PHRASE });
+    expect(ids(found)).toEqual([skillIds[2]]);
+    expect(found.count).toBe(1);
+    expectComplete(found);
+    expectHit(found.results[0], 2, UNIQUE_PHRASE);
+    observed.unique = [ids(found)];
+  }, { timeout: UI_READY });
+
+  await test.step('Search file text for the shared phrase two skills per page', async () => {
+    const pages: SearchPage[] = [];
+    for (const page of [1, 2]) {
+      pages.push(await read<SearchPage>(SKILLS, { content_search: PHRASE, sort: 'name', order: 'asc', page, page_size: 2 }));
+    }
+    expect(pages.map(found => [found.count, found.page, found.page_size, found.total_pages]))
+      .toEqual([[3, 1, 2, 2], [3, 2, 2, 2]]);
+    expect(pages.map(found => found.results.map(row => row.id))).toEqual([[skillIds[0], skillIds[1]], [skillIds[2]]]);
+    pages.forEach(expectComplete);
+    // Only the beta-core skill has a second version; the others match at version 1.
+    pages.flatMap(found => found.results).forEach((row, index) => expectHit(row, index === 2 ? 2 : 1, PHRASE));
+    observed.shared = pages.map(found => found.results.map(row => row.id));
+  }, { timeout: UI_READY });
+
+  await test.step('Search file text for a phrase no file holds', async () => {
+    const none = await read<SearchPage>(SKILLS, { content_search: ABSENT_PHRASE });
+    expect([none.results, none.count, none.total_pages]).toEqual([[], 0, 0]);
+    expectComplete(none);
+    observed.absent = [ids(none)];
+    await testInfo.attach('library-search-api-results', { contentType: 'application/json', body: JSON.stringify(observed) });
+  }, { timeout: UI_READY });
+});
