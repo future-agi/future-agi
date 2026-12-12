@@ -127,10 +127,9 @@ func (h *Handlers) errModelNotInAccessGroups(model string, groups []string) *mod
 // key with no model list and no access groups, pass. Internal keys are held
 // to their model list, as on chat.
 //
-// Scope: a run that names no model runs on its assistant's stored model,
-// which the gateway does not look up, so no ACL is checked on it. An
-// assistant created or updated through the gateway had its model checked
-// then; one created another way, or by another key of the org, was not.
+// A run that names no model, and tool outputs that continue a run, run on
+// the model stored on the assistant or the run: storedModelACL reads it and
+// checks it here for a key held to some models.
 func (h *Handlers) keyModelACL(rc *models.RequestContext) *models.APIError {
 	if rc.Model == "" {
 		return nil

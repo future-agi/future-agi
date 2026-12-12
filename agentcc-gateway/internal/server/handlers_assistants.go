@@ -832,7 +832,8 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 
 	// The run's model override, checked against the key's allowed models
 	// and access groups as on chat. A run that names no model runs on its
-	// assistant's, which the gateway does not look up (keyModelACL).
+	// assistant's, which is read and checked for a key held to some models
+	// (storedModelACL).
 	fields, ok := readAssistantsFields(w, body)
 	if !ok {
 		return
@@ -847,6 +848,10 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {
+		models.WriteError(w, apiErr)
 		return
 	}
 
@@ -1097,6 +1102,10 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, err)
 		return
 	}
+	if apiErr := h.storedModelACL(ctx, rc, ap, assistantLookupPath(fields.AssistantID)); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
 
 	if body, ok = assistantsSendBody(w, rc, fields); !ok {
 		return
@@ -1144,6 +1153,12 @@ func (h *Handlers) SubmitToolOutputs(w http.ResponseWriter, r *http.Request) {
 	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+	// The run goes on with the model stored on it, which may have been
+	// chosen by another key: a key held to some models is checked on it.
+	if apiErr := h.storedModelACL(ctx, rc, ap, runLookupPath(threadID, runID)); apiErr != nil {
+		models.WriteError(w, apiErr)
 		return
 	}
 
