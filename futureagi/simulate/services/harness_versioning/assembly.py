@@ -1749,13 +1749,26 @@ def failure_record(sandbox: Any) -> dict[str, Any] | None:
 REPORTED_PREFIX = "Reported by the sandbox's failure record: "
 
 
-def reported_excerpt(failure: dict[str, Any]) -> str | None:
+def reported_excerpt(failure: dict[str, Any], *, audience: str = "staff") -> str | None:
     """The failure record's message as a reader may see it: labelled as the sandbox's report. The tested agent can
-    write that file, so its text is never shown as the harness's own line and never decides whose failure it is."""
+    write that file, so its text is never shown as the harness's own line and never decides whose failure it is.
+
+    When ``HARNESS_FAILURE_ATTRIBUTION_ENABLED`` is on and ``audience != "staff"`` (L11),
+    returns the platform-owned C4 sentence instead of the sandbox prefix and ALK text.
+    """
     message = ((failure.get("details") or {}).get("harness_failure") or {}).get(
         "message"
     )
-    return f"{REPORTED_PREFIX}{message}" if message else None
+    if not message:
+        return None
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_sentence_for_failure,
+    )
+
+    if attribution_enabled() and audience != "staff":
+        return public_sentence_for_failure(failure)
+    return f"{REPORTED_PREFIX}{message}"
 
 
 TOOL_ROUTING_PATH = "/work/authoring/generic-harness/tool-routing-observations.json"
@@ -2273,14 +2286,22 @@ def mark_failed(
         # A check that failed on our side settles as unavailable, never failed.
         return
     elif assembly.get("outcome") == "miss":
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        pub = public_failure_for_dict(failure, can_retry=False)
         error: dict[str, Any] = {
             "code": "authoring_runtime_validation_failed",
             "message": str(failure.get("message") or "")[:1000],
             "run_id": str(job.id),
         }
+        if pub:
+            error["public_code"] = pub["code"]
+            error["public_message"] = pub["message"]
         if failed_actions is not None:
             error["failed_actions"] = failed_actions
-        excerpt = reported_excerpt(failure)
+        excerpt = reported_excerpt(failure, audience="staff")
         if excerpt:
             error["excerpt"] = excerpt
         if certify_only(job):

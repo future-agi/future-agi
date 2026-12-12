@@ -2,20 +2,25 @@
 
 from collections.abc import Iterable, Mapping
 
-RUNNER_RESERVED_ENVIRONMENT = {
-    "DOCKER_HOST",
-    "FI_API_KEY",
-    "FI_BASE_URL",
-    "FI_SECRET_KEY",
-    "HARNESS_PLATFORM_API_KEY",
-    "HARNESS_PLATFORM_SECRET_KEY",
-    "HARNESS_PLATFORM_URL",
-    "HARNESS_WEBHOOK_HOST",
-    "HARNESS_WEBHOOK_PORT",
-    "HOME",
-    "PATH",
-    "PYTHONPATH",
-}
+RUNNER_RESERVED_ENVIRONMENT = frozenset(
+    {
+        "DOCKER_HOST",
+        "HARNESS_OBSERVABILITY",
+        "HARNESS_OBSERVABILITY_API_KEY",
+        "HARNESS_OBSERVABILITY_PROJECT",
+        "HARNESS_OBSERVABILITY_SECRET_KEY",
+        "HARNESS_OBSERVABILITY_URL",
+        "HARNESS_PLATFORM_API_KEY",
+        "HARNESS_PLATFORM_SECRET_KEY",
+        "HARNESS_PLATFORM_URL",
+        "HARNESS_PLATFORM_WORKSPACE_ID",
+        "HARNESS_WEBHOOK_HOST",
+        "HARNESS_WEBHOOK_PORT",
+        "HOME",
+        "PATH",
+        "PYTHONPATH",
+    }
+)
 
 PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
 MAX_AGENT_ENV_NAMES = 200
@@ -23,11 +28,20 @@ MAX_ENV_CHOICES = 8
 MAX_CHOICE_NAMES = 20
 
 
+def is_runner_reserved_environment(name: str) -> bool:
+    """True for runner-owned or ALK_* environment names, case-insensitively."""
+    key = str(name).strip().upper()
+    return key in RUNNER_RESERVED_ENVIRONMENT or key.startswith("ALK_")
+
+
 def is_reserved_environment_name(name: object) -> bool:
     """Whether ``name`` is owned by the runner/platform and must never be asked from users."""
-    if not isinstance(name, str) or not name:
+    if not isinstance(name, str):
         return False
-    return name in RUNNER_RESERVED_ENVIRONMENT or name.startswith(
+    key = name.strip().upper()
+    if not key:
+        return False
+    return is_runner_reserved_environment(key) or key.startswith(
         PLATFORM_MANAGED_ENVIRONMENT_PREFIXES
     )
 
@@ -93,7 +107,7 @@ def check_variable_values(values: Mapping[str, object]) -> list[str]:
         if not name
         or not name.replace("_", "").isalnum()
         or name[0].isdigit()
-        or name in RUNNER_RESERVED_ENVIRONMENT
+        or is_runner_reserved_environment(name)
     ]
     if invalid:
         return [
@@ -114,14 +128,12 @@ def check_credential_values(values: Mapping[str, object]) -> list[str]:
     """Credential input problems by name, without exposing any values."""
     problems = check_variable_values(values)
     reserved = sorted(
-        name
-        for name in values
-        if str(name).startswith(PLATFORM_MANAGED_ENVIRONMENT_PREFIXES)
+        name for name in values if str(name).strip().upper().startswith("SIMULATOR_")
     )
     if reserved:
         problems.append(
-            f"{' and '.join(PLATFORM_MANAGED_ENVIRONMENT_PREFIXES)} names are reserved"
-            f" for platform-managed credentials: {', '.join(reserved)}"
+            "SIMULATOR_ names are reserved for platform-managed credentials: "
+            f"{', '.join(reserved)}"
         )
     not_text = sorted(
         name for name, value in values.items() if not isinstance(value, str)

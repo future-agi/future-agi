@@ -1120,6 +1120,30 @@ def scan_source(scan_id: UUID | str) -> None:
         AgentScan.no_workspace_objects.filter(id=scan.id).update(source=source)
     scan.source = source
 
+    if getattr(settings, "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", False):
+        from simulate.services.harness_source_inspection import (
+            blocker_error_message,
+            inspect_source,
+        )
+
+        inspection = inspect_source(source_archive, subfolder=source.get("subfolder"))
+        blocker = inspection.first_blocker
+        if blocker is not None:
+            exc = HostedHarnessError(
+                blocker.reason_code or "source_folder_unusable",
+                blocker_error_message(blocker),
+                status_code=422,
+                details={
+                    "attribution": blocker.attribution,
+                    "reason_code": blocker.reason_code,
+                    "evidence": [
+                        {"path": path, "line": line} for path, line in blocker.evidence
+                    ],
+                },
+            )
+            _finish_scan(scan, AgentScan.Status.FAILED, failure=_platform_failure(exc))
+            return
+
     captured_diagnostics: list[dict[str, Any] | None] = [None]
 
     def collect(run: SandboxRun):

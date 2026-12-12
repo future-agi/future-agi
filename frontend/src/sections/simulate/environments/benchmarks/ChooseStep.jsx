@@ -27,6 +27,7 @@ import {
   sourceModeLabelOf,
   splitsSummaryOf,
 } from "./benchmarkCopy";
+import { ImportOutcomeSummary } from "./ImportExplainer";
 
 function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
   const needsAccess = entry.accessStatus === "needs_access";
@@ -205,6 +206,9 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
                 {entry.accessNote}
               </Typography>
             </Stack>
+          )}
+          {selected && !needsAccess && (
+            <ImportOutcomeSummary benchmark={entry} />
           )}
         </Box>
       </Stack>

@@ -1052,7 +1052,6 @@ const TraceGrid = React.forwardRef(
         // a previous eval-cell click. Use removeValue rather than serializing
         // a null query value so shared URLs stay clean.
         removeEvalFocus();
-        if (event?.column?.colId === "status") return;
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId()))
           return;
         if (event?.event?.target?.closest?.("[data-skill-agent]")) return;

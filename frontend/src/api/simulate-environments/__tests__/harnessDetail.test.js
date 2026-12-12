@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { harnessDetailToEnvironment } from "../harnessDetail";
-import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+import {
+  BUILD_STATUS,
+  ENV_STATUS,
+} from "src/sections/simulate/environments/myEnvironments.constants";
 
 // The §6 example body from environments-api-contracts, trimmed to the fields the
 // adapter reads. Kept close to verbatim so the mapping is checked against the
@@ -498,6 +501,40 @@ describe("harnessDetailToEnvironment", () => {
       world: null,
     };
     expect(harnessDetailToEnvironment(failed).env.buildStatus).toBe("failed");
+  });
+
+  it("maps needs_input and awaiting_user_input overviews to BUILD_STATUS.NEEDS_INPUT", () => {
+    const fromStatus = {
+      id: "j1",
+      overview: {
+        id: "j1",
+        name: "paused",
+        status: "needs_input",
+        stage: "awaiting_user_input",
+      },
+      contract: null,
+      world: null,
+    };
+    expect(harnessDetailToEnvironment(fromStatus).env).toMatchObject({
+      status: ENV_STATUS.NEEDS_INPUT,
+      buildStatus: BUILD_STATUS.NEEDS_INPUT,
+    });
+
+    const fromStage = {
+      id: "j2",
+      overview: {
+        id: "j2",
+        name: "paused-stage",
+        status: "building",
+        stage: "awaiting_user_input",
+      },
+      contract: null,
+      world: null,
+    };
+    expect(harnessDetailToEnvironment(fromStage).env).toMatchObject({
+      status: ENV_STATUS.NEEDS_INPUT,
+      buildStatus: BUILD_STATUS.NEEDS_INPUT,
+    });
   });
 
   it("reads a running overview as still building: the release checks are build steps", () => {

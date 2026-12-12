@@ -17800,6 +17800,73 @@
             },
             "parameters": []
         },
+        "/integrations/github/install/request/": {
+            "get": {
+                "operationId": "integrations_github_install_request_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GitHubInstallRequestResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "integrations"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "integrations_github_install_request_delete",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GitHubInstallRequestResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "integrations"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/integrations/slack/install/": {
             "post": {
                 "operationId": "integrations_slack_install_create",
@@ -76271,6 +76338,7 @@
                         "enum": [
                             "reading",
                             "awaiting_approval",
+                            "needs_input",
                             "building",
                             "running",
                             "completed",
@@ -77275,17 +77343,66 @@
                 }
             ]
         },
-        "/simulate/api/harness-environments/{id}/build/retry/": {
+        "/simulate/api/harness-environments/{id}/build/resume/": {
             "post": {
-                "operationId": "simulate_api_harness-environments_build_retry",
-                "description": "Start a stopped build again from its approved design. A build that already froze its world and scenarios resumes at the release checks.",
+                "operationId": "simulate_api_harness-environments_build_resume",
+                "description": "Validate supplied missing inputs (including live credential probes), create a new AgentVersion when agent credentials or config change, and resume a paused or stopped build from the exact stopped stage.",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/EmptyRequest"
+                            "$ref": "#/definitions/HarnessEnvironmentBuildResumeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentBuildResumeResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/build/retry/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_build_retry",
+                "description": "Start a stopped build again from the last completed step (or from the beginning when start_over=true). A build with a saved checkpoint resumes at world, scenarios, validation, or checks rather than restarting from step 1.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentBuildRetryRequest"
                         }
                     }
                 ],
@@ -85870,7 +85987,7 @@
         "/simulate/api/harness/github/webhook/": {
             "post": {
                 "operationId": "simulate_api_harness_github_webhook_create",
-                "description": "GitHub App webhook for push and installation events, signed with X-Hub-Signature-256. Answers 204, or 429 when throttled.",
+                "description": "GitHub App webhook for push and installation events, signed with X-Hub-Signature-256. Answers 204, 429 when throttled, or 503 when GitHub could not be read and the event should be redelivered.",
                 "parameters": [
                     {
                         "name": "data",
@@ -85887,6 +86004,9 @@
                     },
                     "429": {
                         "description": "Throttled"
+                    },
+                    "503": {
+                        "description": "GitHub could not be read; redeliver the event"
                     },
                     "default": {
                         "description": "Default error response",
@@ -118938,6 +119058,80 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/simulate/api/harness-jobs/{id}/build-questions/{question_id}/secret/": {
+            "post": {
+                "operationId": "simulate_api_harness-jobs_build-questions_build_question_secret",
+                "summary": "Submit a secret value for an open secret build question (PLAT-3 §6.6).",
+                "description": "The value is write-only, never stored in message rows or job payloads, and\ntriggers a park-and-relaunch with a freshly minted secret_ref.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BuildSecretAnswer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BuildSecretAnswerResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "question_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         }
     },
     "definitions": {
@@ -142457,6 +142651,41 @@
                 },
                 "result": {
                     "$ref": "#/definitions/GitHubInstallCompleteResult"
+                }
+            }
+        },
+        "GitHubInstallRequestResult": {
+            "required": [
+                "requested",
+                "requested_at"
+            ],
+            "type": "object",
+            "properties": {
+                "requested": {
+                    "title": "Requested",
+                    "type": "boolean"
+                },
+                "requested_at": {
+                    "title": "Requested at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "GitHubInstallRequestResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/GitHubInstallRequestResult"
                 }
             }
         },
@@ -203427,6 +203656,393 @@
                 }
             }
         },
+        "HarnessBuildFailureSummary": {
+            "required": [
+                "owner",
+                "title",
+                "message",
+                "action_hint",
+                "evidence_excerpt",
+                "cause",
+                "code"
+            ],
+            "type": "object",
+            "properties": {
+                "owner": {
+                    "title": "Owner",
+                    "type": "string",
+                    "enum": [
+                        "agent_code",
+                        "agent_config",
+                        "infrastructure",
+                        "environment"
+                    ]
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "action_hint": {
+                    "title": "Action hint",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "evidence_excerpt": {
+                    "title": "Evidence excerpt",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "cause": {
+                    "title": "Cause",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessBuildInputOption": {
+            "required": [
+                "value",
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessBuildInputValidation": {
+            "type": "object",
+            "properties": {
+                "min_length": {
+                    "title": "Min length",
+                    "type": "integer",
+                    "maximum": 65536,
+                    "minimum": 0
+                },
+                "max_length": {
+                    "title": "Max length",
+                    "type": "integer",
+                    "maximum": 65536,
+                    "minimum": 0
+                },
+                "accept": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "HarnessBuildInputField": {
+            "required": [
+                "key",
+                "kind",
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "secret",
+                        "env_var",
+                        "file",
+                        "agent_config",
+                        "choice",
+                        "text"
+                    ]
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "sensitive": {
+                    "title": "Sensitive",
+                    "type": "boolean",
+                    "default": false
+                },
+                "process": {
+                    "title": "Process",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_location": {
+                    "title": "Source location",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessBuildInputOption"
+                    },
+                    "default": []
+                },
+                "validation": {
+                    "$ref": "#/definitions/HarnessBuildInputValidation"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "required": {
+                    "title": "Required",
+                    "type": "boolean",
+                    "default": true
+                }
+            }
+        },
+        "HarnessBuildInputRequest": {
+            "required": [
+                "schema_version",
+                "reason_code",
+                "failed_stage",
+                "resume_stage",
+                "summary",
+                "fields"
+            ],
+            "type": "object",
+            "properties": {
+                "schema_version": {
+                    "title": "Schema version",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason_code": {
+                    "title": "Reason code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "failed_stage": {
+                    "title": "Failed stage",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "resume_stage": {
+                    "title": "Resume stage",
+                    "type": "string",
+                    "enum": [
+                        "start",
+                        "world",
+                        "scenarios",
+                        "validation",
+                        "checks"
+                    ]
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "allow_start_over": {
+                    "title": "Allow start over",
+                    "type": "boolean",
+                    "default": true
+                },
+                "allow_cancel": {
+                    "title": "Allow cancel",
+                    "type": "boolean",
+                    "default": true
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessBuildInputField"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessBuildCheckpoint": {
+            "required": [
+                "resume_stage",
+                "failed_stage",
+                "completed_stages",
+                "saved_at",
+                "rounds",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "resume_stage": {
+                    "title": "Resume stage",
+                    "type": "string",
+                    "enum": [
+                        "start",
+                        "world",
+                        "scenarios",
+                        "validation",
+                        "checks"
+                    ],
+                    "x-nullable": true
+                },
+                "failed_stage": {
+                    "title": "Failed stage",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "completed_stages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "understand",
+                            "world",
+                            "scenarios",
+                            "validation"
+                        ]
+                    }
+                },
+                "saved_at": {
+                    "title": "Saved at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "rounds": {
+                    "title": "Rounds",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessPublicFailureFields": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "line": {
+                    "title": "Line",
+                    "type": "integer"
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "HarnessPublicFailure": {
+            "required": [
+                "attribution",
+                "code",
+                "title",
+                "message",
+                "actions",
+                "incident_ref",
+                "charge_waived",
+                "retryable"
+            ],
+            "type": "object",
+            "properties": {
+                "attribution": {
+                    "title": "Attribution",
+                    "type": "string",
+                    "enum": [
+                        "outside_scope",
+                        "user_actionable",
+                        "platform_internal"
+                    ]
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "fields": {
+                    "$ref": "#/definitions/HarnessPublicFailureFields"
+                },
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "retry",
+                            "answer",
+                            "edit_source",
+                            "contact_support"
+                        ]
+                    }
+                },
+                "incident_ref": {
+                    "title": "Incident ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "charge_waived": {
+                    "title": "Charge waived",
+                    "type": "boolean"
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessJobStatus": {
             "required": [
                 "state",
@@ -203537,12 +204153,27 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "failure_summary": {
+                    "$ref": "#/definitions/HarnessBuildFailureSummary"
+                },
+                "input_request": {
+                    "$ref": "#/definitions/HarnessBuildInputRequest"
+                },
+                "checkpoint": {
+                    "$ref": "#/definitions/HarnessBuildCheckpoint"
+                },
+                "public_failure": {
+                    "$ref": "#/definitions/HarnessPublicFailure"
+                },
                 "retry_from": {
                     "title": "Retry from",
-                    "description": "Where trying a stopped build again starts; null when it cannot be tried again.",
+                    "description": "Where trying or resuming a stopped build starts; null when it cannot be resumed.",
                     "type": "string",
                     "enum": [
                         "start",
+                        "world",
+                        "scenarios",
+                        "validation",
                         "checks"
                     ],
                     "x-nullable": true
@@ -206367,6 +206998,7 @@
                         "building",
                         "designing",
                         "awaiting_approval",
+                        "needs_input",
                         "running",
                         "completed",
                         "failed"
@@ -206455,6 +207087,7 @@
             "required": [
                 "reading",
                 "awaiting_approval",
+                "needs_input",
                 "building",
                 "running",
                 "completed",
@@ -206468,6 +207101,10 @@
                 },
                 "awaiting_approval": {
                     "title": "Awaiting approval",
+                    "type": "integer"
+                },
+                "needs_input": {
+                    "title": "Needs input",
                     "type": "integer"
                 },
                 "building": {
@@ -207223,6 +207860,7 @@
                         "building",
                         "designing",
                         "awaiting_approval",
+                        "needs_input",
                         "running",
                         "completed",
                         "failed"
@@ -213318,6 +213956,214 @@
                 }
             }
         },
+        "HarnessBuildSecretFileRef": {
+            "type": "object",
+            "properties": {
+                "manager": {
+                    "title": "Manager",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "purpose": {
+                    "title": "Purpose",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "credential_file_id": {
+                    "title": "Credential file id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "HarnessEnvironmentBuildResumeRequest": {
+            "type": "object",
+            "properties": {
+                "secret_values": {
+                    "title": "Secret values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "default": {}
+                },
+                "env_values": {
+                    "title": "Env values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "default": {}
+                },
+                "secret_files": {
+                    "title": "Secret files",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/HarnessBuildSecretFileRef"
+                    },
+                    "default": {}
+                },
+                "agent_config": {
+                    "title": "Agent config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "default": {}
+                },
+                "answers": {
+                    "title": "Answers",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "default": {}
+                },
+                "start_over": {
+                    "title": "Start over",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "HarnessCredentialProbeResult": {
+            "required": [
+                "provider",
+                "aliases",
+                "ok",
+                "message",
+                "label"
+            ],
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "aliases": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "ok": {
+                    "title": "Ok",
+                    "type": "boolean"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                },
+                "target_name": {
+                    "title": "Target name",
+                    "type": "string"
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
+                },
+                "rejected": {
+                    "title": "Rejected",
+                    "type": "boolean"
+                },
+                "unverified": {
+                    "title": "Unverified",
+                    "type": "boolean"
+                },
+                "reason_code": {
+                    "title": "Reason code",
+                    "type": "string"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessEnvironmentBuildResumeResponse": {
+            "required": [
+                "environment_id",
+                "state",
+                "resume_from"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "resume_from": {
+                    "title": "Resume from",
+                    "type": "string",
+                    "enum": [
+                        "start",
+                        "world",
+                        "scenarios",
+                        "validation",
+                        "checks"
+                    ]
+                },
+                "new_agent_version_id": {
+                    "title": "New agent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "new_agent_version_number": {
+                    "title": "New agent version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "probes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessCredentialProbeResult"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "HarnessEnvironmentBuildRetryRequest": {
+            "type": "object",
+            "properties": {
+                "start_over": {
+                    "title": "Start over",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
         "HarnessEnvironmentBuildRetry": {
             "required": [
                 "environment_id",
@@ -213341,6 +214187,9 @@
                     "type": "string",
                     "enum": [
                         "start",
+                        "world",
+                        "scenarios",
+                        "validation",
                         "checks"
                     ]
                 }
@@ -227530,6 +228379,9 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "build_options": {
+                    "$ref": "#/definitions/HarnessBuildOptions"
                 }
             }
         },
@@ -228029,7 +228881,10 @@
                     "enum": [
                         "passed",
                         "failed",
-                        "skipped"
+                        "skipped",
+                        "pass",
+                        "warn",
+                        "block"
                     ]
                 },
                 "detail": {
@@ -228048,6 +228903,27 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "reason_code": {
+                    "title": "Reason code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attribution": {
+                    "title": "Attribution",
+                    "type": "string",
+                    "enum": [
+                        "outside_scope",
+                        "user_actionable",
+                        "platform_internal"
+                    ],
+                    "x-nullable": true
+                },
+                "evidence": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessPreflightEvidence"
+                    }
                 }
             }
         },
@@ -228089,6 +228965,25 @@
                     "items": {
                         "type": "object"
                     }
+                }
+            }
+        },
+        "HarnessPreflightEvidence": {
+            "required": [
+                "path",
+                "line"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "line": {
+                    "title": "Line",
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
@@ -228163,8 +229058,50 @@
                     "title": "Agent definition id",
                     "type": "string",
                     "minLength": 1
+                },
+                "elapsed_ms": {
+                    "title": "Elapsed ms",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "source": {
+                    "$ref": "#/definitions/HarnessPreflightSource"
                 }
             }
+        },
+        "HarnessPreflightSource": {
+            "type": "object",
+            "properties": {
+                "languages": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "candidates": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "entrypoint_candidates": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "python_extras": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            },
+            "x-nullable": true
         },
         "HarnessSecretFileUploadResponse": {
             "required": [
@@ -283552,6 +284489,71 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
+                }
+            }
+        },
+        "HarnessBuildOptions": {
+            "type": "object",
+            "properties": {
+                "python_version": {
+                    "title": "Python version",
+                    "type": "string",
+                    "enum": [
+                        "3.12",
+                        "3.13",
+                        "3.11",
+                        "3.14"
+                    ],
+                    "x-nullable": true
+                },
+                "node_lockfile": {
+                    "title": "Node lockfile",
+                    "type": "string",
+                    "enum": [
+                        "use_committed",
+                        "ignore_and_resolve"
+                    ],
+                    "x-nullable": true
+                },
+                "python_extras": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+                        "maxLength": 40,
+                        "minLength": 1
+                    },
+                    "maxItems": 8
+                }
+            },
+            "x-nullable": true
+        },
+        "BuildSecretAnswer": {
+            "required": [
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                }
+            }
+        },
+        "BuildSecretAnswerResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "accepted"
+                    ]
                 }
             }
         }

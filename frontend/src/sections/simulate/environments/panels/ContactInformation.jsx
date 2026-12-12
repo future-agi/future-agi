@@ -6,6 +6,7 @@ import Field from "../components/Field";
 import CountryCodeSelect from "../components/CountryCodeSelect";
 import { COUNTRY_BY_ISO } from "../components/countryCodes";
 import { phoneNumberError } from "../components/phoneNumber";
+import { PREFLIGHT_FIELD } from "./preflightChecks";
 
 // E.164 caps a full number at 15 digits; the country code has its own select,
 // so the number field only ever holds digits.
@@ -89,6 +90,7 @@ export default function ContactInformation({
           </Box>
           <Box sx={{ flex: 1 }}>
             <Field
+              id={PREFLIGHT_FIELD.phone}
               label="Contact Number"
               required
               placeholder="Number to call for the simulation"

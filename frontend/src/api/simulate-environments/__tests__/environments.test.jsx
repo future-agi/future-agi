@@ -310,6 +310,28 @@ describe("useMyEnvironments", () => {
       unmount();
     });
 
+    it("polls slowly while the only live rows wait for user input", async () => {
+      listHarnessEnvironments.mockResolvedValue({
+        count: 2,
+        results: [
+          { ...envRow("env-i", "needs_input"), stage: "awaiting_user_input" },
+          envRow("env-c", "completed"),
+        ],
+      });
+      const { queryClient, query, unmount } = await renderList();
+      expect(query.options.refetchInterval(query)).toBe(30000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 2,
+        results: [
+          { ...envRow("env-i", "needs_input"), stage: "awaiting_user_input" },
+          envRow("env-b", "building"),
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      unmount();
+    });
+
     it("stops polling once every row is finished", async () => {
       listHarnessEnvironments.mockResolvedValue({
         count: 1,

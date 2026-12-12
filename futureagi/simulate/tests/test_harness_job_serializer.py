@@ -284,6 +284,37 @@ def test_release_adaptation_reuses_write_only_hosted_credentials():
     assert credential not in json.dumps(job)
 
 
+def test_build_resume_and_status_schemas_are_typed_in_generated_contract():
+    definitions = _swagger_definitions()
+
+    status_props = definitions["HarnessJobStatus"]["properties"]
+    assert (
+        status_props["failure_summary"]["$ref"]
+        == "#/definitions/HarnessBuildFailureSummary"
+    )
+    assert (
+        status_props["input_request"]["$ref"]
+        == "#/definitions/HarnessBuildInputRequest"
+    )
+    assert status_props["checkpoint"]["$ref"] == "#/definitions/HarnessBuildCheckpoint"
+
+    resume_req = definitions["HarnessEnvironmentBuildResumeRequest"]["properties"]
+    assert (
+        resume_req["secret_files"]["additionalProperties"]["$ref"]
+        == "#/definitions/HarnessBuildSecretFileRef"
+    )
+    assert resume_req["agent_config"]["additionalProperties"]["x-json-value"] is True
+
+    resume_resp = definitions["HarnessEnvironmentBuildResumeResponse"]["properties"]
+    assert (
+        resume_resp["probes"]["items"]["$ref"]
+        == "#/definitions/HarnessCredentialProbeResult"
+    )
+
+    counts = definitions["HarnessEnvironmentStatusCounts"]
+    assert "needs_input" in counts["required"]
+
+
 def _with_required_names(names):
     data = _create_data(parallelism=1)
     if names is not None:

@@ -147,6 +147,7 @@ VIEWER_REFUSALS = [
         "edit evaluations",
     ),
     ("post", f"{ENVIRONMENT}build/retry/", "start the build again"),
+    ("post", f"{ENVIRONMENT}build/resume/", "resume the build"),
     ("post", f"{ENVIRONMENT}actors/", "change actors"),
     ("put", f"{ENVIRONMENT}actors/caller/", "change actors"),
     ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),

@@ -11,6 +11,7 @@ import {
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
   BUILD_STATUS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
 
@@ -205,9 +206,12 @@ export function harnessDetailToEnvironment(detail) {
     status: overview.status
       ? envStatusFor(overview.stage, overview.status)
       : undefined,
-    buildStatus: overview.status
-      ? buildStatusFor(overview.status)
-      : BUILD_STATUS.BUILDING,
+    buildStatus:
+      overview.stage === AWAITING_USER_INPUT_STAGE
+        ? BUILD_STATUS.NEEDS_INPUT
+        : overview.status
+          ? buildStatusFor(overview.status)
+          : BUILD_STATUS.BUILDING,
     awaitingApproval: overview.stage === AWAITING_APPROVAL_STAGE,
     contractReady: Boolean(contract),
     tools: derivedWorld.tools,

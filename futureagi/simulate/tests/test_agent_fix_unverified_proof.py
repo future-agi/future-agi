@@ -686,6 +686,47 @@ class TestUnverifiedProofIntegrationAndLaunchGuards:
         assert by_key[KEYS[0]].failing_sub_goals == ["judge_policy"]
         assert by_key[KEYS[1]].passed is True
 
+    def test_a_failed_calls_only_excused_check_is_a_failure_epoch_can_launch_on(
+        self, environment
+    ) -> None:
+        """An excused check that reads the agent's calls alone is graded by the run, so
+        Epoch reads the same failure instead of an all-excused scenario."""
+        run = _run(environment, key="calls-only-failure")
+        _set_suite_proofs(
+            run,
+            {
+                key: {
+                    **_no_negative_control_proof(["ckpt_lookup"]),
+                    "evidence": {"ckpt_lookup": ["tool_calls"]},
+                }
+                for key in KEYS
+            },
+        )
+        for execution in _executions(run):
+            _apply_receipt_to_call(
+                execution,
+                _raw_receipt(
+                    execution.source_scenario.scenario_key,
+                    [
+                        {
+                            "name": "ckpt_lookup",
+                            "held": False,
+                            "verdict": "fail",
+                            "judged": False,
+                            "reason": "no lookup call",
+                        }
+                    ],
+                ),
+            )
+
+        results = {one.key: one for one in scenario_results(run)}
+        assert results[KEYS[0]].passed is False
+        assert results[KEYS[0]].failing_sub_goals == ["ckpt_lookup"]
+        assert unverified_only_scenario_keys(run) == set()
+        options = launch_options(run)
+        assert options.blocked is None
+        assert KEYS[0] in options.suggested.target_scenario_keys
+
     def test_variation_inherits_parent_excused_checks_across_inventory_source_failures_and_check_runs(
         self, environment
     ) -> None:

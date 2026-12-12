@@ -1156,6 +1156,47 @@ def test_agent_traces_are_the_agents_own_spans_for_the_call(voice_call):
     assert evidence.content[0]["trace_id"] == "t1"
 
 
+@pytest.mark.django_db
+def test_agent_traces_evidence_keeps_default_job_scoped_read_without_late_root_fallback(
+    voice_call,
+):
+    from simulate.services import run_traces_v3
+
+    now = timezone.now().replace(microsecond=0)
+    calls = []
+
+    class _FakeCH:
+        def execute_read(self, query, params=None, timeout_ms=None, settings=None):
+            calls.append(params)
+            if params and "trace_ids" in params:
+                return [("t-rootless", "late_root", now, "OK", 100)], [], 1.0
+            return [("t-rootless", False, "", now, "", 0, str(voice_call.id))], [], 1.0
+
+    source = run_traces_v3.RunTracesSource(
+        job=SimpleNamespace(id=uuid.uuid4(), created_at=now, terminal_at=now),
+        project_id=str(uuid.uuid4()),
+    )
+    with (
+        patch.object(reader, "run_traces_source", return_value=source),
+        patch.object(run_traces_v3, "get_clickhouse_client", return_value=_FakeCH()),
+    ):
+        evidence = _one(voice_call, Kind.AGENT_TRACES)
+
+    assert len(calls) == 1
+    assert evidence.state == State.PRESENT
+    assert evidence.content == [
+        {
+            "trace_id": "t-rootless",
+            "name": None,
+            "start_time": None,
+            "status": None,
+            "latency_ms": None,
+            "call_execution_id": str(voice_call.id),
+        }
+    ]
+    assert evidence.digest == canonical_digest(evidence.content)
+
+
 # --- every kind, every time ---------------------------------------------------
 
 

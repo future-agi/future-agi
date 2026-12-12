@@ -1,0 +1,17 @@
+{
+  "agent_crashed_on_start": "user_actionable",
+  "build_cache_unavailable": "platform_internal",
+  "callback_entrypoint_ambiguous": "user_actionable",
+  "compose_dependency_exited": "user_actionable",
+  "depends_on_timeout": "platform_internal",
+  "generated_runtime_entrypoint_ambiguous": "user_actionable",
+  "generated_runtime_extra_omitted": "user_actionable",
+  "npm_lockfile_out_of_sync": "user_actionable",
+  "python_version_unsupported": "user_actionable",
+  "repair_exhausted": "platform_internal",
+  "runtime_env_var_missing": "user_actionable",
+  "runtime_language_unsupported": "outside_scope",
+  "source_schema_unsupported": "outside_scope",
+  "unsupported_chat_ingress": "outside_scope",
+  "voice_transport_unsupported": "outside_scope"
+}

@@ -18,6 +18,7 @@ export default function ConfirmDialog({
   open,
   onClose,
   closeDisabled = false,
+  focusCancel = false,
   ...other
 }) {
   const theme = useTheme();
@@ -74,6 +75,7 @@ export default function ConfirmDialog({
             color="inherit"
             onClick={onClose}
             disabled={closeDisabled}
+            autoFocus={focusCancel}
           >
             Cancel
           </Button>
@@ -88,6 +90,8 @@ ConfirmDialog.propTypes = {
   action: PropTypes.node,
   closeDisabled: PropTypes.bool,
   content: PropTypes.node,
+  // Cancel takes focus, so Enter cancels instead of confirming.
+  focusCancel: PropTypes.bool,
   onClose: PropTypes.func,
   open: PropTypes.bool,
   title: PropTypes.string,

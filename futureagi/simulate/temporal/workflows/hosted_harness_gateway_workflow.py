@@ -8,7 +8,14 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
-from simulate.temporal.constants import QUEUE_RUNNER
+from simulate.temporal.constants import (
+    HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS,
+    HOSTED_HARNESS_LAUNCH_TIMEOUT_SECONDS,
+    HOSTED_HARNESS_POLL_MAX_INTERVAL_SECONDS,
+    HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS,
+    HOSTED_HARNESS_POLL_QUIET_THRESHOLD,
+    QUEUE_RUNNER,
+)
 from simulate.temporal.types.hosted_harness_gateway import (
     DEFAULT_POLL_INTERVAL_SECONDS as _DEFAULT_POLL_INTERVAL_SECONDS,
 )
@@ -108,9 +115,15 @@ class HostedHarnessGatewayWorkflow:
 
     @workflow.run
     async def run(self, input: HostedHarnessGatewayInput) -> HostedHarnessGatewayOutput:
+        launch_queue = input.launch_task_queue or QUEUE_RUNNER
+        poll_queue = input.poll_task_queue or QUEUE_RUNNER
         turns = 0
         attempt_id: str | None = None
         backoff = input.initial_backoff_seconds
+        poll_interval = float(HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS)
+        quiet_polls = 0
+        last_event_watermark = 0
+        last_state = ""
         steady_poll_step = 0
         terminal_seen = False
         terminal_poll_step = 0
@@ -118,6 +131,10 @@ class HostedHarnessGatewayWorkflow:
         if input.checkpoint is not None:
             attempt_id = input.checkpoint.attempt_id
             backoff = input.checkpoint.backoff_seconds
+            poll_interval = input.checkpoint.poll_interval_seconds
+            quiet_polls = input.checkpoint.quiet_polls
+            last_event_watermark = input.checkpoint.last_event_watermark
+            last_state = input.checkpoint.last_state
             # A cancel signal can also arrive before run() starts.
             if input.checkpoint.cancel_requested:
                 self.cancel_requested = True
@@ -139,13 +156,23 @@ class HostedHarnessGatewayWorkflow:
         while True:
             try:
                 if attempt_id is None:
+                    heartbeat_timeout = (
+                        timedelta(
+                            seconds=HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS
+                        )
+                        if workflow.patched("hosted-harness-launch-heartbeat-v1")
+                        else None
+                    )
                     launched = await workflow.execute_activity(
                         "launch_hosted_harness_job",
                         input,
-                        task_queue=QUEUE_RUNNER,
+                        task_queue=launch_queue,
                         # A cold build can exceed twenty minutes; a short timeout
                         # would cancel it and restart the build.
-                        start_to_close_timeout=timedelta(minutes=45),
+                        start_to_close_timeout=timedelta(
+                            seconds=HOSTED_HARNESS_LAUNCH_TIMEOUT_SECONDS
+                        ),
+                        heartbeat_timeout=heartbeat_timeout,
                         retry_policy=RetryPolicy(
                             maximum_attempts=input.max_infrastructure_attempts,
                             initial_interval=timedelta(seconds=1),
@@ -176,7 +203,7 @@ class HostedHarnessGatewayWorkflow:
                                     domain="environment",
                                     retryable=False,
                                 ),
-                                task_queue=QUEUE_RUNNER,
+                                task_queue=poll_queue,
                                 start_to_close_timeout=timedelta(minutes=1),
                                 retry_policy=RetryPolicy(maximum_attempts=3),
                                 result_type=HostedHarnessLaunchRecoveryOutput,
@@ -199,6 +226,10 @@ class HostedHarnessGatewayWorkflow:
                                             attempt_id=None,
                                             backoff_seconds=backoff,
                                             cancel_requested=self.cancel_requested,
+                                            poll_interval_seconds=poll_interval,
+                                            quiet_polls=quiet_polls,
+                                            last_event_watermark=last_event_watermark,
+                                            last_state=last_state,
                                         ),
                                     )
                                 )
@@ -222,7 +253,7 @@ class HostedHarnessGatewayWorkflow:
                         domain=str(cause.get("domain") or ""),
                         retryable=cause.get("retryable") is not False,
                     ),
-                    task_queue=QUEUE_RUNNER,
+                    task_queue=poll_queue,
                     start_to_close_timeout=timedelta(minutes=1),
                     retry_policy=RetryPolicy(maximum_attempts=3),
                     result_type=HostedHarnessLaunchRecoveryOutput,
@@ -256,6 +287,10 @@ class HostedHarnessGatewayWorkflow:
                             attempt_id=attempt_id,
                             backoff_seconds=backoff,
                             cancel_requested=self.cancel_requested,
+                            poll_interval_seconds=poll_interval,
+                            quiet_polls=quiet_polls,
+                            last_event_watermark=last_event_watermark,
+                            last_state=last_state,
                             steady_poll_step=steady_poll_step,
                             terminal_seen=terminal_seen,
                             terminal_poll_step=terminal_poll_step,
@@ -274,7 +309,7 @@ class HostedHarnessGatewayWorkflow:
                     outcome = await workflow.execute_activity(
                         "cancel_hosted_harness_attempt",
                         attempt_input,
-                        task_queue=QUEUE_RUNNER,
+                        task_queue=poll_queue,
                         start_to_close_timeout=timedelta(minutes=4),
                         retry_policy=RetryPolicy(maximum_attempts=3),
                         result_type=HostedHarnessPollOutput,
@@ -283,13 +318,16 @@ class HostedHarnessGatewayWorkflow:
                         return HostedHarnessGatewayOutput(
                             job_id=input.job_id, state=outcome.state
                         )
-                    await workflow.sleep(timedelta(seconds=15))
+                    # Keep plain sleep here: cancel_requested is already True, so wait_condition would spin.
+                    await workflow.sleep(
+                        timedelta(seconds=HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS)
+                    )
                     continue
                 try:
                     outcome = await workflow.execute_activity(
                         "poll_hosted_harness_attempt",
                         attempt_input,
-                        task_queue=QUEUE_RUNNER,
+                        task_queue=poll_queue,
                         # Reconciliation can include a managed sandbox deletion whose own timeout
                         # is two minutes. Keep the activity envelope comfortably outside that
                         # provider deadline.
@@ -314,6 +352,8 @@ class HostedHarnessGatewayWorkflow:
                         attempt_id,
                         exc,
                     )
+                    quiet_polls = 0
+                    poll_interval = float(HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS)
                     if workflow.patched(_TERMINAL_SIGNAL_PATCH):
                         terminal_signal_enabled = True
                         if await self._wait_poll(
@@ -368,7 +408,27 @@ class HostedHarnessGatewayWorkflow:
                         )
                     else:
                         steady_poll_step = 0
-                        wait_seconds = _DEFAULT_POLL_INTERVAL_SECONDS
+                        if (
+                            outcome.active
+                            or outcome.event_watermark > last_event_watermark
+                            or (last_state and outcome.state != last_state)
+                        ):
+                            quiet_polls = 0
+                            poll_interval = float(
+                                HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS
+                            )
+                        else:
+                            quiet_polls += 1
+                            if quiet_polls > HOSTED_HARNESS_POLL_QUIET_THRESHOLD:
+                                poll_interval = min(
+                                    poll_interval * 2,
+                                    float(HOSTED_HARNESS_POLL_MAX_INTERVAL_SECONDS),
+                                )
+                        wait_seconds = poll_interval
+                    last_event_watermark = max(
+                        last_event_watermark, outcome.event_watermark
+                    )
+                    last_state = outcome.state
                     if await self._wait_poll(attempt_id, wait_seconds):
                         terminal_seen = True
                 else:
@@ -385,3 +445,7 @@ class HostedHarnessGatewayWorkflow:
             terminal_seen = False
             terminal_poll_step = 0
             attempt_id = None
+            poll_interval = float(HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS)
+            quiet_polls = 0
+            last_event_watermark = 0
+            last_state = ""

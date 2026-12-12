@@ -113,6 +113,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Re-enqueue usage sealing for hosted sandbox cleanups whose seal never ran",
     ),
     ScheduleConfig(
+        schedule_id="expire-parked-hosted-harness-builds",
+        activity_name="expire_parked_hosted_harness_builds",
+        interval_seconds=3600,
+        queue="default",
+        description="Fail parked hosted environment builds whose build question wait window expired",
+    ),
+    ScheduleConfig(
         schedule_id="harness-github-poll",
         activity_name="poll_harness_github_heads",
         interval_seconds=600,

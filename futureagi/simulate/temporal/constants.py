@@ -34,6 +34,17 @@ QUEUE_XL = "tasks_xl"
 # - Polled by the dedicated simulation-runner worker, which spawns the
 #   released Agent Learning Kit as a child process (plan §9.1)
 QUEUE_RUNNER = "simulation_runner"
+QUEUE_RUNNER_LAUNCH = "simulation_runner_launch"
+QUEUE_RUNNER_POLL = "simulation_runner_poll"
+
+HOSTED_HARNESS_LAUNCH_TIMEOUT_SECONDS = 45 * 60
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS = 120
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_FACTOR = 4
+
+HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS = 15
+HOSTED_HARNESS_POLL_MAX_INTERVAL_SECONDS = 60
+HOSTED_HARNESS_POLL_QUIET_THRESHOLD = 1
+HOSTED_HARNESS_POLL_DEADLINE_ACTIVE_WINDOW_SECONDS = 120
 
 # How long one agent reading or scan activity may run: sandbox, upload, the
 # reading itself and clean-up.

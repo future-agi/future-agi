@@ -3,6 +3,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote, urlencode
 from uuid import UUID
@@ -14,12 +15,14 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from integrations.models import (
     ConnectionStatus,
+    GitHubInstallRequest,
     IntegrationConnection,
     IntegrationPlatform,
 )
@@ -41,6 +44,7 @@ HOST_URL = "https://github.com"
 STATE_TTL_SECONDS = 600
 STATE_SALT = "integrations.github.install.v1"
 STATE_CACHE_PREFIX = "github-install-state"
+REQUEST_TTL = timedelta(days=14)
 LIST_CACHE_SECONDS = 300
 PAGE_SIZE = 50
 SUSPENDED_MESSAGE = "The GitHub App installation is suspended on GitHub."
@@ -362,7 +366,7 @@ def _revoke_user_token(token: str) -> None:
         )
 
 
-def _verify_user_installation(code: str, installation_id: str) -> None:
+def _user_token(code: str) -> str:
     body = _json(
         _send(
             "post",
@@ -382,6 +386,29 @@ def _verify_user_installation(code: str, installation_id: str) -> None:
         raise GitHubAppError(
             "github_oauth_failed", "GitHub did not authorize the user", status_code=403
         )
+    return str(user_token)
+
+
+def _github_user_id(code: str) -> int:
+    user_token = _user_token(code)
+    try:
+        viewer = _json(
+            _send("get", f"{API_URL}/user", headers=_headers(user_token)),
+            code="github_user_unreadable",
+            message="GitHub did not return the signed-in user",
+        )
+    finally:
+        _revoke_user_token(user_token)
+    github_user_id = viewer.get("id") if isinstance(viewer, dict) else None
+    if not isinstance(github_user_id, int):
+        raise GitHubAppError(
+            "github_user_unreadable", "GitHub did not return the signed-in user"
+        )
+    return github_user_id
+
+
+def _verify_user_installation(code: str, installation_id: str) -> None:
+    user_token = _user_token(code)
     try:
         for installation in _paged(
             f"{API_URL}/user/installations",
@@ -551,6 +578,101 @@ def _consume(state: str) -> None:
     )
 
 
+def _pending_requests() -> QuerySet[GitHubInstallRequest]:
+    return GitHubInstallRequest.objects.filter(
+        requested_at__gte=timezone.now() - REQUEST_TTL
+    )
+
+
+def pending_install_request(organization: Organization) -> datetime | None:
+    if IntegrationConnection.no_workspace_objects.filter(
+        organization=organization, platform=IntegrationPlatform.GITHUB
+    ).exists():
+        return None
+    return (
+        _pending_requests()
+        .filter(organization=organization)
+        .order_by("-requested_at")
+        .values_list("requested_at", flat=True)
+        .first()
+    )
+
+
+def cancel_install_request(organization: Organization) -> None:
+    GitHubInstallRequest.objects.filter(organization=organization).delete()
+    logger.info("github_install_request_canceled", organization_id=str(organization.pk))
+
+
+def _remember_request(
+    *,
+    github_user_id: int,
+    user: Any,
+    organization: Organization,
+    workspace: Workspace | None,
+) -> None:
+    GitHubInstallRequest.objects.update_or_create(
+        github_user_id=github_user_id,
+        defaults={
+            "organization": organization,
+            "requested_by": user,
+            "workspace": workspace,
+            "requested_at": timezone.now(),
+        },
+    )
+    logger.info(
+        "github_install_request_kept",
+        organization_id=str(organization.pk),
+        github_user_id=github_user_id,
+    )
+
+
+def link_requested_installation(*, installation_id: str, requester_id: int) -> None:
+    request = (
+        _pending_requests()
+        .select_related("organization", "requested_by", "workspace")
+        .filter(github_user_id=requester_id)
+        .first()
+    )
+    if request is None:
+        return
+    organization = request.organization
+    user = request.requested_by
+    if not can_manage_org_github(user, organization):
+        request.delete()
+        logger.warning(
+            "github_install_request_dropped",
+            installation_id=installation_id,
+            organization_id=str(organization.pk),
+        )
+        return
+    workspace = request.workspace
+    if workspace is not None and not workspace.is_active:
+        workspace = None
+    account, suspended = _installation_account(installation_id)
+    with transaction.atomic():
+        if (
+            not GitHubInstallRequest.objects.select_for_update()
+            .filter(pk=request.pk)
+            .exists()
+        ):
+            return
+        result = _save_connection(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            installation_id=installation_id,
+            account=account,
+            suspended=suspended,
+        )
+        GitHubInstallRequest.objects.filter(organization=organization).delete()
+    logger.info(
+        "github_install_request_linked",
+        installation_id=installation_id,
+        organization_id=str(organization.pk),
+        outcome=result.outcome,
+    )
+
+
 def complete_github_install(
     *,
     state: str,
@@ -609,7 +731,16 @@ def complete_github_install(
     if not can_manage_org_github(user, organization):
         raise ValueError("The user can no longer connect GitHub in this organization.")
     if setup_action == "request":
+        if not code:
+            raise ValueError("GitHub did not return the user's authorization.")
+        github_user_id = _github_user_id(code)
         _consume(state)
+        _remember_request(
+            github_user_id=github_user_id,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
         return InstallResult(outcome="requested")
     if not code or not installation_id.isdigit():
         raise ValueError("GitHub did not return an installation.")
@@ -736,7 +867,15 @@ def _installation_suspended(installation_id: str) -> bool:
     return suspended
 
 
-def apply_installation_event(*, installation_id: str, action: str) -> None:
+def apply_installation_event(
+    *, installation_id: str, action: str, requester_id: int | None = None
+) -> None:
+    if action == "created":
+        if requester_id is not None:
+            link_requested_installation(
+                installation_id=installation_id, requester_id=requester_id
+            )
+        return
     connections = IntegrationConnection.no_workspace_objects.filter(
         platform=IntegrationPlatform.GITHUB, external_project_name=installation_id
     )
