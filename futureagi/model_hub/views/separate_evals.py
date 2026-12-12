@@ -8180,6 +8180,40 @@ class EvalPlayGroundAPIView(APIView):
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
 
+            from model_hub.services.knowledge_base_scope import (
+                KnowledgeBaseUnavailable,
+                validate_scoped_knowledge_bases,
+            )
+
+            eval_type_id = (eval_template.config or {}).get("eval_type_id")
+            effective_inputs = mapping
+            if not effective_inputs and isinstance(runtime_config, dict):
+                _skip_keys = {
+                    "model",
+                    "choices",
+                    "multi_choice",
+                    "params",
+                    "config",
+                    "mapping",
+                }
+                effective_inputs = {}
+                for cfg_key, cfg_val in runtime_config.items():
+                    if cfg_key not in _skip_keys:
+                        effective_inputs[cfg_key] = cfg_val
+            try:
+                validate_scoped_knowledge_bases(
+                    runtime_config,
+                    organization_id=org,
+                    workspace_id=getattr(request, "workspace", None),
+                    kb_id=kb_id,
+                    inputs=effective_inputs,
+                    input_data_types=input_data_types,
+                    detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+                    require_workspace=True,
+                )
+            except KnowledgeBaseUnavailable as ve:
+                return self._gm.bad_request(str(ve))
+
             # A hosted harness call with call context on gets the context its evals get at run time; unticked, or any
             # other call, keeps the context above.
             if _hosted_ce is not None:
@@ -8440,6 +8474,30 @@ class EvalPlayGroundFeedbackAPIView(APIView):
             )
             if _refusal:
                 return self._gm.bad_request(_refusal)
+
+            if action_type == "recalculate":
+                from model_hub.services.knowledge_base_scope import (
+                    KnowledgeBaseUnavailable,
+                    validate_scoped_knowledge_bases,
+                )
+
+                recalc_org = getattr(request, "organization", None)
+                if recalc_org is None:
+                    recalc_org = request.user.organization
+                detect_uuid = bool(config.get("is_futureagi_eval", True))
+                try:
+                    validate_scoped_knowledge_bases(
+                        config,
+                        organization_id=recalc_org,
+                        workspace_id=getattr(request, "workspace", None),
+                        kb_id=config.get("kb_id", None),
+                        inputs=values,
+                        input_data_types=input_data_types,
+                        detect_uuid_inputs=detect_uuid,
+                        require_workspace=True,
+                    )
+                except KnowledgeBaseUnavailable as exc:
+                    return self._gm.bad_request(str(exc))
 
             try:
                 feedback = Feedback.objects.get(
@@ -9063,6 +9121,25 @@ class TestEvaluationTemplateAPIView(APIView):
             )
             if jev_error is not None:
                 return jev_error
+
+            from model_hub.services.knowledge_base_scope import (
+                KnowledgeBaseUnavailable,
+                validate_scoped_knowledge_bases,
+            )
+
+            try:
+                validate_scoped_knowledge_bases(
+                    config,
+                    organization_id=org,
+                    workspace_id=workspace,
+                    kb_id=validated_data.get("kb_id"),
+                    inputs=mappings,
+                    input_data_types=input_data_types,
+                    detect_uuid_inputs=eval_id == "DeterministicEvaluator",
+                    require_workspace=True,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
 
             # Run the evaluation with the provided config
             response = run_eval_func(

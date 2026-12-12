@@ -301,6 +301,27 @@ def _run_eval(
     else:
         _engine_runtime_config = eval_config
 
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        validate_scoped_knowledge_bases,
+    )
+
+    try:
+        validate_scoped_knowledge_bases(
+            _engine_runtime_config,
+            organization_id=organization,
+            workspace_id=workspace,
+            kb_id=kb_id,
+            inputs=inputs,
+            detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+        )
+    except KnowledgeBaseUnavailable as exc:
+        raise StandaloneEvalRequestError(
+            400,
+            "knowledge_base_not_found",
+            str(exc),
+        ) from exc
+
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
     # --- Shared empty-input validation (must happen before cost
