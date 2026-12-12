@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "us-census"
+version: "1.0.0"
+name: "U.S. Census Bureau"
+description: "Query ACS demographics, Decennial Census, County Business Patterns, and trade data via Census."
+vendor:
+  name: "U.S. Department of Commerce"
+  domains:
+    - "census.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "demographics"
+  - "economics"
+tags:
+  - "census"
+  - "acs"
+  - "cbp"
+  - "population"
+docsUrl: "https://www.census.gov/data/developers/guidance.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.census.gov/data/developers/guidance.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

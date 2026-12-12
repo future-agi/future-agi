@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "cloudtalk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/cloudtalk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "CloudTalk API key"
+      help: "API credential from your CloudTalk developer settings."
+      helpUrl: "https://developers.cloudtalk.io/"
+  verify:
+    tool: "list_ctk_calls"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.cloudtalk.io/"
+    format: "openapi-3"
+    sha256: "5b54399c8a51f1c854f86d4edd6d321dba1ffe579621b6ac2fc6da502ef04408"
+    licence: "Vendor API specification at cloudtalk.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.cloudtalk.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

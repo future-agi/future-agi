@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hyperdx"
+version: "1.0.0"
+name: "HyperDX"
+description: "Manage HyperDX unified OpenTelemetry dashboards, threshold alerts, saved searches, and charts."
+vendor:
+  name: "HyperDX"
+  domains:
+    - "hyperdx.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "observability"
+  - "log-management"
+  - "opentelemetry"
+tags:
+  - "hyperdx"
+  - "logs"
+  - "traces"
+  - "alerts"
+docsUrl: "https://www.hyperdx.io/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.hyperdx.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

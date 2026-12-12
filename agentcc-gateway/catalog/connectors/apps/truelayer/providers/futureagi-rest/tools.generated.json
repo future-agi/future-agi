@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.truelayer.com/reference/welcome-to-the-truelayer-api",
+    "sha256": "751cf64cf666d09643e121d2ab17672319eac28f7cca00e08ace5f5ef6bc67f6"
+  },
+  "tools": [
+    {
+      "name": "list_tl_payments",
+      "title": "List TrueLayer tl payments",
+      "description": "Retrieve a paginated list of tl payments from TrueLayer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/executed/settled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tl payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tl_payment",
+      "title": "Get TrueLayer tl payment",
+      "description": "Fetch full details for one TrueLayer tl payment by tl_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/payments/{tl_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/executed/settled"
+          },
+          "tl_payment_id": {
+            "type": "string",
+            "description": "TrueLayer tl payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "tl_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tl_payment",
+      "title": "Create TrueLayer tl payment",
+      "description": "Create a new tl payment record in TrueLayer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/executed/settled"
+          },
+          "amount_in_minor": {
+            "type": "integer",
+            "description": "Minor unit total"
+          },
+          "currency": {
+            "type": "string",
+            "description": "GBP or EUR"
+          },
+          "beneficiary": {
+            "type": "object",
+            "description": "Merchant or bank account"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "amount_in_minor",
+          "currency",
+          "beneficiary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tl_payment",
+      "title": "Update TrueLayer tl payment",
+      "description": "Update fields on an existing TrueLayer tl payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/payments/{tl_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/executed/settled"
+          },
+          "tl_payment_id": {
+            "type": "string",
+            "description": "TrueLayer tl payment identifier"
+          },
+          "amount_in_minor": {
+            "type": "integer",
+            "description": "Minor unit total"
+          },
+          "currency": {
+            "type": "string",
+            "description": "GBP or EUR"
+          },
+          "beneficiary": {
+            "type": "object",
+            "description": "Merchant or bank account"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "tl_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tl_vrp_mandates",
+      "title": "List TrueLayer tl vrp mandates",
+      "description": "Retrieve a paginated list of tl vrp mandates from TrueLayer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/mandates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/revoked"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tl vrp mandates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tl_vrp_mandate",
+      "title": "Get TrueLayer tl vrp mandate",
+      "description": "Fetch full details for one TrueLayer tl vrp mandate by tl_vrp_mandate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/mandates/{tl_vrp_mandate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/revoked"
+          },
+          "tl_vrp_mandate_id": {
+            "type": "string",
+            "description": "TrueLayer tl vrp mandate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "tl_vrp_mandate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tl_vrp_mandate",
+      "title": "Create TrueLayer tl vrp mandate",
+      "description": "Create a new tl vrp mandate record in TrueLayer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/mandates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/revoked"
+          },
+          "mandate_type": {
+            "type": "string",
+            "description": "sweeping or commercial"
+          },
+          "currency": {
+            "type": "string",
+            "description": "GBP or EUR"
+          },
+          "constraints": {
+            "type": "object",
+            "description": "Periodic spend limits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "mandate_type",
+          "currency",
+          "constraints"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tl_vrp_mandate",
+      "title": "Update TrueLayer tl vrp mandate",
+      "description": "Update fields on an existing TrueLayer tl vrp mandate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/mandates/{tl_vrp_mandate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "authorized/revoked"
+          },
+          "tl_vrp_mandate_id": {
+            "type": "string",
+            "description": "TrueLayer tl vrp mandate identifier"
+          },
+          "mandate_type": {
+            "type": "string",
+            "description": "sweeping or commercial"
+          },
+          "currency": {
+            "type": "string",
+            "description": "GBP or EUR"
+          },
+          "constraints": {
+            "type": "object",
+            "description": "Periodic spend limits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "tl_vrp_mandate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tl_payouts",
+      "title": "List TrueLayer tl payouts",
+      "description": "Retrieve a paginated list of tl payouts from TrueLayer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/executed/failed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tl payouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tl_payout",
+      "title": "Get TrueLayer tl payout",
+      "description": "Fetch full details for one TrueLayer tl payout by tl_payout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/payouts/{tl_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/executed/failed"
+          },
+          "tl_payout_id": {
+            "type": "string",
+            "description": "TrueLayer tl payout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "tl_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tl_payout",
+      "title": "Create TrueLayer tl payout",
+      "description": "Create a new tl payout record in TrueLayer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/executed/failed"
+          },
+          "merchant_account_id": {
+            "type": "string",
+            "description": "TrueLayer merchant account"
+          },
+          "amount_in_minor": {
+            "type": "integer",
+            "description": "Payout minor units"
+          },
+          "beneficiary": {
+            "type": "object",
+            "description": "IBAN or sort code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "merchant_account_id",
+          "amount_in_minor",
+          "beneficiary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tl_payout",
+      "title": "Update TrueLayer tl payout",
+      "description": "Update fields on an existing TrueLayer tl payout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/payouts/{tl_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/executed/failed"
+          },
+          "tl_payout_id": {
+            "type": "string",
+            "description": "TrueLayer tl payout identifier"
+          },
+          "merchant_account_id": {
+            "type": "string",
+            "description": "TrueLayer merchant account"
+          },
+          "amount_in_minor": {
+            "type": "integer",
+            "description": "Payout minor units"
+          },
+          "beneficiary": {
+            "type": "object",
+            "description": "IBAN or sort code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "tl_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tl_merchant_accts",
+      "title": "List TrueLayer tl merchant accts",
+      "description": "Retrieve a paginated list of tl merchant accts from TrueLayer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/merchant-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tl merchant accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tl_merchant_acct",
+      "title": "Get TrueLayer tl merchant acct",
+      "description": "Fetch full details for one TrueLayer tl merchant acct by tl_merchant_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/merchant-accounts/{tl_merchant_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tl_merchant_acct_id": {
+            "type": "string",
+            "description": "TrueLayer tl merchant acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "tl_merchant_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tl_merchant_accts",
+      "title": "Search TrueLayer tl merchant accts",
+      "description": "Search and filter TrueLayer tl merchant accts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/merchant-accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tl merchant accts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_tl_mandate",
+      "title": "Revoke TrueLayer VRP Mandate",
+      "description": "Revoke an active Variable Recurring Payment mandate immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/mandates/{mandate_id}/revoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mandate_id": {
+            "type": "string",
+            "description": "Mandate UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "mandate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_tl_payment_refund",
+      "title": "Refund TrueLayer Open Banking Payment",
+      "description": "Return settled funds back to the payer's originating bank account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/payments/{payment_id}/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Payment UUID"
+          },
+          "amount_in_minor": {
+            "type": "integer",
+            "description": "Minor unit refund"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Refund reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.truelayer.com",
+        "required": [
+          "payment_id",
+          "amount_in_minor",
+          "reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

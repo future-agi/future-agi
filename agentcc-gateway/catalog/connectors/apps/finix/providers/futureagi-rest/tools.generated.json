@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://finix.com/docs/api/",
+    "sha256": "b3b89c6abac60abe3fb77ca7dd7a424638ee6e6c5c3793d1bf54ca8f4deb90ca"
+  },
+  "tools": [
+    {
+      "name": "list_finix_identities",
+      "title": "List Finix finix identities",
+      "description": "Retrieve a paginated list of finix identities from Finix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Filter by email"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finix identities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_finix_identity",
+      "title": "Get Finix finix identity",
+      "description": "Fetch full details for one Finix finix identity by finix_identity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/identities/{finix_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Filter by email"
+          },
+          "finix_identity_id": {
+            "type": "string",
+            "description": "Finix finix identity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "finix_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_finix_identity",
+      "title": "Create Finix finix identity",
+      "description": "Create a new finix identity record in Finix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Filter by email"
+          },
+          "entity": {
+            "type": "object",
+            "description": "Merchant or buyer entity payload"
+          },
+          "identity_roles": {
+            "type": "array",
+            "description": "RECIPIENT/BUYER/SENDER",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "entity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_finix_identity",
+      "title": "Update Finix finix identity",
+      "description": "Update fields on an existing Finix finix identity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/identities/{finix_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Filter by email"
+          },
+          "finix_identity_id": {
+            "type": "string",
+            "description": "Finix finix identity identifier"
+          },
+          "entity": {
+            "type": "object",
+            "description": "Merchant or buyer entity payload"
+          },
+          "identity_roles": {
+            "type": "array",
+            "description": "RECIPIENT/BUYER/SENDER",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "finix_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_finix_instruments",
+      "title": "List Finix finix instruments",
+      "description": "Retrieve a paginated list of finix instruments from Finix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment_instruments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finix instruments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_finix_instrument",
+      "title": "Get Finix finix instrument",
+      "description": "Fetch full details for one Finix finix instrument by finix_instrument_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment_instruments/{finix_instrument_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finix_instrument_id": {
+            "type": "string",
+            "description": "Finix finix instrument identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "finix_instrument_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_finix_instrument",
+      "title": "Create Finix finix instrument",
+      "description": "Create a new finix instrument record in Finix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payment_instruments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "description": "Owner identity ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "PAYMENT_CARD or BANK_ACCOUNT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "identity",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_finix_instrument",
+      "title": "Update Finix finix instrument",
+      "description": "Update fields on an existing Finix finix instrument.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payment_instruments/{finix_instrument_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finix_instrument_id": {
+            "type": "string",
+            "description": "Finix finix instrument identifier"
+          },
+          "identity": {
+            "type": "string",
+            "description": "Owner identity ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "PAYMENT_CARD or BANK_ACCOUNT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "finix_instrument_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_finix_transfers",
+      "title": "List Finix finix transfers",
+      "description": "Retrieve a paginated list of finix transfers from Finix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "SUCCEEDED/PENDING/FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finix transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_finix_transfer",
+      "title": "Get Finix finix transfer",
+      "description": "Fetch full details for one Finix finix transfer by finix_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/{finix_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "SUCCEEDED/PENDING/FAILED"
+          },
+          "finix_transfer_id": {
+            "type": "string",
+            "description": "Finix finix transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "finix_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_finix_transfers",
+      "title": "Search Finix finix transfers",
+      "description": "Search and filter Finix finix transfers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transfers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "SUCCEEDED/PENDING/FAILED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for finix transfers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_finix_transfer",
+      "title": "Create Finix finix transfer",
+      "description": "Create a new finix transfer record in Finix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "SUCCEEDED/PENDING/FAILED"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "currency": {
+            "type": "string",
+            "description": "USD or CAD"
+          },
+          "source": {
+            "type": "string",
+            "description": "Source instrument ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "amount",
+          "currency",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_finix_transfer",
+      "title": "Update Finix finix transfer",
+      "description": "Update fields on an existing Finix finix transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/transfers/{finix_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "SUCCEEDED/PENDING/FAILED"
+          },
+          "finix_transfer_id": {
+            "type": "string",
+            "description": "Finix finix transfer identifier"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          },
+          "currency": {
+            "type": "string",
+            "description": "USD or CAD"
+          },
+          "source": {
+            "type": "string",
+            "description": "Source instrument ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "finix_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_finix_settlements",
+      "title": "List Finix finix settlements",
+      "description": "Retrieve a paginated list of finix settlements from Finix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/STAGED/FUNDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum finix settlements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_finix_settlement",
+      "title": "Get Finix finix settlement",
+      "description": "Fetch full details for one Finix finix settlement by finix_settlement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/{finix_settlement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/STAGED/FUNDED"
+          },
+          "finix_settlement_id": {
+            "type": "string",
+            "description": "Finix finix settlement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "finix_settlement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_finix_settlements",
+      "title": "Search Finix finix settlements",
+      "description": "Search and filter Finix finix settlements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/STAGED/FUNDED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for finix settlements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reverse_finix_transfer",
+      "title": "Reverse Finix Transfer",
+      "description": "Issue a full or partial refund reversal on a Finix transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers/{transfer_id}/reversals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Finix transfer ID"
+          },
+          "refund_amount": {
+            "type": "integer",
+            "description": "Cents to refund"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "provision_finix_merchant",
+      "title": "Provision Finix Merchant Account",
+      "description": "Trigger automated merchant underwriting for an onboarded identity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/identities/{identity_id}/merchants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Seller identity ID"
+          },
+          "processor": {
+            "type": "string",
+            "description": "FINIX_V1 processor key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finix.live-payments-api.com",
+        "required": [
+          "identity_id",
+          "processor"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

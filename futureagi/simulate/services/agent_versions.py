@@ -39,6 +39,7 @@ from simulate.services.harness_agent_versions import (
     generated_value_names,
     lock_agent_production,
     make_production,
+    missing_required_choices,
     missing_required_names,
     next_version_number,
     promote_to_production,
@@ -46,6 +47,7 @@ from simulate.services.harness_agent_versions import (
     rejected_value_names,
     retry_preflight,
     stamp_requested_at,
+    stored_choices,
     stored_version_values,
     uploaded_fingerprint,
     values_made_by_environment,
@@ -1352,7 +1354,13 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
     it is a voice provider's key, and the required names it has no value for."""
     runtime = _runtime(version)
     if runtime is None:
-        return {"names": [], "missing_required_names": [], "made_by_environment": []}
+        return {
+            "names": [],
+            "missing_required_names": [],
+            "required_choices": [],
+            "missing_required_choices": [],
+            "made_by_environment": [],
+        }
     provider_keys = version_provider_keys(runtime)
     required = {str(name) for name in runtime.required_variable_names or []}
     generated = generated_value_names(version.id)
@@ -1368,6 +1376,8 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
             for name in names
         ],
         "missing_required_names": missing_required_names(runtime),
+        "required_choices": stored_choices(runtime),
+        "missing_required_choices": missing_required_choices(runtime),
         "made_by_environment": sorted(generated),
     }
 
@@ -1406,6 +1416,10 @@ def followers_to_rebuild(version: AgentVersion) -> int:
 def missing_required(version: AgentVersion) -> list[str]:
     """Names the reading lists as required that ``version`` has no value for."""
     return missing_required_names(_runtime(version))
+
+
+def missing_choices(version: AgentVersion) -> list[list[str]]:
+    return missing_required_choices(_runtime(version))
 
 
 def set_production(version: AgentVersion) -> list[Any]:
@@ -1596,8 +1610,21 @@ def build_preflight(
             " Agents page. Connect the agent to make a version that can be built",
         )
     else:
+        from simulate.services.harness_design_review import reading_environment
+
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        if ready:
+        reader = (
+            reading_environment(version.id, organization_id=version.organization_id)
+            if ready
+            else None
+        )
+        if reader is not None:
+            version_status = "in_progress"
+            version_message = (
+                f'{label} is still being read for the environment "{reader["name"]}".'
+                " Wait for the read to finish before building."
+            )
+        elif ready:
             version_status = "ok"
             version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:

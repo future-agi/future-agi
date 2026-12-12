@@ -300,6 +300,55 @@ class TestReadingJobSource:
 
         assert "installation_id" not in document
 
+    def test_an_upload_reading_names_the_entry_picked(self):
+        artifact = str(uuid4())
+
+        document = _source_document(
+            HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            {"archive_artifact_id": artifact},
+            {},
+            "src/server.ts",
+        )
+
+        assert document == {
+            "kind": "archive",
+            "archive_artifact_id": artifact,
+            "entry": "src/server.ts",
+        }
+
+    def test_a_source_with_no_entry_names_none(self):
+        document = _source_document(
+            HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            {"archive_artifact_id": str(uuid4())},
+            {},
+        )
+
+        assert "entry" not in document
+
+    def test_a_reading_carries_the_entry_the_agent_was_connected_with(
+        self, agent, no_evals
+    ):
+        runtime = _runtime(_connect(agent))
+        runtime.agent_payload = {**runtime.agent_payload, "entry": "agents/app.py"}
+        runtime.save(update_fields=["agent_payload"])
+
+        document = reading_job_document(agent, runtime)
+
+        assert document["source"]["entry"] == "agents/app.py"
+        assert document["source"]["kind"] == "github"
+
+    @pytest.mark.parametrize("entry", ["../server.ts", "/src/server.ts", "a b.ts"])
+    def test_a_reading_drops_an_entry_that_is_not_a_relative_path(
+        self, agent, no_evals, entry
+    ):
+        runtime = _runtime(_connect(agent))
+        runtime.agent_payload = {**runtime.agent_payload, "entry": entry}
+        runtime.save(update_fields=["agent_payload"])
+
+        document = reading_job_document(agent, runtime)
+
+        assert "entry" not in document["source"]
+
 
 class TestReadingJobEvals:
     def test_a_reading_is_offered_the_evals_a_build_would_be(self, agent):
@@ -319,6 +368,110 @@ class TestReadingJobEvals:
             document = reading_job_document(agent, _runtime(_connect(agent)))
 
         assert "available_evals" not in document["metadata"]
+
+
+def _connected_with_entry(agent, entry):
+    from simulate.services.harness_agent_versions import create_agent_version
+
+    return create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={
+            "kind": "github",
+            "repository": "acme/agent",
+            "ref": "main",
+            "commit_sha": "a" * 40,
+            "visibility": "public",
+        },
+        prompt="You help.",
+        agent_payload={"connector": "auto", "config": {}, "entry": entry},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+    )
+
+
+class TestBuildJobSource:
+    def test_a_build_of_the_agent_names_its_entry(self, agent):
+        from simulate.services.harness_agent_versions import apply_agent_version
+
+        runtime = _runtime(_connected_with_entry(agent, "agents/server.py"))
+        payload = {
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+
+        apply_agent_version(payload, runtime)
+
+        assert payload["source"]["entry"] == "agents/server.py"
+        assert payload["source"]["repository"] == "acme/agent"
+
+    def test_a_build_of_an_agent_with_no_entry_names_none(self, agent):
+        from simulate.services.harness_agent_versions import apply_agent_version
+
+        runtime = _runtime(_connect(agent))
+        payload = {
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+
+        apply_agent_version(payload, runtime)
+
+        assert "entry" not in payload["source"]
+
+    def test_a_new_version_of_the_agent_keeps_its_entry(self, agent):
+        from simulate.services.harness_agent_versions import create_agent_version
+
+        parent = _connected_with_entry(agent, "agents/server.py")
+        child = create_agent_version(
+            agent,
+            parent=parent,
+            env=None,
+            secret_values={"API_KEY": "fresh"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CREDENTIALS,
+        )
+
+        assert child.id != parent.id
+        assert _runtime(child).agent_payload["entry"] == "agents/server.py"
+
+    def test_a_build_of_a_connected_upload_names_the_agents_entry(self):
+        from simulate.services.harness_provider import _connected_build_source
+
+        artifact = str(uuid4())
+        runtime = SimpleNamespace(
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            source={"archive_artifact_id": artifact},
+            agent_payload={"entry": "src/server.ts"},
+        )
+        payload = {
+            "source": {"kind": "archive", "archive_artifact_id": artifact},
+            "metadata": {"agent_entry": "src/main.ts"},
+        }
+
+        source = _connected_build_source(runtime, payload)
+
+        assert source == {
+            "kind": "archive",
+            "archive_artifact_id": artifact,
+            "entry": "src/server.ts",
+        }
+
+    def test_a_build_names_the_entry_it_asks_for_when_the_agent_has_none(self):
+        from simulate.services.harness_provider import _connected_build_source
+
+        artifact = str(uuid4())
+        runtime = SimpleNamespace(
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            source={"archive_artifact_id": artifact},
+            agent_payload={},
+        )
+        payload = {
+            "source": {"kind": "archive", "archive_artifact_id": artifact},
+            "metadata": {"agent_entry": "../outside.ts"},
+        }
+
+        assert "entry" not in _connected_build_source(runtime, payload)
+        payload["metadata"]["agent_entry"] = "src/server.ts"
+        assert _connected_build_source(runtime, payload)["entry"] == "src/server.ts"
 
 
 class TestScanJobName:
@@ -452,6 +605,10 @@ class TestReadingSandbox:
             "FI_API_KEY": "fi-key",
             "FI_SECRET_KEY": "fi-secret",
             "FI_BASE_URL": "https://collector.example.test",
+            "HARNESS_OBSERVABILITY_API_KEY": "obs-key",
+            "HARNESS_OBSERVABILITY_SECRET_KEY": "obs-secret",
+            "HARNESS_OBSERVABILITY_URL": "https://obs.example.test",
+            "HARNESS_OBSERVABILITY_PROJECT": "hosted-harness",
             "SIP_OUTBOUND_TRUNK_ID": "trunk-1",
             "SIP_OUTBOUND_FROM_NUMBER": "+15550100",
             "SIMULATOR_STT_PROVIDER": "deepgram",

@@ -14,6 +14,7 @@ import GitHubConnectFlow from "../GitHubConnectFlow";
 const mockConnect = vi.fn();
 const mockStartScan = vi.fn();
 const mockUploadSecretFile = vi.fn();
+const mockStopScan = vi.fn();
 const installWindow = vi.hoisted(() => ({
   status: "idle",
   error: null,
@@ -27,6 +28,7 @@ const githubState = vi.hoisted(() => ({
   isError: false,
   refetch: () => {},
 }));
+const installRequest = vi.hoisted(() => ({ data: null }));
 const scanState = vi.hoisted(() => ({
   data: null,
   isError: false,
@@ -41,6 +43,7 @@ vi.mock("react-router-dom", async () => {
 
 vi.mock("src/api/integrations", () => ({
   useGitHubConnection: () => ({ ...githubState }),
+  useGitHubInstallRequest: () => ({ ...installRequest }),
   useSourceRepositories: () => ({ data: [], isFetching: false }),
   useSourceBranches: () => ({ data: [], isFetching: false }),
 }));
@@ -49,6 +52,7 @@ vi.mock("src/api/agents/agentConnect", () => ({
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ ...scanState }),
   useConnectAgent: () => ({ mutate: mockConnect, isPending: false }),
+  useStopReplacedScan: () => mockStopScan,
 }));
 
 vi.mock("src/api/simulate-environments/environments", () => ({
@@ -166,6 +170,7 @@ beforeEach(() => {
   mockConnect.mockReset();
   mockStartScan.mockReset();
   mockUploadSecretFile.mockReset();
+  mockStopScan.mockReset();
   mockProjects.current = [];
   scanState.data = null;
   installWindow.status = "idle";
@@ -175,6 +180,7 @@ beforeEach(() => {
   githubState.data = null;
   githubState.isError = false;
   githubState.refetch = vi.fn();
+  installRequest.data = null;
 });
 
 describe("GitHubConnectFlow", () => {
@@ -317,6 +323,22 @@ describe("GitHubConnectFlow", () => {
       entry: "agents/billing/agent.py",
       env_values: { BILLING_API_KEY: "sk-billing" },
     });
+    expect(connectBody().required_env_names).toEqual(["BILLING_API_KEY"]);
+  });
+
+  it("sends no required names when the scan lists none", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+
+    expect(connectBody()).not.toHaveProperty("required_env_names");
   });
 
   it("says leaving the link field also finds its agents", () => {
@@ -538,6 +560,33 @@ describe("GitHubConnectFlow", () => {
     expect(continueButton()).toBeDisabled();
   });
 
+  it("stops a scan that comes back after the repository changed", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+    const [, first] = mockStartScan.mock.calls[0];
+
+    const linkBox = screen.getByPlaceholderText(
+      "https://github.com/owner/repo",
+    );
+    fireEvent.change(linkBox, { target: { value: "acme/two" } });
+    fireEvent.blur(linkBox);
+    act(() => first.onSuccess({ id: "scan-1" }));
+
+    expect(mockStopScan).toHaveBeenCalledWith("scan-1");
+
+    act(() => mockStartScan.mock.calls[1][1].onSuccess({ id: "scan-2" }));
+    expect(mockStopScan).not.toHaveBeenCalledWith("scan-2");
+  });
+
+  it("keeps the scan of the repository still shown", () => {
+    startAt({ mode: "link", link: "acme/one", stage: "pick" });
+
+    scanState.data = TWO_AGENTS;
+    act(() => mockStartScan.mock.calls[0][1].onSuccess({ id: "scan-1" }));
+
+    expect(mockStopScan).not.toHaveBeenCalled();
+    expect(screen.getByTestId("found-agent-x")).toBeInTheDocument();
+  });
+
   it("waits for Enter, a paste or leaving the field before reading a typed link", () => {
     startAt({ mode: "link", link: "", stage: "pick" });
     const linkBox = screen.getByPlaceholderText(
@@ -638,6 +687,26 @@ describe("GitHubConnectFlow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Install GitHub App" }));
 
     expect(installWindow.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Install off while the organization's request waits for an owner", () => {
+    installRequest.data = {
+      requested: true,
+      requested_at: new Date().toISOString(),
+    };
+    renderWithRouter(<GitHubConnectFlow />);
+
+    expect(screen.getByText("Connection requested")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Waiting for a GitHub organization owner to approve/),
+    ).toBeInTheDocument();
+    const install = screen.getByRole("button", { name: "Install GitHub App" });
+    expect(install).toBeDisabled();
+    fireEvent.click(install);
+    expect(installWindow.open).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Paste the repository link instead/),
+    ).toBeInTheDocument();
   });
 
   it("says when the GitHub window is open, blocked or closed early", () => {
@@ -1276,7 +1345,110 @@ describe("GitHubConnectFlow", () => {
       ),
     ).toBe(true);
     expect(screen.getByTestId("form-source-line")).toHaveTextContent(
-      "acme/one · Change",
+      "acme/one · x.py · Change",
     );
+  });
+
+  it("connects another entry file the scan offered for the agent picked", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "support_bot",
+          subfolder: "agents/support",
+          entry: "agents/support/main.py",
+          entryOptions: [
+            { path: "agents/support/main.py", reason: "picked" },
+            { path: "agents/support/server.py", reason: "start_command" },
+          ],
+          envNames: [],
+        },
+      ],
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("support_bot");
+    next();
+
+    const input = within(screen.getByTestId("entry-picker")).getByRole(
+      "combobox",
+    );
+    expect(input).toHaveValue("agents/support/main.py");
+    fireEvent.mouseDown(input);
+    const option = screen.getByRole("option", {
+      name: /agents\/support\/server\.py/,
+    });
+    expect(option).toHaveTextContent("Dockerfile start command");
+    fireEvent.click(option);
+
+    expect(screen.getByTestId("form-source-line")).toHaveTextContent(
+      "agents/support/server.py · Change",
+    );
+    expect(connectBody()).toMatchObject({
+      subfolder: "agents/support",
+      entry: "agents/support/server.py",
+    });
+  });
+
+  it("keeps the scan's entry when a path is typed instead of picked", () => {
+    scanState.data = WITH_FOLDER;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("support_bot");
+    next();
+
+    const input = within(screen.getByTestId("entry-picker")).getByRole(
+      "combobox",
+    );
+    fireEvent.change(input, { target: { value: "agents/billing/main.py" } });
+
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeEnabled();
+    expect(connectBody().entry).toBe("agents/support/main.py");
+  });
+
+  it("connects an entry file typed for a folder named by hand", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "agents/support (empty for the repository root)",
+      ),
+      { target: { value: "agents/support" } },
+    );
+    const entryInput = screen.getByPlaceholderText("agents/support/main.py");
+    fireEvent.change(entryInput, { target: { value: "../server.py" } });
+    expect(continueButton()).toBeDisabled();
+
+    fireEvent.change(entryInput, {
+      target: { value: "agents/support/server.py" },
+    });
+    expect(continueButton()).toBeEnabled();
+    next();
+
+    expect(connectBody()).toMatchObject({
+      subfolder: "agents/support",
+      entry: "agents/support/server.py",
+    });
   });
 });

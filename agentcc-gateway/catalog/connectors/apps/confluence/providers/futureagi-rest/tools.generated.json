@@ -1,0 +1,272 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.atlassian.com/cloud/confluence/rest/v2/intro/",
+    "sha256": "60988701e9bf65218eb25333fb2e6a87b07ed2d17090cdfe2e4f86858e9d58d7"
+  },
+  "tools": [
+    {
+      "name": "list_spaces",
+      "title": "List Confluence spaces",
+      "description": "List Confluence Cloud spaces accessible to the user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wiki/api/v2/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Pagination cursor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pages",
+      "title": "List Confluence pages",
+      "description": "List pages in Confluence Cloud optionally filtered by space ID or title.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wiki/api/v2/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space-id": {
+            "type": "string",
+            "description": "Space ID filter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Exact page title filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_page",
+      "title": "Get Confluence page",
+      "description": "Retrieve a Confluence page and its storage-format body by ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wiki/api/v2/pages/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Page ID"
+          },
+          "body-format": {
+            "type": "string",
+            "description": "Body format",
+            "enum": [
+              "storage",
+              "atlas_doc_format",
+              "view"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_page",
+      "title": "Create Confluence page",
+      "description": "Publish a new page inside a Confluence space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wiki/api/v2/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spaceId": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Page title"
+          },
+          "status": {
+            "type": "string",
+            "description": "Page status",
+            "enum": [
+              "current",
+              "draft"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "description": "Body object with representation and value",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "spaceId",
+          "title",
+          "body"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_page",
+      "title": "Update Confluence page",
+      "description": "Update title, body, and incremented version number of a Confluence page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/wiki/api/v2/pages/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Page ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Updated title"
+          },
+          "status": {
+            "type": "string",
+            "description": "current"
+          },
+          "body": {
+            "type": "object",
+            "description": "Updated body",
+            "additionalProperties": true
+          },
+          "version": {
+            "type": "object",
+            "description": "Version object with number",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "body",
+          "version"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cql",
+      "title": "Search Confluence (CQL)",
+      "description": "Search Confluence content using Confluence Query Language (CQL).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wiki/rest/api/content/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cql": {
+            "type": "string",
+            "description": "CQL expression"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max results",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "cql"
+        ],
+        "x-origin": "https://your-site.atlassian.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

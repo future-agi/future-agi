@@ -1,0 +1,746 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.dns.constellix.com/v4/docs",
+    "sha256": "ebf9d113da712aa9931fc6d406cb3f26f900738d204787dcaee563da3352fa06"
+  },
+  "tools": [
+    {
+      "name": "list_constellix_domains",
+      "title": "List Constellix DNS constellix domains",
+      "description": "Retrieve a paginated list of constellix domains from Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum constellix domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_constellix_domain",
+      "title": "Get Constellix DNS constellix domain",
+      "description": "Fetch full details for one Constellix DNS constellix domain by domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Constellix DNS constellix domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_constellix_domain",
+      "title": "Create Constellix DNS constellix domain",
+      "description": "Create a new constellix domain record in Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "soa": {
+            "type": "object",
+            "description": "SOA configuration"
+          },
+          "geoip": {
+            "type": "boolean",
+            "description": "Enable GeoIP routing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_constellix_domain",
+      "title": "Update Constellix DNS constellix domain",
+      "description": "Update fields on an existing Constellix DNS constellix domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Constellix DNS constellix domain identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "soa": {
+            "type": "object",
+            "description": "SOA configuration"
+          },
+          "geoip": {
+            "type": "boolean",
+            "description": "Enable GeoIP routing"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_constellix_domain",
+      "title": "Delete Constellix DNS constellix domain",
+      "description": "Permanently delete a constellix domain from Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Constellix DNS constellix domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_constellix_pools",
+      "title": "List Constellix DNS constellix pools",
+      "description": "Retrieve a paginated list of constellix pools from Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum constellix pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_constellix_pool",
+      "title": "Get Constellix DNS constellix pool",
+      "description": "Fetch full details for one Constellix DNS constellix pool by pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "Constellix DNS constellix pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_constellix_pool",
+      "title": "Create Constellix DNS constellix pool",
+      "description": "Create a new constellix pool record in Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Record pool name"
+          },
+          "type": {
+            "type": "string",
+            "description": "A, AAAA, or CNAME"
+          },
+          "values": {
+            "type": "array",
+            "description": "Weighted pool targets",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "name",
+          "type",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_constellix_pool",
+      "title": "Update Constellix DNS constellix pool",
+      "description": "Update fields on an existing Constellix DNS constellix pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "Constellix DNS constellix pool identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Record pool name"
+          },
+          "type": {
+            "type": "string",
+            "description": "A, AAAA, or CNAME"
+          },
+          "values": {
+            "type": "array",
+            "description": "Weighted pool targets",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_constellix_pool",
+      "title": "Delete Constellix DNS constellix pool",
+      "description": "Permanently delete a constellix pool from Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "Constellix DNS constellix pool identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_geo_proximities",
+      "title": "List Constellix DNS geo proximities",
+      "description": "Retrieve a paginated list of geo proximities from Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/geoproximities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum geo proximities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_geo_proximity",
+      "title": "Get Constellix DNS geo proximity",
+      "description": "Fetch full details for one Constellix DNS geo proximity by geo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/geoproximities/{geo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "geo_id": {
+            "type": "string",
+            "description": "Constellix DNS geo proximity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "geo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_geo_proximity",
+      "title": "Create Constellix DNS geo proximity",
+      "description": "Create a new geo proximity record in Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/geoproximities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Proximity location label"
+          },
+          "latitude": {
+            "type": "number",
+            "description": "Latitude"
+          },
+          "longitude": {
+            "type": "number",
+            "description": "Longitude"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "name",
+          "latitude",
+          "longitude"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_geo_proximity",
+      "title": "Delete Constellix DNS geo proximity",
+      "description": "Permanently delete a geo proximity from Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/geoproximities/{geo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "geo_id": {
+            "type": "string",
+            "description": "Constellix DNS geo proximity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "geo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_constellix_ipfilters",
+      "title": "List Constellix DNS constellix ipfilters",
+      "description": "Retrieve a paginated list of constellix ipfilters from Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/ipfilters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum constellix ipfilters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_constellix_ipfilter",
+      "title": "Get Constellix DNS constellix ipfilter",
+      "description": "Fetch full details for one Constellix DNS constellix ipfilter by filter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/ipfilters/{filter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_id": {
+            "type": "string",
+            "description": "Constellix DNS constellix ipfilter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "filter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_constellix_ipfilter",
+      "title": "Create Constellix DNS constellix ipfilter",
+      "description": "Create a new constellix ipfilter record in Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/ipfilters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "IP filter name"
+          },
+          "continents": {
+            "type": "array",
+            "description": "Continent codes",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ipv4": {
+            "type": "array",
+            "description": "IPv4 CIDR prefixes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_constellix_ipfilter",
+      "title": "Delete Constellix DNS constellix ipfilter",
+      "description": "Permanently delete a constellix ipfilter from Constellix DNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/ipfilters/{filter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_id": {
+            "type": "string",
+            "description": "Constellix DNS constellix ipfilter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "filter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_constellix_snapshot",
+      "title": "Apply Constellix DNS snapshot",
+      "description": "Roll back a Constellix domain zone to a historical snapshot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/domains/{domain_id}/snapshots/{version}/apply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "integer",
+            "description": "Domain ID"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Snapshot version number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "domain_id",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_constellix_analytics",
+      "title": "Fetch Constellix query analytics",
+      "description": "Retrieve DNS query volume breakdown for a Constellix domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/domains/{domain_id}/analytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "integer",
+            "description": "Domain ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dns.constellix.com",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -172,6 +172,7 @@ _WARN_LINE_RE = re.compile(
 
 _STAGE_TITLES: dict[str, str] = {
     "received": "Receive job",
+    "waiting_for_agent_check": "Wait for the agent version's check",
     "queued": "Queue job",
     "admitted": "Admit job",
     "provisioning": "Start sandbox",
@@ -964,6 +965,7 @@ def _parse_process_log_sections(
                 "start_ms": entries[0]["ts_ms"] if entries else None,
                 "duration_ms": _entries_duration_ms(entries),
                 "entries": entries,
+                "_source_path": path,
             }
         )
     return steps
@@ -1682,6 +1684,75 @@ def _collect_trial_spans(
     return spans
 
 
+_CUSTOMER_USER_PROCESS_BASENAME_RE = re.compile(
+    r"^(?:agent(?:[-_](?:server|worker|app|stdout|stderr|main|runtime))?|"
+    r"user[-_]?agent|app|server)\.log(?:\.\d+)?$",
+    re.IGNORECASE,
+)
+_PLATFORM_PROCESS_BASENAME_PREFIXES = (
+    "world-db",
+    "tool-proxy",
+    "mcp-toolbox",
+    "agent-learning",
+    "agent-report",
+    "alk",
+    "harness",
+    "authoring",
+    "entrypoint",
+    "postgres",
+    "redis",
+    "mock",
+    "seed",
+    "sidecar",
+)
+
+
+def _is_customer_user_process_step(step: Mapping[str, Any]) -> bool:
+    """D2 strict allowlist: keep only known user-agent process streams for non-staff viewers.
+
+    Harness authoring paths, ALK logs (``agent-learning-*``, ``agent-report-*``),
+    unknown world logs (e.g. ``/work/worlds/w1/logs/runner.log``), and platform-owned
+    processes (``world-db``, ``tool-proxy``, ``mcp-toolbox``, etc.) are all dropped.
+    """
+    source_path = str(step.get("_source_path") or "").strip()
+    if not source_path:
+        return False
+    if source_path.startswith("/work/authoring/"):
+        return False
+    basename = source_path.rsplit("/", 1)[-1].lower()
+    if any(
+        basename.startswith(prefix) for prefix in _PLATFORM_PROCESS_BASENAME_PREFIXES
+    ):
+        return False
+    return bool(_CUSTOMER_USER_PROCESS_BASENAME_RE.match(basename))
+
+
+def _strip_internal_step_fields(step: Mapping[str, Any]) -> dict[str, Any]:
+    if "_source_path" not in step:
+        return dict(step)
+    return {k: v for k, v in step.items() if k != "_source_path"}
+
+
+def _sanitize_customer_log_step(
+    step: Mapping[str, Any], *, attempt_id: Any = None
+) -> dict[str, Any]:
+    from simulate.services.harness_failure_attribution import sanitize_public_text
+
+    cleaned_entries = []
+    for entry in step.get("entries") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        item = dict(entry)
+        if isinstance(item.get("message"), str):
+            item["message"] = sanitize_public_text(
+                item["message"], attempt_id=attempt_id
+            )
+        if isinstance(item.get("detail"), str):
+            item["detail"] = sanitize_public_text(item["detail"], attempt_id=attempt_id)
+        cleaned_entries.append(item)
+    return {**_strip_internal_step_fields(step), "entries": cleaned_entries}
+
+
 def _build_raw_job_steps(
     job: HostedHarnessJob,
     diagnostics: Mapping[str, Any] | None,
@@ -1691,8 +1762,17 @@ def _build_raw_job_steps(
     finished_at: datetime | None,
     diagnostics_object_key: str | None = None,
     diagnostics_sha256: str | None = None,
+    audience: str = "customer",
+    attempt: HostedHarnessAttempt | None = None,
 ) -> list[dict[str, Any]]:
     """Build honest steps for a ``HostedHarnessJob`` without fabricating boundaries."""
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+    )
+
+    customer_view = attribution_enabled() and audience != "staff"
+    attempt_id = attempt.id if attempt is not None else None
     job_live = job.state in _ACTIVE_JOB_STATES
     job_failed = job.state == HostedHarnessJob.State.FAILED
     default_step_status = (
@@ -1702,6 +1782,10 @@ def _build_raw_job_steps(
     steps = _events_to_steps(
         events, origin=origin, job_live=job_live, job_failed=job_failed
     )
+    if customer_view:
+        steps = [
+            _sanitize_customer_log_step(step, attempt_id=attempt_id) for step in steps
+        ]
 
     entry_steps, has_explicit_markers, proc_steps = _parsed_diagnostics_steps(
         diagnostics,
@@ -1710,6 +1794,18 @@ def _build_raw_job_steps(
         origin=origin,
         default_status=default_step_status,
     )
+    if customer_view:
+        # D2: customers see only allowlisted user-agent process streams; harness
+        # entrypoint logs, ALK logs, and platform-owned process logs are dropped.
+        entry_steps = []
+        has_explicit_markers = False
+        proc_steps = [
+            _sanitize_customer_log_step(step, attempt_id=attempt_id)
+            for step in proc_steps
+            if _is_customer_user_process_step(step)
+        ]
+    else:
+        proc_steps = [_strip_internal_step_fields(step) for step in proc_steps]
 
     if steps:
         # Merge S3 log steps onto real event-backed stage steps.
@@ -1768,13 +1864,19 @@ def _build_raw_job_steps(
             )
 
     if isinstance(job.failure, Mapping) and job.failure.get("message"):
-        fail_msg = str(job.failure.get("message"))
-        already_present = any(
+        if customer_view:
+            pub = public_failure(job, attempt=attempt)
+            fail_msg = str((pub or {}).get("message") or "")
+            fail_detail = str((pub or {}).get("code") or "") or None
+        else:
+            fail_msg = str(job.failure.get("message"))
+            fail_detail = str(job.failure.get("code") or "") or None
+        already_present = bool(fail_msg) and any(
             fail_msg in e.get("message", "")
             for s in steps
             for e in s.get("entries") or []
         )
-        if not already_present:
+        if fail_msg and not already_present:
             fail_stage = str(job.failure.get("stage") or "failed").strip().lower()
             ts, ts_ms = _format_ts(finished_at, origin)
             fail_entry = _make_entry(
@@ -1784,7 +1886,7 @@ def _build_raw_job_steps(
                 source="system",
                 ts=ts,
                 ts_ms=ts_ms,
-                detail=str(job.failure.get("code") or "") or None,
+                detail=fail_detail,
                 abs_dt=finished_at,
             )
             if steps and steps[-1]["id"] == "raw":
@@ -1812,8 +1914,12 @@ def build_job_sandbox_logs(
     *,
     scope: str | None = None,
     filters: SandboxLogFilters | None = None,
+    audience: str = "customer",
 ) -> dict[str, Any]:
     """Build normalized sandbox logs for a ``HostedHarnessJob`` (build or run)."""
+    from simulate.services.harness_failure_attribution import attribution_enabled
+
+    customer_view = attribution_enabled() and audience != "staff"
     resolved_scope = scope or ("run" if job.environment_id is not None else "build")
     active_filters = filters or SandboxLogFilters()
     title = _job_title(job, resolved_scope)
@@ -1858,7 +1964,9 @@ def build_job_sandbox_logs(
             scope=resolved_scope,
             title=title,
             reason="expired",
-            sandbox_id=str(getattr(attempt, "provider_ref", "") or ""),
+            sandbox_id=(
+                "" if customer_view else str(getattr(attempt, "provider_ref", "") or "")
+            ),
             live=False,
             host=host,
             kept_days=DEFAULT_KEPT_DAYS,
@@ -1901,6 +2009,8 @@ def build_job_sandbox_logs(
         finished_at=finished_at,
         diagnostics_object_key=diag_key,
         diagnostics_sha256=diag_sha,
+        audience=audience,
+        attempt=attempt,
     )
 
     if not raw_steps:
@@ -1909,7 +2019,9 @@ def build_job_sandbox_logs(
             scope=resolved_scope,
             title=title,
             reason=reason,
-            sandbox_id=str(getattr(attempt, "provider_ref", "") or ""),
+            sandbox_id=(
+                "" if customer_view else str(getattr(attempt, "provider_ref", "") or "")
+            ),
             live=live,
             host=host,
         )
@@ -1943,10 +2055,14 @@ def build_job_sandbox_logs(
         exit_code=exit_code,
     )
     cpu, memory_gb, disk_gb = _runtime_resources(job)
-    sandbox_id = str(
-        (diagnostics or {}).get("sandbox_id")
-        or (attempt.provider_ref if attempt is not None else "")
-        or ""
+    sandbox_id = (
+        ""
+        if customer_view
+        else str(
+            (diagnostics or {}).get("sandbox_id")
+            or (attempt.provider_ref if attempt is not None else "")
+            or ""
+        )
     )
 
     return _envelope(

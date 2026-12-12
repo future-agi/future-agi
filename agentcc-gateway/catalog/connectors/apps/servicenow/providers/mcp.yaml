@@ -1,0 +1,87 @@
+# ServiceNow's MCP Server Console (Zurich and later) serves each MCP server
+# on the customer's own instance at /sncapps/mcp-server/mcp/<server-name>,
+# over Streamable HTTP. The only supported flow is OAuth 2.0 authorization
+# code; Dynamic Client Registration is not supported, so an admin creates an
+# OAuth inbound integration (token format JWT) on the instance and stores its
+# client id and secret as the org's own client. The instance host and server
+# name are per customer. EE needs a default for an OAuth URL variable, so EE
+# does not receive this provider.
+schema: "connector-manifest/v1#provider"
+app: servicenow
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://{instanceHost}/sncapps/mcp-server/mcp/{serverName}
+  urlVariables:
+    instanceHost:
+      description: "Your ServiceNow instance host, one label before service-now.com, such as mycompany.service-now.com."
+      pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.service-now\.com$'
+      scope: org
+    serverName:
+      description: "The name of the MCP server on the instance, as shown in the MCP Server Console, such as sn_mcp_server_default."
+      pattern: '^[A-Za-z0-9_-]{1,100}$'
+      scope: org
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  help: "An admin must first create an OAuth inbound integration with token format JWT in the Machine Identity Console."
+  oauth2:
+    authorizeUrl: https://{instanceHost}/oauth_auth.do
+    tokenUrl: https://{instanceHost}/oauth_token.do
+    scopes: [useraccount]
+    pkce: false
+    tokenBody: form
+    clientAuth: basic
+    urlVariables:
+      instanceHost:
+        description: "Your ServiceNow instance host, one label before service-now.com, such as mycompany.service-now.com."
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.service-now\.com$'
+        scope: org
+    registration: [preregistered]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.servicenow.com/community/servicenow-otto-articles/quick-tutorial-mcp-client-to-servicenow-hrsd-mcp-server/ta-p/3589606
+    fetchedAt: 2026-11-20
+  - fact: transport.urlVariables.instanceHost
+    url: https://www.servicenow.com/community/servicenow-otto-articles/quick-tutorial-mcp-client-to-servicenow-hrsd-mcp-server/ta-p/3589606
+    fetchedAt: 2026-11-20
+  - fact: transport.urlVariables.serverName
+    url: https://www.servicenow.com/community/servicenow-otto-articles/quick-tutorial-mcp-client-to-servicenow-hrsd-mcp-server/ta-p/3589606
+    fetchedAt: 2026-11-20
+  - fact: transport.variant
+    url: https://www.servicenow.com/community/now-assist-articles/mcp-server-console-faq/ta-p/3550125
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://www.servicenow.com/community/now-assist-articles/mcp-server-console-faq/ta-p/3550125
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://www.servicenow.com/community/servicenow-otto-articles/quick-tutorial-mcp-client-to-servicenow-hrsd-mcp-server/ta-p/3589606
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://www.servicenow.com/community/servicenow-otto-articles/quick-tutorial-mcp-client-to-servicenow-hrsd-mcp-server/ta-p/3589606
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://www.servicenow.com/community/developer-advocate-blog/building-an-mcp-server-on-servicenow-and-connecting-claude-to-it/ba-p/3588171
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://www.servicenow.com/community/now-assist-articles/mcp-server-console-faq/ta-p/3550125
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.clientAuth
+    url: https://www.servicenow.com/community/servicenow-otto-articles/quick-tutorial-mcp-client-to-servicenow-hrsd-mcp-server/ta-p/3589606
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://www.servicenow.com/community/now-assist-articles/mcp-server-console-faq/ta-p/3550125
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude, oss: exclude }

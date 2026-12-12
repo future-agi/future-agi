@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "d-id"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/d-id/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "D-ID API key"
+      help: "API credential from your D-ID developer settings."
+      helpUrl: "https://docs.d-id.com/reference/api-overview"
+  verify:
+    tool: "list_talk_clips"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.d-id.com/reference/api-overview"
+    format: "openapi-3"
+    sha256: "375c26cc49cc4254c51ed71748826f4f392978d201edf81d5e703f2cf4737c23"
+    licence: "Vendor API specification at d-id.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.d-id.com/reference/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

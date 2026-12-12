@@ -105,3 +105,29 @@ class TestJinjaSpacedNames:
         assert out == "{% raw %}abc"
         with pytest.raises(run_prompt.PromptRenderLimitError):
             render_template(template, {"Field Name": "abcd"}, "jinja2")
+
+    def test_nested_large_range_loop_stops_cleanly(self):
+        template = (
+            "{% for i in range(100000) %}"
+            "{% for j in range(100000) %}{% endfor %}"
+            "{% endfor %}"
+        )
+        with pytest.raises(run_prompt.PromptRenderLimitError):
+            render_template(template, {}, "jinja2")
+
+    def test_nested_empty_loops_within_max_range_hit_iteration_budget(self):
+        template = (
+            "{% for i in range(500) %}{% for j in range(500) %}{% endfor %}{% endfor %}"
+        )
+        with pytest.raises(run_prompt.PromptRenderLimitError):
+            render_template(template, {}, "jinja2")
+
+    def test_render_wall_clock_budget_aborts_long_loop(self, monkeypatch):
+        monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_SECONDS", 0.0)
+        template = "{% for i in range(10) %}{{ i }}{% endfor %}"
+        with pytest.raises(run_prompt.PromptRenderLimitError):
+            render_template(template, {}, "jinja2")
+
+    def test_small_range_loop_renders_normally(self):
+        template = "{% for i in range(4) %}{{ i }}{% endfor %}"
+        assert render_template(template, {}, "jinja2") == "0123"

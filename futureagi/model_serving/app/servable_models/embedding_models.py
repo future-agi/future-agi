@@ -5,14 +5,14 @@ from io import BytesIO
 
 import librosa
 import numpy as np
-import requests
 import structlog
 import torch
-from app.servable_models import ModelServing
-from app.utils.utils import download_audio_from_url
 from PIL import Image
 from sentence_transformers import SentenceTransformer
 from transformers import AutoProcessor, CLIPModel, Wav2Vec2Model, Wav2Vec2Processor
+
+from app.servable_models import ModelServing
+from app.utils.utils import download_audio_from_url
 
 logger = structlog.get_logger(__name__)
 
@@ -89,14 +89,21 @@ class ImageEmbeddingModel(ModelServing):
                 except Exception as e:
                     logger.error(f"Error processing base64 image: {e}")
                     raise ValueError(f"Invalid base64 image: {e}")  # noqa: B904
-            # Handle image URL
+            # Handle image URL (public addresses only, IP-pinned, bounded size)
             elif data.startswith(("http://", "https://")):
                 try:
-                    response = requests.get(
-                        data, timeout=10, headers=_IMAGE_FETCH_HEADERS
+                    from app.utils.utils import (
+                        MAX_SERVING_IMAGE_BYTES,
+                        safe_download_media_bytes,
                     )
-                    response.raise_for_status()
-                    return Image.open(io.BytesIO(response.content))
+
+                    img_bytes, _ = safe_download_media_bytes(
+                        data,
+                        max_bytes=MAX_SERVING_IMAGE_BYTES,
+                        timeout=10,
+                        headers=_IMAGE_FETCH_HEADERS,
+                    )
+                    return Image.open(io.BytesIO(img_bytes))
                 except Exception as e:
                     logger.error(f"Error processing image URL: {e}")
                     raise ValueError(f"Failed to fetch image from URL: {e}") from e
@@ -234,15 +241,22 @@ class ImageTextEmbeddingModel(ModelServing):
                 except Exception as e:
                     logger.error(f"Error processing base64 image: {e}")
                     raise ValueError(f"Invalid base64 image: {e}")  # noqa: B904
-            # Handle image URL
+            # Handle image URL (public addresses only, IP-pinned, bounded size)
             elif data.startswith(("http://", "https://")):
                 try:
-                    response = requests.get(
-                        data, timeout=10, headers=_IMAGE_FETCH_HEADERS
+                    from app.utils.utils import (
+                        MAX_SERVING_IMAGE_BYTES,
+                        safe_download_media_bytes,
                     )
-                    response.raise_for_status()
+
+                    img_bytes, _ = safe_download_media_bytes(
+                        data,
+                        max_bytes=MAX_SERVING_IMAGE_BYTES,
+                        timeout=10,
+                        headers=_IMAGE_FETCH_HEADERS,
+                    )
                     return {
-                        "data": Image.open(io.BytesIO(response.content)),
+                        "data": Image.open(io.BytesIO(img_bytes)),
                         "type": "image",
                     }
                 except Exception as e:

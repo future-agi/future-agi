@@ -158,7 +158,7 @@ def _worker_plans() -> list[_QueuePlan]:
         plans.append(
             _QueuePlan(
                 "sql_workbench",
-                [],
+                get_workflows_for_queue("sql_workbench"),
                 get_activities_for_queue("sql_workbench"),
                 max_activities=2,
                 max_workflow_tasks=2,
@@ -219,7 +219,9 @@ def _publish_signer_fingerprint(plans: list[_QueuePlan]) -> None:
     start_fingerprint_publisher(ROLE_INGEST if polls_ingestion else ROLE_WORKER)
 
 
-def _worker_kwargs(client, plan: _QueuePlan, interceptor) -> dict:
+def _worker_kwargs(
+    client, plan: _QueuePlan, interceptor, pool: concurrent.futures.Executor
+) -> dict:
     from temporalio.worker import PollerBehaviorSimpleMaximum, UnsandboxedWorkflowRunner
 
     from tfc.management.commands.start_temporal_worker import _workflow_cache_kwargs
@@ -236,6 +238,7 @@ def _worker_kwargs(client, plan: _QueuePlan, interceptor) -> dict:
         "task_queue": plan.queue,
         "workflows": plan.workflows,
         "activities": plan.activities,
+        "activity_executor": pool,
         "workflow_runner": UnsandboxedWorkflowRunner(),
         # No workflow_task_executor: each Worker builds its own pool sized to
         # its workflow-task slots. A smaller shared pool makes activations
@@ -542,11 +545,26 @@ class EmbeddedTemporalWorker:
         self._set_state(connected=True)
         registered = await self._register_temporal_state(client)
         await _reload_dispatchers(client)
+        try:
+            from ee.usage.services.consumer_startup import (
+                ensure_usage_consumer_started_async,
+            )
+
+            await ensure_usage_consumer_started_async(client)
+        except Exception as exc:
+            logger.warning(
+                "billing_consumer_embedded_auto_start_failed",
+                error=str(exc),
+            )
         if self._shutdown.is_set():
             return
 
         plans = _worker_plans()
         _publish_signer_fingerprint(plans)
+        if any(plan.queue == "webhooks" for plan in plans):
+            from webhooks.temporal.boot import start_dispatchers_safely
+
+            await start_dispatchers_safely(client)
         pools: list[concurrent.futures.ThreadPoolExecutor] = []
         try:
             workers = []
@@ -557,7 +575,11 @@ class EmbeddedTemporalWorker:
                 )
                 pools.append(pool)
                 workers.append(
-                    Worker(**_worker_kwargs(client, plan, _activity_interceptor(pool)))
+                    Worker(
+                        **_worker_kwargs(
+                            client, plan, _activity_interceptor(pool), pool
+                        )
+                    )
                 )
             self._queues = [plan.queue for plan in plans]
             logger.info(

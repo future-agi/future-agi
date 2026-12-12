@@ -105,6 +105,12 @@ func Normalize(attrs pcommon.Map, profile *Profile, names ...string) {
 			attrs.PutStr("fi.usage.contribution", "none")
 			attrs.PutStr("fi.usage.scope", "turn")
 		}
+	} else {
+		// Honor OTel GenAI gen_ai.conversation.id as a generic session fallback
+		// when no named profile matches and session.id is absent or empty.
+		if session := String(attrs, "gen_ai.conversation.id"); String(attrs, "session.id") == "" && len(session) > 0 && len(session) <= 4096 {
+			attrs.PutStr("session.id", session)
+		}
 	}
 	if !NonAdditive(attrs) {
 		return

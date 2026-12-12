@@ -104,24 +104,17 @@ class MCPConnectorUpdateRequestSerializer(StrictInputSerializer):
     auth_header_name = serializers.CharField(
         required=False, allow_blank=True, max_length=100
     )
-    auth_header_value = serializers.CharField(required=False, allow_blank=True)
+    auth_header_value = serializers.CharField(
+        required=False, allow_blank=True, write_only=True
+    )
+    oauth_client_id = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
+    # Blank or missing keeps the saved secret; null removes it.
+    oauth_client_secret = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, write_only=True
+    )
     is_active = serializers.BooleanField(required=False)
-
-    def validate_server_url(self, value):
-        from ee.falcon_ai.outbound import check_connector_url
-
-        try:
-            check_connector_url(value)
-        except ValueError as exc:
-            raise serializers.ValidationError(str(exc)) from None
-        return value
-
-    def validate_auth_header_name(self, value):
-        from ee.falcon_ai.outbound import HEADER_NOT_ALLOWED, header_name_allowed
-
-        if value and not header_name_allowed(value):
-            raise serializers.ValidationError(HEADER_NOT_ALLOWED)
-        return value
 
 
 class MCPConnectorDiscoverResponseSerializer(serializers.Serializer):

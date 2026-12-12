@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rcsb-pdb-mcp"
+version: "1.0.0"
+name: "RCSB PDB MCP"
+description: "Retrieve experimental 3D macromolecular X-ray and Cryo-EM structures via RCSB PDB MCP."
+vendor:
+  name: "RCSB Protein Data Bank"
+  domains:
+    - "rcsb.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "structural-biology"
+  - "biotech"
+  - "mcp"
+tags:
+  - "pdb"
+  - "protein-structures"
+  - "mmcif"
+  - "mcp"
+docsUrl: "https://data.rcsb.org/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://data.rcsb.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

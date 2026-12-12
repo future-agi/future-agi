@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "baremetrics"
+version: "1.0.0"
+name: "Baremetrics"
+description: "SaaS subscription metrics, forecasting, dunning recovery, and cancellation insight API."
+vendor:
+  name: "Baremetrics"
+  domains:
+    - "baremetrics.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "subscription-analytics"
+  - "saas-metrics"
+  - "finance"
+tags:
+  - "baremetrics"
+  - "mrr"
+  - "dunning"
+  - "cancellation-insights"
+docsUrl: "https://developers.baremetrics.com/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.baremetrics.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

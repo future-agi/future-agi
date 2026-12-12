@@ -11,6 +11,7 @@ import {
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ErrorState from "src/components/error-state";
 import { useAgentScanLogs } from "src/api/simulate-environments/sandboxLogs";
+import { normalizeSubfolder } from "src/api/simulate-environments/preflightPayload";
 import { LogsDrawer } from "src/sections/simulate/components/logs";
 import Field from "src/sections/simulate/environments/components/Field";
 import CodeEnvValues from "src/sections/simulate/environments/buildDrawer/forms/CodeEnvValues";
@@ -285,8 +286,17 @@ FoundAgents.propTypes = {
   onRetry: PropTypes.func,
 };
 
-/** A folder the scan missed, named by hand. */
-export function ManualAgent({ subfolder, onSubfolder, onBack, error = null }) {
+/** A folder the scan missed, named by hand, and the file that starts it. */
+export function ManualAgent({
+  subfolder,
+  onSubfolder,
+  onBack,
+  error = null,
+  entry = "",
+  onEntry,
+  entryError = null,
+}) {
+  const folder = normalizeSubfolder(subfolder);
   return (
     <Stack spacing={1}>
       <Field
@@ -298,6 +308,17 @@ export function ManualAgent({ subfolder, onSubfolder, onBack, error = null }) {
         helper="Relative to the repository root."
         error={error}
       />
+      {onEntry && (
+        <Field
+          label="Entry file"
+          mono
+          placeholder={folder ? `${folder}/main.py` : "main.py"}
+          value={entry}
+          onChange={onEntry}
+          helper="Optional. The file that starts the agent, relative to the repository root."
+          error={entryError}
+        />
+      )}
       <TextLink onClick={onBack} sx={{ alignSelf: "flex-start" }}>
         Back to the agents we found
       </TextLink>
@@ -309,6 +330,9 @@ ManualAgent.propTypes = {
   onSubfolder: PropTypes.func.isRequired,
   onBack: PropTypes.func.isRequired,
   error: PropTypes.node,
+  entry: PropTypes.string,
+  onEntry: PropTypes.func,
+  entryError: PropTypes.node,
 };
 
 /**
@@ -322,6 +346,8 @@ export function AgentDetails({
   requiredEnvNames = [],
   missingEnvNames = [],
   rejectedEnvNames = [],
+  choiceGroups = [],
+  requiredChoices = [],
   values,
   onValue,
   extra,
@@ -352,6 +378,8 @@ export function AgentDetails({
         requiredNames={requiredEnvNames}
         missingNames={missingEnvNames}
         rejectedNames={rejectedEnvNames}
+        choiceGroups={choiceGroups}
+        requiredChoices={requiredChoices}
         values={values}
         onValues={onValues}
         extra={extra}
@@ -370,6 +398,8 @@ AgentDetails.propTypes = {
   requiredEnvNames: PropTypes.arrayOf(PropTypes.string),
   missingEnvNames: PropTypes.arrayOf(PropTypes.string),
   rejectedEnvNames: PropTypes.arrayOf(PropTypes.string),
+  choiceGroups: PropTypes.array,
+  requiredChoices: PropTypes.array,
   values: PropTypes.object.isRequired,
   onValue: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,

@@ -45,7 +45,7 @@ func messagesKeyServer(t *testing.T) (*Server, *dialectUpstream, func() []byte) 
 	}
 }
 
-func postMessages(srv *Server, path, body string) *httptest.ResponseRecorder {
+func postRepeatedKeyMessages(srv *Server, path, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-version", "2023-06-01")
@@ -103,7 +103,7 @@ func TestMessagesRefusesRepeatedKeys(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(fmt.Sprintf("stream=%v/%s", stream, tc.name), func(t *testing.T) {
 				body := fmt.Sprintf(`{"model":%q,"max_tokens":16,"stream":%v,`, tc.model, stream) + tc.rest
-				w := postMessages(srv, "/v1/messages", body)
+				w := postRepeatedKeyMessages(srv, "/v1/messages", body)
 				got := decodeAnthropicError(t, w.Body.String())
 				if w.Code != http.StatusBadRequest || got.Error.Type != "invalid_request_error" || !strings.Contains(got.Error.Message, "repeats the JSON key") {
 					t.Fatalf("status %d, error %s %q; want 400 invalid_request_error for a repeated key", w.Code, got.Error.Type, got.Error.Message)
@@ -127,7 +127,7 @@ func TestMessagesCountTokensRefusesRepeatedKeys(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _, forwarded := messagesKeyServer(t)
-			w := postMessages(srv, "/v1/messages/count_tokens", tc.body)
+			w := postRepeatedKeyMessages(srv, "/v1/messages/count_tokens", tc.body)
 			got := decodeAnthropicError(t, w.Body.String())
 			if w.Code != http.StatusBadRequest || got.Error.Type != "invalid_request_error" || !strings.Contains(got.Error.Message, "repeats the JSON key") {
 				t.Fatalf("status %d, error %s %q; want 400 invalid_request_error for a repeated key", w.Code, got.Error.Type, got.Error.Message)
@@ -162,7 +162,7 @@ func TestMessagesForwardsUniqueKeyBodyAsSent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _, forwarded := messagesKeyServer(t)
 			body := tc.head + tail
-			w := postMessages(srv, tc.path, body)
+			w := postRepeatedKeyMessages(srv, tc.path, body)
 			if w.Code != http.StatusOK {
 				t.Fatalf("status %d; want 200: %s", w.Code, w.Body.String())
 			}
@@ -170,7 +170,7 @@ func TestMessagesForwardsUniqueKeyBodyAsSent(t *testing.T) {
 				t.Fatalf("upstream got a different body:\n%s\nwant:\n%s", got, body)
 			}
 			repeated := tc.head + `"Metadata": {"user_id": "u-2"},` + tail
-			checkMessagesBodyRefusal(t, postMessages(srv, tc.path, repeated), "repeated_json_key", "request repeats the JSON key metadata")
+			checkMessagesBodyRefusal(t, postRepeatedKeyMessages(srv, tc.path, repeated), "repeated_json_key", "request repeats the JSON key metadata")
 			if got := forwarded(); !bytes.Equal(got, []byte(body)) {
 				t.Fatalf("upstream got a body for a refused request:\n%s", got)
 			}
@@ -203,7 +203,7 @@ func TestMessagesBodyRefusalMessages(t *testing.T) {
 	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
 		for _, tc := range messagesBodyRefusalCases {
 			t.Run(path+"/"+tc.name, func(t *testing.T) {
-				checkMessagesBodyRefusal(t, postMessages(srv, path, tc.body), tc.code, tc.message)
+				checkMessagesBodyRefusal(t, postRepeatedKeyMessages(srv, path, tc.body), tc.code, tc.message)
 				if n := up.served(); n != 0 || forwarded() != nil {
 					t.Fatalf("upstream called %d times; want none for a refused body", n)
 				}
@@ -222,11 +222,11 @@ func TestMessagesRefusesRepeatedKeyBeforeModelLookup(t *testing.T) {
 	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
 		t.Run(path, func(t *testing.T) {
 			// Control: with a clean body the model is not found.
-			w := postMessages(srv, path, clean)
+			w := postRepeatedKeyMessages(srv, path, clean)
 			if w.Code < http.StatusBadRequest || w.Code == http.StatusBadRequest || strings.Contains(w.Body.String(), "repeats the JSON key") {
 				t.Fatalf("clean body to an unmapped model: status %d; want the model's own error: %s", w.Code, w.Body.String())
 			}
-			checkMessagesBodyRefusal(t, postMessages(srv, path, repeat), "repeated_json_key", "request repeats the JSON key messages[0].content")
+			checkMessagesBodyRefusal(t, postRepeatedKeyMessages(srv, path, repeat), "repeated_json_key", "request repeats the JSON key messages[0].content")
 			if n := up.served(); n != 0 || forwarded() != nil {
 				t.Fatalf("upstream called %d times; want none", n)
 			}

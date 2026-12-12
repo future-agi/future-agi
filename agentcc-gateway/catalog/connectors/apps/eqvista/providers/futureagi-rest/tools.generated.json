@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://eqvista.com/help-center/",
+    "sha256": "14469722e53c2e625c0d34ec5fd75f2ab5f9023734e171999b07bef0fd0168a8"
+  },
+  "tools": [
+    {
+      "name": "list_eqv_shareholders",
+      "title": "List Eqvista Equity eqv shareholders",
+      "description": "Retrieve a paginated list of eqv shareholders from Eqvista Equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shareholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "founder/employee/investor"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eqv shareholders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eqv_shareholder",
+      "title": "Get Eqvista Equity eqv shareholder",
+      "description": "Fetch full details for one Eqvista Equity eqv shareholder by eqv_shareholder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shareholders/{eqv_shareholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "founder/employee/investor"
+          },
+          "eqv_shareholder_id": {
+            "type": "string",
+            "description": "Eqvista Equity eqv shareholder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "eqv_shareholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eqv_shareholder",
+      "title": "Create Eqvista Equity eqv shareholder",
+      "description": "Create a new eqv shareholder record in Eqvista Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shareholders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "founder/employee/investor"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Shareholder legal name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shareholder email"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "individual or company"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "full_name",
+          "email",
+          "entity_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eqv_shareholder",
+      "title": "Delete Eqvista Equity eqv shareholder",
+      "description": "Permanently delete a eqv shareholder from Eqvista Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/shareholders/{eqv_shareholder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "description": "founder/employee/investor"
+          },
+          "eqv_shareholder_id": {
+            "type": "string",
+            "description": "Eqvista Equity eqv shareholder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "eqv_shareholder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eqv_option_grants",
+      "title": "List Eqvista Equity eqv option grants",
+      "description": "Retrieve a paginated list of eqv option grants from Eqvista Equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/option-grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "outstanding/exercised/forfeited"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eqv option grants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eqv_option_grant",
+      "title": "Get Eqvista Equity eqv option grant",
+      "description": "Fetch full details for one Eqvista Equity eqv option grant by eqv_option_grant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/option-grants/{eqv_option_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "outstanding/exercised/forfeited"
+          },
+          "eqv_option_grant_id": {
+            "type": "string",
+            "description": "Eqvista Equity eqv option grant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "eqv_option_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eqv_option_grant",
+      "title": "Create Eqvista Equity eqv option grant",
+      "description": "Create a new eqv option grant record in Eqvista Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/option-grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "outstanding/exercised/forfeited"
+          },
+          "shareholder_id": {
+            "type": "string",
+            "description": "Grantee UUID"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Option share count"
+          },
+          "strike_price": {
+            "type": "number",
+            "description": "Exercise price USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "shareholder_id",
+          "quantity",
+          "strike_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eqv_option_grant",
+      "title": "Update Eqvista Equity eqv option grant",
+      "description": "Update fields on an existing Eqvista Equity eqv option grant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/option-grants/{eqv_option_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "outstanding/exercised/forfeited"
+          },
+          "eqv_option_grant_id": {
+            "type": "string",
+            "description": "Eqvista Equity eqv option grant identifier"
+          },
+          "shareholder_id": {
+            "type": "string",
+            "description": "Grantee UUID"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Option share count"
+          },
+          "strike_price": {
+            "type": "number",
+            "description": "Exercise price USD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "eqv_option_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eqv_share_certs",
+      "title": "List Eqvista Equity eqv share certs",
+      "description": "Retrieve a paginated list of eqv share certs from Eqvista Equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "issued/transferred/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eqv share certs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eqv_share_cert",
+      "title": "Get Eqvista Equity eqv share cert",
+      "description": "Fetch full details for one Eqvista Equity eqv share cert by eqv_share_cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/certificates/{eqv_share_cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "issued/transferred/canceled"
+          },
+          "eqv_share_cert_id": {
+            "type": "string",
+            "description": "Eqvista Equity eqv share cert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "eqv_share_cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eqv_share_cert",
+      "title": "Create Eqvista Equity eqv share cert",
+      "description": "Create a new eqv share cert record in Eqvista Equity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "issued/transferred/canceled"
+          },
+          "shareholder_id": {
+            "type": "string",
+            "description": "Holder UUID"
+          },
+          "share_class_id": {
+            "type": "string",
+            "description": "Share class UUID"
+          },
+          "shares": {
+            "type": "integer",
+            "description": "Issued share count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "shareholder_id",
+          "share_class_id",
+          "shares"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eqv_share_cert",
+      "title": "Update Eqvista Equity eqv share cert",
+      "description": "Update fields on an existing Eqvista Equity eqv share cert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/certificates/{eqv_share_cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "issued/transferred/canceled"
+          },
+          "eqv_share_cert_id": {
+            "type": "string",
+            "description": "Eqvista Equity eqv share cert identifier"
+          },
+          "shareholder_id": {
+            "type": "string",
+            "description": "Holder UUID"
+          },
+          "share_class_id": {
+            "type": "string",
+            "description": "Share class UUID"
+          },
+          "shares": {
+            "type": "integer",
+            "description": "Issued share count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "eqv_share_cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eqv_valuations",
+      "title": "List Eqvista Equity eqv valuations",
+      "description": "Retrieve a paginated list of eqv valuations from Eqvista Equity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/valuations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "completed/in_progress"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eqv valuations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eqv_valuation",
+      "title": "Get Eqvista Equity eqv valuation",
+      "description": "Fetch full details for one Eqvista Equity eqv valuation by eqv_valuation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/valuations/{eqv_valuation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "completed/in_progress"
+          },
+          "eqv_valuation_id": {
+            "type": "string",
+            "description": "Eqvista Equity eqv valuation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "eqv_valuation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_eqv_valuations",
+      "title": "Search Eqvista Equity eqv valuations",
+      "description": "Search and filter Eqvista Equity eqv valuations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/valuations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "completed/in_progress"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for eqv valuations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_eqv_grant",
+      "title": "Cancel Eqvista Option Grant",
+      "description": "Forfeit unvested option shares following stakeholder separation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/option-grants/{grant_id}/forfeit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Option grant UUID"
+          },
+          "effective_date": {
+            "type": "string",
+            "description": "ISO date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com",
+        "required": [
+          "grant_id",
+          "effective_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_eqv_captable",
+      "title": "Export Eqvista Cap Table",
+      "description": "Retrieve fully diluted ownership breakdown across share classes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/captable/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "description": "Snapshot date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.eqvista.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

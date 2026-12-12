@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "nx-cloud-mcp"
+version: "1.0.0"
+name: "Nx Cloud Monorepo MCP"
+description: "Remote MCP server for Nx Cloud monorepo project graphs, CI self-healing, and task cache stats."
+vendor:
+  name: "Nrwl"
+  domains:
+    - "nx.app"
+    - "nx.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "build-systems"
+  - "monorepo"
+  - "mcp"
+tags:
+  - "nx"
+  - "monorepo"
+  - "dte"
+  - "mcp"
+docsUrl: "https://nx.dev/features/enhance-AI"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://nx.dev/features/enhance-AI"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

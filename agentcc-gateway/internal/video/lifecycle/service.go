@@ -96,7 +96,14 @@ func api(status int, code string) *models.APIError {
 	if status == 429 {
 		typ = models.ErrTypeRateLimit
 	}
-	return &models.APIError{Status: status, Type: typ, Code: code, Message: strings.ReplaceAll(code, "_", " ")}
+	msg := strings.ReplaceAll(code, "_", " ")
+	if code == "budget_exceeded" {
+		// A budget block, as the chat route's: type insufficient_quota, no
+		// Retry-After, and a message that says what to do.
+		typ = models.ErrTypeInsufficientQuota
+		msg = "Budget exceeded for this video request. Raise the limit in Gateway > Budgets or wait for the period to reset."
+	}
+	return &models.APIError{Status: status, Type: typ, Code: code, Message: msg}
 }
 
 // APIError exposes safe fixed messages, never provider bodies, URLs or credentials.

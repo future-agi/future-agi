@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mews-pms"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mews-pms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Mews Hospitality API key"
+      help: "API credential from your Mews Hospitality developer settings."
+      helpUrl: "https://mews-systems.gitbook.io/connector-api"
+  verify:
+    tool: "list_mews_reservations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://mews-systems.gitbook.io/connector-api"
+    format: "openapi-3"
+    sha256: "9d05b510aa118c1b39c7bea7383454bd50679a32dae05da8de49dc7cda4e183b"
+    licence: "Vendor API specification at mews.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://mews-systems.gitbook.io/connector-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

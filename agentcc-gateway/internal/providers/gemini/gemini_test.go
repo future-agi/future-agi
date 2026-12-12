@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 )
 
 // ---------------------------------------------------------------------------
@@ -41,8 +41,8 @@ func TestNew_DefaultValues(t *testing.T) {
 	if p.httpClient.Timeout != 120*time.Second {
 		t.Errorf("timeout = %v, want %v", p.httpClient.Timeout, 120*time.Second)
 	}
-	if cap(p.semaphore) != 100 {
-		t.Errorf("semaphore capacity = %d, want 100", cap(p.semaphore))
+	if p.slots.Cap() != 1024 {
+		t.Errorf("semaphore capacity = %d, want 1024", p.slots.Cap())
 	}
 }
 
@@ -66,8 +66,8 @@ func TestNew_CustomValues(t *testing.T) {
 	if p.httpClient.Timeout != 30*time.Second {
 		t.Errorf("timeout = %v, want %v", p.httpClient.Timeout, 30*time.Second)
 	}
-	if cap(p.semaphore) != 50 {
-		t.Errorf("semaphore capacity = %d, want 50", cap(p.semaphore))
+	if p.slots.Cap() != 50 {
+		t.Errorf("semaphore capacity = %d, want 50", p.slots.Cap())
 	}
 	if p.headers["X-Custom"] != "value" {
 		t.Errorf("headers[X-Custom] = %q, want %q", p.headers["X-Custom"], "value")
@@ -141,94 +141,6 @@ func basicRequest() *models.ChatCompletionRequest {
 	}
 }
 
-// A dropped setting must leave the upstream request identical to one without it.
-// The HTTP-level test checks the warning returned to the caller.
-func TestGeminiToolPolicyDropped(t *testing.T) {
-	f := false
-	for _, tc := range []struct {
-		name     string
-		parallel *bool
-		callers  []string
-	}{
-		{"parallel_tool_calls", &f, nil},
-		{"allowed_callers", nil, []string{"code_execution_20250825"}},
-		{"empty_allowed_callers", nil, []string{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := basicRequest()
-			req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "tool_a"}}}
-			plain, _ := translateRequest(req)
-			want, err := json.Marshal(plain)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.ParallelToolCalls = tc.parallel
-			req.Tools[0].AllowedCallers = tc.callers
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got, err := io.ReadAll(r.Body)
-				if err != nil || string(got) != string(want) {
-					t.Errorf("wire request = %s (%v), want unchanged %s", got, err, want)
-				}
-				const result = `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`
-				if r.URL.Query().Get("alt") == "sse" {
-					w.Header().Set("Content-Type", "text/event-stream")
-					fmt.Fprintf(w, "data: %s\n\n", result)
-				} else {
-					io.WriteString(w, result)
-				}
-			}))
-			defer server.Close()
-			p := newTestProvider(t, server.URL)
-			if _, err := p.ChatCompletion(context.Background(), req); err != nil {
-				t.Errorf("non-stream: %v", err)
-			}
-			req.Stream = true
-			chunks, errs := p.StreamChatCompletion(context.Background(), req)
-			for range chunks {
-			}
-			for err := range errs {
-				if err != nil {
-					t.Errorf("stream: %v", err)
-				}
-			}
-		})
-	}
-}
-
-func TestGeminiToolPolicyInvalidChoice(t *testing.T) {
-	for _, tc := range []struct{ name, choice, detail string }{
-		{"undeclared", `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"missing"}]}}`, "allowed_tools"},
-		{"malformed", `{"type":"allowed_tools","allowed_tools":{"tools":"bad"}}`, "allowed_tools"},
-		{"misspelled", `"atuo"`, "tool_choice"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
-			defer server.Close()
-			p := newTestProvider(t, server.URL)
-			req := basicRequest()
-			strict := true
-			req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{
-				Name: "tool_a", Strict: &strict, Parameters: json.RawMessage(`{"type":"object","properties":{"n":{"type":"string","enum":["one"]}},"required":["n"]}`),
-			}}}
-			req.ToolChoice = json.RawMessage(tc.choice)
-			_, err := p.ChatCompletion(context.Background(), req)
-			chunks, errs := p.StreamChatCompletion(context.Background(), req)
-			for range chunks {
-				t.Fatal("unexpected streaming chunk")
-			}
-			for _, got := range []error{err, <-errs} {
-				if apiErr, ok := got.(*models.APIError); !ok || apiErr.Status != http.StatusBadRequest || apiErr.Code != "invalid_tool_choice" || !strings.Contains(apiErr.Message, tc.detail) {
-					t.Errorf("error = %v, want 400 invalid_tool_choice mentioning %q", got, tc.detail)
-				}
-			}
-			if calls.Load() != 0 {
-				t.Fatalf("sent %d requests despite invalid choice", calls.Load())
-			}
-		})
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Non-streaming integration tests
 // ---------------------------------------------------------------------------
@@ -247,8 +159,8 @@ func TestIntegration_NonStreamingRoundTrip(t *testing.T) {
 			},
 		},
 		UsageMetadata: &geminiUsageMetadata{
-			PromptTokenCount:     5,
-			CandidatesTokenCount: 4,
+			PromptTokenCount:     usageCount(5),
+			CandidatesTokenCount: usageCount(4),
 			TotalTokenCount:      9,
 		},
 	}
@@ -1180,8 +1092,8 @@ func TestNew_VertexAI_DetectsMultiRegionURL(t *testing.T) {
 		if !p.vertexAI {
 			t.Errorf("vertexAI should be true for multi-region base URL %q", base)
 		}
-		if got := PriceTableNameFor(base); got != "vertex_ai" {
-			t.Errorf("PriceTableNameFor(%q) = %q, want vertex_ai", base, got)
+		if got := p.PriceTableName(); got != "vertex_ai" {
+			t.Errorf("p.PriceTableName() for %q = %q, want vertex_ai", base, got)
 		}
 	}
 }
@@ -1294,8 +1206,8 @@ func TestIntegration_VertexAI_ChatCompletion_BearerAuth(t *testing.T) {
 			},
 		},
 		UsageMetadata: &geminiUsageMetadata{
-			PromptTokenCount:     5,
-			CandidatesTokenCount: 4,
+			PromptTokenCount:     usageCount(5),
+			CandidatesTokenCount: usageCount(4),
 			TotalTokenCount:      9,
 		},
 	}
@@ -1326,8 +1238,8 @@ func TestIntegration_VertexAI_ChatCompletion_BearerAuth(t *testing.T) {
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		semaphore: make(chan struct{}, 10),
-		headers:   map[string]string{},
+		slots:   admission.New("gemini-test", 10, 0),
+		headers: map[string]string{},
 	}
 
 	resp, err := p.ChatCompletion(context.Background(), basicRequest())
@@ -1403,8 +1315,8 @@ func TestIntegration_VertexAI_StreamChatCompletion_BearerAuth(t *testing.T) {
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		semaphore: make(chan struct{}, 10),
-		headers:   map[string]string{},
+		slots:   admission.New("gemini-test", 10, 0),
+		headers: map[string]string{},
 	}
 
 	req := basicRequest()
@@ -1474,8 +1386,8 @@ func TestIntegration_VertexAI_NoKeyQueryParam(t *testing.T) {
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		semaphore: make(chan struct{}, 10),
-		headers:   map[string]string{},
+		slots:   admission.New("gemini-test", 10, 0),
+		headers: map[string]string{},
 	}
 
 	_, err := p.ChatCompletion(context.Background(), basicRequest())

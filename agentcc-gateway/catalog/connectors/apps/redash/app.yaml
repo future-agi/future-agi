@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "redash"
+version: "1.0.0"
+name: "Redash"
+description: "Lightweight SQL query dashboards, scheduled refreshes, and threshold alerts."
+vendor:
+  name: "Redash"
+  domains:
+    - "redash.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "bi"
+  - "sql-dashboards"
+  - "alerting"
+tags:
+  - "redash"
+  - "sql"
+  - "visualizations"
+  - "alerts"
+docsUrl: "https://redash.io/help"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://redash.io/help"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

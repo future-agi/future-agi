@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.osano.com/",
+    "sha256": "3f83d7537645afaa6bd8fe3fe8c36fa5b85213b9e51324daeda04883fb53b400"
+  },
+  "tools": [
+    {
+      "name": "list_osano_dsars",
+      "title": "List Osano osano dsars",
+      "description": "Retrieve a paginated list of osano dsars from Osano.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dsar/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_REVIEW/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum osano dsars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_osano_dsar",
+      "title": "Get Osano osano dsar",
+      "description": "Fetch full details for one Osano osano dsar by osano_dsar_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dsar/requests/{osano_dsar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_REVIEW/CLOSED"
+          },
+          "osano_dsar_id": {
+            "type": "string",
+            "description": "Osano osano dsar identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "osano_dsar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_osano_dsar",
+      "title": "Create Osano osano dsar",
+      "description": "Create a new osano dsar record in Osano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dsar/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_REVIEW/CLOSED"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "ACCESS/DELETE/DO_NOT_SELL"
+          },
+          "email": {
+            "type": "string",
+            "description": "Consumer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "request_type",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_osano_dsar",
+      "title": "Update Osano osano dsar",
+      "description": "Update fields on an existing Osano osano dsar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/dsar/requests/{osano_dsar_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/IN_REVIEW/CLOSED"
+          },
+          "osano_dsar_id": {
+            "type": "string",
+            "description": "Osano osano dsar identifier"
+          },
+          "request_type": {
+            "type": "string",
+            "description": "ACCESS/DELETE/DO_NOT_SELL"
+          },
+          "email": {
+            "type": "string",
+            "description": "Consumer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "osano_dsar_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_osano_vendors",
+      "title": "List Osano osano vendors",
+      "description": "Retrieve a paginated list of osano vendors from Osano.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "integer",
+            "description": "Privacy score filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum osano vendors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_osano_vendor",
+      "title": "Get Osano osano vendor",
+      "description": "Fetch full details for one Osano osano vendor by osano_vendor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors/{osano_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "integer",
+            "description": "Privacy score filter"
+          },
+          "osano_vendor_id": {
+            "type": "string",
+            "description": "Osano osano vendor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "osano_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_osano_vendor",
+      "title": "Create Osano osano vendor",
+      "description": "Create a new osano vendor record in Osano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vendors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "integer",
+            "description": "Privacy score filter"
+          },
+          "vendor_name": {
+            "type": "string",
+            "description": "Subprocessor name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Vendor domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "vendor_name",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_osano_vendor",
+      "title": "Delete Osano osano vendor",
+      "description": "Permanently delete a osano vendor from Osano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/vendors/{osano_vendor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_score": {
+            "type": "integer",
+            "description": "Privacy score filter"
+          },
+          "osano_vendor_id": {
+            "type": "string",
+            "description": "Osano osano vendor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "osano_vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_osano_assessments",
+      "title": "List Osano osano assessments",
+      "description": "Retrieve a paginated list of osano assessments from Osano.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assessments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/IN_PROGRESS/APPROVED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum osano assessments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_osano_assessment",
+      "title": "Get Osano osano assessment",
+      "description": "Fetch full details for one Osano osano assessment by osano_assessment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assessments/{osano_assessment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/IN_PROGRESS/APPROVED"
+          },
+          "osano_assessment_id": {
+            "type": "string",
+            "description": "Osano osano assessment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "osano_assessment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_osano_assessment",
+      "title": "Create Osano osano assessment",
+      "description": "Create a new osano assessment record in Osano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assessments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/IN_PROGRESS/APPROVED"
+          },
+          "title": {
+            "type": "string",
+            "description": "DPIA assessment title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "title",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_osano_assessment",
+      "title": "Update Osano osano assessment",
+      "description": "Update fields on an existing Osano osano assessment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/assessments/{osano_assessment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/IN_PROGRESS/APPROVED"
+          },
+          "osano_assessment_id": {
+            "type": "string",
+            "description": "Osano osano assessment identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "DPIA assessment title"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Template UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "osano_assessment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_osano_consent_logs",
+      "title": "List Osano osano consent logs",
+      "description": "Retrieve a paginated list of osano consent logs from Osano.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/consents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum osano consent logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_osano_consent_log",
+      "title": "Get Osano osano consent log",
+      "description": "Fetch full details for one Osano osano consent log by osano_consent_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/consents/{osano_consent_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "osano_consent_log_id": {
+            "type": "string",
+            "description": "Osano osano consent log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "osano_consent_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_osano_consent_logs",
+      "title": "Search Osano osano consent logs",
+      "description": "Search and filter Osano osano consent logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/consents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jurisdiction": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for osano consent logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_osano_unified_consent",
+      "title": "Log Osano Unified Consent",
+      "description": "Persist verified opt-in/opt-out consent record to Osano ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/consents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject_id": {
+            "type": "string",
+            "description": "Data subject ID"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Purpose accept/deny entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "subject_id",
+          "actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_osano_vendor_score",
+      "title": "Fetch Osano Vendor Privacy Rating",
+      "description": "Retrieve Osano privacy score and recent policy change alerts for a vendor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vendors/{vendor_id}/score"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vendor_id": {
+            "type": "string",
+            "description": "Osano vendor UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.osano.com",
+        "required": [
+          "vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

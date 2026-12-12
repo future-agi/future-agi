@@ -85,6 +85,7 @@ vi.mock(
 );
 
 const agentDetail = { current: null, isLoading: false };
+const versionValues = { current: undefined };
 const savedVersions = {};
 const mockChangeVersion = vi.fn();
 const mockPreflightArgs = vi.fn();
@@ -102,6 +103,7 @@ vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
     data: enabled ? agentDetail.current : undefined,
     isLoading: enabled ? agentDetail.isLoading : false,
   }),
+  useAgentVersionValues: () => ({ data: versionValues.current }),
   useChangeVersion: () => ({ mutate: mockChangeVersion, isPending: false }),
   useRetryVersion: () => ({ mutate: mockRetry, isPending: false }),
   useBuildPreflight: (...args) => {
@@ -177,6 +179,7 @@ beforeEach(() => {
   mockRetry.mockReset();
   agentDetail.current = null;
   agentDetail.isLoading = false;
+  versionValues.current = undefined;
   preflight.byVersion = {};
   pickedVersions.current = [];
   mintKey.mockClear();
@@ -770,6 +773,60 @@ describe("BuildEnvironmentDialog", () => {
     expect(screen.getByRole("button", { name: "Build anyway" })).toBeEnabled();
   });
 
+  it("lists a missing one-of group and still offers Build anyway", async () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        missing: ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+        checks: [],
+      },
+    };
+    versionValues.current = {
+      missingRequiredChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+    };
+    renderDialog();
+
+    const form = await screen.findByTestId("agent-keys-form");
+    const group = within(form).getByTestId(
+      "agent-key-choice-AGENTCC_API_KEY-OPENAI_API_KEY",
+    );
+    expect(
+      within(group).getByText("One of AGENTCC_API_KEY or OPENAI_API_KEY"),
+    ).toBeInTheDocument();
+    expect(within(group).getByText("Missing")).toBeInTheDocument();
+    expect(within(form).queryByTestId("agent-key-AGENTCC_API_KEY")).toBeNull();
+    expect(within(form).queryByTestId("agent-key-OPENAI_API_KEY")).toBeNull();
+    expect(screen.getByRole("button", { name: "Build anyway" })).toBeEnabled();
+
+    const save = within(form).getByRole("button", {
+      name: "Save to the agent and continue",
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(within(group).getByLabelText("OPENAI_API_KEY"), {
+      target: { value: "sk-one" },
+    });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(mockChangeVersion.mock.calls[0][0]).toEqual({
+      kind: "credentials",
+      secret_values: { OPENAI_API_KEY: "sk-one" },
+    });
+  });
+
+  it("warns of a missing one-of group when the keys form is not shown", () => {
+    auth.role = "Viewer";
+    preflight.current = { data: { ok: true, checks: [] } };
+    versionValues.current = {
+      missingRequiredChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+    };
+    renderDialog();
+
+    expect(screen.queryByTestId("agent-keys-form")).toBeNull();
+    expect(screen.getByTestId("build-env-missing-choices")).toHaveTextContent(
+      "One of AGENTCC_API_KEY or OPENAI_API_KEY",
+    );
+  });
+
   it("asks a phone agent for no tracing project and lets it build", () => {
     preflight.current = { data: { ok: true, checks: [] } };
     renderDialog(vi.fn(), { ...AGENT, source: "phone", observeProject: null });
@@ -1018,6 +1075,104 @@ describe("BuildEnvironmentDialog", () => {
     await expectSubmitTooltip("Replace the rejected keys first");
   });
 
+  const refusedAtBuild = {
+    error: "agent_preflight_failed",
+    preflight_report: { missing: [], invalid: [KEY], checks: [] },
+    agent_definition_id: "a1",
+  };
+
+  const saveNewKey = async () => {
+    const form = await screen.findByTestId("agent-keys-form");
+    fireEvent.change(within(form).getByLabelText(KEY), {
+      target: { value: "sk-new" },
+    });
+    fireEvent.click(
+      within(form).getByRole("button", {
+        name: "Save to the agent and continue",
+      }),
+    );
+    await act(async () =>
+      mockChangeVersion.mock.calls[0][1].onSuccess({ version: { id: "v2" } }),
+    );
+  };
+
+  it("sends the build again on the saved version once keys refused at build are replaced", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mintKey
+      .mockReturnValueOnce("key-open")
+      .mockReturnValueOnce("key-refused")
+      .mockReturnValueOnce("key-saved");
+    mockCreateJob
+      .mockRejectedValueOnce(refusedAtBuild)
+      .mockResolvedValueOnce({ job: { job_id: "job-held" } });
+    const onClose = renderDialog();
+    fireEvent.click(buildButton());
+
+    await saveNewKey();
+
+    await waitFor(() => expect(mockCreateJob).toHaveBeenCalledTimes(2));
+    const [first, firstKey] = mockCreateJob.mock.calls[0];
+    const [again, againKey] = mockCreateJob.mock.calls[1];
+    expect(again.metadata).toEqual({
+      ...first.metadata,
+      agent_version_id: "v2",
+    });
+    expect(again.scenario_count).toBe(first.scenario_count);
+    expect(again.source).toEqual(first.source);
+    expect(first).not.toHaveProperty("hold_until_checked");
+    expect(again.hold_until_checked).toBe(true);
+    expect(againKey).not.toBe(firstKey);
+    expect(againKey).toBe("key-saved");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mockNavigate.mock.calls[0][0]).toContain("job-held");
+  });
+
+  it("shows why the build on the saved version was refused and stays open", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockCreateJob.mockRejectedValueOnce(refusedAtBuild).mockRejectedValueOnce({
+      error: "version_not_ready",
+      message:
+        "This version is still being checked; wait a moment and try again.",
+    });
+    const onClose = renderDialog();
+    fireEvent.click(buildButton());
+
+    await saveNewKey();
+
+    expect(
+      await within(screen.getByRole("dialog")).findByRole("alert"),
+    ).toHaveTextContent("This version is still being checked");
+    expect(mockCreateJob).toHaveBeenCalledTimes(2);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mockPreflightArgs).toHaveBeenLastCalledWith("a1", "v2", {
+      enabled: true,
+    });
+  });
+
+  it("sends no build when values the preflight only warned of are saved", async () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        missing: [KEY],
+        checks: [
+          {
+            name: "values",
+            status: "warning",
+            message: `This version has no value for ${KEY}`,
+          },
+        ],
+      },
+      refetch: vi.fn(),
+    };
+    const onClose = renderDialog();
+
+    await saveNewKey();
+
+    expect(mockCreateJob).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("keeps Build disabled for a viewer with permission wording when preflight is ok", async () => {
     auth.role = "Viewer";
     preflight.current = { data: { ok: true, checks: [] } };
@@ -1248,6 +1403,62 @@ describe("BuildEnvironmentDialog", () => {
         name: "Re-run",
       }),
     ).toBeDisabled();
+  });
+
+  describe("refetching the preflight when a version's check settles", () => {
+    const withCheck = (status) => {
+      versionsPage.results = [
+        {
+          id: "v1",
+          version_number: 1,
+          version_name_display: "v1",
+          is_active: true,
+          preflight_status: status,
+          source: { kind: "github", repository: "acme/agent" },
+        },
+      ];
+      savedVersions["v1"] = {
+        id: "v1",
+        label: "v1",
+        isActive: true,
+        check: status,
+      };
+    };
+
+    const mountWith = (status) => {
+      const refetch = vi.fn();
+      preflight.current = { data: { ok: true, checks: [] }, refetch };
+      withCheck(status);
+      const client = new QueryClient();
+      const ui = () => (
+        <QueryClientProvider client={client}>
+          <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+        </QueryClientProvider>
+      );
+      const view = render(ui());
+      return { refetch, rerender: () => view.rerender(ui()) };
+    };
+
+    it("refetches once when the check goes from pending to passed", () => {
+      const { refetch, rerender } = mountWith("pending");
+      expect(refetch).not.toHaveBeenCalled();
+
+      withCheck("passed");
+      rerender();
+      expect(refetch).toHaveBeenCalledTimes(1);
+
+      rerender();
+      expect(refetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not refetch when the check was never pending", () => {
+      const { refetch, rerender } = mountWith("passed");
+
+      withCheck("failed");
+      rerender();
+      rerender();
+      expect(refetch).not.toHaveBeenCalled();
+    });
   });
 
   it("disables Build environment with a reading explanation when the agent is still being read", async () => {

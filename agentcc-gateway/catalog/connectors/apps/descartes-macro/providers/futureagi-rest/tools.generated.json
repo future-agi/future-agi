@@ -1,0 +1,569 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.descartes.com/",
+    "sha256": "dd7a6fa339eb228342bb69330f06b2cac7b1855eb99b527f20f3bdf4c1354652"
+  },
+  "tools": [
+    {
+      "name": "list_mp_orders",
+      "title": "List Descartes MacroPoint mp orders",
+      "description": "Retrieve a paginated list of mp orders from Descartes MacroPoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mp orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mp_order",
+      "title": "Get Descartes MacroPoint mp order",
+      "description": "Fetch full details for one Descartes MacroPoint mp order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Descartes MacroPoint mp order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mp_order",
+      "title": "Create Descartes MacroPoint mp order",
+      "description": "Create a new mp order record in Descartes MacroPoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_phone": {
+            "type": "string",
+            "description": "Carrier driver mobile number"
+          },
+          "stops": {
+            "type": "array",
+            "description": "Pickup and delivery stop coordinates",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "driver_phone",
+          "stops"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mp_order",
+      "title": "Update Descartes MacroPoint mp order",
+      "description": "Update fields on an existing Descartes MacroPoint mp order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1.0/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Descartes MacroPoint mp order identifier"
+          },
+          "driver_phone": {
+            "type": "string",
+            "description": "Carrier driver mobile number"
+          },
+          "stops": {
+            "type": "array",
+            "description": "Pickup and delivery stop coordinates",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mp_order",
+      "title": "Delete Descartes MacroPoint mp order",
+      "description": "Permanently delete a mp order from Descartes MacroPoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1.0/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Descartes MacroPoint mp order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_carrier_capacity",
+      "title": "List Descartes MacroPoint carrier capacity",
+      "description": "Retrieve a paginated list of carrier capacity from Descartes MacroPoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/capacity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum carrier capacity per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_carrier_capacity_lane",
+      "title": "Get Descartes MacroPoint carrier capacity lane",
+      "description": "Fetch full details for one Descartes MacroPoint carrier capacity lane by lane_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/capacity/{lane_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lane_id": {
+            "type": "string",
+            "description": "Descartes MacroPoint carrier capacity lane identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "lane_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_carrier_capacity",
+      "title": "Search Descartes MacroPoint carrier capacity",
+      "description": "Search and filter Descartes MacroPoint carrier capacity by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/capacity/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for carrier capacity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stop_events",
+      "title": "List Descartes MacroPoint stop events",
+      "description": "Retrieve a paginated list of stop events from Descartes MacroPoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/orders/{order_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "MacroPoint tracking order ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stop events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stop_event",
+      "title": "Get Descartes MacroPoint stop event",
+      "description": "Fetch full details for one Descartes MacroPoint stop event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/orders/{order_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "MacroPoint tracking order ID"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Descartes MacroPoint stop event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "order_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eld_links",
+      "title": "List Descartes MacroPoint eld links",
+      "description": "Retrieve a paginated list of eld links from Descartes MacroPoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/carriers/eld"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eld links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eld_link",
+      "title": "Get Descartes MacroPoint eld link",
+      "description": "Fetch full details for one Descartes MacroPoint eld link by carrier_mc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/carriers/eld/{carrier_mc}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_mc": {
+            "type": "string",
+            "description": "Descartes MacroPoint eld link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "carrier_mc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eld_link",
+      "title": "Create Descartes MacroPoint eld link",
+      "description": "Create a new eld link record in Descartes MacroPoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/carriers/eld"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dot_number": {
+            "type": "string",
+            "description": "FMCSA USDOT carrier number"
+          },
+          "eld_provider": {
+            "type": "string",
+            "description": "Samsara, Motive, or Omnitracs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "dot_number",
+          "eld_provider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eld_link",
+      "title": "Delete Descartes MacroPoint eld link",
+      "description": "Permanently delete a eld link from Descartes MacroPoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1.0/carriers/eld/{carrier_mc}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "carrier_mc": {
+            "type": "string",
+            "description": "Descartes MacroPoint eld link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "carrier_mc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_driver_ping",
+      "title": "Trigger MacroPoint location ping",
+      "description": "Request an on-demand GPS check-call update for an in-transit freight load.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1.0/orders/{order_id}/ping"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "MacroPoint order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_mp_eta_feed",
+      "title": "Fetch MacroPoint live ETA feed",
+      "description": "Retrieve calculated arrival ETAs and delay flags across active broker loads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1.0/orders/{order_id}/eta"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "MacroPoint order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.macropoint.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

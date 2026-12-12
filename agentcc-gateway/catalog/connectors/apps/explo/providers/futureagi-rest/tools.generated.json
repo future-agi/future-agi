@@ -1,0 +1,648 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.explo.co",
+    "sha256": "36988fd86b4a9514f089d1a270a4cf5be3d9547c73c770965449beddcf328ee8"
+  },
+  "tools": [
+    {
+      "name": "list_explo_customers",
+      "title": "List Explo explo customers",
+      "description": "Retrieve a paginated list of explo customers from Explo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum explo customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_explo_customer",
+      "title": "Get Explo explo customer",
+      "description": "Fetch full details for one Explo explo customer by explo_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{explo_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "explo_customer_id": {
+            "type": "string",
+            "description": "Explo explo customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "explo_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_explo_customer",
+      "title": "Create Explo explo customer",
+      "description": "Create a new explo customer record in Explo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "End-customer org name"
+          },
+          "provided_id": {
+            "type": "string",
+            "description": "External tenant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "name",
+          "provided_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_explo_customer",
+      "title": "Update Explo explo customer",
+      "description": "Update fields on an existing Explo explo customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{explo_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "explo_customer_id": {
+            "type": "string",
+            "description": "Explo explo customer identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "End-customer org name"
+          },
+          "provided_id": {
+            "type": "string",
+            "description": "External tenant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "explo_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_explo_customer",
+      "title": "Delete Explo explo customer",
+      "description": "Permanently delete a explo customer from Explo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/customers/{explo_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "explo_customer_id": {
+            "type": "string",
+            "description": "Explo explo customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "explo_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_explo_dashboards",
+      "title": "List Explo explo dashboards",
+      "description": "Retrieve a paginated list of explo dashboards from Explo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum explo dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_explo_dashboard",
+      "title": "Get Explo explo dashboard",
+      "description": "Fetch full details for one Explo explo dashboard by explo_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dashboards/{explo_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "explo_dashboard_id": {
+            "type": "string",
+            "description": "Explo explo dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "explo_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_explo_dashboard",
+      "title": "Create Explo explo dashboard",
+      "description": "Create a new explo dashboard record in Explo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Embedded dashboard name"
+          },
+          "data_source_id": {
+            "type": "string",
+            "description": "Warehouse data source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "name",
+          "data_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_explo_dashboard",
+      "title": "Update Explo explo dashboard",
+      "description": "Update fields on an existing Explo explo dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/dashboards/{explo_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "explo_dashboard_id": {
+            "type": "string",
+            "description": "Explo explo dashboard identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Embedded dashboard name"
+          },
+          "data_source_id": {
+            "type": "string",
+            "description": "Warehouse data source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "explo_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_explo_user_groups",
+      "title": "List Explo explo user groups",
+      "description": "Retrieve a paginated list of explo user groups from Explo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/user-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum explo user groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_explo_user_group",
+      "title": "Get Explo explo user group",
+      "description": "Fetch full details for one Explo explo user group by explo_user_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/user-groups/{explo_user_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "explo_user_group_id": {
+            "type": "string",
+            "description": "Explo explo user group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "explo_user_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_explo_user_group",
+      "title": "Create Explo explo user group",
+      "description": "Create a new explo user group record in Explo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/user-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer user group name"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "name",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_explo_user_group",
+      "title": "Update Explo explo user group",
+      "description": "Update fields on an existing Explo explo user group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/user-groups/{explo_user_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "explo_user_group_id": {
+            "type": "string",
+            "description": "Explo explo user group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer user group name"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "explo_user_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_report_templates",
+      "title": "List Explo report templates",
+      "description": "Retrieve a paginated list of report templates from Explo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/report-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum report templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_report_template",
+      "title": "Get Explo report template",
+      "description": "Fetch full details for one Explo report template by report_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/report-templates/{report_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_template_id": {
+            "type": "string",
+            "description": "Explo report template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "report_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_report_template",
+      "title": "Create Explo report template",
+      "description": "Create a new report template record in Explo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/report-templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Report builder template name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "name",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mint_explo_embed_token",
+      "title": "Mint Explo embed token",
+      "description": "Generate a scoped tenant embed token for rendering an Explo dashboard.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/generate-embed-token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard ID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "dashboard_id",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_explo_cache",
+      "title": "Refresh Explo tenant cache",
+      "description": "Invalidate cached query data for a specific customer tenant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers/{customer_id}/refresh-cache"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.explo.co",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

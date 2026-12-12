@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "tigris-data"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tigris-data/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Tigris Object Storage API key"
+      help: "API credential from your Tigris Object Storage developer settings."
+      helpUrl: "https://www.tigrisdata.com/docs/api/"
+  verify:
+    tool: "list_tigris_buckets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.tigrisdata.com/docs/api/"
+    format: "openapi-3"
+    sha256: "312026b2b863efccf369b06b8e611d9f7ebabe24e2047019fa61fe5874336b56"
+    licence: "Vendor API specification at tigrisdata.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.tigrisdata.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

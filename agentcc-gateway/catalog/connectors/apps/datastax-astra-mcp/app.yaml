@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "datastax-astra-mcp"
+version: "1.0.0"
+name: "DataStax Astra DB MCP"
+description: "Official DataStax remote MCP server for Astra DB collections, keyspaces, and document queries."
+vendor:
+  name: "DataStax"
+  domains:
+    - "datastax.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "nosql"
+  - "cassandra"
+  - "mcp"
+tags:
+  - "astra"
+  - "cassandra"
+  - "collections"
+  - "mcp"
+docsUrl: "https://docs.datastax.com/en/astra-db-serverless/integrations/mcp.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.datastax.com/en/astra-db-serverless/integrations/mcp.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

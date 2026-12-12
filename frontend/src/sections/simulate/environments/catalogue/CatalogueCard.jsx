@@ -72,6 +72,9 @@ const CatalogueCard = forwardRef(function CatalogueCard(
     entry.agent_type_label ||
     labelForFilterValue("agent_type", entry.agent_type);
   const metaLine = formatCardMetaLine(entry);
+  const isLockedBenchmark =
+    entry.source_kind === "public_benchmark" ||
+    Boolean(entry.release?.benchmark_release?.is_locked);
 
   return (
     <Box
@@ -203,7 +206,7 @@ const CatalogueCard = forwardRef(function CatalogueCard(
               onClick={() => onOpen(entry, "customize")}
               sx={ACTION_BTN_SX}
             >
-              Customize
+              {isLockedBenchmark ? "Copy to edit" : "Customize"}
             </Button>
           </>
         ) : (
@@ -262,6 +265,7 @@ CatalogueCard.propTypes = {
     interest_count: PropTypes.number,
     user_requested: PropTypes.bool,
     is_user_added: PropTypes.bool,
+    release: PropTypes.object,
   }).isRequired,
   highlighted: PropTypes.bool,
   canEdit: PropTypes.bool,

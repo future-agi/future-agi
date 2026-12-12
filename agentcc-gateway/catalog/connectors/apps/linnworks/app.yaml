@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "linnworks"
+version: "1.0.0"
+name: "Linnworks"
+description: "Ecommerce inventory and order management system automating multichannel stock and dispatch."
+vendor:
+  name: "Linn Systems"
+  domains:
+    - "linnworks.com"
+    - "linnworks.net"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "inventory-management"
+  - "oms"
+  - "ecommerce"
+tags:
+  - "oms"
+  - "inventory"
+  - "multichannel"
+  - "warehouses"
+docsUrl: "https://apidocs.linnworks.net/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.linnworks.net/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

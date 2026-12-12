@@ -38,6 +38,7 @@ from django.conf import settings  # noqa: E402
 from django.core.asgi import get_asgi_application  # noqa: E402
 
 from model_hub.views.skills_uploads_asgi import SkillsImportBodyLimit  # noqa: E402
+from omega_hub.body_limit import HubBodyLimit  # noqa: E402
 from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa: E402
 from sockets.routing import websocket_urlpatterns  # noqa: E402
 from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: E402
@@ -50,7 +51,9 @@ from tracer.utils.id_signer_fingerprint import (  # noqa: E402
 )
 
 # Django ASGI app for standard HTTP requests
-_django_app = SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
+_django_app = HubBodyLimit(
+    SkillsImportBodyLimit(RecordingBodyLimit(get_asgi_application()))
+)
 # Granian constructs the middleware stack while importing this module, but
 # Django leaves ROOT_URLCONF lazy until the first HTTP request. Materialize the
 # complete route graph now so a newly spawned worker cannot charge broad view

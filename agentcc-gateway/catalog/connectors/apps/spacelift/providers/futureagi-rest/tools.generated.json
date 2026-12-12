@@ -1,0 +1,740 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.spacelift.io/integrations/api",
+    "sha256": "7f75d5768e413563fa221257a174c04ae7ecaa0d22467889e94f8c6edc3456f9"
+  },
+  "tools": [
+    {
+      "name": "list_sl_stacks",
+      "title": "List Spacelift sl stacks",
+      "description": "Retrieve a paginated list of sl stacks from Spacelift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl stacks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_stack",
+      "title": "Get Spacelift sl stack",
+      "description": "Fetch full details for one Spacelift sl stack by stack_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Spacelift sl stack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_stack",
+      "title": "Create Spacelift sl stack",
+      "description": "Create a new sl stack record in Spacelift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/stacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "IaC stack name"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Git repository name"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Tracked Git branch"
+          },
+          "space": {
+            "type": "string",
+            "description": "Spacelift space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "name",
+          "repository",
+          "branch",
+          "space"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_stack",
+      "title": "Update Spacelift sl stack",
+      "description": "Update fields on an existing Spacelift sl stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Spacelift sl stack identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "IaC stack name"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Git repository name"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Tracked Git branch"
+          },
+          "space": {
+            "type": "string",
+            "description": "Spacelift space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_stack",
+      "title": "Delete Spacelift sl stack",
+      "description": "Permanently delete a sl stack from Spacelift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/stacks/{stack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Spacelift sl stack identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_policies",
+      "title": "List Spacelift sl policies",
+      "description": "Retrieve a paginated list of sl policies from Spacelift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_policy",
+      "title": "Get Spacelift sl policy",
+      "description": "Fetch full details for one Spacelift sl policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Spacelift sl policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_policy",
+      "title": "Create Spacelift sl policy",
+      "description": "Create a new sl policy record in Spacelift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "OPA Rego policy name"
+          },
+          "type": {
+            "type": "string",
+            "description": "PLAN, APPROVAL, or TRIGGER"
+          },
+          "body": {
+            "type": "string",
+            "description": "Rego policy source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "name",
+          "type",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_policy",
+      "title": "Update Spacelift sl policy",
+      "description": "Update fields on an existing Spacelift sl policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Spacelift sl policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "OPA Rego policy name"
+          },
+          "type": {
+            "type": "string",
+            "description": "PLAN, APPROVAL, or TRIGGER"
+          },
+          "body": {
+            "type": "string",
+            "description": "Rego policy source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_policy",
+      "title": "Delete Spacelift sl policy",
+      "description": "Permanently delete a sl policy from Spacelift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Spacelift sl policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_contexts",
+      "title": "List Spacelift sl contexts",
+      "description": "Retrieve a paginated list of sl contexts from Spacelift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/contexts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl contexts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_context",
+      "title": "Get Spacelift sl context",
+      "description": "Fetch full details for one Spacelift sl context by context_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/contexts/{context_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "description": "Spacelift sl context identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "context_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_context",
+      "title": "Create Spacelift sl context",
+      "description": "Create a new sl context record in Spacelift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/contexts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Shared env context name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Context scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_context",
+      "title": "Delete Spacelift sl context",
+      "description": "Permanently delete a sl context from Spacelift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/contexts/{context_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "description": "Spacelift sl context identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "context_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_worker_pools",
+      "title": "List Spacelift sl worker pools",
+      "description": "Retrieve a paginated list of sl worker pools from Spacelift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/worker-pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl worker pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_worker_pool",
+      "title": "Get Spacelift sl worker pool",
+      "description": "Fetch full details for one Spacelift sl worker pool by pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/worker-pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "Spacelift sl worker pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_worker_pool",
+      "title": "Create Spacelift sl worker pool",
+      "description": "Create a new sl worker pool record in Spacelift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/worker-pools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Private worker pool name"
+          },
+          "space": {
+            "type": "string",
+            "description": "Space ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "name",
+          "space"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_worker_pool",
+      "title": "Delete Spacelift sl worker pool",
+      "description": "Permanently delete a sl worker pool from Spacelift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/worker-pools/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "description": "Spacelift sl worker pool identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_sl_stack_run",
+      "title": "Trigger Spacelift IaC run",
+      "description": "Initiate a tracked Terraform/OpenTofu plan and apply run on a stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/stacks/{stack_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Stack ID"
+          },
+          "commitSha": {
+            "type": "string",
+            "description": "Optional commit SHA"
+          },
+          "proposed": {
+            "type": "boolean",
+            "description": "Plan-only run flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "stack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_sl_run",
+      "title": "Confirm Spacelift planned apply",
+      "description": "Approve an unconfirmed Spacelift Terraform plan to execute apply.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/stacks/{stack_id}/runs/{run_id}/confirm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stack_id": {
+            "type": "string",
+            "description": "Stack ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Run ULID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.spacelift.io",
+        "required": [
+          "stack_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "catchpoint"
+version: "1.0.0"
+name: "Catchpoint"
+description: "Operate Catchpoint Internet Performance synthetic tests, probes, SLOs, and instant checks."
+vendor:
+  name: "Catchpoint"
+  domains:
+    - "catchpoint.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "synthetic-monitoring"
+  - "internet-performance"
+  - "observability"
+tags:
+  - "catchpoint"
+  - "synthetics"
+  - "bgp"
+  - "web-perf"
+docsUrl: "https://docs.catchpoint.com/docs/rest-api-v2-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.catchpoint.com/docs/rest-api-v2-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
