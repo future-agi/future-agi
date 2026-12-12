@@ -372,6 +372,7 @@ class CustomPromptEvaluator(LLM):
         required_keys = kwargs.get("required_keys", [])
         if not isinstance(required_keys, list):
             raise ValueError("required_keys must be a list")
+        optional_keys = kwargs.get("optional_keys") or []
 
         logger.info(
             "custom_prompt_eval_start",
@@ -389,9 +390,9 @@ class CustomPromptEvaluator(LLM):
         template_context = {}
         truncated_fields: list[str] = []
         for key in required_keys:
-            if key not in kwargs:
+            if key not in kwargs and key not in optional_keys:
                 raise ValueError(f"Missing required key in kwargs: {key}")
-            value = kwargs[key]
+            value = kwargs.get(key, "")
             # Apply context windowing for large values (traces, spans, JSON blobs)
             original_length = 0
             if isinstance(value, str):
