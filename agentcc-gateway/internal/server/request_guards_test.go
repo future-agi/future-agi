@@ -213,8 +213,8 @@ type outcomeSpyPlugin struct {
 	outcomeCh chan string
 }
 
-func (p *outcomeSpyPlugin) Name() string     { return "outcome-spy" }
-func (p *outcomeSpyPlugin) Priority() int    { return 900 }
+func (p *outcomeSpyPlugin) Name() string  { return "outcome-spy" }
+func (p *outcomeSpyPlugin) Priority() int { return 900 }
 func (p *outcomeSpyPlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
 	return pipeline.ResultContinue()
 }

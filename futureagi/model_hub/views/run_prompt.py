@@ -456,6 +456,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     "masked_actual_key": self._mask_gateway_provider_credential(cred),
                     "auth_failed_at": None,
                     "auth_error_class": None,
+                    "source": "gateway",
                 }
             )
         return entries
@@ -465,7 +466,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     )
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
-        legacy_items = list(self.get_serializer(queryset, many=True).data)
+        legacy_items = [
+            {**item, "source": item.get("source") or "model_hub"}
+            for item in self.get_serializer(queryset, many=True).data
+        ]
         gateway_items = self._gateway_byok_entries(
             item.get("provider") for item in legacy_items
         )

@@ -110,7 +110,20 @@ func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*mod
 	return &meta, nil
 }
 
-// Get retrieves a file by ID with org isolation.
+// newFileID returns "file-" and 96 random bits in hex, as async job ids are.
+// An id carries nothing about other uploads: a process-wide counter told any
+// org how many files every org had uploaded before it, and made other orgs'
+// ids guessable.
+func newFileID() string {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand.Read failed: " + err.Error())
+	}
+	return "file-" + hex.EncodeToString(b)
+}
+
+// Get retrieves a file by ID. It returns nil unless the file belongs to orgID
+// exactly: "" is the no-org tenant, not a wildcard.
 func (s *Store) Get(id, orgID string) *StoredFile {
 	f, _ := s.GetErr(id, orgID)
 	return f
@@ -129,13 +142,14 @@ func (s *Store) GetErr(id, orgID string) (*StoredFile, error) {
 	if f == nil {
 		return nil, nil
 	}
-	if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+	if f.OrgID != orgID {
 		return nil, nil
 	}
 	return f, nil
 }
 
-// List returns all files for an org.
+// List returns the files that belong to orgID exactly ("" lists only no-org
+// files, not every org's).
 func (s *Store) List(orgID, purpose string) []models.FileObject {
 	res, _ := s.ListErr(orgID, purpose)
 	return res
@@ -153,7 +167,7 @@ func (s *Store) ListErr(orgID, purpose string) ([]models.FileObject, error) {
 	var result []models.FileObject
 	for _, f := range s.files {
 		// Filter by org.
-		if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+		if f.OrgID != orgID {
 			continue
 		}
 		// Filter by purpose if specified.
@@ -165,7 +179,7 @@ func (s *Store) ListErr(orgID, purpose string) ([]models.FileObject, error) {
 	return result, nil
 }
 
-// Delete removes a file with org isolation. Returns true if deleted.
+// Delete removes a file that belongs to orgID exactly. Returns true if deleted.
 func (s *Store) Delete(id, orgID string) bool {
 	ok, _ := s.DeleteErr(id, orgID)
 	return ok
@@ -184,7 +198,7 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	if f == nil {
 		return false, nil
 	}
-	if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+	if f.OrgID != orgID {
 		return false, nil
 	}
 	delete(s.files, id)
