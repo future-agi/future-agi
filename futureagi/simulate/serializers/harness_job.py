@@ -49,6 +49,10 @@ from simulate.services.connected_agent_config import (
     ConnectionFieldError,
     validate_connection,
 )
+from simulate.services.harness_build_overrides import (
+    NATIVE_PYTHONS,
+    NODE_LOCKFILE,
+)
 from simulate.services.harness_credentials import (
     agent_version_secret_ref,
     infer_credential_purpose,
@@ -286,6 +290,28 @@ class UrlGymProvenanceSerializer(serializers.Serializer):
         return dict(super().to_internal_value(normalized))
 
 
+class HarnessBuildOptionsSerializer(serializers.Serializer):
+    """Allowlisted pre-build overrides persisted to ``payload.metadata.build_overrides``."""
+
+    python_version = serializers.ChoiceField(
+        choices=NATIVE_PYTHONS,
+        required=False,
+        allow_null=True,
+    )
+    node_lockfile = serializers.ChoiceField(
+        choices=NODE_LOCKFILE,
+        required=False,
+        allow_null=True,
+    )
+    python_extras = serializers.ListField(
+        child=serializers.RegexField(
+            r"^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$", max_length=40
+        ),
+        max_length=8,
+        required=False,
+    )
+
+
 class HarnessSourceSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(
         choices=("github", "archive", "bundle", "remote", "provider", "website")
@@ -324,6 +350,7 @@ class HarnessSourceSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),
         required=False,
     )
+    build_options = HarnessBuildOptionsSerializer(required=False, allow_null=True)
 
     def validate_environment_values(self, values):
         problems = check_variable_values(values)
@@ -1010,6 +1037,15 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "suggested_evals",
             # Written only by the build; they name stored archives and its seed.
             "authoring_object_key",
+            "authoring_uncertified",
+            "resume_point",
+            "pending_agent_version_id",
+            "build_inputs",
+            "build_overrides",
+            "build_questions",
+            "build_parked",
+            "input_requests",
+            "rejected_input_requests",
             "sealed_bundle_object_key",
             "authoring_revision",
             "authoring_frozen_evidence",
@@ -2392,3 +2428,17 @@ class HarnessSecretFileUploadSerializer(serializers.Serializer):
     environment_name = serializers.CharField(
         help_text="Environment variable that will point to the mounted file.",
     )
+
+
+class BuildSecretAnswerSerializer(serializers.Serializer):
+    """Write-only secret submission for an open secret build question (PLAT-3 §6.6)."""
+
+    value = serializers.CharField(
+        max_length=4096,
+        write_only=True,
+        trim_whitespace=False,
+    )
+
+
+class BuildSecretAnswerResponseSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=("accepted",))

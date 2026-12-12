@@ -96974,6 +96974,12 @@ export const simulateApiHarnessJobsCreateBodySourceWebsiteTargetIsTestTenantDefa
 export const simulateApiHarnessJobsCreateBodySourceVisibilityDefault = `public`;
 export const simulateApiHarnessJobsCreateBodySourceEnvironmentValuesMaxOne = 65536;
 
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemMax = 40;
+
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemRegExp =
+  new RegExp("^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$");
+export const simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasMax = 8;
+
 export const simulateApiHarnessJobsCreateBodyAgentConfigDefault = {};
 export const simulateApiHarnessJobsCreateBodyAgentSecretRefsKeyMax = 255;
 
@@ -97228,6 +97234,30 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
             .min(1)
             .max(simulateApiHarnessJobsCreateBodySourceEnvironmentValuesMaxOne),
         )
+        .optional(),
+      build_options: zod
+        .object({
+          python_version: zod.enum(["3.12", "3.13", "3.11", "3.14"]).optional(),
+          node_lockfile: zod
+            .enum(["use_committed", "ignore_and_resolve"])
+            .optional(),
+          python_extras: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemMax,
+                )
+                .regex(
+                  simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasItemRegExp,
+                ),
+            )
+            .max(
+              simulateApiHarnessJobsCreateBodySourceBuildOptionsPythonExtrasMax,
+            )
+            .optional(),
+        })
         .optional(),
     })
     .optional(),
@@ -97554,6 +97584,12 @@ export const simulateApiHarnessJobsPreflightBodySourceWebsiteTargetIsTestTenantD
 export const simulateApiHarnessJobsPreflightBodySourceVisibilityDefault = `public`;
 export const simulateApiHarnessJobsPreflightBodySourceEnvironmentValuesMaxOne = 65536;
 
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemMax = 40;
+
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemRegExp =
+  new RegExp("^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$");
+export const simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasMax = 8;
+
 export const simulateApiHarnessJobsPreflightBodyAgentConfigDefault = {};
 export const simulateApiHarnessJobsPreflightBodyAgentSecretRefsKeyMax = 255;
 
@@ -97814,6 +97850,30 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
               simulateApiHarnessJobsPreflightBodySourceEnvironmentValuesMaxOne,
             ),
         )
+        .optional(),
+      build_options: zod
+        .object({
+          python_version: zod.enum(["3.12", "3.13", "3.11", "3.14"]).optional(),
+          node_lockfile: zod
+            .enum(["use_committed", "ignore_and_resolve"])
+            .optional(),
+          python_extras: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemMax,
+                )
+                .regex(
+                  simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasItemRegExp,
+                ),
+            )
+            .max(
+              simulateApiHarnessJobsPreflightBodySourceBuildOptionsPythonExtrasMax,
+            )
+            .optional(),
+        })
         .optional(),
     })
     .optional(),
@@ -162509,3 +162569,29 @@ export const WorkspaceConfigStateListResponse = zod.object({
       .optional(),
   }),
 });
+
+/**
+ * The value is write-only, never stored in message rows or job payloads, and
+triggers a park-and-relaunch with a freshly minted secret_ref.
+ * @summary Submit a secret value for an open secret build question (PLAT-3 §6.6).
+ */
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretParams =
+  zod.object({
+    id: zod.string(),
+    question_id: zod.string(),
+  });
+
+export const simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax = 4096;
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBody =
+  zod.object({
+    value: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessJobsBuildQuestionsBuildQuestionSecretBodyValueMax),
+  });
+
+export const SimulateApiHarnessJobsBuildQuestionsBuildQuestionSecretResponse =
+  zod.object({
+    status: zod.enum(["accepted"]),
+  });

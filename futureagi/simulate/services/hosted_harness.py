@@ -469,6 +469,14 @@ RUN_DROPPED_METADATA = (
     "draft_validation",
     "evidence_adds",
     "observability_refusal",
+    "pending_agent_version_id",
+    "build_inputs",
+    "build_questions",
+    "build_parked",
+    "rejected_input_requests",
+    "input_requests",
+    "resume_point",
+    "authoring_uncertified",
 )
 
 
@@ -4439,26 +4447,75 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
         closed_review = close_open_review(locked)
         if closed_review:
             _close_build_source_review(locked)
+        cleared_parked = False
         if locked.state == HostedHarnessJob.State.PARKED:
-            # A parked copy has no sandbox or workflow left to stop: it ends here.
-            now = timezone.now()
-            locked.cancel_requested_at = now
-            locked.cancel_reason = reason
-            locked.state = HostedHarnessJob.State.CANCELED
-            locked.current_stage = HostedHarnessJob.State.CANCELED
-            locked.terminal_at = now
-            locked.save(
-                update_fields=[
-                    "cancel_requested_at",
-                    "cancel_reason",
-                    "state",
-                    "current_stage",
-                    "terminal_at",
-                    "updated_at",
-                    *(["payload"] if closed_review else []),
-                ]
+            from simulate.models import HostedHarnessConversation
+            from simulate.services.harness_build_retry import (
+                _parked_attempt_stopping,
+                is_build_parked,
             )
-            return locked
+
+            now = timezone.now()
+            metadata = dict((locked.payload or {}).get("metadata") or {})
+            parked_info = metadata.get("build_parked")
+            if is_build_parked(locked) and _parked_attempt_stopping(locked):
+                # The parked attempt's sandbox is still being deleted: clear the parked
+                # marker, mark that attempt canceled so record_cleanup settles CANCELED
+                # instead of FAILED/authoring_snapshot_missing, and follow CLEANING_UP.
+                metadata.pop("build_parked", None)
+                locked.payload = {**(locked.payload or {}), "metadata": metadata}
+                cleared_parked = True
+                parked_attempt_num = (
+                    parked_info.get("attempt_number", locked.current_attempt_number)
+                    if isinstance(parked_info, Mapping)
+                    else locked.current_attempt_number
+                )
+                HostedHarnessAttempt.no_workspace_objects.filter(
+                    job_id=locked.id,
+                    attempt_number=parked_attempt_num,
+                    cleanup_verified_at__isnull=True,
+                ).update(
+                    terminal_stage="canceled",
+                    terminal_failure=None,
+                    updated_at=now,
+                )
+                HostedHarnessConversation.no_workspace_objects.filter(
+                    job=locked
+                ).update(
+                    blocking_input=None,
+                    state=HostedHarnessConversation.State.COLD,
+                    updated_at=now,
+                )
+            else:
+                # A parked copy or build with no live sandbox ends immediately here.
+                locked.cancel_requested_at = now
+                locked.cancel_reason = reason
+                locked.state = HostedHarnessJob.State.CANCELED
+                locked.current_stage = HostedHarnessJob.State.CANCELED
+                locked.terminal_at = now
+                if "build_parked" in metadata:
+                    metadata.pop("build_parked", None)
+                    locked.payload = {**(locked.payload or {}), "metadata": metadata}
+                    cleared_parked = True
+                locked.save(
+                    update_fields=[
+                        "cancel_requested_at",
+                        "cancel_reason",
+                        "state",
+                        "current_stage",
+                        "terminal_at",
+                        "updated_at",
+                        *(["payload"] if (closed_review or cleared_parked) else []),
+                    ]
+                )
+                HostedHarnessConversation.no_workspace_objects.filter(
+                    job=locked
+                ).update(
+                    blocking_input=None,
+                    state=HostedHarnessConversation.State.COLD,
+                    updated_at=now,
+                )
+                return locked
         locked.cancel_requested_at = timezone.now()
         locked.cancel_reason = reason
         locked.cancel_confirmed_at = None
@@ -4477,7 +4534,7 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                 "state",
                 "current_stage",
                 "updated_at",
-                *(["payload"] if closed_review else []),
+                *(["payload"] if (closed_review or cleared_parked) else []),
             ]
         )
         return locked
@@ -5434,6 +5491,7 @@ def record_cleanup(
     details: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
     from simulate.services.harness_build_checkpoint import build_parked
+    from simulate.services.harness_build_questions import build_parked_settled
     from simulate.services.harness_releases import (
         adaptation_settled,
         customization_settled,
@@ -5506,6 +5564,7 @@ def record_cleanup(
             or customization_settled(job)
             or benchmark_job_settled(job)
             or (build_parked(job) and job.cancel_requested_at is None)
+            or (build_parked_settled(job) and job.cancel_requested_at is None)
         ):
             if hidden := finish_deferred_delete(job):
                 job.save(update_fields=[*hidden, "updated_at"])
@@ -5711,11 +5770,25 @@ def _settle_job(
         and job.test_execution_id is None
         and job.state == HostedHarnessJob.State.COMPLETED
     ):
+        from simulate.services.harness_build_questions import (
+            activate_pending_agent_version,
+        )
         from simulate.services.harness_versioning.nudges import schedule_reconcile
         from simulate.services.harness_versioning.rebuild import (
             schedule_deferred_activations,
         )
 
+        if ((job.payload or {}).get("metadata") or {}).get("pending_agent_version_id"):
+            completed_job_id = job.id
+
+            def _activate_pending() -> None:
+                refreshed = HostedHarnessJob.no_workspace_objects.filter(
+                    id=completed_job_id
+                ).first()
+                if refreshed is not None:
+                    activate_pending_agent_version(refreshed)
+
+            transaction.on_commit(_activate_pending, robust=True)
         schedule_reconcile(job.id)
         schedule_deferred_activations(job.id)
     if (
