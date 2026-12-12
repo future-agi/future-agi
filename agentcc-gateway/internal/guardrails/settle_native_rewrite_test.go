@@ -4,13 +4,47 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 type alwaysTriggerReadOnlyCheck struct {
 	name string
+}
+
+type nativeSnapshotObserver struct {
+	alwaysTriggerReadOnlyCheck
+	observe <-chan struct{}
+	seen    chan string
+}
+
+func (g *nativeSnapshotObserver) Check(_ context.Context, input *CheckInput) *CheckResult {
+	<-g.observe
+	g.seen <- string(input.Request.Messages[0].Content)
+	return &CheckResult{Pass: true}
+}
+
+func TestAsyncObserverOwnsItsInputBeforeNativeRewrite(t *testing.T) {
+	observe := make(chan struct{})
+	g := &nativeSnapshotObserver{observe: observe, seen: make(chan string, 1)}
+	input := &CheckInput{Request: &models.ChatCompletionRequest{
+		Messages: []models.Message{{Role: "user", Content: []byte(`"original"`)}},
+	}}
+	e := &Engine{asyncSem: make(chan struct{}, 1)}
+	e.runAsync(resolvedRule{guardrail: g, timeout: time.Second}, input)
+	input.Request.Messages[0].Content = []byte(`"replacement"`)
+	close(observe)
+	select {
+	case got := <-g.seen:
+		if got != `"original"` {
+			t.Fatal("async observer shared the working request")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("observer did not report its snapshot")
+	}
 }
 
 func (g *alwaysTriggerReadOnlyCheck) Name() string { return g.name }
@@ -59,13 +93,10 @@ func TestSettleNativeInputRewritePreservesReadOnlyAndKeyRows(t *testing.T) {
 
 		var sawOrgPII, sawOrgReadOnly, sawKeyPII bool
 		for _, r := range rc.GuardrailResults {
-			if strings.Contains(r.Message, passThroughNote) {
-				t.Fatalf("settled row still claims body forwarded unchanged: %+v", r)
-			}
 			switch {
 			case r.PolicyScope == "org" && r.Name == "pii":
 				sawOrgPII = true
-				if r.Outcome != "redacted" {
+				if r.Outcome != "redacted" || strings.Contains(r.Message, passThroughNote) {
 					t.Fatalf("org remediator row outcome=%q want=redacted", r.Outcome)
 				}
 			case r.PolicyScope == "org" && r.Name == "read-only":
@@ -75,7 +106,7 @@ func TestSettleNativeInputRewritePreservesReadOnlyAndKeyRows(t *testing.T) {
 				}
 			case r.PolicyScope == "key" && r.Name == "pii":
 				sawKeyPII = true
-				if r.Outcome != "logged" {
+				if r.Outcome != "logged" || !strings.Contains(r.Message, passThroughNote) {
 					t.Fatalf("key inspection-only row outcome=%q want=logged", r.Outcome)
 				}
 			}
@@ -96,6 +127,9 @@ func TestSettleNativeInputRewritePreservesReadOnlyAndKeyRows(t *testing.T) {
 		if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {
 			t.Fatalf("unexpected pre result: %+v", res)
 		}
+		if !rc.Flags.InputRemediationUnavailable {
+			t.Fatal("selected inspection-only rewrite was not recorded")
+		}
 
 		SettleNativeInputRewrite(rc, false)
 
@@ -103,8 +137,8 @@ func TestSettleNativeInputRewritePreservesReadOnlyAndKeyRows(t *testing.T) {
 			if r.Outcome == "redacted" {
 				t.Fatalf("rejected commit marked row redacted: %+v", r)
 			}
-			if strings.Contains(r.Message, passThroughNote) {
-				t.Fatalf("rejected commit row still claims body forwarded unchanged: %+v", r)
+			if r.Name == "pii" && !strings.Contains(r.Message, passThroughNote) {
+				t.Fatalf("uncommitted edit lost its pass-through notice: %+v", r)
 			}
 		}
 	})

@@ -78,8 +78,9 @@ func selectedCheckInput(rc *models.RequestContext, withResponse bool) *CheckInpu
 	return input
 }
 
-// Capture native inspection content before legacy org/static remediators update
-// their working projection. Those rewrites never change the native wire body.
+// Capture native inspection content before org/static remediators update
+// their working projection. Routes that support wire edits commit them after
+// selected checks finish inspecting the original content.
 // Copy even an explicit selected view: its parameters may alias the legacy view.
 // Rebind existing completeness evidence to the owned copy, but never create it
 // for an incomplete, stale or unsupported payload.

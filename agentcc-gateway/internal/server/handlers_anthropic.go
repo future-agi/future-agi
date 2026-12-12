@@ -178,8 +178,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		// guardrails read the text from GuardrailRequest instead.
 		rc.GuardrailRequest = guardrailRequest("anthropic", body)
 		if rc.GuardrailRequest == nil {
-			// No view to inspect: a selected blocking check refuses the call with
-			// this reason, any other call is forwarded as before.
+			// Blocking checks and native input remediation require a view.
 			rc.GuardrailInputUnsupported = anthropicUninspectableMessage
 		}
 		if isStream {

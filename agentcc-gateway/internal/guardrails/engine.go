@@ -155,6 +155,9 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 		}
 
 		// Sync execution with per-guardrail timeout.
+		if mutatesInput(rule.guardrail) {
+			result.RemediatorRan = true
+		}
 		checkResult := e.runSync(ctx, rule, input)
 		if checkResult == nil {
 			continue
@@ -290,14 +293,6 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 }
 
 func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
-	if input.InspectionOnly {
-		owned, err := cloneCheckInput(input)
-		if err != nil {
-			e.handleError(rule, err)
-			return
-		}
-		input = owned
-	}
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:
@@ -309,6 +304,14 @@ func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
 		return
 	}
 
+	// Async observers can outlive a rewrite or the request itself. Snapshot
+	// even a read-only observer's input before the next rule can mutate it.
+	owned, err := cloneCheckInput(input)
+	if err != nil {
+		<-e.asyncSem
+		e.handleError(rule, err)
+		return
+	}
 	go func() {
 		defer func() { <-e.asyncSem }()
 		defer func() {
@@ -323,7 +326,7 @@ func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
 		ctx, cancel := context.WithTimeout(context.Background(), rule.timeout)
 		defer cancel()
 
-		cr := rule.guardrail.Check(ctx, input)
+		cr := rule.guardrail.Check(ctx, owned)
 		if cr != nil && !cr.Pass {
 			slog.Info("async guardrail triggered",
 				"guardrail", rule.guardrail.Name(),

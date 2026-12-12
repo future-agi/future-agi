@@ -174,6 +174,9 @@ type PipelineResult struct {
 	Triggered      []TriggeredGuardrail
 	RedactedValues []string `json:"-"`
 
+	// RemediatorRan also covers a check that saw no usable input.
+	RemediatorRan bool
+
 	// Misconfigured marks an Unavailable block caused by the check's own
 	// configuration (ErrMisconfigured).
 	Misconfigured bool

@@ -133,21 +133,87 @@ func scanWireBodyForRedactedValues(body []byte, values []string) bool {
 	}
 }
 
-func commitResponsesGuardrailInput(body []byte, rc *models.RequestContext, before []models.Message) ([]byte, *models.APIError) {
-	if !guardrailInputChanged(rc, before) {
-		return body, nil
+// Redaction needs every message's text. A selected blocking policy can also
+// require the entire provider envelope, including options such as reasoning
+// settings. Those options alone do not make a text rewrite incomplete.
+func completeRedactionInput(dialect string, body []byte, rc *models.RequestContext, before []models.Message) bool {
+	if rc.GuardrailRequest == nil || len(before) == 0 || len(before) != len(rc.GuardrailRequest.Messages) {
+		return false
 	}
-	if rc == nil || rc.GuardrailRequest == nil {
+	if rc.GuardrailInputUnsupported == "" {
+		return true
+	}
+	switch dialect {
+	case "responses":
+		var req models.ResponsesRequest
+		if json.Unmarshal(body, &req) != nil {
+			return false
+		}
+		req.Extra = nil
+		return completeResponsesInput(&req)
+	case "anthropic":
+		var req struct {
+			System   json.RawMessage `json:"system"`
+			Messages []struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		if json.Unmarshal(body, &req) != nil || len(req.Messages) == 0 {
+			return false
+		}
+		if presentJSON(req.System) {
+			if _, ok := strictTextContent(req.System, "anthropic", true); !ok {
+				return false
+			}
+		}
+		for _, msg := range req.Messages {
+			if _, ok := strictTextContent(msg.Content, "anthropic", true); !ok {
+				return false
+			}
+		}
+		return true
+	case "google":
+		// NativeInspectionRequest has already decoded each turn. A file
+		// omitted from the text view need not prevent a later text edit.
+		for _, msg := range before {
+			if _, ok := jsonString(msg.Content); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func commitNativeGuardrailInput(
+	dialect string, body []byte, rc *models.RequestContext, before []models.Message,
+	rewrite func([]byte, []models.Message, []models.Message) ([]byte, error),
+) ([]byte, *models.APIError) {
+	// An unavailable view cannot produce a diff. Check it before treating
+	// unchanged content as ready for dispatch.
+	if rc == nil || rc.Flags.InputRemediationUnavailable ||
+		(rc.Flags.InputRemediationRequired && !completeRedactionInput(dialect, body, rc, before)) {
 		guardrails.SettleNativeInputRewrite(rc, false)
 		return nil, errInputRedactionFailed()
 	}
-	rewritten, err := rewriteResponsesRawBody(body, before, rc.GuardrailRequest.Messages)
+	if !guardrailInputChanged(rc, before) {
+		return body, nil
+	}
+	if rc.GuardrailRequest == nil {
+		guardrails.SettleNativeInputRewrite(rc, false)
+		return nil, errInputRedactionFailed()
+	}
+	rewritten, err := rewrite(body, before, rc.GuardrailRequest.Messages)
 	if err != nil || scanWireBodyForRedactedValues(rewritten, rc.GuardrailRedactedValues) {
 		guardrails.SettleNativeInputRewrite(rc, false)
 		return nil, errInputRedactionFailed()
 	}
 	guardrails.SettleNativeInputRewrite(rc, true)
 	return rewritten, nil
+}
+
+func commitResponsesGuardrailInput(body []byte, rc *models.RequestContext, before []models.Message) ([]byte, *models.APIError) {
+	return commitNativeGuardrailInput("responses", body, rc, before, rewriteResponsesRawBody)
 }
 
 func rewriteResponsesRawBody(body []byte, before, after []models.Message) ([]byte, error) {
@@ -284,20 +350,7 @@ func rewriteResponsesRawBody(body []byte, before, after []models.Message) ([]byt
 }
 
 func commitAnthropicGuardrailInput(body []byte, rc *models.RequestContext, before []models.Message) ([]byte, *models.APIError) {
-	if !guardrailInputChanged(rc, before) {
-		return body, nil
-	}
-	if rc == nil || rc.GuardrailRequest == nil {
-		guardrails.SettleNativeInputRewrite(rc, false)
-		return nil, errInputRedactionFailed()
-	}
-	rewritten, err := rewriteAnthropicRawBody(body, before, rc.GuardrailRequest.Messages)
-	if err != nil || scanWireBodyForRedactedValues(rewritten, rc.GuardrailRedactedValues) {
-		guardrails.SettleNativeInputRewrite(rc, false)
-		return nil, errInputRedactionFailed()
-	}
-	guardrails.SettleNativeInputRewrite(rc, true)
-	return rewritten, nil
+	return commitNativeGuardrailInput("anthropic", body, rc, before, rewriteAnthropicRawBody)
 }
 
 func rewriteAnthropicRawBody(body []byte, before, after []models.Message) ([]byte, error) {
@@ -475,20 +528,7 @@ func rewriteAnthropicRawBody(body []byte, before, after []models.Message) ([]byt
 }
 
 func commitGenAIGuardrailInput(body []byte, rc *models.RequestContext, before []models.Message) ([]byte, *models.APIError) {
-	if !guardrailInputChanged(rc, before) {
-		return body, nil
-	}
-	if rc == nil || rc.GuardrailRequest == nil {
-		guardrails.SettleNativeInputRewrite(rc, false)
-		return nil, errInputRedactionFailed()
-	}
-	rewritten, err := rewriteGenAIRawBody(body, before, rc.GuardrailRequest.Messages)
-	if err != nil || scanWireBodyForRedactedValues(rewritten, rc.GuardrailRedactedValues) {
-		guardrails.SettleNativeInputRewrite(rc, false)
-		return nil, errInputRedactionFailed()
-	}
-	guardrails.SettleNativeInputRewrite(rc, true)
-	return rewritten, nil
+	return commitNativeGuardrailInput("google", body, rc, before, rewriteGenAIRawBody)
 }
 
 func rewriteGenAIRawBody(body []byte, before, after []models.Message) ([]byte, error) {
@@ -570,6 +610,11 @@ func rewriteGenAIRawBody(body []byte, before, after []models.Message) ([]byte, e
 		if err := json.Unmarshal(contentObj[partsKey], &parts); err != nil {
 			return nil, errors.New("genai parts is not an array")
 		}
+		roleKey, _, err := findKeyFold(contentObj, "role")
+		if err != nil {
+			return nil, err
+		}
+		role, _ := jsonString(contentObj[roleKey])
 		hasPrimary := false
 		toolRespCount := 0
 		for _, p := range parts {
@@ -582,17 +627,23 @@ func rewriteGenAIRawBody(body []byte, before, after []models.Message) ([]byte, e
 					hasPrimary = true
 				}
 			}
-			if _, ok, _ := findKeyFold(pObj, "inlineData"); ok {
-				hasPrimary = true
-			}
-			if _, ok, _ := findKeyFold(pObj, "inline_data"); ok {
-				hasPrimary = true
-			}
-			if _, ok, _ := findKeyFold(pObj, "fileData"); ok {
-				hasPrimary = true
-			}
-			if _, ok, _ := findKeyFold(pObj, "file_data"); ok {
-				hasPrimary = true
+			// Match translateContent: model turns drop media, and only
+			// user image files contribute a canonical message.
+			if role != "model" {
+				if key, ok, _ := findKeyFold(pObj, "inlineData"); ok && presentJSON(pObj[key]) {
+					hasPrimary = true
+				}
+				if key, ok, _ := findKeyFold(pObj, "fileData"); ok {
+					var file struct {
+						MimeType string `json:"mimeType"`
+					}
+					if err := json.Unmarshal(pObj[key], &file); err != nil {
+						return nil, err
+					}
+					if strings.HasPrefix(strings.ToLower(file.MimeType), "image/") {
+						hasPrimary = true
+					}
+				}
 			}
 			if _, ok, _ := findKeyFold(pObj, "functionCall"); ok {
 				hasPrimary = true
@@ -733,8 +784,10 @@ func rewriteTextOrPartsField(raw json.RawMessage, newText, defaultType string) (
 			}
 		}
 		for _, obj := range partObjs {
-			if len(obj) > 2 {
-				return nil, errors.New("multi-part text metadata cannot be collapsed safely")
+			for key := range obj {
+				if !strings.EqualFold(key, "text") && !strings.EqualFold(key, "type") {
+					return nil, errors.New("multi-part text metadata cannot be collapsed safely")
+				}
 			}
 		}
 		collapsed := []map[string]string{{"type": partType, "text": newText}}

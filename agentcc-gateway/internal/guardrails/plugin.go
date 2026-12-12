@@ -132,6 +132,9 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		input := checkInput(rc, false)
 
 		result := p.engine.RunPre(ctx, input, keyPolicy, reqPolicy)
+		if result.RemediatorRan {
+			rc.Flags.InputRemediationRequired = true
+		}
 		pluginResult := p.processResult(rc, result)
 		if pluginResult.Action != pipeline.Continue {
 			return pluginResult
@@ -295,6 +298,14 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	checks := p.collectOrgChecks(snap, stage)
 	if len(checks) == 0 {
 		return pipeline.ResultContinue()
+	}
+	if stage == StagePre {
+		for _, c := range checks {
+			if mutatesInput(c.g) {
+				rc.Flags.InputRemediationRequired = true
+				break
+			}
+		}
 	}
 
 	timeout := p.defaultTimeout
@@ -495,7 +506,7 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 		action = ActionLog
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
-	workingRewritten := cr.InputRewritten && action != ActionBlock
+	workingRewritten := cr.InputRewritten && action != ActionBlock && !rc.GuardrailInspectionOnly
 	if workingRewritten && len(cr.RedactedValues) > 0 {
 		result.RedactedValues = append(result.RedactedValues, cr.RedactedValues...)
 	}

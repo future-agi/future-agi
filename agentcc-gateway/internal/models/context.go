@@ -248,6 +248,10 @@ type RequestFlags struct {
 	CacheHit           bool
 	GuardrailTriggered bool
 	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
+	// Native input commits require a complete view when a synchronous
+	// remediator applies. Selected-policy edits stay on a private copy.
+	InputRemediationRequired    bool `json:"-"`
+	InputRemediationUnavailable bool `json:"-"`
 	// StreamGuardrailBlocked marks a stream the streaming guardrail checker
 	// stopped; its results are already stored on the request.
 	StreamGuardrailBlocked bool
