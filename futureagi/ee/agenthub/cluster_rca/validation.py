@@ -986,7 +986,7 @@ def _check_scalar_subselect(tracker: ValidationTracker, trace_field: str) -> str
     if all(not isinstance(v, (dict, list)) for v in observed):
         val_types = sorted({type(v).__name__ for v in observed})
         return (
-            f"cannot select a sub-message/field from trace.{trace_field}: observed "
+            f"cannot read a nested field of trace.{trace_field}: observed "
             f"trace.{trace_field} is {'/'.join(val_types)} (not a structured "
             "dict/list), so any dotted path returns _MISSING in _resolve_trace_path"
         )
