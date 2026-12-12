@@ -534,24 +534,60 @@ def _out_of_scope_call_refusal(org, call_id: str, inputs: Any) -> str | None:
 
 
 def playground_call_context_for_run(call, call_context: Any) -> Any:
-    """The final ``call_context`` handed to the judge for a named call.
+    """The final ``call_context`` handed to the judge.
 
     Where the named call's run keeps no recordings, every URL is left out of
     the whole context (``without_urls``), however it was built: by
     ``load_playground_call``, or for a hosted harness call by
     ``call_context_for``, whose transcript, tool calls and world records
     may quote one. The context keeps its type, so a hosted harness call's
-    context is still read as one. Where the run keeps its recordings, or no
-    call is named, the context is returned as it is.
+    context is still read as one. Where the run keeps its recordings, the
+    context is returned as it is.
+
+    Where no call is named, the context is the caller's own, of any type, and
+    no environment can be read for it, so every URL is left out of it too.
+    ``without_urls`` leaves out an entry whose key holds a URL; should a URL
+    still be left in what it serves, the context is not handed over at all
+    (``None``).
     """
     from common.utils.data_injection import HostedCallContext
     from simulate.utils.recording_visibility import without_urls
 
-    if call is None or call.keeps_recordings or not isinstance(call_context, dict):
+    if call is None:
+        served = without_urls(call_context)
+        if any("://" in _normalised_text(text) for text in _strings_in(served)):
+            return None
+        return served
+    if call.keeps_recordings or not isinstance(call_context, dict):
         return call_context
     served = without_urls(call_context)
     if isinstance(call_context, HostedCallContext):
         return HostedCallContext(served)
+    return served
+
+
+def without_call_context_urls(run_input: Any) -> Any:
+    """A run's ``mapping`` or ``config`` with no URL in a ``call_context`` sent
+    in it, for a run that names no call.
+
+    ``run_eval_func`` hands the judge a mapping's ``call_context``, and with an
+    empty mapping the config's, and writes both to the usage log, the config's
+    own ``mapping`` included. A ``call_context`` sent there names no call, so
+    each is served as ``playground_call_context_for_run`` serves one sent with
+    no call id, and left out where that serves none. The dict passed in is not
+    modified, and is returned as it is where it holds no ``call_context``.
+    """
+    if not isinstance(run_input, dict):
+        return run_input
+    served = run_input
+    if run_input.get("call_context") is not None:
+        served = dict(run_input)
+        context = playground_call_context_for_run(None, served.pop("call_context"))
+        if context is not None:
+            served["call_context"] = context
+    nested = run_input.get("mapping")
+    if isinstance(nested, dict) and nested.get("call_context") is not None:
+        served = {**served, "mapping": without_call_context_urls(nested)}
     return served
 
 
@@ -565,11 +601,12 @@ def composite_call_context(request, org, req, child_links) -> tuple[Any, str | N
     environment does not keep; otherwise the context is handed on as
     ``playground_call_context_for_run`` serves it. An ``id`` that names no
     such call is refused as unavailable rather than passed on. A context
-    with no ``id`` names no call and is passed on as sent.
+    with no ``id`` names no call and is passed on with no URL in it
+    (``playground_call_context_for_run``).
     """
     call_id = named_call_id(None, req.call_context)
     if call_id is None:
-        return req.call_context, None
+        return playground_call_context_for_run(None, req.call_context), None
     call = load_playground_call(request, org, call_id)
     if call is None:
         return None, CALL_UNAVAILABLE_MESSAGE
@@ -591,6 +628,25 @@ def composite_call_context(request, org, req, child_links) -> tuple[Any, str | N
     if refusal:
         return None, refusal
     return playground_call_context_for_run(call, call.context), None
+
+
+def composite_run_inputs(req, child_links) -> tuple[Any, Any]:
+    """The ``mapping`` and ``config`` a composite playground run hands its
+    children.
+
+    Where the run's ``call_context`` names no call, a ``call_context`` sent in
+    the mapping, the config or a child's link config (laid over the config for
+    that child) is served with no URL in it (``without_call_context_urls``);
+    the links are changed in memory only. Where a call is named they are
+    handed on as sent, and the run is refused where they hold a recording its
+    environment does not keep (``composite_call_context``).
+    """
+    if named_call_id(None, req.call_context) is not None:
+        return req.mapping, req.config
+    for link in child_links:
+        link.config = without_call_context_urls(link.config)
+    mapping = without_call_context_urls(req.mapping)
+    return mapping, without_call_context_urls(req.config)
 
 
 def apply_filters(row_data, filters):
@@ -5712,12 +5768,13 @@ class CompositeEvalExecuteView(APIView):
             )
             if refusal:
                 return self._gm.bad_request(refusal)
+            run_mapping, run_config = composite_run_inputs(req, child_links)
 
             outcome = execute_composite_children_sync(
                 parent=parent,
                 child_links=child_links,
-                mapping=req.mapping,
-                config=req.config,
+                mapping=run_mapping,
+                config=run_config,
                 org=org,
                 workspace=workspace,
                 model=req.model,
@@ -5740,7 +5797,7 @@ class CompositeEvalExecuteView(APIView):
                 parent_template=parent,
                 child_links=child_links,
                 outcome=outcome,
-                mapping=req.mapping,
+                mapping=run_mapping,
                 model=req.model,
             )
 
@@ -5891,6 +5948,7 @@ class CompositeEvalAdhocExecuteView(APIView):
             )
             if refusal:
                 return self._gm.bad_request(refusal)
+            run_mapping, run_config = composite_run_inputs(req, child_links)
 
             prepared_children = {}
             for link in child_links:
@@ -5913,8 +5971,8 @@ class CompositeEvalAdhocExecuteView(APIView):
             outcome = execute_composite_children_sync(
                 parent=parent,
                 child_links=child_links,
-                mapping=req.mapping,
-                config=req.config,
+                mapping=run_mapping,
+                config=run_config,
                 org=org,
                 workspace=getattr(request, "workspace", None),
                 model=req.model,
@@ -8210,11 +8268,17 @@ class EvalPlayGroundAPIView(APIView):
                 return self._gm.bad_request(_refusal)
 
             # The final call context, after the hosted harness override above:
-            # where the named call's run keeps no recordings, it is handed
-            # over with no URL in it.
+            # where the named call's run keeps no recordings, or no call is
+            # named and the context is the caller's own, it is handed over
+            # with no URL in it.
             call_context = playground_call_context_for_run(
                 _playground_call, call_context
             )
+            if _playground_call is None:
+                # run_eval_func also hands the judge and the usage log a
+                # call_context sent in the mapping or config; it names no call.
+                mapping = without_call_context_urls(mapping)
+                runtime_config = without_call_context_urls(runtime_config)
 
             try:
                 # Run the evaluation with the provided config
@@ -9056,6 +9120,24 @@ class TestEvaluationTemplateAPIView(APIView):
                 return self._gm.bad_request(
                     f"Unsupported template_type: {template_type}"
                 )
+
+            # This route names no call. A call_context sent in the mapping, the
+            # config or the logged top-level mapping reaches the judge or the
+            # usage log through run_eval_func, so each is served with no URL.
+            mappings = without_call_context_urls(mappings)
+            config = without_call_context_urls(config)
+            config["config"] = without_call_context_urls(config.get("config"))
+            # A Function template with no params schema keeps the sent config
+            # under "configuration" too, which is logged and, with an empty
+            # mapping, handed to the judge.
+            configuration = config.get("configuration")
+            if isinstance(configuration, dict):
+                sent_config = configuration.get("config")
+                if isinstance(sent_config, dict):
+                    config["configuration"] = {
+                        **configuration,
+                        "config": without_call_context_urls(sent_config),
+                    }
 
             if eval_template is None:
                 template_config = dict(config.get("config", {}) or {})
