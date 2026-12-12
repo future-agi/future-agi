@@ -145,13 +145,19 @@ func TestErrorResults(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		b2, _ := p.Get(b.ID)
-		if b2.GetStatus() == "completed" {
+		if b2.GetStatus() == "failed" || b2.GetStatus() == "completed" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 
 	b, _ = p.Get(b.ID)
+	if b.GetStatus() != "failed" {
+		t.Fatalf("Status = %q, want failed", b.GetStatus())
+	}
+	if b.CompletedCount() != 0 {
+		t.Fatalf("CompletedCount = %d, want 0", b.CompletedCount())
+	}
 	if b.FailedCount() != 2 {
 		t.Fatalf("FailedCount = %d, want 2", b.FailedCount())
 	}
@@ -162,6 +168,43 @@ func TestErrorResults(t *testing.T) {
 		if r.Error != "provider error" {
 			t.Fatalf("result[%d].Error = %q", i, r.Error)
 		}
+	}
+}
+
+func TestMixedResultsCountSeparately(t *testing.T) {
+	handler := func(_ context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		if req.Model == "forbidden-model" {
+			return nil, nil, errors.New("model forbidden")
+		}
+		return successHandler(context.Background(), req)
+	}
+	p := NewProcessor(handler)
+	reqs := []*models.ChatCompletionRequest{
+		{Model: "gpt-4o"},
+		{Model: "forbidden-model"},
+		{Model: "gpt-4o"},
+	}
+	b := p.Submit(reqs, 3)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		b2, _ := p.Get(b.ID)
+		if b2.GetStatus() != "processing" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	b, _ = p.Get(b.ID)
+	if b.GetStatus() != "completed" {
+		t.Fatalf("Status = %q, want completed", b.GetStatus())
+	}
+	s := b.Summary()
+	if s.Completed != 2 || s.Failed != 1 || s.Cancelled != 0 {
+		t.Fatalf("Summary = %+v, want Completed=2 Failed=1 Cancelled=0", s)
+	}
+	if s.Completed+s.Failed+s.Cancelled != b.Total {
+		t.Fatalf("counts %d+%d+%d != total %d", s.Completed, s.Failed, s.Cancelled, b.Total)
 	}
 }
 
@@ -247,7 +290,7 @@ func TestCancel(t *testing.T) {
 	if failed != 1 || cancelled != 4 {
 		t.Fatalf("result counts: errors = %d, cancelled = %d, want 1 and 4", failed, cancelled)
 	}
-	if s := b.Summary(); s.Completed != 1 || s.Failed != 1 || s.Cancelled != 4 {
+	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 4 {
 		t.Fatalf("unexpected summary after cancellation: %+v", s)
 	}
 }
@@ -330,7 +373,7 @@ func TestCancelActiveRepeated(t *testing.T) {
 	if result := b.GetResults()[0]; result.Status != "error" || result.Error != context.Canceled.Error() {
 		t.Fatalf("unexpected cancelled handler result: %+v", result)
 	}
-	if s := b.Summary(); s.Completed != 1 || s.Failed != 1 || s.Cancelled != 0 {
+	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 0 {
 		t.Fatalf("unexpected summary after drainage: %+v", s)
 	}
 }

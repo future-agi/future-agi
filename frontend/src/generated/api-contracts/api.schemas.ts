@@ -39,7 +39,6 @@ export type AccountsErrorResponseApiResult =
       error_code?: string;
       message?: string;
       blocked?: boolean;
-      remaining_attempts?: number;
       block_time?: number;
       block_time_remaining?: number;
     };
@@ -298,6 +297,29 @@ export interface AWSMarketplaceSignupResponseApi {
   result: AWSMarketplaceSignupResultApi;
 }
 
+export interface ChangePasswordRequestApi {
+  /** @minLength 1 */
+  current_password: string;
+  /** @minLength 1 */
+  new_password: string;
+  /** @minLength 1 */
+  repeat_password: string;
+}
+
+export interface ChangePasswordResultApi {
+  /** @minLength 1 */
+  message: string;
+  /** @minLength 1 */
+  access?: string;
+  /** @minLength 1 */
+  refresh?: string;
+}
+
+export interface ChangePasswordResponseApi {
+  status: boolean;
+  result: ChangePasswordResultApi;
+}
+
 export type ClientLibraryItemApiStatus =
   (typeof ClientLibraryItemApiStatus)[keyof typeof ClientLibraryItemApiStatus];
 
@@ -487,6 +509,49 @@ export interface AccountsUserProfileResponseApi {
   /** @minLength 1 */
   email: string;
   org_name: string;
+}
+
+export type HandoffRedeemRequestApiKind =
+  (typeof HandoffRedeemRequestApiKind)[keyof typeof HandoffRedeemRequestApiKind];
+
+export const HandoffRedeemRequestApiKind = {
+  aws_marketplace: "aws_marketplace",
+  saml: "saml",
+  sos: "sos",
+  sso: "sso",
+} as const;
+
+export interface HandoffRedeemRequestApi {
+  /** @minLength 1 */
+  code: string;
+  kind: HandoffRedeemRequestApiKind;
+}
+
+export interface HandoffRedeemResponseApi {
+  /** @minLength 1 */
+  access: string;
+  /** @minLength 1 */
+  refresh: string;
+}
+
+export interface HandoffRefusedResponseApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+}
+
+export type WebSocketTicketRequestApiQuery = { [key: string]: string };
+
+export interface WebSocketTicketRequestApi {
+  /** @minLength 1 */
+  path: string;
+  query?: WebSocketTicketRequestApiQuery;
+}
+
+export interface WebSocketTicketResponseApi {
+  /** @minLength 1 */
+  ticket: string;
 }
 
 export interface UserSecretKeyApi {
@@ -1306,7 +1371,6 @@ export type TeamCreateErrorResponseApiResult = {
   error_code?: string;
   message?: string;
   blocked?: boolean;
-  remaining_attempts?: number;
   block_time?: number;
   block_time_remaining?: number;
   created_members?: TeamCreatedMemberResponseApi[];
@@ -2453,195 +2517,6 @@ export interface NodeTemplateDetailApi {
   readonly config_schema?: NodeTemplateDetailApiConfigSchema;
 }
 
-export interface AccountPoolItemApi {
-  id?: string;
-  provider?: string;
-  label?: string;
-  auth_type?: string;
-  scope?: string;
-  owner_user_id?: string;
-  paused?: boolean;
-  models?: string[];
-  oauth_provider?: string;
-}
-
-export interface AccountPoolsListResponseApi {
-  accounts?: AccountPoolItemApi[];
-  rehydrated?: boolean;
-  source?: string;
-}
-
-export type AccountPoolCreateRequestApiCredentials = { [key: string]: string };
-
-export interface AccountPoolCreateRequestApi {
-  id?: string;
-  provider?: string;
-  label?: string;
-  auth_type?: string;
-  scope?: string;
-  owner_user_id?: string;
-  credentials?: AccountPoolCreateRequestApiCredentials;
-  models?: string[];
-  oauth_provider?: string;
-}
-
-export interface AccountPoolMutationResponseApi {
-  id?: string;
-  status?: string;
-  account?: AccountPoolItemApi;
-}
-
-export interface AccountPoolsAnalyticsSummaryApi {
-  total_requests: number;
-  total_tokens: number;
-  cached_tokens: number;
-  total_cost_usd: number;
-  error_count: number;
-  error_rate_pct: number;
-  avg_latency_ms: number;
-  unique_users: number;
-  unique_api_keys: number;
-}
-
-export interface AccountPoolsAnalyticsByAccountApi {
-  /** @minLength 1 */
-  account_pool_id: string;
-  label: string;
-  provider: string;
-  scope: string;
-  requests: number;
-  tokens: number;
-  cost_usd: number;
-  error_rate_pct: number;
-  top_model: string;
-}
-
-export interface AccountPoolsAnalyticsByUserApi {
-  /** @minLength 1 */
-  user_id: string;
-  email: string;
-  name: string;
-  requests: number;
-  tokens: number;
-  cost_usd: number;
-  error_rate_pct: number;
-  account_count: number;
-}
-
-export interface AccountPoolsAnalyticsByApiKeyApi {
-  /** @minLength 1 */
-  api_key_id: string;
-  name: string;
-  key_prefix: string;
-  requests: number;
-  tokens: number;
-  cost_usd: number;
-  error_rate_pct: number;
-  account_count: number;
-}
-
-export interface AccountPoolsAnalyticsLogApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  timestamp: string;
-  /** @minLength 1 */
-  account_pool_id: string;
-  account_label: string;
-  provider: string;
-  model: string;
-  user_id: string;
-  api_key_id: string;
-  status_code: number;
-  total_tokens: number;
-  cost_usd: number;
-  latency_ms: number;
-}
-
-export interface AccountPoolsAnalyticsResponseApi {
-  /** @minLength 1 */
-  range: string;
-  /** @minLength 1 */
-  scope: string;
-  summary: AccountPoolsAnalyticsSummaryApi;
-  by_account: AccountPoolsAnalyticsByAccountApi[];
-  by_user: AccountPoolsAnalyticsByUserApi[];
-  by_api_key: AccountPoolsAnalyticsByApiKeyApi[];
-  recent_logs: AccountPoolsAnalyticsLogApi[];
-}
-
-export interface AccountPoolsHealthResponseApi {
-  status?: string;
-  accounts?: AccountPoolItemApi[];
-}
-
-export interface AccountPoolOAuthClientConfigRequestApi {
-  provider?: string;
-  client_id?: string;
-  client_secret?: string;
-  redirect_uri?: string;
-  auth_url?: string;
-  token_url?: string;
-  scopes?: string[];
-}
-
-export interface AccountPoolOAuthClientConfigResponseApi {
-  provider?: string;
-  client_id?: string;
-}
-
-export interface AccountPoolOAuthExchangeRequestApi {
-  code?: string;
-  state?: string;
-  provider?: string;
-  label?: string;
-  scope?: string;
-  redirect_uri?: string;
-}
-
-export interface AccountPoolOAuthStartRequestApi {
-  provider?: string;
-  label?: string;
-  scope?: string;
-  redirect_uri?: string;
-  auth_url?: string;
-  token_url?: string;
-  scopes?: string[];
-}
-
-export interface AccountPoolOAuthStartResponseApi {
-  authorization_url?: string;
-  state?: string;
-  provider?: string;
-}
-
-export interface AccountPoolPolicyResponseApi {
-  strategy?: string;
-  allow_personal_accounts?: boolean;
-  allow_workspace_accounts?: boolean;
-  require_admin_approval?: boolean;
-}
-
-export interface AccountPoolPolicyRequestApi {
-  strategy?: string;
-  allow_personal_accounts?: boolean;
-  allow_workspace_accounts?: boolean;
-  require_admin_approval?: boolean;
-}
-
-export interface AccountPoolUpdateRequestApi {
-  label?: string;
-  auth_type?: string;
-  scope?: string;
-  paused?: boolean;
-  models?: string[];
-  oauth_provider?: string;
-}
-
-export interface AgentccEmptyRequestApi {
-  [key: string]: unknown;
-}
-
 export type AgentccRequestLogApiMetadata = { [key: string]: unknown };
 
 export interface AgentccRequestLogApi {
@@ -3040,6 +2915,10 @@ export interface GatewayBatchDetailResponseApi {
   result: GatewayBatchDetailResultApi;
 }
 
+export interface AgentccEmptyRequestApi {
+  [key: string]: unknown;
+}
+
 export type GatewayConfiguredProviderApiModelsItem = { [key: string]: unknown };
 
 export interface GatewayConfiguredProviderApi {
@@ -3295,11 +3174,25 @@ export interface GatewayMCPToolTestResponseApi {
   result: GatewayMCPToolTestResultApi;
 }
 
+export type GatewayPlaygroundTestRequestApiToolsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayPlaygroundTestRequestApiToolChoice = {
+  [key: string]: unknown;
+};
+
 export interface GatewayPlaygroundTestRequestApi {
   /** @minLength 1 */
   prompt: string;
   model?: string;
   system_prompt?: string;
+  tools?: GatewayPlaygroundTestRequestApiToolsItem[];
+  /** Any valid JSON value. */
+  tool_choice?: GatewayPlaygroundTestRequestApiToolChoice;
 }
 
 export type GatewayPlaygroundTestResultApiBody = { [key: string]: unknown };
@@ -4315,8 +4208,11 @@ export interface SdkUrlsApi {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  total_spend_budgets_enforced: boolean;
+  budget_notices_delivered: boolean;
   host_update_status: boolean;
   sdk_urls: SdkUrlsApi | null;
+  account_exists?: boolean | null;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -6822,6 +6718,16 @@ export interface GitHubInstallCompleteResponseApi {
   result: GitHubInstallCompleteResultApi;
 }
 
+export interface GitHubInstallRequestResultApi {
+  requested: boolean;
+  requested_at: string;
+}
+
+export interface GitHubInstallRequestResponseApi {
+  status: boolean;
+  result: GitHubInstallRequestResultApi;
+}
+
 export interface SlackInstallApi {
   connection_id?: string;
 }
@@ -6877,12 +6783,23 @@ export interface SyncLogListResponseApi {
   result: SyncLogListResultApi;
 }
 
+export interface MCPUsageTimelineApi {
+  timestamp: string;
+  call_count: number;
+  error_count?: number;
+  avg_latency_ms?: number;
+}
+
 export interface MCPUsageSummaryApi {
   total_calls: number;
   total_sessions: number;
   avg_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  error_count: number;
   error_rate: number;
   active_sessions: number;
+  buckets: MCPUsageTimelineApi[];
 }
 
 export interface MCPAnalyticsSummaryResponseApi {
@@ -6922,11 +6839,6 @@ export interface MCPErrorResponseApi {
   attr?: string;
   details?: MCPErrorResponseApiDetails;
   retry_after?: number;
-}
-
-export interface MCPUsageTimelineApi {
-  timestamp: string;
-  call_count: number;
 }
 
 export interface MCPAnalyticsTimelineResponseApi {
@@ -13372,6 +13284,27 @@ export interface ExperimentCreateV2Api {
   experiment_type?: ExperimentCreateV2ApiExperimentType;
   prompt_config: PromptConfigEntryApi[];
   user_eval_metrics: EvalMetricEntryApi[];
+}
+
+export interface ExperimentCreateV2ResultApi {
+  id: string;
+  experiment_id: string;
+  run_id?: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  dataset_id: string;
+  snapshot_dataset_id?: string;
+  experiment_type?: string;
+  workflow_id?: string;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface ExperimentCreateV2ResponseApi {
+  status: boolean;
+  result: ExperimentCreateV2ResultApi;
 }
 
 export type ExperimentListV2ApiStatus =
@@ -26273,6 +26206,8 @@ export const SecretReferenceApiPurpose = {
   target_provider: "target_provider",
   simulator_provider: "simulator_provider",
   source_checkout: "source_checkout",
+  browser_provider: "browser_provider",
+  target_site_login: "target_site_login",
 } as const;
 
 export interface SecretReferenceApi {
@@ -26400,6 +26335,7 @@ export interface AgentVersionChangeResponseApi {
   readonly created?: boolean;
   readonly up_to_date?: boolean;
   readonly missing_required_names?: readonly string[];
+  readonly missing_required_choices?: readonly string[][];
   readonly followers_to_rebuild?: number;
 }
 
@@ -27415,6 +27351,8 @@ export interface AgentValueNameApi {
 export interface AgentVersionValuesResponseApi {
   readonly names?: readonly AgentValueNameApi[];
   readonly missing_required_names?: readonly string[];
+  readonly required_choices?: readonly string[][];
+  readonly missing_required_choices?: readonly string[][];
   readonly made_by_environment?: readonly string[];
 }
 
@@ -27486,6 +27424,21 @@ export interface AgentConnectRequestApi {
    */
   entry?: string;
   env_values?: AgentConnectRequestApiEnvValues;
+  /**
+   * Names the scan found the agent requires; kept on its first version.
+   * @maxItems 200
+   */
+  required_env_names?: string[];
+  /**
+   * Groups of names the scan found the agent needs one of; kept on its first version.
+   * @maxItems 8
+   */
+  required_env_choices?: string[][];
+  /**
+   * Credential files staged through secret-files/, by their refs.
+   * @maxItems 10
+   */
+  files?: SecretReferenceApi[];
 }
 
 export interface AgentConnectResponseApi {
@@ -27599,6 +27552,8 @@ export interface FoundAgentApi {
   readonly confidence?: FoundAgentApiConfidence;
   readonly evidence?: readonly string[];
   readonly env_names?: readonly string[];
+  readonly required_env_names?: readonly string[];
+  readonly required_env_choices?: readonly string[][];
   estimates?: FoundAgentEstimatesApi;
   readonly connected_agent_id?: string;
 }
@@ -27883,6 +27838,34 @@ export interface AgentFixCheckRunRequestApi {
 
 export interface AgentFixCheckRunCreatedApi {
   run_id: string;
+}
+
+export interface AgentFixCheckRunCancelRequestApi {
+  /** @maxLength 64 */
+  reason?: string;
+}
+
+export type AgentFixCheckRunCancelResponseApiState =
+  (typeof AgentFixCheckRunCancelResponseApiState)[keyof typeof AgentFixCheckRunCancelResponseApiState];
+
+export const AgentFixCheckRunCancelResponseApiState = {
+  received: "received",
+  queued: "queued",
+  admitted: "admitted",
+  provisioning: "provisioning",
+  running: "running",
+  finalizing: "finalizing",
+  cleaning_up: "cleaning_up",
+  retry_wait: "retry_wait",
+  parked: "parked",
+  completed: "completed",
+  failed: "failed",
+  canceled: "canceled",
+} as const;
+
+export interface AgentFixCheckRunCancelResponseApi {
+  run_id: string;
+  state: AgentFixCheckRunCancelResponseApiState;
 }
 
 export type AgentFixEngineReportApiCheckpoint = {
@@ -29196,6 +29179,7 @@ export interface AgentFixLaunchLimitsApi {
   scenarios_min: number;
   cases_min: number;
   variations_per_case: number;
+  variations_per_case_max?: number;
   verified_cases_min: number;
   scenarios_max: number;
 }
@@ -30486,14 +30470,194 @@ export const HarnessJobStatusApiCancelStatus = {
   cleanup_failed: "cleanup_failed",
 } as const;
 
+export type HarnessBuildFailureSummaryApiOwner =
+  (typeof HarnessBuildFailureSummaryApiOwner)[keyof typeof HarnessBuildFailureSummaryApiOwner];
+
+export const HarnessBuildFailureSummaryApiOwner = {
+  agent_code: "agent_code",
+  agent_config: "agent_config",
+  infrastructure: "infrastructure",
+  environment: "environment",
+} as const;
+
+export interface HarnessBuildFailureSummaryApi {
+  owner: HarnessBuildFailureSummaryApiOwner;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  message: string;
+  /** @minLength 1 */
+  action_hint: string;
+  evidence_excerpt: string;
+  cause: string;
+  /** @minLength 1 */
+  code: string;
+}
+
+export type HarnessBuildInputRequestApiResumeStage =
+  (typeof HarnessBuildInputRequestApiResumeStage)[keyof typeof HarnessBuildInputRequestApiResumeStage];
+
+export const HarnessBuildInputRequestApiResumeStage = {
+  start: "start",
+  world: "world",
+  scenarios: "scenarios",
+  validation: "validation",
+  checks: "checks",
+} as const;
+
+export type HarnessBuildInputFieldApiKind =
+  (typeof HarnessBuildInputFieldApiKind)[keyof typeof HarnessBuildInputFieldApiKind];
+
+export const HarnessBuildInputFieldApiKind = {
+  secret: "secret",
+  env_var: "env_var",
+  file: "file",
+  agent_config: "agent_config",
+  choice: "choice",
+  text: "text",
+} as const;
+
+export interface HarnessBuildInputOptionApi {
+  /** @minLength 1 */
+  value: string;
+  description?: string;
+  /** @minLength 1 */
+  label: string;
+}
+
+export interface HarnessBuildInputValidationApi {
+  /**
+   * @minimum 0
+   * @maximum 65536
+   */
+  min_length?: number;
+  /**
+   * @minimum 0
+   * @maximum 65536
+   */
+  max_length?: number;
+  accept?: string[];
+}
+
+export interface HarnessBuildInputFieldApi {
+  /** @minLength 1 */
+  key: string;
+  kind: HarnessBuildInputFieldApiKind;
+  description?: string;
+  sensitive?: boolean;
+  /** @minLength 1 */
+  process?: string;
+  /** @minLength 1 */
+  source_location?: string;
+  options?: HarnessBuildInputOptionApi[];
+  validation?: HarnessBuildInputValidationApi;
+  /** @minLength 1 */
+  label: string;
+  required?: boolean;
+}
+
+export interface HarnessBuildInputRequestApi {
+  /** @minLength 1 */
+  schema_version: string;
+  /** @minLength 1 */
+  reason_code: string;
+  /** @minLength 1 */
+  failed_stage: string;
+  resume_stage: HarnessBuildInputRequestApiResumeStage;
+  /** @minLength 1 */
+  summary: string;
+  allow_start_over?: boolean;
+  allow_cancel?: boolean;
+  fields: HarnessBuildInputFieldApi[];
+}
+
+export type HarnessBuildCheckpointApiResumeStage =
+  (typeof HarnessBuildCheckpointApiResumeStage)[keyof typeof HarnessBuildCheckpointApiResumeStage];
+
+export const HarnessBuildCheckpointApiResumeStage = {
+  start: "start",
+  world: "world",
+  scenarios: "scenarios",
+  validation: "validation",
+  checks: "checks",
+} as const;
+
+export type HarnessBuildCheckpointApiCompletedStagesItem =
+  (typeof HarnessBuildCheckpointApiCompletedStagesItem)[keyof typeof HarnessBuildCheckpointApiCompletedStagesItem];
+
+export const HarnessBuildCheckpointApiCompletedStagesItem = {
+  understand: "understand",
+  world: "world",
+  scenarios: "scenarios",
+  validation: "validation",
+} as const;
+
+export interface HarnessBuildCheckpointApi {
+  resume_stage: HarnessBuildCheckpointApiResumeStage;
+  failed_stage: string;
+  completed_stages: HarnessBuildCheckpointApiCompletedStagesItem[];
+  /** @minLength 1 */
+  saved_at: string;
+  /** @minimum 0 */
+  rounds: number;
+  reason: string;
+}
+
+export type HarnessPublicFailureApiAttribution =
+  (typeof HarnessPublicFailureApiAttribution)[keyof typeof HarnessPublicFailureApiAttribution];
+
+export const HarnessPublicFailureApiAttribution = {
+  outside_scope: "outside_scope",
+  user_actionable: "user_actionable",
+  platform_internal: "platform_internal",
+} as const;
+
+export interface HarnessPublicFailureFieldsApi {
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  path?: string;
+  line?: number;
+  options?: string[];
+}
+
+export type HarnessPublicFailureApiActionsItem =
+  (typeof HarnessPublicFailureApiActionsItem)[keyof typeof HarnessPublicFailureApiActionsItem];
+
+export const HarnessPublicFailureApiActionsItem = {
+  retry: "retry",
+  answer: "answer",
+  edit_source: "edit_source",
+  contact_support: "contact_support",
+} as const;
+
+export interface HarnessPublicFailureApi {
+  attribution: HarnessPublicFailureApiAttribution;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  message: string;
+  fields?: HarnessPublicFailureFieldsApi;
+  actions: HarnessPublicFailureApiActionsItem[];
+  /** @minLength 1 */
+  incident_ref: string;
+  charge_waived: boolean;
+  retryable: boolean;
+}
+
 /**
- * Where trying a stopped build again starts; null when it cannot be tried again.
+ * Where trying or resuming a stopped build starts; null when it cannot be resumed.
  */
 export type HarnessJobStatusApiRetryFrom =
   (typeof HarnessJobStatusApiRetryFrom)[keyof typeof HarnessJobStatusApiRetryFrom];
 
 export const HarnessJobStatusApiRetryFrom = {
   start: "start",
+  world: "world",
+  scenarios: "scenarios",
+  validation: "validation",
   checks: "checks",
 } as const;
 
@@ -30526,7 +30690,11 @@ export interface HarnessJobStatusApi {
   cancel_confirmed_by?: HarnessJobStatusApiCancelConfirmedBy;
   cancel_status?: HarnessJobStatusApiCancelStatus;
   failure: HarnessJobStatusApiFailure;
-  /** Where trying a stopped build again starts; null when it cannot be tried again. */
+  failure_summary?: HarnessBuildFailureSummaryApi;
+  input_request?: HarnessBuildInputRequestApi;
+  checkpoint?: HarnessBuildCheckpointApi;
+  public_failure?: HarnessPublicFailureApi;
+  /** Where trying or resuming a stopped build starts; null when it cannot be resumed. */
   retry_from?: HarnessJobStatusApiRetryFrom;
 }
 
@@ -30605,22 +30773,66 @@ export interface HarnessParallelismApi {
   degrade_reasons: string[];
 }
 
+export type HarnessConversationBlockingInputApiSource =
+  (typeof HarnessConversationBlockingInputApiSource)[keyof typeof HarnessConversationBlockingInputApiSource];
+
+export const HarnessConversationBlockingInputApiSource = {
+  chat: "chat",
+  build: "build",
+} as const;
+
+export type HarnessConversationBlockingInputApiType =
+  (typeof HarnessConversationBlockingInputApiType)[keyof typeof HarnessConversationBlockingInputApiType];
+
+export const HarnessConversationBlockingInputApiType = {
+  supply_missing_env_var: "supply_missing_env_var",
+  choose_entrypoint: "choose_entrypoint",
+  choose_build_override: "choose_build_override",
+} as const;
+
+export interface HarnessConversationBlockingInputEvidenceApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  path: string;
+  /** @minimum 1 */
+  line: number;
+}
+
 export type HarnessConversationBlockingInputApiOptionsItem = {
   [key: string]: unknown;
 };
 
 export interface HarnessConversationBlockingInputApi {
+  schema_version?: number;
+  source?: HarnessConversationBlockingInputApiSource;
   /** @minLength 1 */
   message_id: string;
   /**
-   * question_requested or confirmation_requested.
+   * question_requested, confirmation_requested, or build_question.
    * @minLength 1
    */
   kind: string;
+  /** @minLength 1 */
+  question_id?: string;
+  type?: HarnessConversationBlockingInputApiType;
+  /** @minLength 1 */
+  subject?: string;
+  secret?: boolean;
+  multi?: boolean;
   prompt?: string;
+  title?: string;
+  body?: string;
+  primary_label?: string;
+  helper_text?: string;
   options?: HarnessConversationBlockingInputApiOptionsItem[];
   /** True when only one of its options answers it: free text is not an answer. */
   options_only?: boolean;
+  evidence?: HarnessConversationBlockingInputEvidenceApi[];
+  warm_until?: string;
+  parked?: boolean;
+  expires_at?: string;
 }
 
 export type HarnessConversationMessageApiRole =
@@ -31615,6 +31827,7 @@ export const HarnessEnvironmentApiStatus = {
   building: "building",
   designing: "designing",
   awaiting_approval: "awaiting_approval",
+  needs_input: "needs_input",
   running: "running",
   completed: "completed",
   failed: "failed",
@@ -31672,6 +31885,7 @@ export interface HarnessEnvironmentApi {
 export interface HarnessEnvironmentStatusCountsApi {
   reading: number;
   awaiting_approval: number;
+  needs_input: number;
   building: number;
   running: number;
   completed: number;
@@ -31881,6 +32095,7 @@ export const HarnessEnvironmentOverviewApiStatus = {
   building: "building",
   designing: "designing",
   awaiting_approval: "awaiting_approval",
+  needs_input: "needs_input",
   running: "running",
   completed: "completed",
   failed: "failed",
@@ -32537,14 +32752,97 @@ export interface HarnessEnvironmentWorldTableApi {
   fields: HarnessEnvironmentTableFieldApi[];
 }
 
-export type HarnessEnvironmentWorldApiRuntime = {
+export type RemoteBrowserSummaryApiProvider =
+  (typeof RemoteBrowserSummaryApiProvider)[keyof typeof RemoteBrowserSummaryApiProvider];
+
+export const RemoteBrowserSummaryApiProvider = {
+  browserbase: "browserbase",
+  steel: "steel",
+  anchor: "anchor",
+  remote_cdp: "remote_cdp",
+} as const;
+
+export type RemoteBrowserSummaryApiEgressPolicy =
+  (typeof RemoteBrowserSummaryApiEgressPolicy)[keyof typeof RemoteBrowserSummaryApiEgressPolicy];
+
+export const RemoteBrowserSummaryApiEgressPolicy = {
+  strict: "strict",
+  top_level_and_subresources: "top_level_and_subresources",
+  open_read_only: "open_read_only",
+} as const;
+
+export interface RemoteBrowserSummaryApi {
+  provider?: RemoteBrowserSummaryApiProvider;
+  egress_policy?: RemoteBrowserSummaryApiEgressPolicy;
+  solve_captcha?: boolean;
+  record_session?: boolean;
+  block_heavy_media?: boolean;
+  /** @minLength 1 */
+  stealth?: string;
+  verified?: boolean;
+  session_timeout_s?: number;
+}
+
+export interface UrlGymSummaryApi {
+  /** @minLength 1 */
+  track?: string;
+  /** @minLength 1 */
+  mode?: string;
+  /** @minLength 1 */
+  target_url?: string;
+  capture_epoch_ms?: number;
+  /** @minLength 1 */
+  archive_digest?: string;
+  origins_count?: number;
+}
+
+export type HarnessEnvironmentSurfaceSummaryApiSimulatedSitesItem = {
   [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessEnvironmentSurfaceSummaryApiSiteHostAliases = {
+  [key: string]: string;
+};
+
+export type HarnessEnvironmentSurfaceSummaryApiViewport = {
+  [key: string]: { [key: string]: unknown };
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessEnvironmentSurfaceSummaryApiDesktop = {
+  [key: string]: unknown;
 };
 
 /**
  * Browser/desktop surface configuration when present.
  */
-export type HarnessEnvironmentWorldApiSurface = { [key: string]: string };
+export interface HarnessEnvironmentSurfaceSummaryApi {
+  /** @minLength 1 */
+  kind?: string;
+  /** @minLength 1 */
+  works_by?: string;
+  live_sites?: boolean;
+  /** @minLength 1 */
+  rl_blocked_reason?: string;
+  remote_browser?: RemoteBrowserSummaryApi;
+  url_gym?: UrlGymSummaryApi;
+  max_parallel_browsers?: number;
+  simulated_sites?: HarnessEnvironmentSurfaceSummaryApiSimulatedSitesItem[];
+  allowed_sites?: string[];
+  site_host_aliases?: HarnessEnvironmentSurfaceSummaryApiSiteHostAliases;
+  read_only_writes?: boolean;
+  local_world?: boolean;
+  viewport?: HarnessEnvironmentSurfaceSummaryApiViewport;
+  first_page?: string;
+  /** Any valid JSON value. */
+  desktop?: HarnessEnvironmentSurfaceSummaryApiDesktop;
+}
+
+export type HarnessEnvironmentWorldApiRuntime = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface HarnessEnvironmentWorldApi {
   runtime: HarnessEnvironmentWorldApiRuntime;
@@ -32553,8 +32851,7 @@ export interface HarnessEnvironmentWorldApi {
   tables: HarnessEnvironmentWorldTableApi[];
   /** The seeded rows across `tables`. */
   total_rows: number;
-  /** Browser/desktop surface configuration when present. */
-  surface?: HarnessEnvironmentWorldApiSurface;
+  surface?: HarnessEnvironmentSurfaceSummaryApi;
 }
 
 export type HarnessEnvironmentSubGoalApiKind =
@@ -34267,11 +34564,108 @@ export interface HarnessAgentPolicyResponseApi {
   agent_version?: HarnessVersionApi;
 }
 
+export type HarnessEnvironmentBuildResumeRequestApiSecretValues = {
+  [key: string]: string;
+};
+
+export type HarnessEnvironmentBuildResumeRequestApiEnvValues = {
+  [key: string]: string;
+};
+
+export interface HarnessBuildSecretFileRefApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  manager?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  version?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  purpose?: string;
+  credential_file_id?: string;
+  id?: string;
+}
+
+export type HarnessEnvironmentBuildResumeRequestApiSecretFiles = {
+  [key: string]: HarnessBuildSecretFileRefApi;
+};
+
+export type HarnessEnvironmentBuildResumeRequestApiAgentConfig = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessEnvironmentBuildResumeRequestApiAnswers = {
+  [key: string]: string;
+};
+
+export interface HarnessEnvironmentBuildResumeRequestApi {
+  secret_values?: HarnessEnvironmentBuildResumeRequestApiSecretValues;
+  env_values?: HarnessEnvironmentBuildResumeRequestApiEnvValues;
+  secret_files?: HarnessEnvironmentBuildResumeRequestApiSecretFiles;
+  agent_config?: HarnessEnvironmentBuildResumeRequestApiAgentConfig;
+  answers?: HarnessEnvironmentBuildResumeRequestApiAnswers;
+  start_over?: boolean;
+}
+
+export type HarnessEnvironmentBuildResumeResponseApiResumeFrom =
+  (typeof HarnessEnvironmentBuildResumeResponseApiResumeFrom)[keyof typeof HarnessEnvironmentBuildResumeResponseApiResumeFrom];
+
+export const HarnessEnvironmentBuildResumeResponseApiResumeFrom = {
+  start: "start",
+  world: "world",
+  scenarios: "scenarios",
+  validation: "validation",
+  checks: "checks",
+} as const;
+
+export interface HarnessCredentialProbeResultApi {
+  /** @minLength 1 */
+  provider: string;
+  aliases: string[];
+  ok: boolean;
+  message: string;
+  target_name?: string;
+  retryable?: boolean;
+  rejected?: boolean;
+  unverified?: boolean;
+  reason_code?: string;
+  /** @minLength 1 */
+  label: string;
+}
+
+export interface HarnessEnvironmentBuildResumeResponseApi {
+  environment_id: string;
+  /** @minLength 1 */
+  state: string;
+  resume_from: HarnessEnvironmentBuildResumeResponseApiResumeFrom;
+  new_agent_version_id?: string;
+  new_agent_version_number?: number;
+  probes?: HarnessCredentialProbeResultApi[];
+}
+
+export interface HarnessEnvironmentBuildRetryRequestApi {
+  start_over?: boolean;
+}
+
 export type HarnessEnvironmentBuildRetryApiResumeFrom =
   (typeof HarnessEnvironmentBuildRetryApiResumeFrom)[keyof typeof HarnessEnvironmentBuildRetryApiResumeFrom];
 
 export const HarnessEnvironmentBuildRetryApiResumeFrom = {
   start: "start",
+  world: "world",
+  scenarios: "scenarios",
+  validation: "validation",
   checks: "checks",
 } as const;
 
@@ -35665,6 +36059,22 @@ export interface SimulateRunV3ScoringCountsApi {
   timed_out: number;
 }
 
+export interface SimulateRunV3LiveWebMetricsApi {
+  /** @minimum 0 */
+  total_calls: number;
+  /** @minimum 0 */
+  measured_calls: number;
+  /** @minimum 0 */
+  bot_challenge_count: number;
+  /** @minimum 0 */
+  provider_error_count: number;
+  /** @minimum 0 */
+  agent_induced_block_count: number;
+  bot_challenge_rate: number;
+  provider_error_rate: number;
+  measured_pass_rate: number;
+}
+
 export interface SimulateRunV3CallsSummaryApi {
   total: number;
   outcomes: OutcomeCountsApi;
@@ -35675,6 +36085,7 @@ export interface SimulateRunV3CallsSummaryApi {
   tokens: TotalMetricStatsApi;
   cost_cents: TotalMetricStatsApi;
   scoring: SimulateRunV3ScoringCountsApi;
+  live_web_metrics?: SimulateRunV3LiveWebMetricsApi;
 }
 
 /**
@@ -35716,12 +36127,28 @@ export const EvaluationColumnApiKind = {
   sub_goal: "sub_goal",
 } as const;
 
+export type EvaluationColumnApiSubjectKind =
+  (typeof EvaluationColumnApiSubjectKind)[keyof typeof EvaluationColumnApiSubjectKind];
+
+export const EvaluationColumnApiSubjectKind = {
+  task: "task",
+  worker: "worker",
+} as const;
+
 export interface EvaluationColumnApi {
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */
   name: string;
   kind: EvaluationColumnApiKind;
+  /** @minLength 1 */
+  subject?: string;
+  subject_kind?: EvaluationColumnApiSubjectKind;
+  /**
+   * The worker whose own check this is.
+   * @minLength 1
+   */
+  worker_id?: string;
 }
 
 export interface FacetValueApi {
@@ -35843,6 +36270,19 @@ export interface PersonaDetailsApi {
   traits: string[];
 }
 
+/**
+ * Sub-goal grading verdict: passed, failed, skipped, or pending.
+ */
+export type SubGoalResultApiVerdict =
+  (typeof SubGoalResultApiVerdict)[keyof typeof SubGoalResultApiVerdict];
+
+export const SubGoalResultApiVerdict = {
+  passed: "passed",
+  failed: "failed",
+  skipped: "skipped",
+  pending: "pending",
+} as const;
+
 export type SubGoalResultApiResult =
   (typeof SubGoalResultApiResult)[keyof typeof SubGoalResultApiResult];
 
@@ -35864,10 +36304,17 @@ export interface SubGoalResultApi {
   /** @minLength 1 */
   name: string;
   passed: boolean | null;
+  /** Sub-goal grading verdict: passed, failed, skipped, or pending. */
+  verdict?: SubGoalResultApiVerdict;
   result?: SubGoalResultApiResult;
   reason?: string;
   /** What the check was decided from: world_state, tool_calls, transcript, recording. */
   evidence?: string[];
+  /**
+   * 1-based transcript turn cited by the grader, when given.
+   * @minimum 1
+   */
+  cited_turn?: number;
   /** @minLength 1 */
   subject?: string;
   subject_kind?: SubGoalResultApiSubjectKind;
@@ -35916,6 +36363,14 @@ export const SimulateRunV3EvaluationResultApiStatus = {
   skipped: "skipped",
 } as const;
 
+export type SimulateRunV3EvaluationResultApiSubjectKind =
+  (typeof SimulateRunV3EvaluationResultApiSubjectKind)[keyof typeof SimulateRunV3EvaluationResultApiSubjectKind];
+
+export const SimulateRunV3EvaluationResultApiSubjectKind = {
+  task: "task",
+  worker: "worker",
+} as const;
+
 /**
  * Any valid JSON value.
  */
@@ -35935,6 +36390,14 @@ export interface SimulateRunV3EvaluationResultApi {
   status: SimulateRunV3EvaluationResultApiStatus;
   /** Marked required on the environment: a failing score fails the call. */
   required: boolean;
+  /** @minLength 1 */
+  subject?: string;
+  subject_kind?: SimulateRunV3EvaluationResultApiSubjectKind;
+  /**
+   * The worker whose own check this is.
+   * @minLength 1
+   */
+  worker_id?: string;
 }
 
 export type HarnessCompareCallApiScoringStatus =
@@ -39736,12 +40199,8 @@ export interface HarnessEnvironmentSurfaceSitesApi {
   max_parallel_browsers?: number;
 }
 
-export type HarnessEnvironmentSurfaceSitesResponseApiSurface = {
-  [key: string]: string;
-};
-
 export interface HarnessEnvironmentSurfaceSitesResponseApi {
-  surface: HarnessEnvironmentSurfaceSitesResponseApiSurface;
+  surface?: HarnessEnvironmentSurfaceSummaryApi;
 }
 
 export interface HarnessVerifyCreateApi {
@@ -40298,7 +40757,55 @@ export const HarnessSourceApiKind = {
   bundle: "bundle",
   remote: "remote",
   provider: "provider",
+  website: "website",
 } as const;
+
+export type WebsiteSourceApiMode =
+  (typeof WebsiteSourceApiMode)[keyof typeof WebsiteSourceApiMode];
+
+export const WebsiteSourceApiMode = {
+  auto: "auto",
+  replay: "replay",
+  hybrid: "hybrid",
+  clone: "clone",
+} as const;
+
+export type WebsiteSourceApiCaptureWritePolicy =
+  (typeof WebsiteSourceApiCaptureWritePolicy)[keyof typeof WebsiteSourceApiCaptureWritePolicy];
+
+export const WebsiteSourceApiCaptureWritePolicy = {
+  block: "block",
+  sandbox_tenant: "sandbox_tenant",
+} as const;
+
+export interface WebsiteSourceApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  mode?: WebsiteSourceApiMode;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  auth_secret_alias?: string;
+  /**
+   * @minLength 1
+   * @maxLength 1048576
+   */
+  openapi_spec?: string;
+  /** @maxItems 10 */
+  extra_origins?: string[];
+  /**
+   * @minimum 5
+   * @maximum 50
+   */
+  max_states?: number;
+  capture_write_policy?: WebsiteSourceApiCaptureWritePolicy;
+  authorization_attested: boolean;
+  target_is_test_tenant?: boolean;
+}
 
 export type HarnessSourceApiVisibility =
   (typeof HarnessSourceApiVisibility)[keyof typeof HarnessSourceApiVisibility];
@@ -40307,6 +40814,31 @@ export const HarnessSourceApiVisibility = {
   public: "public",
   private: "private",
 } as const;
+
+export type HarnessBuildOptionsApiPythonVersion =
+  (typeof HarnessBuildOptionsApiPythonVersion)[keyof typeof HarnessBuildOptionsApiPythonVersion];
+
+export const HarnessBuildOptionsApiPythonVersion = {
+  "312": "3.12",
+  "313": "3.13",
+  "311": "3.11",
+  "314": "3.14",
+} as const;
+
+export type HarnessBuildOptionsApiNodeLockfile =
+  (typeof HarnessBuildOptionsApiNodeLockfile)[keyof typeof HarnessBuildOptionsApiNodeLockfile];
+
+export const HarnessBuildOptionsApiNodeLockfile = {
+  use_committed: "use_committed",
+  ignore_and_resolve: "ignore_and_resolve",
+} as const;
+
+export interface HarnessBuildOptionsApi {
+  python_version?: HarnessBuildOptionsApiPythonVersion;
+  node_lockfile?: HarnessBuildOptionsApiNodeLockfile;
+  /** @maxItems 8 */
+  python_extras?: string[];
+}
 
 export type HarnessSourceApiEnvironmentValues = { [key: string]: string };
 
@@ -40342,8 +40874,10 @@ export interface HarnessSourceApi {
   bundle_artifact_id?: string;
   /** @minLength 1 */
   endpoint?: string;
+  website?: WebsiteSourceApi;
   visibility?: HarnessSourceApiVisibility;
   environment_values?: HarnessSourceApiEnvironmentValues;
+  build_options?: HarnessBuildOptionsApi;
 }
 
 export type HarnessRuntimeApiIsolation =
@@ -40480,6 +41014,16 @@ export interface HarnessJobCreateApi {
   metadata?: HarnessJobCreateApiMetadata;
   /** Agent credential values by name; stored with the environment's first agent version, never echoed. */
   credential_values?: HarnessJobCreateApiCredentialValues;
+  /**
+   * Names the build form marked required; kept on the environment's first agent version with the ones its check finds.
+   * @maxItems 200
+   */
+  required_env_names?: string[];
+  /**
+   * Groups of names the build form needs one of; kept on the environment's first agent version.
+   * @maxItems 8
+   */
+  required_env_choices?: string[][];
 }
 
 export interface HarnessBundleUploadResponseApi {
@@ -40538,6 +41082,16 @@ export interface HarnessPreflightApi {
   metadata?: HarnessPreflightApiMetadata;
   /** Target-provider values to verify live; used for this check only. */
   credential_values?: HarnessPreflightApiCredentialValues;
+  /**
+   * Names the build form marked required; kept on the environment's first agent version with the ones its check finds.
+   * @maxItems 200
+   */
+  required_env_names?: string[];
+  /**
+   * Groups of names the build form needs one of; kept on the environment's first agent version.
+   * @maxItems 8
+   */
+  required_env_choices?: string[][];
 }
 
 export type HarnessPreflightResponseApiState =
@@ -40561,7 +41115,26 @@ export const HarnessPreflightCheckApiStatus = {
   passed: "passed",
   failed: "failed",
   skipped: "skipped",
+  pass: "pass",
+  warn: "warn",
+  block: "block",
 } as const;
+
+export type HarnessPreflightCheckApiAttribution =
+  (typeof HarnessPreflightCheckApiAttribution)[keyof typeof HarnessPreflightCheckApiAttribution];
+
+export const HarnessPreflightCheckApiAttribution = {
+  outside_scope: "outside_scope",
+  user_actionable: "user_actionable",
+  platform_internal: "platform_internal",
+} as const;
+
+export interface HarnessPreflightEvidenceApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minimum 1 */
+  line: number;
+}
 
 export interface HarnessPreflightCheckApi {
   /** @minLength 1 */
@@ -40573,6 +41146,9 @@ export interface HarnessPreflightCheckApi {
   missing: string[];
   /** @minLength 1 */
   fix: string;
+  reason_code?: string;
+  attribution?: HarnessPreflightCheckApiAttribution;
+  evidence?: HarnessPreflightEvidenceApi[];
 }
 
 export type HarnessPreflightCredentialsApiRequirementsItem = {
@@ -40595,6 +41171,13 @@ export interface HarnessPreflightCredentialsApi {
   probe: HarnessPreflightCredentialsApiProbeItem[];
 }
 
+export interface HarnessPreflightSourceApi {
+  languages?: string[];
+  candidates?: string[];
+  entrypoint_candidates?: string[];
+  python_extras?: string[];
+}
+
 export interface HarnessPreflightResponseApi {
   ready_to_submit: boolean;
   state: HarnessPreflightResponseApiState;
@@ -40608,6 +41191,9 @@ export interface HarnessPreflightResponseApi {
   credential_files: string[];
   /** @minLength 1 */
   agent_definition_id?: string;
+  /** @minimum 0 */
+  elapsed_ms?: number;
+  source?: HarnessPreflightSourceApi;
 }
 
 export interface HarnessSecretFileUploadResponseApi {
@@ -40670,6 +41256,25 @@ export interface HarnessJobAdjustmentApi {
   target_stage?: HarnessJobAdjustmentApiTargetStage;
   /** @minimum 1 */
   scenario_delta?: number;
+}
+
+export interface BuildSecretAnswerApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  value: string;
+}
+
+export type BuildSecretAnswerResponseApiStatus =
+  (typeof BuildSecretAnswerResponseApiStatus)[keyof typeof BuildSecretAnswerResponseApiStatus];
+
+export const BuildSecretAnswerResponseApiStatus = {
+  accepted: "accepted",
+} as const;
+
+export interface BuildSecretAnswerResponseApi {
+  status: BuildSecretAnswerResponseApiStatus;
 }
 
 export type HarnessJobActionApiReason =
@@ -42071,6 +42676,7 @@ export interface HarnessSubGoalApi {
   verdict?: HarnessSubGoalApiVerdict;
   /** @maxItems 16 */
   evidence?: string[];
+  cited_turn?: number;
   /**
    * @minLength 1
    * @maxLength 255
@@ -43512,12 +44118,198 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
-export type RlEvaluationRequestApiMode =
-  (typeof RlEvaluationRequestApiMode)[keyof typeof RlEvaluationRequestApiMode];
+export interface RlUiAttemptRowApi {
+  /** @minLength 1 */
+  attempt_ref: string;
+  /** @minLength 1 */
+  kind: string;
+  number: number;
+  round: number;
+  /** @minLength 1 */
+  checkpoint: string;
+  /** @minLength 1 */
+  scenario: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  result: string;
+  reward: number;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  not_scored_reason: string;
+  steps: number;
+  /** @minLength 1 */
+  credits: string;
+  opened_at: string;
+  finished_at: string;
+}
 
-export const RlEvaluationRequestApiMode = {
-  policy_only: "policy_only",
-  hosted_agent: "hosted_agent",
+export interface RlUiAttemptListApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: RlUiAttemptRowApi[];
+}
+
+export interface RlUiAttemptRuleApi {
+  /** @minLength 1 */
+  rule: string;
+  what: string;
+  /** @minLength 1 */
+  kind: string;
+  held: boolean;
+  /** @minLength 1 */
+  sentence: string;
+}
+
+export type RlUiAttemptReplayItemApiArguments = { [key: string]: string };
+
+export type RlUiAttemptReplayItemApiOutput = { [key: string]: unknown };
+
+export interface RlUiAttemptReplayItemApi {
+  /** @minLength 1 */
+  role: string;
+  text?: string;
+  tool?: string;
+  arguments?: RlUiAttemptReplayItemApiArguments;
+  ok?: boolean;
+  output?: RlUiAttemptReplayItemApiOutput;
+}
+
+export interface RlUiAttemptDetailApi {
+  /** @minLength 1 */
+  attempt_ref: string;
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  scenario: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  result: string;
+  reward: number;
+  /** @minLength 1 */
+  reward_version: string;
+  /** @minLength 1 */
+  credits: string;
+  round: number;
+  /** @minLength 1 */
+  checkpoint: string;
+  /** @minLength 1 */
+  run_ref: string;
+  rules: RlUiAttemptRuleApi[];
+  replay: RlUiAttemptReplayItemApi[];
+  /** @minLength 1 */
+  not_scored_reason: string;
+  has_log: boolean;
+}
+
+export interface RlUiAttemptLogLineApi {
+  /** @minLength 1 */
+  at: string;
+  /** @minLength 1 */
+  level: string;
+  text: string;
+}
+
+export interface RlUiAttemptLogApi {
+  lines: RlUiAttemptLogLineApi[];
+  truncated: boolean;
+}
+
+export interface RlUiCompareHeldOutApi {
+  /** @minLength 1 */
+  checkpoint: string;
+  pass_rate: number;
+  ci95: number[];
+}
+
+export interface RlUiCompareRunApi {
+  /** @minLength 1 */
+  run_ref: string;
+  /** @minLength 1 */
+  name: string;
+  held_out: RlUiCompareHeldOutApi;
+  training_pass_rate: number;
+}
+
+export interface RlUiCompareHeadlineApi {
+  /** @minLength 1 */
+  basis: string;
+  /** @minLength 1 */
+  baseline: string;
+  delta: number;
+  /** @minLength 1 */
+  verdict: string;
+}
+
+export interface RlUiCompareCountsApi {
+  better: number;
+  worse: number;
+  same: number;
+  too_few: number;
+}
+
+export interface RlUiCompareScenarioRunApi {
+  /** @minLength 1 */
+  run_ref: string;
+  pass_rate: number;
+  scored: number;
+}
+
+export interface RlUiCompareScenarioApi {
+  /** @minLength 1 */
+  scenario: string;
+  /** @minLength 1 */
+  title: string;
+  by_run: RlUiCompareScenarioRunApi[];
+}
+
+export interface RlUiCompareApi {
+  runs: RlUiCompareRunApi[];
+  headline: RlUiCompareHeadlineApi;
+  counts: RlUiCompareCountsApi;
+  scenarios: RlUiCompareScenarioApi[];
+}
+
+export interface RlUiHeldOutApi {
+  evaluation_id: string;
+  /** @minLength 1 */
+  checkpoint: string;
+  /** @minLength 1 */
+  trains: string;
+  /** @minLength 1 */
+  run_ref: string;
+  /** @minLength 1 */
+  state: string;
+  auto_started: boolean;
+  total: number;
+  graded: number;
+  running: number;
+  waiting: number;
+  ungraded: number;
+  eta_seconds: number;
+  pass_rate: number;
+  ci95: number[];
+  coverage_too_low: boolean;
+  started_at: string;
+  ended_at: string;
+}
+
+export interface RlUiHeldOutListApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: RlUiHeldOutApi[];
+}
+
+export type RlUiHeldOutStartRequestApiTrains =
+  (typeof RlUiHeldOutStartRequestApiTrains)[keyof typeof RlUiHeldOutStartRequestApiTrains];
+
+export const RlUiHeldOutStartRequestApiTrains = {
+  model: "model",
+  agent: "agent",
 } as const;
 
 export interface RlEvaluationPolicyApi {
@@ -43531,6 +44323,249 @@ export interface RlEvaluationPolicyApi {
   /** @maxLength 200 */
   model?: string;
 }
+
+export interface RlUiHeldOutStartRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  checkpoint: string;
+  trains: RlUiHeldOutStartRequestApiTrains;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials?: number;
+  run_ref?: string;
+  policy: RlEvaluationPolicyApi;
+  /** @maxLength 8000 */
+  agent_prompt?: string;
+}
+
+export interface RlUiPassRuleRowApi {
+  /** @minLength 1 */
+  rule: string;
+  what: string;
+  /** @minLength 1 */
+  kind: string;
+  scenarios: number;
+  checked: number;
+  passed: number;
+  pass_rate: number;
+  /** @minLength 1 */
+  common_sentence: string;
+}
+
+export interface RlUiPassRuleListApi {
+  results: RlUiPassRuleRowApi[];
+}
+
+export interface RlUiHeldOutSummaryApi {
+  evaluation_id: string;
+  /** @minLength 1 */
+  state: string;
+  /** @minLength 1 */
+  checkpoint: string;
+  pass_rate: number;
+  ci95: number[];
+  coverage_too_low: boolean;
+}
+
+export interface RlUiRunRowApi {
+  /** @minLength 1 */
+  run_ref: string;
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  trains: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  state: string;
+  rounds: number;
+  /** @minLength 1 */
+  last_checkpoint: string;
+  attempts: number;
+  scored: number;
+  passed: number;
+  not_scored: number;
+  training_pass_rate: number;
+  trend: number[];
+  /** @minLength 1 */
+  credits: string;
+  credits_partial: boolean;
+  held_out: RlUiHeldOutSummaryApi;
+  started_at: string;
+  ended_at: string;
+}
+
+export interface RlUiRunListApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: RlUiRunRowApi[];
+}
+
+export interface RlUiRunTilesApi {
+  training_pass_rate: number;
+  attempts: number;
+  not_scored: number;
+  /** @minLength 1 */
+  credits: string;
+  credits_partial: boolean;
+}
+
+export interface RlUiByRoundApi {
+  round: number;
+  /** @minLength 1 */
+  date: string;
+  attempts: number;
+  scored: number;
+  passed: number;
+  pass_rate: number;
+  /** @minLength 1 */
+  checkpoint: string;
+}
+
+export interface RlUiRunHeldOutItemApi {
+  evaluation_id: string;
+  /** @minLength 1 */
+  checkpoint: string;
+  /** @minLength 1 */
+  state: string;
+  pass_rate: number;
+  ci95: number[];
+  coverage_too_low: boolean;
+}
+
+export interface RlUiRunDetailApi {
+  /** @minLength 1 */
+  run_ref: string;
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  trains: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  state: string;
+  tiles: RlUiRunTilesApi;
+  by_round: RlUiByRoundApi[];
+  held_out: RlUiRunHeldOutItemApi[];
+}
+
+export interface RlUiRunLogRowApi {
+  /** @minLength 1 */
+  attempt_ref: string;
+  /** @minLength 1 */
+  scenario: string;
+  /** @minLength 1 */
+  result: string;
+  errors: number;
+  finished_at: string;
+}
+
+export interface RlUiRunLogListApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: RlUiRunLogRowApi[];
+}
+
+export interface RlUiScenarioFailureApi {
+  /** @minLength 1 */
+  rule: string;
+  what: string;
+  /** @minLength 1 */
+  kind: string;
+  missed: number;
+  /** @minLength 1 */
+  sentence: string;
+}
+
+export interface RlUiScenarioRowApi {
+  /** @minLength 1 */
+  scenario: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  category: string;
+  attempts: number;
+  scored: number;
+  passed: number;
+  not_scored: number;
+  pass_rate: number;
+  last_20: number[];
+  most_common_failure: RlUiScenarioFailureApi;
+}
+
+export interface RlUiScenarioListApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: RlUiScenarioRowApi[];
+}
+
+export interface RlUiSupportLockApi {
+  /** @minLength 1 */
+  label: string;
+  train_tasks: number;
+  test_tasks: number;
+}
+
+export interface RlUiUnservedScenarioItemApi {
+  /** @minLength 1 */
+  scenario: string;
+  /** @minLength 1 */
+  reason?: string;
+}
+
+export interface RlUiUnservedScenariosApi {
+  known: boolean;
+  count: number;
+  items: RlUiUnservedScenarioItemApi[];
+}
+
+export interface RlUiOutsideAgentSupportApi {
+  supported: boolean;
+  /** @minLength 1 */
+  reason_code: string;
+  /** @minLength 1 */
+  reason: string;
+  unserved_scenarios: RlUiUnservedScenariosApi;
+}
+
+export interface RlUiHostedAgentSupportApi {
+  supported: boolean;
+  /** @minLength 1 */
+  reason_code: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface RlUiHeldOutSupportApi {
+  available: boolean;
+  /** @minLength 1 */
+  reason_code: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface RlUiSupportApi {
+  locked: boolean;
+  lock: RlUiSupportLockApi;
+  outside_agent: RlUiOutsideAgentSupportApi;
+  hosted_agent: RlUiHostedAgentSupportApi;
+  held_out: RlUiHeldOutSupportApi;
+}
+
+export type RlEvaluationRequestApiMode =
+  (typeof RlEvaluationRequestApiMode)[keyof typeof RlEvaluationRequestApiMode];
+
+export const RlEvaluationRequestApiMode = {
+  policy_only: "policy_only",
+  hosted_agent: "hosted_agent",
+} as const;
 
 export interface RlEvaluationRequestApi {
   env_name?: string;
@@ -43638,6 +44673,11 @@ export interface RlRunApi {
   /** @minLength 1 */
   state: string;
   /** @minLength 1 */
+  training_run?: string;
+  round?: number;
+  /** @minLength 1 */
+  checkpoint?: string;
+  /** @minLength 1 */
   cancel_reason: string;
   error: RlRunErrorApi;
 }
@@ -43684,6 +44724,9 @@ export interface RlRunRequestApi {
    */
   parallelism?: number;
   policy: RlPolicyApi;
+  training_run?: string;
+  round?: number;
+  checkpoint?: string;
 }
 
 export interface RlProvenanceApi {
@@ -43755,11 +44798,41 @@ export interface RlRunEpisodesApi {
   /** @minLength 1 */
   state: string;
   /** @minLength 1 */
+  training_run?: string;
+  round?: number;
+  /** @minLength 1 */
+  checkpoint?: string;
+  /** @minLength 1 */
   cancel_reason: string;
   error: RlRunErrorApi;
   total: number;
   has_more: boolean;
   next_offset: number;
+}
+
+export interface RlTrainingRunFinishRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  training_run: string;
+  env_name?: string;
+  /** @maxLength 128 */
+  checkpoint?: string;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials?: number;
+  policy?: RlEvaluationPolicyApi;
+}
+
+export interface RlTrainingRunFinishApi {
+  /** @minLength 1 */
+  training_run: string;
+  /** @minLength 1 */
+  state: string;
+  evaluation_id: string;
 }
 
 export interface SimulationRunPolicyApi {
@@ -48050,6 +49123,7 @@ export interface AnalyticsSummaryApi {
   evaluators: number;
   /** The run's verdict from its calls: no_score when it completed with only unscored calls. */
   outcome_status: AnalyticsSummaryApiOutcomeStatus;
+  live_web_metrics?: SimulateRunV3LiveWebMetricsApi;
 }
 
 export interface RiskApi {
@@ -48205,6 +49279,7 @@ export interface EvaluationSummaryApi {
   failed: number;
   measured: number;
   errored: number;
+  input_missing: number;
   missing: number;
   pass_rate: number | null;
   average_score: number;
@@ -48298,10 +49373,16 @@ export interface RunAnalyticsV3ResponseApi {
 
 export type AskConfiguredEvalSummaryApiMapping = { [key: string]: string };
 
+export type AskConfiguredEvalSummaryApiAppliedSettings = {
+  [key: string]: unknown;
+};
+
 export interface AskConfiguredEvalSummaryApi {
   /** @minLength 1 */
   name: string;
+  eval_config_id: string;
   mapping: AskConfiguredEvalSummaryApiMapping;
+  applied_settings: AskConfiguredEvalSummaryApiAppliedSettings;
 }
 
 export type AskRateApiLabels = { [key: string]: number };
@@ -48440,6 +49521,8 @@ export interface AskAcceptedApi {
   credits_estimate: number;
   /** @minimum 0 */
   answers?: number;
+  /** @maxItems 5 */
+  fingerprints?: string[];
 }
 
 export interface AskLaunchRequestApi {
@@ -48486,6 +49569,8 @@ export interface AskCheckedQuestionApi {
   unmeasured: number;
   not_applicable: number;
   by_kind: AskCheckedQuestionApiByKind;
+  /** @minLength 1 */
+  fingerprint: string;
 }
 
 export interface AskRefusalApi {
@@ -48718,6 +49803,14 @@ export interface ScenarioMetricsApi {
   cost_cents: number;
 }
 
+export type ScenarioEvaluationApiSubjectKind =
+  (typeof ScenarioEvaluationApiSubjectKind)[keyof typeof ScenarioEvaluationApiSubjectKind];
+
+export const ScenarioEvaluationApiSubjectKind = {
+  task: "task",
+  worker: "worker",
+} as const;
+
 /**
  * Trials by choice picked, for an eval with no pass or fail.
  */
@@ -48748,6 +49841,16 @@ export interface ScenarioEvaluationApi {
    * @minLength 1
    */
   status: string;
+  /** Grader reason from the first failing trial, else the first trial with a reason. */
+  reason?: string;
+  /** @minLength 1 */
+  subject?: string;
+  subject_kind?: ScenarioEvaluationApiSubjectKind;
+  /**
+   * The worker whose own check this is.
+   * @minLength 1
+   */
+  worker_id?: string;
   /** Trials by choice picked, for an eval with no pass or fail. */
   values: ScenarioEvaluationApiValues;
 }
@@ -48833,10 +49936,26 @@ export const RunExportV3RequestApiOrdering = {
   "-outcome": "-outcome",
 } as const;
 
+/**
+ * Export format: csv (default), rlds_jsonl, or sft_jsonl.
+ */
+export type RunExportV3RequestApiFormat =
+  (typeof RunExportV3RequestApiFormat)[keyof typeof RunExportV3RequestApiFormat];
+
+export const RunExportV3RequestApiFormat = {
+  csv: "csv",
+  rlds_jsonl: "rlds_jsonl",
+  sft_jsonl: "sft_jsonl",
+} as const;
+
 export interface RunExportV3RequestApi {
   search?: string;
   filters?: RunExportV3RequestApiFilters;
   ordering?: RunExportV3RequestApiOrdering;
+  /** Export format: csv (default), rlds_jsonl, or sft_jsonl. */
+  format?: RunExportV3RequestApiFormat;
+  /** Include unmeasured live-web calls (bot_challenge, provider_error) in rlds_jsonl and sft_jsonl exports; excluded by default. */
+  include_unmeasured?: boolean;
 }
 
 export interface RunTraceApi {
@@ -49235,11 +50354,12 @@ export interface AlertItemApi {
   severity_threshold?: AlertItemApiSeverityThreshold;
   occurrence_threshold?: number;
   filters?: AlertItemApiFilters;
+  slack_enabled?: boolean;
   slack_connection_id?: string;
-  /** @minLength 1 */
   slack_channel_id?: string;
-  /** @minLength 1 */
   slack_channel_name?: string;
+  email_enabled?: boolean;
+  email_recipients?: string[];
   cooldown_seconds?: number;
   last_triggered_at?: string;
   /** @minLength 1 */
@@ -49320,9 +50440,12 @@ export interface AlertWriteRequestApi {
    */
   occurrence_threshold?: number;
   filters?: AlertWriteRequestApiFilters;
+  slack_enabled?: boolean;
   slack_connection_id?: string;
-  /** @minLength 1 */
   slack_channel_id?: string;
+  email_enabled?: boolean;
+  /** @maxItems 10 */
+  email_recipients?: string[];
   /** @minimum 0 */
   cooldown_seconds?: number;
   project?: string;
@@ -49355,7 +50478,6 @@ export interface AlertTestRequestApi {
 
 export interface AlertTestResultApi {
   sent: boolean;
-  /** @minLength 1 */
   slack_ts: string;
 }
 
@@ -56791,6 +57913,54 @@ export const InvestigationResultApiOutcome = {
   unknown: "unknown",
 } as const;
 
+export type InvestigationFindingApiSeverity =
+  (typeof InvestigationFindingApiSeverity)[keyof typeof InvestigationFindingApiSeverity];
+
+export const InvestigationFindingApiSeverity = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  low: "low",
+} as const;
+
+export type InvestigationRcaApiSeverity =
+  (typeof InvestigationRcaApiSeverity)[keyof typeof InvestigationRcaApiSeverity];
+
+export const InvestigationRcaApiSeverity = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  low: "low",
+} as const;
+
+export interface InvestigationRcaApi {
+  /** @maxLength 512 */
+  title?: string;
+  severity?: InvestigationRcaApiSeverity;
+  /** @maxLength 64 */
+  workflow_type?: string;
+  /** @maxLength 32000 */
+  root_cause?: string;
+  /** @maxLength 128 */
+  trigger_span_id?: string;
+  /** @maxLength 128 */
+  trigger_span_alias?: string;
+  /** @maxLength 128 */
+  symptom_span_id?: string;
+  /** @maxItems 50 */
+  causal_chain?: string[];
+  /** @maxLength 16000 */
+  user_impact?: string;
+  /** @maxLength 16000 */
+  suggested_fix?: string;
+  /** @maxItems 200 */
+  evidence_refs?: string[];
+  /** @maxItems 200 */
+  linked_traces?: string[];
+  /** @maxItems 200 */
+  media_ids?: string[];
+}
+
 export type FindingAttributionRoleApiStatus =
   (typeof FindingAttributionRoleApiStatus)[keyof typeof FindingAttributionRoleApiStatus];
 
@@ -56868,6 +58038,10 @@ export interface InvestigationFindingApi {
    * @maxLength 2
    */
   confidence?: string;
+  severity?: InvestigationFindingApiSeverity;
+  /** @maxLength 512 */
+  title?: string;
+  rca?: InvestigationRcaApi;
   attribution: FindingAttributionApi;
 }
 
@@ -59207,6 +60381,21 @@ export type CaptureCoverageApi = {
   coverage_unknown: boolean;
 };
 
+export interface TraceErrorFeedIssueApi {
+  /** @minLength 1 */
+  cluster_id: string;
+  /** @minLength 1 */
+  title: string;
+  /** @minLength 1 */
+  severity: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  origin_span_id?: string;
+  /** @minLength 1 */
+  symptom_span_id?: string;
+}
+
 export type TraceDetailResultApiTrace = { [key: string]: unknown };
 
 export type TraceDetailResultApiSummary = { [key: string]: unknown };
@@ -59220,6 +60409,9 @@ export interface TraceDetailResultApi {
   cost_coverage?: CostCoverageApi;
   capture_coverage?: CaptureCoverageApi;
   graph: TraceDetailResultApiGraph;
+  issues?: TraceErrorFeedIssueApi[];
+  /** @minLength 1 */
+  active_cluster_id?: string;
 }
 
 export interface TraceDetailResponseApi {
@@ -59313,6 +60505,9 @@ export interface SQLCatalogApi {
   max_rows: number;
   max_window_days: number;
   can_save: boolean;
+  query_execution_available?: boolean;
+  /** @minLength 1 */
+  query_unavailable_reason?: string;
 }
 
 export interface SQLQueryInputApi {
@@ -60461,7 +61656,7 @@ export interface TraceObserveListResultApi {
   /** Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture. */
   trace_capture_coverage?: TraceObserveListResultApiTraceCaptureCoverage;
   metadata: TraceObserveListMetadataApi;
-  /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. */
+  /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id). */
   table: TraceObserveListResultApiTableItem[];
   config: TraceObserveColumnConfigApi[];
 }
@@ -61087,6 +62282,10 @@ export interface UserAlertMonitorApi {
   name: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -61125,11 +62324,7 @@ export interface UserAlertMonitorApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
   slack_notes?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorApiFilters;
   readonly logs?: readonly UserAlertMonitorApiLogsItem[];
@@ -61370,6 +62565,10 @@ export interface UserAlertMonitorPreviewGraphApi {
   name?: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -61408,11 +62607,7 @@ export interface UserAlertMonitorPreviewGraphApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
   slack_notes?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorPreviewGraphApiFilters;
   readonly logs?: readonly UserAlertMonitorPreviewGraphApiLogsItem[];
@@ -62245,16 +63440,57 @@ export interface PricingCalculationResponseApi {
   result: PricingCalculationResponseApiResult;
 }
 
+export type PricingCardDetailsResultApiCustomContract = {
+  [key: string]: unknown;
+};
+
+export type PricingCardDetailsResultApiScopedCredits = {
+  [key: string]: unknown;
+};
+
 export interface PricingCardDetailsResultApi {
   business_monthly_price: number;
   business_yearly_price: number;
   discount_percentage: number;
   custom_price?: number;
+  custom_contract?: PricingCardDetailsResultApiCustomContract;
+  scoped_credits?: PricingCardDetailsResultApiScopedCredits;
 }
 
 export interface PricingCardDetailsResponseApi {
   status: boolean;
   result: PricingCardDetailsResultApi;
+}
+
+export type RetentionPolicyUpdateRequestApiRetentionDays = {
+  [key: string]: unknown;
+};
+
+export interface RetentionPolicyUpdateRequestApi {
+  /** @minLength 1 */
+  data_type?: string;
+  /** @minLength 1 */
+  stream?: string;
+  /** @minLength 1 */
+  category?: string;
+  /** @minimum 1 */
+  days?: number;
+  retention_days?: RetentionPolicyUpdateRequestApiRetentionDays;
+  /** @minimum 1 */
+  traces?: number;
+  /** @minimum 1 */
+  gateway_logs?: number;
+  /** @minimum 1 */
+  eval_results?: number;
+  /** @minimum 1 */
+  simulation_recordings?: number;
+  /** @minimum 1 */
+  sim_recordings?: number;
+  /** @minLength 1 */
+  gateway_log_storage_mode?: string;
+  /** @minLength 1 */
+  log_storage_mode?: string;
+  confirm_shortening?: boolean;
 }
 
 export type SubscriptionPlansResultApiStatus =
@@ -62392,12 +63628,46 @@ export interface UsageInvoiceLineItemApi {
   credit_id?: number;
 }
 
+export type UsageBillingOverviewResultApiCustomContract = {
+  [key: string]: unknown;
+};
+
+export type UsageBillingOverviewResultApiScopedCredits = {
+  [key: string]: unknown;
+};
+
 export interface UsageBillingOverviewResultApi {
   org_id?: string;
-  /** @minLength 1 */
+  /**
+   * This month, as YYYY-MM. It is not the previewed invoice's month; see invoice_period.
+   * @minLength 1
+   */
   period?: string;
-  /** @minLength 1 */
+  /**
+   * The plan the preview is priced at; the free plan is not invoiced. When an add-on removal takes effect by the issue date, this is the plan the organization moves to, Pay-as-you-go (payg), not the add-on that is ending.
+   * @minLength 1
+   */
   plan?: string;
+  /**
+   * The previewed invoice's month, as YYYY-MM: next month. Sent for paid plans only.
+   * @minLength 1
+   */
+  invoice_period?: string;
+  /**
+   * The day the previewed invoice is issued, as YYYY-MM-DD: the 1st of next month. Sent for paid plans only. If the preview has no line items and a total of 0, no invoice is issued that day.
+   * @minLength 1
+   */
+  issue_date?: string;
+  /**
+   * The month the invoice's platform fee covers, as YYYY-MM. Sent only when the preview has a platform fee line. A custom plan's fee is billed separately and is never on this invoice.
+   * @minLength 1
+   */
+  fee_period?: string;
+  /**
+   * The month whose usage the invoice bills, as YYYY-MM: this month, as recorded so far. Sent for paid plans only.
+   * @minLength 1
+   */
+  usage_period?: string;
   platform_fee?: string;
   usage_total?: string;
   credits_applied?: string;
@@ -62410,6 +63680,8 @@ export interface UsageBillingOverviewResultApi {
   pending_cancel?: boolean;
   /** @minLength 1 */
   cancel_at?: string;
+  custom_contract?: UsageBillingOverviewResultApiCustomContract;
+  scoped_credits?: UsageBillingOverviewResultApiScopedCredits;
 }
 
 export interface UsageBillingOverviewResponseApi {
@@ -63292,6 +64564,191 @@ export interface WorkspaceConfigStateResponseApi {
   document: WorkspaceSettingsDocumentApi;
 }
 
+export interface AccountPoolItemApi {
+  id?: string;
+  provider?: string;
+  label?: string;
+  auth_type?: string;
+  scope?: string;
+  owner_user_id?: string;
+  paused?: boolean;
+  models?: string[];
+  oauth_provider?: string;
+}
+
+export interface AccountPoolsListResponseApi {
+  accounts?: AccountPoolItemApi[];
+  rehydrated?: boolean;
+  source?: string;
+}
+
+export type AccountPoolCreateRequestApiCredentials = { [key: string]: string };
+
+export interface AccountPoolCreateRequestApi {
+  id?: string;
+  provider?: string;
+  label?: string;
+  auth_type?: string;
+  scope?: string;
+  owner_user_id?: string;
+  credentials?: AccountPoolCreateRequestApiCredentials;
+  models?: string[];
+  oauth_provider?: string;
+}
+
+export interface AccountPoolMutationResponseApi {
+  id?: string;
+  status?: string;
+  account?: AccountPoolItemApi;
+}
+
+export interface AccountPoolsAnalyticsSummaryApi {
+  total_requests: number;
+  total_tokens: number;
+  cached_tokens: number;
+  total_cost_usd: number;
+  error_count: number;
+  error_rate_pct: number;
+  avg_latency_ms: number;
+  unique_users: number;
+  unique_api_keys: number;
+}
+
+export interface AccountPoolsAnalyticsByAccountApi {
+  /** @minLength 1 */
+  account_pool_id: string;
+  label: string;
+  provider: string;
+  scope: string;
+  requests: number;
+  tokens: number;
+  cost_usd: number;
+  error_rate_pct: number;
+  top_model: string;
+}
+
+export interface AccountPoolsAnalyticsByUserApi {
+  /** @minLength 1 */
+  user_id: string;
+  email: string;
+  name: string;
+  requests: number;
+  tokens: number;
+  cost_usd: number;
+  error_rate_pct: number;
+  account_count: number;
+}
+
+export interface AccountPoolsAnalyticsByApiKeyApi {
+  /** @minLength 1 */
+  api_key_id: string;
+  name: string;
+  key_prefix: string;
+  requests: number;
+  tokens: number;
+  cost_usd: number;
+  error_rate_pct: number;
+  account_count: number;
+}
+
+export interface AccountPoolsAnalyticsLogApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  timestamp: string;
+  /** @minLength 1 */
+  account_pool_id: string;
+  account_label: string;
+  provider: string;
+  model: string;
+  user_id: string;
+  api_key_id: string;
+  status_code: number;
+  total_tokens: number;
+  cost_usd: number;
+  latency_ms: number;
+}
+
+export interface AccountPoolsAnalyticsResponseApi {
+  /** @minLength 1 */
+  range: string;
+  /** @minLength 1 */
+  scope: string;
+  summary: AccountPoolsAnalyticsSummaryApi;
+  by_account: AccountPoolsAnalyticsByAccountApi[];
+  by_user: AccountPoolsAnalyticsByUserApi[];
+  by_api_key: AccountPoolsAnalyticsByApiKeyApi[];
+  recent_logs: AccountPoolsAnalyticsLogApi[];
+}
+
+export interface AccountPoolsHealthResponseApi {
+  status?: string;
+  accounts?: AccountPoolItemApi[];
+}
+
+export interface AccountPoolOAuthClientConfigRequestApi {
+  provider?: string;
+  client_id?: string;
+  client_secret?: string;
+  redirect_uri?: string;
+  auth_url?: string;
+  token_url?: string;
+  scopes?: string[];
+}
+
+export interface AccountPoolOAuthClientConfigResponseApi {
+  provider?: string;
+  client_id?: string;
+}
+
+export interface AccountPoolOAuthExchangeRequestApi {
+  code?: string;
+  state?: string;
+  provider?: string;
+  label?: string;
+  scope?: string;
+  redirect_uri?: string;
+}
+
+export interface AccountPoolOAuthStartRequestApi {
+  provider?: string;
+  label?: string;
+  scope?: string;
+  redirect_uri?: string;
+  auth_url?: string;
+  token_url?: string;
+  scopes?: string[];
+}
+
+export interface AccountPoolOAuthStartResponseApi {
+  authorization_url?: string;
+  state?: string;
+  provider?: string;
+}
+
+export interface AccountPoolPolicyResponseApi {
+  strategy?: string;
+  allow_personal_accounts?: boolean;
+  allow_workspace_accounts?: boolean;
+  require_admin_approval?: boolean;
+}
+
+export interface AccountPoolPolicyRequestApi {
+  strategy?: string;
+  allow_personal_accounts?: boolean;
+  allow_workspace_accounts?: boolean;
+  require_admin_approval?: boolean;
+}
+
+export interface AccountPoolUpdateRequestApi {
+  label?: string;
+  auth_type?: string;
+  scope?: string;
+  paused?: boolean;
+  models?: string[];
+  oauth_provider?: string;
+}
+
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -63582,18 +65039,22 @@ export type AgentPlaygroundNodeTemplatesList200 = {
   results: NodeTemplateListApi[];
 };
 
-export type AgentccAccountPoolsAnalyticsListParams = {
+export type AgentccAnalyticsAttributionParams = {
   /**
-   * @minLength 1
+   * A page number within the paginated result set.
    */
-  range?: string;
+  page?: number;
   /**
-   * @minLength 1
+   * Number of results to return per page.
    */
-  scope?: string;
-  account_pool_id?: string;
-  api_key_id?: string;
-  user_id?: string;
+  limit?: number;
+};
+
+export type AgentccAnalyticsAttribution200 = {
+  count: number;
+  next?: string;
+  previous?: string;
+  results: AgentccRequestLogApi[];
 };
 
 export type AgentccAnalyticsCostBreakdownParams = {
@@ -67301,6 +68762,7 @@ export type SimulateApiHarnessEnvironmentsListStatus =
 export const SimulateApiHarnessEnvironmentsListStatus = {
   reading: "reading",
   awaiting_approval: "awaiting_approval",
+  needs_input: "needs_input",
   building: "building",
   running: "running",
   completed: "completed",
@@ -68315,6 +69777,162 @@ export type SimulateApiPersonasWorkspacePersonas200 = {
   next?: string;
   previous?: string;
   results: PersonaApi[];
+};
+
+export type SimulateApiRlUiReadyAttemptsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+  run?: string;
+  checkpoint?: string;
+  scenario?: string;
+  result?: string;
+};
+
+export type SimulateApiRlUiReadyCompareListParams = {
+  runs?: string;
+  checkpoints?: string;
+  run?: string;
+};
+
+export type SimulateApiRlUiReadyHeldOutListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+  run?: string;
+};
+
+export type SimulateApiRlUiReadyPassRulesListParams = {
+  run?: string;
+  checkpoint?: string;
+};
+
+export type SimulateApiRlUiReadyRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+};
+
+export type SimulateApiRlUiReadyRunsLogsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+};
+
+export type SimulateApiRlUiReadyScenariosListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+  run?: string;
+  checkpoint?: string;
+};
+
+export type SimulateApiRlUiAttemptsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+  run?: string;
+  checkpoint?: string;
+  scenario?: string;
+  result?: string;
+};
+
+export type SimulateApiRlUiCompareListParams = {
+  runs?: string;
+  checkpoints?: string;
+  run?: string;
+};
+
+export type SimulateApiRlUiHeldOutListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+  run?: string;
+};
+
+export type SimulateApiRlUiPassRulesListParams = {
+  run?: string;
+  checkpoint?: string;
+};
+
+export type SimulateApiRlUiRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+};
+
+export type SimulateApiRlUiRunsLogsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+};
+
+export type SimulateApiRlUiScenariosListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
+  run?: string;
+  checkpoint?: string;
 };
 
 export type SimulateApiRlV1RunsListParams = {
@@ -69413,6 +71031,9 @@ export type TracerEvalTaskUnpauseEvalTaskParams = {
 };
 
 export type TracerFeedIssuesListParams = {
+  /**
+   * Optional project UUID or comma-separated list of project UUIDs.
+   */
   project_id?: string;
   search?: string;
   status?: TracerFeedIssuesListStatus;
@@ -69486,6 +71107,9 @@ export const TracerFeedIssuesListSortDir = {
 } as const;
 
 export type TracerFeedIssuesStatsListParams = {
+  /**
+   * Optional project UUID or comma-separated list of project UUIDs.
+   */
   project_id?: string;
   /**
    * @minimum 1
@@ -70419,6 +72043,13 @@ export type TracerSharedSidebarListParams = {
   trace_id?: string;
 };
 
+export type TracerSharedTracesReadParams = {
+  /**
+   * Optional Error Feed cluster ID; responses remain restricted to the shared issue.
+   */
+  cluster_id?: string;
+};
+
 export type TracerSqlQueryListParams = {
   project_id: string;
   /**
@@ -70937,6 +72568,11 @@ export type TracerTraceReadParams = {
    * Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read.
    */
   project_id?: string;
+  /**
+   * Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues.
+   * @maxLength 128
+   */
+  cluster_id?: string;
 };
 
 export type TracerUserAlertLogsListParams = {
@@ -71143,6 +72779,2398 @@ export type UsageApiCallCountListParams = {
   api_call_type?: string;
 };
 
+export type UsageLedgerV1BalanceListParams = {
+  /**
+   * Omit or use json for JSON.
+   */
+  format?: UsageLedgerV1BalanceListFormat;
+};
+
+export type UsageLedgerV1BalanceListFormat =
+  (typeof UsageLedgerV1BalanceListFormat)[keyof typeof UsageLedgerV1BalanceListFormat];
+
+export const UsageLedgerV1BalanceListFormat = {
+  json: "json",
+} as const;
+
+export type UsageLedgerV1BalanceList200Currency =
+  (typeof UsageLedgerV1BalanceList200Currency)[keyof typeof UsageLedgerV1BalanceList200Currency];
+
+export const UsageLedgerV1BalanceList200Currency = {
+  usd: "usd",
+} as const;
+
+export type UsageLedgerV1BalanceList200BillingChannel =
+  (typeof UsageLedgerV1BalanceList200BillingChannel)[keyof typeof UsageLedgerV1BalanceList200BillingChannel];
+
+export const UsageLedgerV1BalanceList200BillingChannel = {
+  stripe_selfserve: "stripe_selfserve",
+  stripe_invoiced: "stripe_invoiced",
+  gcp_marketplace: "gcp_marketplace",
+  aws_marketplace: "aws_marketplace",
+  none: "none",
+} as const;
+
+export type UsageLedgerV1BalanceList200Funding =
+  (typeof UsageLedgerV1BalanceList200Funding)[keyof typeof UsageLedgerV1BalanceList200Funding];
+
+export const UsageLedgerV1BalanceList200Funding = {
+  prepaid_only: "prepaid_only",
+  prepaid_then_postpaid: "prepaid_then_postpaid",
+} as const;
+
+export type UsageLedgerV1BalanceList200BillingPath =
+  (typeof UsageLedgerV1BalanceList200BillingPath)[keyof typeof UsageLedgerV1BalanceList200BillingPath];
+
+export const UsageLedgerV1BalanceList200BillingPath = {
+  legacy: "legacy",
+  ledger: "ledger",
+} as const;
+
+export type UsageLedgerV1BalanceList200Remaining = {
+  /** @minimum 0 */
+  promotional_micros: number;
+  /** @minimum 0 */
+  commit_micros: number;
+  /** @minimum 0 */
+  purchased_micros: number;
+};
+
+export type UsageLedgerV1BalanceList200PromotionalExpiringItem = {
+  /** @minimum 0 */
+  amount_micros: number;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  expires_at: string;
+};
+
+export type UsageLedgerV1BalanceList200GatewayState =
+  (typeof UsageLedgerV1BalanceList200GatewayState)[keyof typeof UsageLedgerV1BalanceList200GatewayState];
+
+export const UsageLedgerV1BalanceList200GatewayState = {
+  ok: "ok",
+  na_managed_off: "na_managed_off",
+  unreachable: "unreachable",
+} as const;
+
+/**
+ * The gateway's current credit totals and request holds. Numeric values are null unless state is ok.
+ */
+export type UsageLedgerV1BalanceList200Gateway = {
+  state: UsageLedgerV1BalanceList200GatewayState;
+  /** @minimum 0 */
+  granted_total_micros: number;
+  /** @minimum 0 */
+  granted_version: number;
+  /** @minimum 0 */
+  spent_micros: number;
+  /** @minimum 0 */
+  held_micros: number;
+  available_micros: number;
+};
+
+export type UsageLedgerV1BalanceList200AutoTopup = {
+  enabled: boolean;
+  /** @minimum 0 */
+  threshold_micros: number;
+  /** @minimum 0 */
+  amount_micros: number;
+  /** @minimum 1 */
+  daily_count_cap: number;
+  /** @minimum 0 */
+  daily_amount_cap_micros: number;
+  /** @maxLength 255 */
+  disabled_reason: string;
+};
+
+export type UsageLedgerV1BalanceList200 = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  org_id: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  as_of: string;
+  currency: UsageLedgerV1BalanceList200Currency;
+  billing_channel: UsageLedgerV1BalanceList200BillingChannel;
+  funding: UsageLedgerV1BalanceList200Funding;
+  billing_path: UsageLedgerV1BalanceList200BillingPath;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  cutover_at: string;
+  /** credit_total - settled_spend_micros - platform_spend_micros, from Postgres. Negative is debt. */
+  balance_micros: number;
+  /**
+   * max(-balance_micros, 0).
+   * @minimum 0
+   */
+  debt_micros: number;
+  remaining: UsageLedgerV1BalanceList200Remaining;
+  /**
+   * Unspent promotional grants with an expiry, soonest first.
+   * @maxItems 10
+   */
+  promotional_expiring: UsageLedgerV1BalanceList200PromotionalExpiringItem[];
+  /** True when funding is prepaid_only and balance_micros <= 0; prepaid usage cannot start until credits are available. */
+  refusing: boolean;
+  /** The gateway's current credit totals and request holds. Numeric values are null unless state is ok. */
+  gateway: UsageLedgerV1BalanceList200Gateway;
+  /** @minimum 0 */
+  low_balance_threshold_micros: number;
+  auto_topup: UsageLedgerV1BalanceList200AutoTopup;
+};
+
+export type UsageLedgerV1BalanceList400ErrorCode =
+  (typeof UsageLedgerV1BalanceList400ErrorCode)[keyof typeof UsageLedgerV1BalanceList400ErrorCode];
+
+export const UsageLedgerV1BalanceList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList400Error = {
+  code: UsageLedgerV1BalanceList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList400 = {
+  error: UsageLedgerV1BalanceList400Error;
+};
+
+export type UsageLedgerV1BalanceList401ErrorCode =
+  (typeof UsageLedgerV1BalanceList401ErrorCode)[keyof typeof UsageLedgerV1BalanceList401ErrorCode];
+
+export const UsageLedgerV1BalanceList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList401Error = {
+  code: UsageLedgerV1BalanceList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList401 = {
+  error: UsageLedgerV1BalanceList401Error;
+};
+
+export type UsageLedgerV1BalanceList403ErrorCode =
+  (typeof UsageLedgerV1BalanceList403ErrorCode)[keyof typeof UsageLedgerV1BalanceList403ErrorCode];
+
+export const UsageLedgerV1BalanceList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList403Error = {
+  code: UsageLedgerV1BalanceList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList403 = {
+  error: UsageLedgerV1BalanceList403Error;
+};
+
+export type UsageLedgerV1BalanceList404ErrorCode =
+  (typeof UsageLedgerV1BalanceList404ErrorCode)[keyof typeof UsageLedgerV1BalanceList404ErrorCode];
+
+export const UsageLedgerV1BalanceList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList404Error = {
+  code: UsageLedgerV1BalanceList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList404 = {
+  error: UsageLedgerV1BalanceList404Error;
+};
+
+export type UsageLedgerV1BalanceList503ErrorCode =
+  (typeof UsageLedgerV1BalanceList503ErrorCode)[keyof typeof UsageLedgerV1BalanceList503ErrorCode];
+
+export const UsageLedgerV1BalanceList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceList503Error = {
+  code: UsageLedgerV1BalanceList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceList503 = {
+  error: UsageLedgerV1BalanceList503Error;
+};
+
+export type UsageLedgerV1BalanceListDefaultErrorCode =
+  (typeof UsageLedgerV1BalanceListDefaultErrorCode)[keyof typeof UsageLedgerV1BalanceListDefaultErrorCode];
+
+export const UsageLedgerV1BalanceListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1BalanceListDefaultError = {
+  code: UsageLedgerV1BalanceListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1BalanceListDefault = {
+  error: UsageLedgerV1BalanceListDefaultError;
+};
+
+export type UsageLedgerV1EntriesListParams = {
+  /**
+   * Inclusive timestamp, with a timezone offset.
+   */
+  from?: string;
+  /**
+   * Exclusive timestamp, with a timezone offset.
+   */
+  to?: string;
+  /**
+   * UTC billing month; defaults to the current month.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  period?: string;
+  /**
+   * Entry kinds, comma-separated.
+   */
+  kind?: UsageLedgerV1EntriesListKindItem[];
+  /**
+   * Filter by product.
+   */
+  product?: string;
+  /**
+   * Exact-match filter.
+   */
+  dimension?: string;
+  /**
+   * Exact-match filter.
+   */
+  funding?: string;
+  /**
+   * Exact-match filter.
+   */
+  agent_id?: string;
+  /**
+   * Exact-match filter.
+   */
+  api_key_id?: string;
+  /**
+   * Exact-match filter.
+   */
+  purpose?: string;
+  /**
+   * Opaque cursor from the prior response; bound to the same filters.
+   */
+  cursor?: string;
+  /**
+   * JSON page size.
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /**
+   * Omit or use json for JSON; csv returns all matching rows as a CSV document.
+   */
+  format?: UsageLedgerV1EntriesListFormat;
+};
+
+export type UsageLedgerV1EntriesListKindItem =
+  (typeof UsageLedgerV1EntriesListKindItem)[keyof typeof UsageLedgerV1EntriesListKindItem];
+
+export const UsageLedgerV1EntriesListKindItem = {
+  topup: "topup",
+  grant: "grant",
+  spend: "spend",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  usage_debit: "usage_debit",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export type UsageLedgerV1EntriesListFormat =
+  (typeof UsageLedgerV1EntriesListFormat)[keyof typeof UsageLedgerV1EntriesListFormat];
+
+export const UsageLedgerV1EntriesListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type UsageLedgerV1EntriesList200Order =
+  (typeof UsageLedgerV1EntriesList200Order)[keyof typeof UsageLedgerV1EntriesList200Order];
+
+export const UsageLedgerV1EntriesList200Order = {
+  occurred_at_desc: "occurred_at_desc",
+} as const;
+
+export type UsageLedgerV1EntriesList200EntriesItemKind =
+  (typeof UsageLedgerV1EntriesList200EntriesItemKind)[keyof typeof UsageLedgerV1EntriesList200EntriesItemKind];
+
+export const UsageLedgerV1EntriesList200EntriesItemKind = {
+  topup: "topup",
+  grant: "grant",
+  spend: "spend",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  usage_debit: "usage_debit",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export type UsageLedgerV1EntriesList200EntriesItemProduct =
+  (typeof UsageLedgerV1EntriesList200EntriesItemProduct)[keyof typeof UsageLedgerV1EntriesList200EntriesItemProduct];
+
+export const UsageLedgerV1EntriesList200EntriesItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+export type UsageLedgerV1EntriesList200EntriesItemFunding =
+  (typeof UsageLedgerV1EntriesList200EntriesItemFunding)[keyof typeof UsageLedgerV1EntriesList200EntriesItemFunding];
+
+export const UsageLedgerV1EntriesList200EntriesItemFunding = {
+  promo: "promo",
+  commit: "commit",
+  purchased: "purchased",
+  invoice: "invoice",
+  debt: "debt",
+  marketplace: "marketplace",
+  free: "free",
+} as const;
+
+export type UsageLedgerV1EntriesList200EntriesItemPurpose =
+  (typeof UsageLedgerV1EntriesList200EntriesItemPurpose)[keyof typeof UsageLedgerV1EntriesList200EntriesItemPurpose];
+
+export const UsageLedgerV1EntriesList200EntriesItemPurpose = {
+  learning: "learning",
+} as const;
+
+/**
+ * One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.
+ */
+export type UsageLedgerV1EntriesList200EntriesItem = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  id: string;
+  kind: UsageLedgerV1EntriesList200EntriesItemKind;
+  amount_micros: number;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  occurred_at: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  created_at: string;
+  product: UsageLedgerV1EntriesList200EntriesItemProduct;
+  /** @pattern ^[a-z][a-z0-9_]{1,29}$ */
+  dimension: string;
+  /** @pattern ^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$ */
+  quantity: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,31}$ */
+  unit: string;
+  funding: UsageLedgerV1EntriesList200EntriesItemFunding;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  period: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  late_of_period: string;
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  workspace_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_run_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  purpose: UsageLedgerV1EntriesList200EntriesItemPurpose;
+  /** @maxLength 32 */
+  source_kind: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_ref: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  request_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model: string;
+  /**
+   * @maxLength 32
+   * @pattern ^price-catalog\.v(0|[1-9][0-9]{0,5})$
+   */
+  price_catalog_version: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  gateway_catalog_snapshot_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  stripe_ref: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  expires_at: string;
+  /** @maxLength 32 */
+  category: string;
+};
+
+export type UsageLedgerV1EntriesList200 = {
+  order: UsageLedgerV1EntriesList200Order;
+  /** @maxItems 200 */
+  entries: UsageLedgerV1EntriesList200EntriesItem[];
+  /**
+   * Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.
+   * @pattern ^[A-Za-z0-9_-]{1,1024}$
+   */
+  next_cursor: string;
+};
+
+export type UsageLedgerV1EntriesList400ErrorCode =
+  (typeof UsageLedgerV1EntriesList400ErrorCode)[keyof typeof UsageLedgerV1EntriesList400ErrorCode];
+
+export const UsageLedgerV1EntriesList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList400Error = {
+  code: UsageLedgerV1EntriesList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList400 = {
+  error: UsageLedgerV1EntriesList400Error;
+};
+
+export type UsageLedgerV1EntriesList401ErrorCode =
+  (typeof UsageLedgerV1EntriesList401ErrorCode)[keyof typeof UsageLedgerV1EntriesList401ErrorCode];
+
+export const UsageLedgerV1EntriesList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList401Error = {
+  code: UsageLedgerV1EntriesList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList401 = {
+  error: UsageLedgerV1EntriesList401Error;
+};
+
+export type UsageLedgerV1EntriesList403ErrorCode =
+  (typeof UsageLedgerV1EntriesList403ErrorCode)[keyof typeof UsageLedgerV1EntriesList403ErrorCode];
+
+export const UsageLedgerV1EntriesList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList403Error = {
+  code: UsageLedgerV1EntriesList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList403 = {
+  error: UsageLedgerV1EntriesList403Error;
+};
+
+export type UsageLedgerV1EntriesList404ErrorCode =
+  (typeof UsageLedgerV1EntriesList404ErrorCode)[keyof typeof UsageLedgerV1EntriesList404ErrorCode];
+
+export const UsageLedgerV1EntriesList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList404Error = {
+  code: UsageLedgerV1EntriesList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList404 = {
+  error: UsageLedgerV1EntriesList404Error;
+};
+
+export type UsageLedgerV1EntriesList503ErrorCode =
+  (typeof UsageLedgerV1EntriesList503ErrorCode)[keyof typeof UsageLedgerV1EntriesList503ErrorCode];
+
+export const UsageLedgerV1EntriesList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesList503Error = {
+  code: UsageLedgerV1EntriesList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesList503 = {
+  error: UsageLedgerV1EntriesList503Error;
+};
+
+export type UsageLedgerV1EntriesListDefaultErrorCode =
+  (typeof UsageLedgerV1EntriesListDefaultErrorCode)[keyof typeof UsageLedgerV1EntriesListDefaultErrorCode];
+
+export const UsageLedgerV1EntriesListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EntriesListDefaultError = {
+  code: UsageLedgerV1EntriesListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EntriesListDefault = {
+  error: UsageLedgerV1EntriesListDefaultError;
+};
+
+export type UsageLedgerV1EventsCreateBodyEventsItemV =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemV)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemV];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemV = {
+  NUMBER_1: "1",
+} as const;
+
+export type UsageLedgerV1EventsCreateBodyEventsItemProduct =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemProduct)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemProduct];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+/**
+ * The producer. The ingest credential names the systems and products it may emit; anything else is refused with source_not_permitted. An out-of-process credential is also bound to orgs and workspaces; any other org_id is refused with org_not_permitted before the org is looked up.
+ */
+export type UsageLedgerV1EventsCreateBodyEventsItemSourceSystem =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemSourceSystem)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemSourceSystem];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemSourceSystem = {
+  fa_platform: "fa_platform",
+  fa_gateway_ingest: "fa_gateway_ingest",
+  fa_gateway_settlement: "fa_gateway_settlement",
+  ee_daemon: "ee_daemon",
+} as const;
+
+export type UsageLedgerV1EventsCreateBodyEventsItemSource = {
+  /** The producer. The ingest credential names the systems and products it may emit; anything else is refused with source_not_permitted. An out-of-process credential is also bound to orgs and workspaces; any other org_id is refused with org_not_permitted before the org is looked up. */
+  system: UsageLedgerV1EventsCreateBodyEventsItemSourceSystem;
+  /**
+   * The source object the event_id is derived from: a task id, a request id, a delivery-group hash. Stored as the ledger's source_ref.
+   * @minLength 1
+   * @maxLength 255
+   */
+  ref: string;
+};
+
+/**
+ * learning marks work the managed learning service did for this agent. It has no meter of its own. null is ordinary use.
+ */
+export type UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose = {
+  learning: "learning",
+} as const;
+
+export type UsageLedgerV1EventsCreateBodyEventsItemAttribution = {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_run_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  /** learning marks work the managed learning service did for this agent. It has no meter of its own. null is ordinary use. */
+  purpose: UsageLedgerV1EventsCreateBodyEventsItemAttributionPurpose;
+};
+
+export type UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType = {
+  managed: "managed",
+  byok: "byok",
+} as const;
+
+export type UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource =
+  (typeof UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource)[keyof typeof UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource];
+
+export const UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource =
+  {
+    source_time: "source_time",
+    entry_timestamp: "entry_timestamp",
+  } as const;
+
+/**
+ * Context the rater may read. Unknown keys are stored and ignored. The reserved keys are typed here.
+ */
+export type UsageLedgerV1EventsCreateBodyEventsItemAttributes = {
+  credential_type?: UsageLedgerV1EventsCreateBodyEventsItemAttributesCredentialType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  request_id?: string;
+  /** @maxLength 255 */
+  model?: string;
+  /** @maxLength 64 */
+  task_disposition?: string;
+  occurred_at_source?: UsageLedgerV1EventsCreateBodyEventsItemAttributesOccurredAtSource;
+  [key: string]: string;
+};
+
+export type UsageLedgerV1EventsCreateBodyEventsItem = {
+  v: UsageLedgerV1EventsCreateBodyEventsItemV;
+  /**
+   * A lowercase version-5 UUID derived from the source object (usage-event-v1.md section 3). A random (version-4) id is refused with event_id_not_derived.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+   */
+  event_id: string;
+  /**
+   * The Future AGI Organization id. Never an EE native org id: EE takes host_org from its host binding.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  org_id: string;
+  /**
+   * The Future AGI workspace id (EE: the binding's host_workspace). null only when the source has no workspace.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace_id: string;
+  product: UsageLedgerV1EventsCreateBodyEventsItemProduct;
+  /**
+   * The id of a price-catalog-v1 dimensions[] row, validated against the catalog chosen by price-catalog-v1.md section 1. The catalog fixes the dimension's product and native unit.
+   * @pattern ^[a-z][a-z0-9_]{1,29}$
+   */
+  dimension: string;
+  /**
+   * The catalog call type (today a BillingEventType value, a billing.yaml api_call_types key). It must map to dimension.
+   * @pattern ^[a-z][a-z0-9_]{1,49}$
+   */
+  event_type: string;
+  /**
+   * A positive decimal in the dimension's native unit: at most 14 integer and 6 fraction digits (UsageEventLog.amount_raw is Decimal(20,6)). No exponent, sign or leading zero. Zero and negative quantities are refused; corrections are ledger adjustments, never negative usage.
+   * @pattern ^(?!0+([.]0+)?$)(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$
+   */
+  quantity: string;
+  /**
+   * Must equal the catalog native unit of dimension. The ingest never multiplies by per_call.
+   * @pattern ^[a-z][a-z0-9_]{0,31}$
+   */
+  unit: string;
+  /**
+   * When the usage happened, a stable property of the source object. Never the emit or retry time.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$
+   */
+  occurred_at: string;
+  source: UsageLedgerV1EventsCreateBodyEventsItemSource;
+  attribution: UsageLedgerV1EventsCreateBodyEventsItemAttribution;
+  /** Context the rater may read. Unknown keys are stored and ignored. The reserved keys are typed here. */
+  attributes: UsageLedgerV1EventsCreateBodyEventsItemAttributes;
+};
+
+export type UsageLedgerV1EventsCreateBody = {
+  /**
+   * Usage events in request order. Each item is validated independently; a malformed item is refused without discarding valid peers.
+   * @minItems 1
+   * @maxItems 500
+   */
+  events: UsageLedgerV1EventsCreateBodyEventsItem[];
+};
+
+export type UsageLedgerV1EventsCreate200ResultsItemStatus =
+  (typeof UsageLedgerV1EventsCreate200ResultsItemStatus)[keyof typeof UsageLedgerV1EventsCreate200ResultsItemStatus];
+
+export const UsageLedgerV1EventsCreate200ResultsItemStatus = {
+  accepted: "accepted",
+  duplicate: "duplicate",
+  refused: "refused",
+} as const;
+
+export type UsageLedgerV1EventsCreate200ResultsItemReason =
+  (typeof UsageLedgerV1EventsCreate200ResultsItemReason)[keyof typeof UsageLedgerV1EventsCreate200ResultsItemReason];
+
+export const UsageLedgerV1EventsCreate200ResultsItemReason = {
+  malformed_event: "malformed_event",
+  event_id_not_derived: "event_id_not_derived",
+  unknown_org: "unknown_org",
+  workspace_not_in_org: "workspace_not_in_org",
+  source_not_permitted: "source_not_permitted",
+  org_not_permitted: "org_not_permitted",
+  unknown_dimension: "unknown_dimension",
+  unknown_event_type: "unknown_event_type",
+  event_type_dimension_mismatch: "event_type_dimension_mismatch",
+  product_mismatch: "product_mismatch",
+  unit_mismatch: "unit_mismatch",
+  occurred_at_in_future: "occurred_at_in_future",
+  beyond_lateness_window: "beyond_lateness_window",
+  idempotency_conflict: "idempotency_conflict",
+} as const;
+
+export type UsageLedgerV1EventsCreate200ResultsItem = {
+  /**
+   * @minimum 0
+   * @maximum 499
+   */
+  index: number;
+  /**
+   * null only when the item had no readable event_id.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  event_id: string;
+  status: UsageLedgerV1EventsCreate200ResultsItemStatus;
+  reason?: UsageLedgerV1EventsCreate200ResultsItemReason;
+  /** @maxLength 500 */
+  detail?: string;
+};
+
+export type UsageLedgerV1EventsCreate200 = {
+  /**
+   * One result per request item, in request order. accepted and duplicate both mean the event is durably stored.
+   * @minItems 1
+   * @maxItems 500
+   */
+  results: UsageLedgerV1EventsCreate200ResultsItem[];
+};
+
+export type UsageLedgerV1EventsCreate400ErrorCode =
+  (typeof UsageLedgerV1EventsCreate400ErrorCode)[keyof typeof UsageLedgerV1EventsCreate400ErrorCode];
+
+export const UsageLedgerV1EventsCreate400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate400Error = {
+  code: UsageLedgerV1EventsCreate400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate400 = {
+  error: UsageLedgerV1EventsCreate400Error;
+};
+
+export type UsageLedgerV1EventsCreate401ErrorCode =
+  (typeof UsageLedgerV1EventsCreate401ErrorCode)[keyof typeof UsageLedgerV1EventsCreate401ErrorCode];
+
+export const UsageLedgerV1EventsCreate401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate401Error = {
+  code: UsageLedgerV1EventsCreate401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate401 = {
+  error: UsageLedgerV1EventsCreate401Error;
+};
+
+export type UsageLedgerV1EventsCreate403ErrorCode =
+  (typeof UsageLedgerV1EventsCreate403ErrorCode)[keyof typeof UsageLedgerV1EventsCreate403ErrorCode];
+
+export const UsageLedgerV1EventsCreate403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate403Error = {
+  code: UsageLedgerV1EventsCreate403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate403 = {
+  error: UsageLedgerV1EventsCreate403Error;
+};
+
+export type UsageLedgerV1EventsCreate413ErrorCode =
+  (typeof UsageLedgerV1EventsCreate413ErrorCode)[keyof typeof UsageLedgerV1EventsCreate413ErrorCode];
+
+export const UsageLedgerV1EventsCreate413ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate413Error = {
+  code: UsageLedgerV1EventsCreate413ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate413 = {
+  error: UsageLedgerV1EventsCreate413Error;
+};
+
+export type UsageLedgerV1EventsCreate503ErrorCode =
+  (typeof UsageLedgerV1EventsCreate503ErrorCode)[keyof typeof UsageLedgerV1EventsCreate503ErrorCode];
+
+export const UsageLedgerV1EventsCreate503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreate503Error = {
+  code: UsageLedgerV1EventsCreate503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreate503 = {
+  error: UsageLedgerV1EventsCreate503Error;
+};
+
+export type UsageLedgerV1EventsCreateDefaultErrorCode =
+  (typeof UsageLedgerV1EventsCreateDefaultErrorCode)[keyof typeof UsageLedgerV1EventsCreateDefaultErrorCode];
+
+export const UsageLedgerV1EventsCreateDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1EventsCreateDefaultError = {
+  code: UsageLedgerV1EventsCreateDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1EventsCreateDefault = {
+  error: UsageLedgerV1EventsCreateDefaultError;
+};
+
+export type UsageLedgerV1InvoicesListParams = {
+  /**
+   * Opaque cursor from the prior response; bound to the same filters.
+   */
+  cursor?: string;
+  /**
+   * JSON page size.
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * Invoice kinds, comma-separated.
+   */
+  kind?: UsageLedgerV1InvoicesListKindItem[];
+  /**
+   * Omit or use json for JSON.
+   */
+  format?: UsageLedgerV1InvoicesListFormat;
+};
+
+export type UsageLedgerV1InvoicesListKindItem =
+  (typeof UsageLedgerV1InvoicesListKindItem)[keyof typeof UsageLedgerV1InvoicesListKindItem];
+
+export const UsageLedgerV1InvoicesListKindItem = {
+  usage: "usage",
+  plan: "plan",
+  topup: "topup",
+  one_off: "one_off",
+  legacy: "legacy",
+} as const;
+
+export type UsageLedgerV1InvoicesListFormat =
+  (typeof UsageLedgerV1InvoicesListFormat)[keyof typeof UsageLedgerV1InvoicesListFormat];
+
+export const UsageLedgerV1InvoicesListFormat = {
+  json: "json",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItemMode =
+  (typeof UsageLedgerV1InvoicesList200InvoicesItemMode)[keyof typeof UsageLedgerV1InvoicesList200InvoicesItemMode];
+
+export const UsageLedgerV1InvoicesList200InvoicesItemMode = {
+  test: "test",
+  live: "live",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItemKind =
+  (typeof UsageLedgerV1InvoicesList200InvoicesItemKind)[keyof typeof UsageLedgerV1InvoicesList200InvoicesItemKind];
+
+export const UsageLedgerV1InvoicesList200InvoicesItemKind = {
+  usage: "usage",
+  plan: "plan",
+  topup: "topup",
+  one_off: "one_off",
+  legacy: "legacy",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItemStatus =
+  (typeof UsageLedgerV1InvoicesList200InvoicesItemStatus)[keyof typeof UsageLedgerV1InvoicesList200InvoicesItemStatus];
+
+export const UsageLedgerV1InvoicesList200InvoicesItemStatus = {
+  draft: "draft",
+  open: "open",
+  paid: "paid",
+  uncollectible: "uncollectible",
+  void: "void",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItemCurrency =
+  (typeof UsageLedgerV1InvoicesList200InvoicesItemCurrency)[keyof typeof UsageLedgerV1InvoicesList200InvoicesItemCurrency];
+
+export const UsageLedgerV1InvoicesList200InvoicesItemCurrency = {
+  usd: "usd",
+} as const;
+
+export type UsageLedgerV1InvoicesList200InvoicesItem = {
+  /** @pattern ^in_[A-Za-z0-9]{1,250}$ */
+  stripe_invoice_id: string;
+  mode: UsageLedgerV1InvoicesList200InvoicesItemMode;
+  kind: UsageLedgerV1InvoicesList200InvoicesItemKind;
+  status: UsageLedgerV1InvoicesList200InvoicesItemStatus;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ */
+  period_start: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ */
+  period_end: string;
+  currency: UsageLedgerV1InvoicesList200InvoicesItemCurrency;
+  subtotal_cents: number;
+  /** @minimum 0 */
+  tax_cents: number;
+  total_cents: number;
+  /** @minimum 0 */
+  amount_due_cents: number;
+  /** @pattern ^https:// */
+  hosted_invoice_url: string;
+  /** @pattern ^https:// */
+  invoice_pdf_url: string;
+  /** @pattern ^/usage/ledger/v1/statements/[0-9]{4}-(0[1-9]|1[0-2])/$ */
+  statement_url: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  created_at: string;
+};
+
+export type UsageLedgerV1InvoicesList200 = {
+  /** @maxItems 100 */
+  invoices: UsageLedgerV1InvoicesList200InvoicesItem[];
+  /**
+   * Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.
+   * @pattern ^[A-Za-z0-9_-]{1,1024}$
+   */
+  next_cursor: string;
+};
+
+export type UsageLedgerV1InvoicesList400ErrorCode =
+  (typeof UsageLedgerV1InvoicesList400ErrorCode)[keyof typeof UsageLedgerV1InvoicesList400ErrorCode];
+
+export const UsageLedgerV1InvoicesList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList400Error = {
+  code: UsageLedgerV1InvoicesList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList400 = {
+  error: UsageLedgerV1InvoicesList400Error;
+};
+
+export type UsageLedgerV1InvoicesList401ErrorCode =
+  (typeof UsageLedgerV1InvoicesList401ErrorCode)[keyof typeof UsageLedgerV1InvoicesList401ErrorCode];
+
+export const UsageLedgerV1InvoicesList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList401Error = {
+  code: UsageLedgerV1InvoicesList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList401 = {
+  error: UsageLedgerV1InvoicesList401Error;
+};
+
+export type UsageLedgerV1InvoicesList403ErrorCode =
+  (typeof UsageLedgerV1InvoicesList403ErrorCode)[keyof typeof UsageLedgerV1InvoicesList403ErrorCode];
+
+export const UsageLedgerV1InvoicesList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList403Error = {
+  code: UsageLedgerV1InvoicesList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList403 = {
+  error: UsageLedgerV1InvoicesList403Error;
+};
+
+export type UsageLedgerV1InvoicesList404ErrorCode =
+  (typeof UsageLedgerV1InvoicesList404ErrorCode)[keyof typeof UsageLedgerV1InvoicesList404ErrorCode];
+
+export const UsageLedgerV1InvoicesList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList404Error = {
+  code: UsageLedgerV1InvoicesList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList404 = {
+  error: UsageLedgerV1InvoicesList404Error;
+};
+
+export type UsageLedgerV1InvoicesList503ErrorCode =
+  (typeof UsageLedgerV1InvoicesList503ErrorCode)[keyof typeof UsageLedgerV1InvoicesList503ErrorCode];
+
+export const UsageLedgerV1InvoicesList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesList503Error = {
+  code: UsageLedgerV1InvoicesList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesList503 = {
+  error: UsageLedgerV1InvoicesList503Error;
+};
+
+export type UsageLedgerV1InvoicesListDefaultErrorCode =
+  (typeof UsageLedgerV1InvoicesListDefaultErrorCode)[keyof typeof UsageLedgerV1InvoicesListDefaultErrorCode];
+
+export const UsageLedgerV1InvoicesListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1InvoicesListDefaultError = {
+  code: UsageLedgerV1InvoicesListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1InvoicesListDefault = {
+  error: UsageLedgerV1InvoicesListDefaultError;
+};
+
+export type UsageLedgerV1UsageListParams = {
+  /**
+   * UTC billing month; defaults to the current month.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  period?: string;
+  /**
+   * Grouping keys, comma-separated; product is always included.
+   */
+  group_by?: UsageLedgerV1UsageListGroupByItem[];
+  /**
+   * Filter by product.
+   */
+  product?: string;
+  /**
+   * Omit or use json for JSON; csv returns all matching rows as a CSV document.
+   */
+  format?: UsageLedgerV1UsageListFormat;
+};
+
+export type UsageLedgerV1UsageListGroupByItem =
+  (typeof UsageLedgerV1UsageListGroupByItem)[keyof typeof UsageLedgerV1UsageListGroupByItem];
+
+export const UsageLedgerV1UsageListGroupByItem = {
+  product: "product",
+  dimension: "dimension",
+  workspace: "workspace",
+  agent: "agent",
+  api_key: "api_key",
+  purpose: "purpose",
+  late: "late",
+} as const;
+
+export type UsageLedgerV1UsageListFormat =
+  (typeof UsageLedgerV1UsageListFormat)[keyof typeof UsageLedgerV1UsageListFormat];
+
+export const UsageLedgerV1UsageListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type UsageLedgerV1UsageList200GroupByItem =
+  (typeof UsageLedgerV1UsageList200GroupByItem)[keyof typeof UsageLedgerV1UsageList200GroupByItem];
+
+export const UsageLedgerV1UsageList200GroupByItem = {
+  product: "product",
+  dimension: "dimension",
+  workspace: "workspace",
+  agent: "agent",
+  api_key: "api_key",
+  purpose: "purpose",
+  late: "late",
+} as const;
+
+export type UsageLedgerV1UsageList200RowsItemProduct =
+  (typeof UsageLedgerV1UsageList200RowsItemProduct)[keyof typeof UsageLedgerV1UsageList200RowsItemProduct];
+
+export const UsageLedgerV1UsageList200RowsItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+export type UsageLedgerV1UsageList200RowsItemPurpose =
+  (typeof UsageLedgerV1UsageList200RowsItemPurpose)[keyof typeof UsageLedgerV1UsageList200RowsItemPurpose];
+
+export const UsageLedgerV1UsageList200RowsItemPurpose = {
+  learning: "learning",
+} as const;
+
+export type UsageLedgerV1UsageList200RowsItemFundedFree =
+  (typeof UsageLedgerV1UsageList200RowsItemFundedFree)[keyof typeof UsageLedgerV1UsageList200RowsItemFundedFree];
+
+export const UsageLedgerV1UsageList200RowsItemFundedFree = {
+  NUMBER_0: 0,
+} as const;
+
+/**
+ * Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.
+ */
+export type UsageLedgerV1UsageList200RowsItemFunded = {
+  promo: number;
+  commit: number;
+  purchased: number;
+  debt: number;
+  invoice: number;
+  marketplace: number;
+  free: UsageLedgerV1UsageList200RowsItemFundedFree;
+};
+
+export type UsageLedgerV1UsageList200RowsItemAmountSource =
+  (typeof UsageLedgerV1UsageList200RowsItemAmountSource)[keyof typeof UsageLedgerV1UsageList200RowsItemAmountSource];
+
+export const UsageLedgerV1UsageList200RowsItemAmountSource = {
+  ledger: "ledger",
+  legacy_estimate: "legacy_estimate",
+  shadow: "shadow",
+} as const;
+
+/**
+ * One group. A key that is not in group_by is null. quantity and unit are null unless dimension is in group_by.
+ */
+export type UsageLedgerV1UsageList200RowsItem = {
+  product: UsageLedgerV1UsageList200RowsItemProduct;
+  /** @pattern ^[a-z][a-z0-9_]{1,29}$ */
+  dimension: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,31}$ */
+  unit: string;
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  workspace_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  purpose: UsageLedgerV1UsageList200RowsItemPurpose;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  late_of_period: string;
+  /** @pattern ^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$ */
+  quantity: string;
+  /** Minus the sum of amount_micros over the group's spend, usage_debit and refund entries booked in the period. */
+  amount_micros: number;
+  /** Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named. */
+  funded: UsageLedgerV1UsageList200RowsItemFunded;
+  amount_source: UsageLedgerV1UsageList200RowsItemAmountSource;
+};
+
+export type UsageLedgerV1UsageList200TotalsFundedFree =
+  (typeof UsageLedgerV1UsageList200TotalsFundedFree)[keyof typeof UsageLedgerV1UsageList200TotalsFundedFree];
+
+export const UsageLedgerV1UsageList200TotalsFundedFree = {
+  NUMBER_0: 0,
+} as const;
+
+/**
+ * Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.
+ */
+export type UsageLedgerV1UsageList200TotalsFunded = {
+  promo: number;
+  commit: number;
+  purchased: number;
+  debt: number;
+  invoice: number;
+  marketplace: number;
+  free: UsageLedgerV1UsageList200TotalsFundedFree;
+};
+
+export type UsageLedgerV1UsageList200Totals = {
+  amount_micros: number;
+  /** Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named. */
+  funded: UsageLedgerV1UsageList200TotalsFunded;
+};
+
+export type UsageLedgerV1UsageList200 = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  org_id: string;
+  /**
+   * The workspace the read was scoped to; null for an org-wide read.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace_id: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  period: string;
+  /** @minItems 1 */
+  group_by: UsageLedgerV1UsageList200GroupByItem[];
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  as_of: string;
+  /**
+   * Every event received at or before this instant is rated or has a not_billable reason.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$
+   */
+  rated_through: string;
+  /** True while the total is an estimate, until the period's usage invoice is finalized. */
+  estimate: boolean;
+  /** @maxItems 5000 */
+  rows: UsageLedgerV1UsageList200RowsItem[];
+  totals: UsageLedgerV1UsageList200Totals;
+};
+
+export type UsageLedgerV1UsageList400ErrorCode =
+  (typeof UsageLedgerV1UsageList400ErrorCode)[keyof typeof UsageLedgerV1UsageList400ErrorCode];
+
+export const UsageLedgerV1UsageList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList400Error = {
+  code: UsageLedgerV1UsageList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList400 = {
+  error: UsageLedgerV1UsageList400Error;
+};
+
+export type UsageLedgerV1UsageList401ErrorCode =
+  (typeof UsageLedgerV1UsageList401ErrorCode)[keyof typeof UsageLedgerV1UsageList401ErrorCode];
+
+export const UsageLedgerV1UsageList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList401Error = {
+  code: UsageLedgerV1UsageList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList401 = {
+  error: UsageLedgerV1UsageList401Error;
+};
+
+export type UsageLedgerV1UsageList403ErrorCode =
+  (typeof UsageLedgerV1UsageList403ErrorCode)[keyof typeof UsageLedgerV1UsageList403ErrorCode];
+
+export const UsageLedgerV1UsageList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList403Error = {
+  code: UsageLedgerV1UsageList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList403 = {
+  error: UsageLedgerV1UsageList403Error;
+};
+
+export type UsageLedgerV1UsageList404ErrorCode =
+  (typeof UsageLedgerV1UsageList404ErrorCode)[keyof typeof UsageLedgerV1UsageList404ErrorCode];
+
+export const UsageLedgerV1UsageList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList404Error = {
+  code: UsageLedgerV1UsageList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList404 = {
+  error: UsageLedgerV1UsageList404Error;
+};
+
+export type UsageLedgerV1UsageList503ErrorCode =
+  (typeof UsageLedgerV1UsageList503ErrorCode)[keyof typeof UsageLedgerV1UsageList503ErrorCode];
+
+export const UsageLedgerV1UsageList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageList503Error = {
+  code: UsageLedgerV1UsageList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageList503 = {
+  error: UsageLedgerV1UsageList503Error;
+};
+
+export type UsageLedgerV1UsageListDefaultErrorCode =
+  (typeof UsageLedgerV1UsageListDefaultErrorCode)[keyof typeof UsageLedgerV1UsageListDefaultErrorCode];
+
+export const UsageLedgerV1UsageListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1UsageListDefaultError = {
+  code: UsageLedgerV1UsageListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1UsageListDefault = {
+  error: UsageLedgerV1UsageListDefaultError;
+};
+
+export type UsageLedgerV1WorkspacesEntriesListParams = {
+  /**
+   * Inclusive timestamp, with a timezone offset.
+   */
+  from?: string;
+  /**
+   * Exclusive timestamp, with a timezone offset.
+   */
+  to?: string;
+  /**
+   * UTC billing month; defaults to the current month.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  period?: string;
+  /**
+   * Entry kinds, comma-separated.
+   */
+  kind?: UsageLedgerV1WorkspacesEntriesListKindItem[];
+  /**
+   * Filter by product.
+   */
+  product?: string;
+  /**
+   * Exact-match filter.
+   */
+  dimension?: string;
+  /**
+   * Exact-match filter.
+   */
+  funding?: string;
+  /**
+   * Exact-match filter.
+   */
+  agent_id?: string;
+  /**
+   * Exact-match filter.
+   */
+  api_key_id?: string;
+  /**
+   * Exact-match filter.
+   */
+  purpose?: string;
+  /**
+   * Opaque cursor from the prior response; bound to the same filters.
+   */
+  cursor?: string;
+  /**
+   * JSON page size.
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+  /**
+   * Omit or use json for JSON; csv returns all matching rows as a CSV document.
+   */
+  format?: UsageLedgerV1WorkspacesEntriesListFormat;
+};
+
+export type UsageLedgerV1WorkspacesEntriesListKindItem =
+  (typeof UsageLedgerV1WorkspacesEntriesListKindItem)[keyof typeof UsageLedgerV1WorkspacesEntriesListKindItem];
+
+export const UsageLedgerV1WorkspacesEntriesListKindItem = {
+  topup: "topup",
+  grant: "grant",
+  spend: "spend",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  usage_debit: "usage_debit",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesListFormat =
+  (typeof UsageLedgerV1WorkspacesEntriesListFormat)[keyof typeof UsageLedgerV1WorkspacesEntriesListFormat];
+
+export const UsageLedgerV1WorkspacesEntriesListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200Order =
+  (typeof UsageLedgerV1WorkspacesEntriesList200Order)[keyof typeof UsageLedgerV1WorkspacesEntriesList200Order];
+
+export const UsageLedgerV1WorkspacesEntriesList200Order = {
+  occurred_at_desc: "occurred_at_desc",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItemKind =
+  (typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemKind)[keyof typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemKind];
+
+export const UsageLedgerV1WorkspacesEntriesList200EntriesItemKind = {
+  topup: "topup",
+  grant: "grant",
+  spend: "spend",
+  refund: "refund",
+  adjustment: "adjustment",
+  expiry: "expiry",
+  usage_debit: "usage_debit",
+  topup_reversal: "topup_reversal",
+  dispute_hold: "dispute_hold",
+  dispute_release: "dispute_release",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct =
+  (typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct)[keyof typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct];
+
+export const UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding =
+  (typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding)[keyof typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding];
+
+export const UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding = {
+  promo: "promo",
+  commit: "commit",
+  purchased: "purchased",
+  invoice: "invoice",
+  debt: "debt",
+  marketplace: "marketplace",
+  free: "free",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose =
+  (typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose)[keyof typeof UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose];
+
+export const UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose = {
+  learning: "learning",
+} as const;
+
+/**
+ * One ManagedCreditEntry. Internal columns (landed_cost_micros, upstream_cost_micros, upstream_fee_bps, processing_fee_bps, markup_bps, markup_micros, upstream_key_id, served_upstream_provider, payment_fee_micros, note, created_by) are never returned.
+ */
+export type UsageLedgerV1WorkspacesEntriesList200EntriesItem = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  id: string;
+  kind: UsageLedgerV1WorkspacesEntriesList200EntriesItemKind;
+  amount_micros: number;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  occurred_at: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  created_at: string;
+  product: UsageLedgerV1WorkspacesEntriesList200EntriesItemProduct;
+  /** @pattern ^[a-z][a-z0-9_]{1,29}$ */
+  dimension: string;
+  /** @pattern ^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$ */
+  quantity: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,31}$ */
+  unit: string;
+  funding: UsageLedgerV1WorkspacesEntriesList200EntriesItemFunding;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  period: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  late_of_period: string;
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  workspace_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_run_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  purpose: UsageLedgerV1WorkspacesEntriesList200EntriesItemPurpose;
+  /** @maxLength 32 */
+  source_kind: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  source_ref: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  request_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model: string;
+  /**
+   * @maxLength 32
+   * @pattern ^price-catalog\.v(0|[1-9][0-9]{0,5})$
+   */
+  price_catalog_version: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  gateway_catalog_snapshot_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  stripe_ref: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  expires_at: string;
+  /** @maxLength 32 */
+  category: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList200 = {
+  order: UsageLedgerV1WorkspacesEntriesList200Order;
+  /** @maxItems 200 */
+  entries: UsageLedgerV1WorkspacesEntriesList200EntriesItem[];
+  /**
+   * Opaque base64url (no padding). null on the last page. A cursor is bound to the filters that produced it; reusing it with other filters is 400 invalid_cursor.
+   * @pattern ^[A-Za-z0-9_-]{1,1024}$
+   */
+  next_cursor: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList400ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList400ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList400ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList400Error = {
+  code: UsageLedgerV1WorkspacesEntriesList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList400 = {
+  error: UsageLedgerV1WorkspacesEntriesList400Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList401ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList401ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList401ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList401Error = {
+  code: UsageLedgerV1WorkspacesEntriesList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList401 = {
+  error: UsageLedgerV1WorkspacesEntriesList401Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList403ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList403ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList403ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList403Error = {
+  code: UsageLedgerV1WorkspacesEntriesList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList403 = {
+  error: UsageLedgerV1WorkspacesEntriesList403Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList404ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList404ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList404ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList404Error = {
+  code: UsageLedgerV1WorkspacesEntriesList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList404 = {
+  error: UsageLedgerV1WorkspacesEntriesList404Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList503ErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesList503ErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesList503ErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesList503Error = {
+  code: UsageLedgerV1WorkspacesEntriesList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesList503 = {
+  error: UsageLedgerV1WorkspacesEntriesList503Error;
+};
+
+export type UsageLedgerV1WorkspacesEntriesListDefaultErrorCode =
+  (typeof UsageLedgerV1WorkspacesEntriesListDefaultErrorCode)[keyof typeof UsageLedgerV1WorkspacesEntriesListDefaultErrorCode];
+
+export const UsageLedgerV1WorkspacesEntriesListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesEntriesListDefaultError = {
+  code: UsageLedgerV1WorkspacesEntriesListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesEntriesListDefault = {
+  error: UsageLedgerV1WorkspacesEntriesListDefaultError;
+};
+
+export type UsageLedgerV1WorkspacesUsageListParams = {
+  /**
+   * UTC billing month; defaults to the current month.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+   */
+  period?: string;
+  /**
+   * Grouping keys, comma-separated; product is always included.
+   */
+  group_by?: UsageLedgerV1WorkspacesUsageListGroupByItem[];
+  /**
+   * Filter by product.
+   */
+  product?: string;
+  /**
+   * Omit or use json for JSON; csv returns all matching rows as a CSV document.
+   */
+  format?: UsageLedgerV1WorkspacesUsageListFormat;
+};
+
+export type UsageLedgerV1WorkspacesUsageListGroupByItem =
+  (typeof UsageLedgerV1WorkspacesUsageListGroupByItem)[keyof typeof UsageLedgerV1WorkspacesUsageListGroupByItem];
+
+export const UsageLedgerV1WorkspacesUsageListGroupByItem = {
+  product: "product",
+  dimension: "dimension",
+  workspace: "workspace",
+  agent: "agent",
+  api_key: "api_key",
+  purpose: "purpose",
+  late: "late",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageListFormat =
+  (typeof UsageLedgerV1WorkspacesUsageListFormat)[keyof typeof UsageLedgerV1WorkspacesUsageListFormat];
+
+export const UsageLedgerV1WorkspacesUsageListFormat = {
+  json: "json",
+  csv: "csv",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200GroupByItem =
+  (typeof UsageLedgerV1WorkspacesUsageList200GroupByItem)[keyof typeof UsageLedgerV1WorkspacesUsageList200GroupByItem];
+
+export const UsageLedgerV1WorkspacesUsageList200GroupByItem = {
+  product: "product",
+  dimension: "dimension",
+  workspace: "workspace",
+  agent: "agent",
+  api_key: "api_key",
+  purpose: "purpose",
+  late: "late",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200RowsItemProduct =
+  (typeof UsageLedgerV1WorkspacesUsageList200RowsItemProduct)[keyof typeof UsageLedgerV1WorkspacesUsageList200RowsItemProduct];
+
+export const UsageLedgerV1WorkspacesUsageList200RowsItemProduct = {
+  gateway: "gateway",
+  agents: "agents",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  evals: "evals",
+  platform: "platform",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200RowsItemPurpose =
+  (typeof UsageLedgerV1WorkspacesUsageList200RowsItemPurpose)[keyof typeof UsageLedgerV1WorkspacesUsageList200RowsItemPurpose];
+
+export const UsageLedgerV1WorkspacesUsageList200RowsItemPurpose = {
+  learning: "learning",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree =
+  (typeof UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree)[keyof typeof UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree];
+
+export const UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree = {
+  NUMBER_0: 0,
+} as const;
+
+/**
+ * Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.
+ */
+export type UsageLedgerV1WorkspacesUsageList200RowsItemFunded = {
+  promo: number;
+  commit: number;
+  purchased: number;
+  debt: number;
+  invoice: number;
+  marketplace: number;
+  free: UsageLedgerV1WorkspacesUsageList200RowsItemFundedFree;
+};
+
+export type UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource =
+  (typeof UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource)[keyof typeof UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource];
+
+export const UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource = {
+  ledger: "ledger",
+  legacy_estimate: "legacy_estimate",
+  shadow: "shadow",
+} as const;
+
+/**
+ * One group. A key that is not in group_by is null. quantity and unit are null unless dimension is in group_by.
+ */
+export type UsageLedgerV1WorkspacesUsageList200RowsItem = {
+  product: UsageLedgerV1WorkspacesUsageList200RowsItemProduct;
+  /** @pattern ^[a-z][a-z0-9_]{1,29}$ */
+  dimension: string;
+  /** @pattern ^[a-z][a-z0-9_]{0,31}$ */
+  unit: string;
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  workspace_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  agent_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  api_key_id: string;
+  purpose: UsageLedgerV1WorkspacesUsageList200RowsItemPurpose;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  late_of_period: string;
+  /** @pattern ^(0|[1-9][0-9]{0,13})([.][0-9]{1,6})?$ */
+  quantity: string;
+  /** Minus the sum of amount_micros over the group's spend, usage_debit and refund entries booked in the period. */
+  amount_micros: number;
+  /** Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named. */
+  funded: UsageLedgerV1WorkspacesUsageList200RowsItemFunded;
+  amount_source: UsageLedgerV1WorkspacesUsageList200RowsItemAmountSource;
+};
+
+export type UsageLedgerV1WorkspacesUsageList200TotalsFundedFree =
+  (typeof UsageLedgerV1WorkspacesUsageList200TotalsFundedFree)[keyof typeof UsageLedgerV1WorkspacesUsageList200TotalsFundedFree];
+
+export const UsageLedgerV1WorkspacesUsageList200TotalsFundedFree = {
+  NUMBER_0: 0,
+} as const;
+
+/**
+ * Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named.
+ */
+export type UsageLedgerV1WorkspacesUsageList200TotalsFunded = {
+  promo: number;
+  commit: number;
+  purchased: number;
+  debt: number;
+  invoice: number;
+  marketplace: number;
+  free: UsageLedgerV1WorkspacesUsageList200TotalsFundedFree;
+};
+
+export type UsageLedgerV1WorkspacesUsageList200Totals = {
+  amount_micros: number;
+  /** Micros by funding bucket. promo, commit, purchased and debt are paid from the balance; invoice is to be invoiced; marketplace is billed by the marketplace; free is always 0 and is kept so every bucket is named. */
+  funded: UsageLedgerV1WorkspacesUsageList200TotalsFunded;
+};
+
+export type UsageLedgerV1WorkspacesUsageList200 = {
+  /** @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ */
+  org_id: string;
+  /**
+   * The workspace the read was scoped to; null for an org-wide read.
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace_id: string;
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$ */
+  period: string;
+  /** @minItems 1 */
+  group_by: UsageLedgerV1WorkspacesUsageList200GroupByItem[];
+  /** @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$ */
+  as_of: string;
+  /**
+   * Every event received at or before this instant is rated or has a not_billable reason.
+   * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,6})?Z$
+   */
+  rated_through: string;
+  /** True while the total is an estimate, until the period's usage invoice is finalized. */
+  estimate: boolean;
+  /** @maxItems 5000 */
+  rows: UsageLedgerV1WorkspacesUsageList200RowsItem[];
+  totals: UsageLedgerV1WorkspacesUsageList200Totals;
+};
+
+export type UsageLedgerV1WorkspacesUsageList400ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList400ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList400ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList400ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList400Error = {
+  code: UsageLedgerV1WorkspacesUsageList400ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList400 = {
+  error: UsageLedgerV1WorkspacesUsageList400Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageList401ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList401ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList401ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList401ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList401Error = {
+  code: UsageLedgerV1WorkspacesUsageList401ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList401 = {
+  error: UsageLedgerV1WorkspacesUsageList401Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageList403ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList403ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList403ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList403ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList403Error = {
+  code: UsageLedgerV1WorkspacesUsageList403ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList403 = {
+  error: UsageLedgerV1WorkspacesUsageList403Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageList404ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList404ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList404ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList404ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList404Error = {
+  code: UsageLedgerV1WorkspacesUsageList404ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList404 = {
+  error: UsageLedgerV1WorkspacesUsageList404Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageList503ErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageList503ErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageList503ErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageList503ErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageList503Error = {
+  code: UsageLedgerV1WorkspacesUsageList503ErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageList503 = {
+  error: UsageLedgerV1WorkspacesUsageList503Error;
+};
+
+export type UsageLedgerV1WorkspacesUsageListDefaultErrorCode =
+  (typeof UsageLedgerV1WorkspacesUsageListDefaultErrorCode)[keyof typeof UsageLedgerV1WorkspacesUsageListDefaultErrorCode];
+
+export const UsageLedgerV1WorkspacesUsageListDefaultErrorCode = {
+  unauthenticated: "unauthenticated",
+  forbidden: "forbidden",
+  not_found: "not_found",
+  invalid_query: "invalid_query",
+  invalid_period: "invalid_period",
+  invalid_cursor: "invalid_cursor",
+  unavailable: "unavailable",
+} as const;
+
+export type UsageLedgerV1WorkspacesUsageListDefaultError = {
+  code: UsageLedgerV1WorkspacesUsageListDefaultErrorCode;
+  /**
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+};
+
+export type UsageLedgerV1WorkspacesUsageListDefault = {
+  error: UsageLedgerV1WorkspacesUsageListDefaultError;
+};
+
 export type UsageUsageSummaryListParams = {
   /**
    * @minimum 1
@@ -71163,7 +75191,6 @@ export type UsageV2UsageOverviewListParams = {
    * @pattern ^\d{4}-\d{2}$
    */
   period_end?: string;
-  workspace_id?: string;
 };
 
 export type UsageV2UsageTimeSeriesListParams = {
@@ -71244,3 +75271,17 @@ export const WorkspaceConfigPlansListStatus = {
   partially_applied: "partially_applied",
   failed: "failed",
 } as const;
+
+export type AgentccAccountPoolsAnalyticsListParams = {
+  /**
+   * @minLength 1
+   */
+  range?: string;
+  /**
+   * @minLength 1
+   */
+  scope?: string;
+  account_pool_id?: string;
+  api_key_id?: string;
+  user_id?: string;
+};

@@ -189,7 +189,14 @@ class GatewayClient:
     # --- Chat Completions (for playground testing) ---
 
     def send_chat_completion(
-        self, prompt, model, api_key, system_prompt=None, cache_control=None
+        self,
+        prompt,
+        model,
+        api_key,
+        system_prompt=None,
+        cache_control=None,
+        tools=None,
+        tool_choice=None,
     ):
         """Send a real chat completion request through the gateway.
 
@@ -201,7 +208,11 @@ class GatewayClient:
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
-        body = {"model": model, "messages": messages}
+        body: dict = {"model": model, "messages": messages}
+        if tools:
+            body["tools"] = tools
+        if tool_choice is not None:
+            body["tool_choice"] = tool_choice
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",

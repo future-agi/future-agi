@@ -213,6 +213,18 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         if is_stream not in (None, ""):
             queryset = queryset.filter(is_stream=_parse_bool(is_stream))
 
+        account_pool_raw = params.get("account_pool_id")
+        if account_pool_raw:
+            account_pool_ids = [
+                part.strip()
+                for part in str(account_pool_raw).split(",")
+                if part.strip()
+            ]
+            if account_pool_ids:
+                queryset = queryset.filter(
+                    metadata__account_pool_id__in=account_pool_ids
+                )
+
         # Date range filters
         started_after = params.get("started_after")
         if started_after:

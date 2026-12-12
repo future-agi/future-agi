@@ -198,9 +198,16 @@ def test_patch_and_delete_sync_persisted_record():
 
 
 def test_persistence_encrypt_decrypt_roundtrip():
-    blob = _encrypt_payload({"access_token": "tok_secret_123"})
-    assert b"tok_secret_123" not in blob
-    assert _decrypt_payload(blob) == {"access_token": "tok_secret_123"}
+    from cryptography.fernet import Fernet
+    from django.test import override_settings
+
+    with override_settings(
+        INTEGRATION_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+    ):
+        blob = _encrypt_payload({"access_token": "tok_secret_123"})
+        assert b"tok_secret_123" not in blob
+        assert _decrypt_payload(blob) == {"access_token": "tok_secret_123"}
 
 
 def test_analytics_aggregates_by_account_user_and_api_key_and_scopes_non_admin():
