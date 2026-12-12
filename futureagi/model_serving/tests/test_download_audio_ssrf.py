@@ -7,10 +7,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import urllib3
+from app.utils import outbound_guard, utils
+from app.utils.outbound_guard import IPClass, SsrfBlocked, classify_ip
 from app.utils.utils import (
     AudioFetchBlockedError,
     _fetch_pinned_once,
-    _is_public_ip,
     download_audio_from_url,
 )
 
@@ -38,14 +39,32 @@ from app.utils.utils import (
     ],
 )
 def test_non_public_ips_rejected(ip: str):
-    assert _is_public_ip(ip) is False
+    assert classify_ip(ip) is not IPClass.PUBLIC
 
 
 @pytest.mark.parametrize(
     "ip", ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946"]
 )
 def test_public_ips_accepted(ip: str):
-    assert _is_public_ip(ip) is True
+    assert classify_ip(ip) is IPClass.PUBLIC
+
+
+def test_audio_download_keeps_the_100_mib_cap_and_200_second_budget():
+    seen = {}
+
+    def capture(url, *, headers, timeout, max_bytes, deadline):
+        seen.update(timeout=timeout, max_bytes=max_bytes, deadline=deadline)
+        raise SsrfBlocked("stop after the first attempt")
+
+    start = outbound_guard._monotonic()
+    with patch.object(utils, "_fetch_pinned_once", side_effect=capture):
+        with pytest.raises(SsrfBlocked):
+            download_audio_from_url("https://public.example.test/long.wav")
+
+    assert outbound_guard.MAX_AUDIO_FILE_SIZE == 100 * 1024 * 1024
+    assert seen["max_bytes"] == 100 * 1024 * 1024
+    assert seen["timeout"] == pytest.approx(200.0, abs=1.0)
+    assert seen["deadline"] - start >= 199.0
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,3 @@
-import ipaddress
 import math
 import time
 from io import BytesIO
@@ -21,67 +20,11 @@ from app.utils.outbound_guard import (
 
 logger = structlog.get_logger(__name__)
 
-_MAX_AUDIO_BYTES = 100 * 1024 * 1024
 MAX_SERVING_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MiB
-_BLOCKED_NETWORKS = tuple(
-    ipaddress.ip_network(cidr)
-    for cidr in (
-        "0.0.0.0/8",
-        "100.64.0.0/10",
-        "100.100.100.200/32",
-        "168.63.129.16/32",
-        "169.254.0.0/16",
-        "255.255.255.255/32",
-        "64:ff9b:1::/48",
-        "fd00:ec2::/32",
-        "fd00:c1::a9fe:a9fe/128",
-        "fd20:ce::254/128",
-        "fec0::/10",
-    )
-)
-_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
-_IPV6_ZERO_BLOCK = ipaddress.ip_network("::/8")
 
 
 class AudioFetchBlockedError(SsrfBlocked):
     """Permanent outbound / non-public address rejection — never retriable."""
-
-
-def _is_public_ip(raw_ip: str) -> bool:
-    """Return True only when ``raw_ip`` resolves to a globally routable public IP."""
-    try:
-        ip = ipaddress.ip_address(raw_ip)
-    except ValueError:
-        return False
-
-    if ip.version == 6:
-        if ip.teredo:
-            return False
-        if any(ip in net for net in _BLOCKED_NETWORKS):
-            return False
-        if (
-            ip in _IPV6_ZERO_BLOCK
-            and ip.ipv4_mapped is None
-            and ip not in _NAT64_WELL_KNOWN
-        ):
-            return False
-        if ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        elif ip.sixtofour is not None:
-            ip = ip.sixtofour
-        elif ip in _NAT64_WELL_KNOWN:
-            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
-
-    if any(ip in net for net in _BLOCKED_NETWORKS):
-        return False
-    return bool(ip.is_global) and not (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
 
 
 def _fetch_pinned_once(
@@ -89,7 +32,7 @@ def _fetch_pinned_once(
     *,
     headers: dict[str, str],
     timeout: float,
-    max_bytes: int = _MAX_AUDIO_BYTES,
+    max_bytes: int = MAX_AUDIO_FILE_SIZE,
     deadline: float | None = None,
 ) -> tuple[int, urllib3.HTTPHeaderDict, bytes]:
     """Perform a single HTTP(S) GET through the outbound guard.
