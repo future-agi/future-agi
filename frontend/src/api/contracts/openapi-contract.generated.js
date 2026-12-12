@@ -145347,6 +145347,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        public_signup_open: {
+          title: "Public signup open",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     TelemetryUser: {

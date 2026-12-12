@@ -1,6 +1,7 @@
+import { ClosableDialog } from "src/components/custom-dialog";
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import {
   Box,
-  Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -11,7 +12,7 @@ import Iconify from "../iconify";
 
 const LoomDialog = ({ open, onClose, title, loomUrl }) => {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
@@ -38,7 +39,7 @@ const LoomDialog = ({ open, onClose, title, loomUrl }) => {
             height: 0,
           }}
         >
-          <iframe
+          <ExternalContentFrame
             src={loomUrl}
             frameBorder="0"
             title={title}
@@ -49,10 +50,10 @@ const LoomDialog = ({ open, onClose, title, loomUrl }) => {
               width: "100%",
               height: "100%",
             }}
-          ></iframe>
+          ></ExternalContentFrame>
         </Box>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

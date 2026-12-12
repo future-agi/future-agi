@@ -4361,6 +4361,23 @@ class GetExperimentDatasetTableView(APIView):
             )
 
 
+def _resolve_source_choice(raw_source: str | None) -> str | None:
+    """Resolve a column source query/body param against both SourceChoices values
+    (e.g. ``run_prompt``, ``others``) and enum member names (e.g. ``RUN_PROMPT``,
+    ``OTHERS``), returning the canonical stored value or ``None`` if unknown."""
+    if not isinstance(raw_source, str):
+        return None
+    normalized = raw_source.strip()
+    if not normalized:
+        return None
+    lower = normalized.lower()
+    upper = normalized.upper()
+    for choice in SourceChoices:
+        if choice.value.lower() == lower or choice.name.upper() == upper:
+            return choice.value
+    return None
+
+
 class GetColumnDetailView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -4389,18 +4406,13 @@ class GetColumnDetailView(APIView):
             # Get column configuration
             if dataset:
                 column_order = dataset.column_order or []
-                resolved_source = None
-                if source:
-                    try:
-                        resolved_source = SourceChoices(source).value
-                    except ValueError:
-                        member = getattr(SourceChoices, source, None)
-                        if isinstance(member, SourceChoices):
-                            resolved_source = member.value
-                if resolved_source:
+                if source is not None and str(source).strip() != "":
+                    resolved_source = _resolve_source_choice(source)
+                    if resolved_source is None:
+                        return self._gm.bad_request(f"Invalid source: {source}")
                     sources = [resolved_source]
                 else:
-                    if not include_prompt or include_prompt.lower() == "false":
+                    if not include_prompt or str(include_prompt).lower() == "false":
                         sources = [SourceChoices.OTHERS.value]
                     else:
                         sources = [
@@ -4955,9 +4967,7 @@ class AddStaticColumnView(APIView):
                     name=new_column_name,
                     data_type=column_type,
                     source=(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
+                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
                     ),
                     dataset=dataset,
                 )
@@ -5060,9 +5070,7 @@ class AddMultipleStaticColumnsView(APIView):
                     new_column_names.append(new_column_name)
                     column_types.append(column_type)
                     sources.append(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
+                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
                     )
 
                 # Check for duplicate names in the request

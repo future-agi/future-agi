@@ -111,6 +111,7 @@ from tfc.utils.client_ip import get_auth_peer, get_client_ip
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
+from tfc.utils.signup_mode import is_oss_public_signup_open
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -457,13 +458,14 @@ def _login_payload(user):
     return {**issue_tokens(user), "new_org": new_org}
 
 
+_UNIFORM_OPEN_SIGNUP_MESSAGE = (
+    "User Created Successfully, Please Check your email to proceed"
+)
+
+
 def _oss_public_signup_open() -> bool:
     """Return whether self-hosted OSS public sign-up is explicitly kept open."""
-    return os.getenv("OSS_ALLOW_PUBLIC_SIGNUP", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-    }
+    return is_oss_public_signup_open()
 
 
 def _signup_rate_limit_enabled() -> bool:
@@ -547,15 +549,15 @@ def user_signup(request):
             logger.warning("signup_recaptcha_failed")
             return _gm.bad_request("reCAPTCHA verification failed")
 
+        oss_mode = is_oss()
+        oss_open_mode = oss_mode and _oss_public_signup_open()
+        any_user_exists = User.objects.using("default").exists() if oss_mode else False
+
         # Self-hosted OSS closes public sign-up once the first owner exists
-        # unless an operator explicitly opts into OSS_ALLOW_PUBLIC_SIGNUP=true.
-        # Checked before any email lookup so closed installs never enumerate
-        # registered addresses.
-        if (
-            is_oss()
-            and not _oss_public_signup_open()
-            and User.objects.using("default").exists()
-        ):
+        # unless an operator explicitly opts into SIGNUP_MODE=open or
+        # OSS_ALLOW_PUBLIC_SIGNUP=true. Checked before any email lookup so
+        # closed installs never enumerate registered addresses.
+        if oss_mode and not oss_open_mode and any_user_exists:
             logger.warning(
                 "oss_signup_closed_after_owner",
                 ip=get_client_ip(request)[0],
@@ -581,20 +583,16 @@ def user_signup(request):
         # Return a uniform response without confirming account existence.
         if User.objects.using("default").filter(email__iexact=email).exists():
             _refund_signup_slots(reserved_slots)
-            if is_oss():
-                return _gm.bad_request(
-                    "Unable to complete sign-up with the provided details."
-                )
-            return _gm.success_response(
-                {
-                    "message": (
-                        "User Created Successfully, Please Check your email to proceed"
-                    )
-                }
+            if oss_open_mode or not oss_mode:
+                # Open-mode OSS and Cloud return the exact same response for known
+                # and unknown emails so public sign-up cannot enumerate accounts.
+                return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
+            return _gm.bad_request(
+                "Unable to complete sign-up with the provided details."
             )
 
         # Allowlist fields to prevent hidden-parameter attacks
-        if is_oss():
+        if oss_mode:
             allowed_fields = {
                 "email",
                 "full_name",
@@ -618,7 +616,11 @@ def user_signup(request):
             _refund_signup_slots(reserved_slots)
             raise
 
-        if is_oss():
+        if oss_mode:
+            if oss_open_mode and any_user_exists:
+                # Open-mode OSS after first owner returns the exact same
+                # uniform envelope for both known and unknown emails.
+                return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
             logger.info("signup_auto_login", email=email, user_id=str(user.id))
             try:
                 from tfc.deployment_telemetry.events import record_event
@@ -636,9 +638,7 @@ def user_signup(request):
                 )
             return _gm.success_response(_login_payload(user), status=status.HTTP_200_OK)
 
-        return _gm.success_response(
-            {"message": "User Created Successfully, Please Check your email to proceed"}
-        )
+        return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
 
     except WorkEmailRequired as exc:
         logger.info(

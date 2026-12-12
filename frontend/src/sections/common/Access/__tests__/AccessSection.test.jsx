@@ -61,9 +61,9 @@ const LEVELS = [
 const ALICE = {
   id: "u-alice",
   name: "Alice Park",
-  email: "alice.park@acme.ai",
+  email: "alice.park@example.com",
 };
-const ASHA = { id: "u-asha", name: "Asha Rao", email: "asha.rao@acme.ai" };
+const ASHA = { id: "u-asha", name: "Asha Rao", email: "asha.rao@example.com" };
 const adminView = (over = {}) => ({
   dataset_id: "ds",
   dataset_name: "Golden",
@@ -136,7 +136,7 @@ describe("AccessSection", () => {
     fireEvent.focus(input);
     fireEvent.keyDown(input, { key: "ArrowDown" });
     const options = screen.getAllByRole("option").map((o) => o.textContent);
-    expect(options).toEqual(["Alice Park · alice.park@acme.ai"]);
+    expect(options).toEqual(["Alice Park · alice.park@example.com"]);
     fireEvent.click(screen.getByRole("option"));
     expect(state.put).toHaveBeenCalledWith(
       { grants: [{ user_id: "u-alice", level: "view" }] },
