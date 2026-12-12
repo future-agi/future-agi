@@ -283,6 +283,7 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
+from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import EvalExplanationSummaryStatus
@@ -5752,7 +5753,7 @@ class TestExecutor:
                 template=eval_template,
                 org=organization,
                 model=eval_config.model,
-                kb_id=eval_config.kb_id,
+                kb_id=resolve_eval_config_kb_id(eval_config),
                 error_localizer=eval_config.error_localizer and not check_run,
                 workspace=call_execution.test_execution.run_test.workspace,
                 source=source,

@@ -35,6 +35,7 @@ from temporalio import activity
 
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from model_hub.utils.eval_input_validation import MissingEvalInputError
+from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
@@ -1100,7 +1101,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             template=eval_template,
             org=organization,
             model=eval_config.model,
-            kb_id=eval_config.kb_id,
+            kb_id=resolve_eval_config_kb_id(eval_config),
             error_localizer=eval_config.error_localizer and not check_run,
             workspace=call_execution.test_execution.run_test.workspace,
             source=source,
