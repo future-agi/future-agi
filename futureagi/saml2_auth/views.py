@@ -3,6 +3,7 @@ import binascii
 import hashlib
 import secrets
 import traceback
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 import jwt
@@ -433,6 +434,51 @@ def _code_refused(response):
     return isinstance(body, dict) and body.get("error") == "invalid_grant"
 
 
+def _saml_sso_entitled() -> bool:
+    """True when SAML SSO is permitted on this deployment.
+
+    Cloud deployments manage per-org SAML IdPs via admin onboarding.
+    Self-hosted Community OSS (no active Enterprise license) denies SAML SSO,
+    matching Error Feed and other Enterprise Security Pack features.
+    """
+    from tfc.capabilities import service as capability_service
+    from tfc.ee_gating import is_oss
+    from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
+
+    if capability_service.is_configured():
+        if capability_service.get_deployment_location() == DeploymentLocation.CLOUD:
+            return True
+        if capability_service.get_deployment_flavor() == DeploymentFlavor.OSS:
+            return False
+        snapshot = capability_service.get_license_snapshot()
+        return snapshot is not None and snapshot.is_usable
+    return not is_oss()
+
+
+if TYPE_CHECKING:
+    _SamlMixinBase = APIView
+else:
+    _SamlMixinBase = object
+
+
+class SamlSSOLicenseRequired(_SamlMixinBase):
+    """Mixin denying SAML SSO management APIs without an Enterprise license.
+
+    Raises FeatureUnavailable (HTTP 402 ENTITLEMENT_DENIED) on Community OSS
+    or unlicensed self-hosted deployments, matching ErrorFeedLicenseRequired.
+    """
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not _saml_sso_entitled():
+            from tfc.ee_gating import FeatureUnavailable
+
+            raise FeatureUnavailable(
+                "saml_sso",
+                detail="SAML SSO needs an Enterprise license.",
+            )
+
+
 class ACSView(APIView):
     _gm = GeneralMethods()
     parser_classes = [FormParser, MultiPartParser]
@@ -447,7 +493,7 @@ class ACSView(APIView):
     )
     def post(self, request, *args, **kwargs):
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             content_length = request.META.get("CONTENT_LENGTH")
             if (
@@ -500,7 +546,7 @@ class CompleteView(APIView):
         cookie_name = None
         claimed_attempt_id = None
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             candidate = SamlResponseCandidate.objects.only("attempt_id").get(
                 candidate_key=candidate_key
@@ -585,7 +631,7 @@ class IDPLoginView(APIView):
         msg = "SSO is not enabled for your organisation. Please contact to your administration."
         stale_cookie_names = []
         try:
-            if not settings.SAML_LOGIN_ENABLED:
+            if not settings.SAML_LOGIN_ENABLED or not _saml_sso_entitled():
                 raise SamlDenied("idp_unavailable")
             stale_cookie_names = stale_binder_cookies(request.COOKIES)
             work_email = request.validated_query_data.get("email", "")
@@ -674,7 +720,7 @@ class AvailableIDPs(APIView):
             return self._gm.bad_request(f"error: {e}")
 
 
-class IDPUploadViews(viewsets.ModelViewSet):
+class IDPUploadViews(SamlSSOLicenseRequired, viewsets.ModelViewSet):
     form = IDPUploadForm
     _gm = GeneralMethods()
     parser_classes = (FormParser, MultiPartParser)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -20,14 +21,16 @@ import (
 // FI_AUTH_REDIS_PASSWORD, and optional FI_AUTH_REDIS_DB. The address is either
 // host:port or a redis:// / rediss:// URL; rediss:// connects with TLS, as does
 // host:port with FI_REDIS_TLS=true (system CA pool, server name from the host).
-// A password in the URL wins over FI_AUTH_REDIS_PASSWORD. When FI_AUTH_REDIS_DB
-// is set, it selects the Redis database index unless the URL already specifies
-// a non-zero database path. Errors never include the address, which may carry a
+// A password or explicit database in the URL wins over FI_AUTH_REDIS_PASSWORD /
+// FI_AUTH_REDIS_DB; a non-zero URL database that disagrees with FI_AUTH_REDIS_DB
+// or a collector DB that disagrees with REDIS_URL fails fast. Errors never
+// include the address, which may carry a
 // password.
 func newRedisClient(addr, password string, getenv func(string) string) (*redis.Client, error) {
 	addr = strings.TrimSpace(addr)
 	var opts *redis.Options
-	urlHadExplicitDB := false
+	urlSpecifiesDB := false
+	urlHadNonZeroDB := false
 	if strings.HasPrefix(addr, "redis://") || strings.HasPrefix(addr, "rediss://") {
 		parsed, err := redis.ParseURL(addr)
 		if err != nil {
@@ -37,8 +40,13 @@ func newRedisClient(addr, password string, getenv func(string) string) (*redis.C
 		if opts.Password == "" {
 			opts.Password = password
 		}
+		if u, uerr := url.Parse(addr); uerr == nil {
+			if strings.Trim(u.Path, "/") != "" || u.Query().Get("db") != "" {
+				urlSpecifiesDB = true
+			}
+		}
 		if opts.DB != 0 {
-			urlHadExplicitDB = true
+			urlHadNonZeroDB = true
 		}
 	} else {
 		opts = &redis.Options{Addr: addr, Password: password}
@@ -48,10 +56,10 @@ func newRedisClient(addr, password string, getenv func(string) string) (*redis.C
 		if err != nil || dbNum < 0 {
 			return nil, errors.New("FI_AUTH_REDIS_DB must be a non-negative integer")
 		}
-		if urlHadExplicitDB && opts.DB != dbNum {
+		if urlHadNonZeroDB && opts.DB != dbNum {
 			return nil, errors.New("FI_AUTH_REDIS_DB conflicts with Redis DB in FI_AUTH_REDIS_ADDR")
 		}
-		if !urlHadExplicitDB {
+		if !urlSpecifiesDB {
 			opts.DB = dbNum
 		}
 	}

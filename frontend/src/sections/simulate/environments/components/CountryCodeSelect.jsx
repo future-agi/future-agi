@@ -1,9 +1,21 @@
 import PropTypes from "prop-types";
-import { Autocomplete, Box, InputAdornment, Stack, TextField, Typography, createFilterOptions } from "@mui/material";
+import {
+  Autocomplete,
+  Box,
+  InputAdornment,
+  Stack,
+  TextField,
+  Typography,
+  createFilterOptions,
+} from "@mui/material";
 import { COUNTRY_OPTIONS, COUNTRY_BY_ISO } from "./countryCodes";
 
-const FIRST_REST_ISO = COUNTRY_OPTIONS.find((c, idx) => idx > 0 && !c.suggested && COUNTRY_OPTIONS[idx - 1]?.suggested)?.iso;
-const filterOptions = createFilterOptions({ stringify: (c) => `${c.name} ${c.dial} ${c.iso}` });
+const FIRST_REST_ISO = COUNTRY_OPTIONS.find(
+  (c, idx) => idx > 0 && !c.suggested && COUNTRY_OPTIONS[idx - 1]?.suggested,
+)?.iso;
+const filterOptions = createFilterOptions({
+  stringify: (c) => `${c.name} ${c.dial} ${c.iso}`,
+});
 
 // Dial-code picker: shows flag + "+dial" collapsed; flag + name + dial per row.
 export default function CountryCodeSelect({ value, onChange }) {
@@ -31,7 +43,9 @@ export default function CountryCodeSelect({ value, onChange }) {
             ...params.InputProps,
             startAdornment: (
               <InputAdornment position="start" sx={{ ml: 0.5, mr: 0 }}>
-                <Box component="span" sx={{ fontSize: 18, lineHeight: 1 }}>{selected?.flag}</Box>
+                <Box component="span" sx={{ fontSize: 16, lineHeight: 1 }}>
+                  {selected?.flag}
+                </Box>
               </InputAdornment>
             ),
           }}
@@ -46,18 +60,38 @@ export default function CountryCodeSelect({ value, onChange }) {
             sx={{
               typography: "m3",
               py: 0.75,
-              borderTop: !inputValue && c.iso === FIRST_REST_ISO ? "1px solid" : "none",
+              borderTop:
+                !inputValue && c.iso === FIRST_REST_ISO ? "1px solid" : "none",
               borderColor: "divider",
             }}
           >
-            <Stack direction="row" alignItems="center" spacing={1.25} sx={{ width: "100%" }}>
-              <Box component="span" sx={{ fontSize: 18, lineHeight: 1, flexShrink: 0 }}>{c.flag}</Box>
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1.25}
+              sx={{ width: "100%" }}
+            >
+              <Box
+                component="span"
+                sx={{ fontSize: 16, lineHeight: 1, flexShrink: 0 }}
+              >
+                {c.flag}
+              </Box>
               <Typography
-                sx={{ typography: "m3", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                sx={{
+                  typography: "m3",
+                  flex: 1,
+                  minWidth: 0,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
               >
                 {c.name}
               </Typography>
-              <Typography sx={{ typography: "s1", color: "text.subtitle", flexShrink: 0 }}>
+              <Typography
+                sx={{ typography: "s1", color: "text.subtitle", flexShrink: 0 }}
+              >
                 {c.dial}
               </Typography>
             </Stack>
@@ -67,4 +101,7 @@ export default function CountryCodeSelect({ value, onChange }) {
     />
   );
 }
-CountryCodeSelect.propTypes = { value: PropTypes.string, onChange: PropTypes.func };
+CountryCodeSelect.propTypes = {
+  value: PropTypes.string,
+  onChange: PropTypes.func,
+};
