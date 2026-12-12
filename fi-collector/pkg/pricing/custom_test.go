@@ -1,9 +1,11 @@
 package pricing
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,6 +139,31 @@ func TestCustomPricing_DBErrorCachedBriefly(t *testing.T) {
 	}
 	if db.calls != 2 {
 		t.Fatalf("expired error entry must trigger a re-query, got %d queries", db.calls)
+	}
+}
+
+// TestCustomPricing_DBErrorLogLeavesOutTheModel proves the failed-lookup
+// warning names the organization and workspace but not the span's model text.
+func TestCustomPricing_DBErrorLogLeavesOutTheModel(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	db := &fakeDB{row: fakeRow{err: errors.New("conn refused")}}
+	cp := NewCustomPricing(db, time.Hour, logger)
+	const model = "model-text-7f3c-not-for-logs"
+	if _, ok := cp.Cost(context.Background(), "org-log", "ws-log", model, 10, 10, true); ok {
+		t.Fatal("db error must yield ok=false")
+	}
+	out := buf.String()
+	if !strings.Contains(out, "custom pricing lookup failed") {
+		t.Fatalf("expected the lookup warning, got %q", out)
+	}
+	for _, want := range []string{"org=org-log", "workspace=ws-log", "conn refused"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("warning must carry %q, got %q", want, out)
+		}
+	}
+	if strings.Contains(out, model) {
+		t.Fatalf("warning must not carry the model text, got %q", out)
 	}
 }
 

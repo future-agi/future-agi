@@ -114,8 +114,10 @@ func (c *CustomPricing) Cost(
 		default:
 			// Transient DB failure: log and cache briefly (errTTL) so the
 			// hot path doesn't re-query — and re-Warn — for every span until
-			// PG recovers. See errTTL comment for the tradeoff.
-			c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID, "model", model, "err", err)
+			// PG recovers. See errTTL comment for the tradeoff. The model
+			// name is the span's own text, so it is not logged: a failed
+			// lookup is a database failure, and org and workspace place it.
+			c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID, "err", err)
 			e = customEntry{found: false, expires: time.Now().Add(errTTL)}
 		}
 		c.mu.Lock()
