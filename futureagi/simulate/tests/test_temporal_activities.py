@@ -4985,7 +4985,132 @@ class TestCallResultTrustWorkflow:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_cancellation_during_the_read_keeps_its_current_handling(
+    @pytest.mark.parametrize(
+        (
+            "raise_activity_error",
+            "prepare",
+            "livekit",
+            "monitor_duration",
+            "billed_minutes",
+            "expected_config",
+        ),
+        [
+            pytest.param(
+                True,
+                {},
+                False,
+                120,
+                2,
+                {},
+                id="inbound-activity-cancelled",
+            ),
+            pytest.param(
+                False,
+                {},
+                False,
+                120,
+                2,
+                {},
+                id="inbound-direct-cancelled",
+            ),
+            pytest.param(
+                True,
+                {
+                    "is_outbound": True,
+                    "provider": "livekit",
+                    "client_provider": "vapi",
+                    "client_api_key": "customer-key",
+                },
+                True,
+                95,
+                2,
+                {"api_key": "customer-key"},
+                id="sip-outbound-livekit-cancelled",
+            ),
+            pytest.param(
+                True,
+                {},
+                False,
+                0,
+                None,
+                {},
+                id="zero-monitor-cancelled",
+            ),
+        ],
+    )
+    async def test_cancellation_during_vapi_read_bills_and_stops_cleanly(
+        self,
+        call_execution: CallExecution,
+        raise_activity_error: bool,
+        prepare: dict[str, Any],
+        livekit: bool,
+        monitor_duration: int,
+        billed_minutes: int | None,
+        expected_config: dict[str, str],
+    ) -> None:
+        from temporalio.exceptions import CancelledError as ActivityCancelledError
+
+        if monitor_duration == 0:
+            call_execution.duration_seconds = 300
+            await call_execution.asave(update_fields=["duration_seconds"])
+
+        create_call = await CreateCallExecution.objects.acreate(
+            phone_number_id=VAPI_PHONE_NUMBER_ID,
+            to_number="+1234567890",
+            system_prompt="Test prompt",
+            metadata={},
+            voice_settings={},
+            call_execution=call_execution,
+            status=CreateCallExecution.CallStatus.ONGOING,
+        )
+        reads: list[Any] = []
+
+        async def cancelled(arg: Any) -> Any:
+            reads.append(arg)
+            if raise_activity_error:
+                raise _activity_error(ActivityCancelledError("Activity canceled"))
+            raise asyncio.CancelledError
+
+        with patch("ee.usage.services.emitter.emit") as emit:
+            result, calls, _ = await _run_call_workflow(
+                call_execution,
+                cancelled,
+                prepare=prepare,
+                monitor_duration=monitor_duration,
+                livekit=livekit,
+            )
+
+        names = _names(calls)
+        assert result.status == CallExecution.CallStatus.CANCELLED
+        assert len(reads) == 1
+        assert reads[0].provider_config == expected_config
+        assert names.count("deduct_call_cost") == 1
+        assert "report_workflow_error" not in names
+        assert "persist_processing_skip_state" not in names
+        assert not _DERIVED.intersection(names)
+        signal_arg = next(
+            arg for name, arg, _ in calls if name == "signal_call_completed"
+        )
+        assert signal_arg.status == CallExecution.CallStatus.CANCELLED.value
+        assert signal_arg.failed is True
+        await call_execution.arefresh_from_db()
+        await create_call.arefresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.CANCELLED
+        assert call_execution.ended_reason == "cancelled"
+        assert call_execution.ended_at is not None
+        assert call_execution.duration_seconds == monitor_duration
+        assert create_call.status == CreateCallExecution.CallStatus.CANCELLED
+        if billed_minutes is not None:
+            emit.assert_called_once()
+            event = emit.call_args.args[0]
+            assert event.properties["duration_seconds"] == monitor_duration
+            assert event.amount == billed_minutes
+        else:
+            emit.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_cancellation_during_non_vapi_read_keeps_existing_handling(
         self, call_execution: CallExecution
     ) -> None:
         mod = _ee_call_execution_workflow()
@@ -4996,12 +5121,19 @@ class TestCallResultTrustWorkflow:
             raise asyncio.CancelledError
 
         with patch("ee.usage.services.emitter.emit") as emit:
-            result, calls, _ = await _run_call_workflow(call_execution, cancelled)
+            result, calls, runtime = await _run_call_workflow(
+                call_execution,
+                cancelled,
+                prepare={"provider": "livekit", "client_provider": "vapi"},
+                livekit=True,
+            )
 
         reads = [
             arg for name, arg, _ in calls if name == "fetch_and_persist_call_result"
         ]
+        patched = [call.args[0] for call in runtime.patched.call_args_list]
         assert result.status == CallExecution.CallStatus.CANCELLED
+        assert "cancel-vapi-result-read-v1" not in patched
         assert [(read.status, read.end_reason) for read in reads[1:]] == [
             (CallExecution.CallStatus.CANCELLED, "cancelled")
         ]

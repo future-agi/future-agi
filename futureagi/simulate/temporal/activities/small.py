@@ -42,8 +42,8 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
     Update CallExecution status in database.
 
     Updates intermediate workflow progress (REGISTERED, ONGOING, etc.).
-    Result persistence normally finalizes CreateCallExecution. If that step failed,
-    mark the linked row failed here without repeating any provider writes.
+    Result persistence normally finalizes CreateCallExecution. If that step failed
+    or was cancelled, finalize the linked row here without repeating provider writes.
 
     If test_execution_id is provided and status is REGISTERED, also updates
     TestExecution status from PENDING to RUNNING (first slot allocated).
@@ -72,10 +72,11 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
         if input.duration_seconds is not None:
             call.duration_seconds = input.duration_seconds
             update_fields.append("duration_seconds")
-        if (
-            input.status == CallExecution.CallStatus.FAILED
-            and input.result_storage_error
-        ):
+        final_statuses = (
+            CallExecution.CallStatus.FAILED,
+            CallExecution.CallStatus.CANCELLED,
+        )
+        if input.status in final_statuses and input.result_storage_error:
             from django.utils import timezone
 
             from simulate.models.run_test import CreateCallExecution
@@ -83,8 +84,13 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
             call.ended_reason = input.result_storage_error
             call.ended_at = call.ended_at or timezone.now()
             update_fields.extend(["ended_reason", "ended_at"])
+            create_status = (
+                CreateCallExecution.CallStatus.CANCELLED
+                if input.status == CallExecution.CallStatus.CANCELLED
+                else CreateCallExecution.CallStatus.FAILED
+            )
             await CreateCallExecution.objects.filter(call_execution_id=call_id).aupdate(
-                status=CreateCallExecution.CallStatus.FAILED
+                status=create_status
             )
         await call.asave(update_fields=update_fields)
 
