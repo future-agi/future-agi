@@ -21,6 +21,8 @@ from simulate.selectors.evidence_import import (
     DRAFT_BATCH,
     MAX_IMPORT_CASES,
     MAX_IMPORT_SOURCES,
+    MAX_IMPORTED_IDS,
+    MAX_IMPORTED_ROWS,
     MAX_SOURCES,
 )
 from simulate.serializers.agent_fix import (
@@ -1151,16 +1153,54 @@ class FailingCasesResponseSerializer(serializers.Serializer):
 
 
 class ImportedSourcesQuerySerializer(serializers.Serializer):
-    project_id = serializers.UUIDField()
+    """Observe sources by ``project_id`` and ``ids``, or the rows of a dataset by
+    ``dataset_id``: exactly one of the two."""
+
+    project_id = serializers.UUIDField(
+        required=False,
+        help_text="Observe sources: the project the ids are of. Not with dataset_id.",
+    )
     ids = serializers.CharField(
         allow_blank=True,
         required=False,
-        default="",
-        help_text="Comma-separated Observe session, call, or trace IDs (max 100).",
+        help_text="Comma-separated Observe session, call, or trace IDs (max "
+        f"{MAX_IMPORTED_IDS}). Not with dataset_id.",
     )
+    dataset_id = serializers.UUIDField(
+        required=False,
+        help_text=f"Lists up to {MAX_IMPORTED_ROWS} rows from this dataset already "
+        "added or drafted in this environment. As in the Observe picker, editing "
+        "a row's cells leaves its badge in place and you can't select it again. "
+        "A later import may still accept the edited row as new. "
+        "Not with project_id or ids.",
+    )
+
+    def validate(self, attrs):
+        observe = "project_id" in attrs or "ids" in attrs
+        if observe and "dataset_id" in attrs:
+            raise serializers.ValidationError(
+                "Send project_id and ids, or dataset_id, not both."
+            )
+        if not observe and "dataset_id" not in attrs:
+            raise serializers.ValidationError("Send project_id and ids, or dataset_id.")
+        if observe and "project_id" not in attrs:
+            raise serializers.ValidationError(
+                {"project_id": ["Observe ids need their project."]}
+            )
+        return attrs
 
 
 class ImportedSourcesResponseSerializer(serializers.Serializer):
     statuses = serializers.DictField(
-        child=serializers.ChoiceField(choices=("added", "drafted"))
+        child=serializers.ChoiceField(choices=("added", "drafted")),
+        help_text="Each Observe source id, or dataset row id, the environment "
+        "already added or drafted. Ids only.",
+    )
+    truncated = serializers.BooleanField(
+        help_text="More ids were asked, or more rows are added or drafted, than "
+        "limit: the rest are left out."
+    )
+    limit = serializers.IntegerField(
+        help_text=f"The most one answer covers: {MAX_IMPORTED_IDS} Observe ids "
+        f"asked, or {MAX_IMPORTED_ROWS} dataset rows."
     )

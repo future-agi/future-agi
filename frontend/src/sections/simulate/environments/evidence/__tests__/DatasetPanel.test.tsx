@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { MockInstance } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
 
@@ -17,6 +23,7 @@ const ENV = {
 };
 const IMPORT = "22222222-2222-2222-2222-222222222222";
 const IMPORTS_URL = `/simulate/api/harness-environments/${ENV.id}/evidence-imports/`;
+const IMPORTED_URL = `/simulate/api/harness-environments/${ENV.id}/evidence-sources/imported/`;
 const DATASETS_URL = "/model-hub/develops/get-datasets/";
 const tableUrl = (id: string) => `/model-hub/develops/${id}/get-dataset-table/`;
 
@@ -32,6 +39,8 @@ const fixture = vi.hoisted(() => ({
   columns: [] as unknown[],
   rows: [] as unknown[],
   name: "",
+  // The rows of d1 this environment already added or drafted.
+  held: {} as Record<string, "added" | "drafted">,
 }));
 
 const row = (id: string, text: string) => ({
@@ -39,6 +48,47 @@ const row = (id: string, text: string) => ({
   c1: { cell_value: text },
   c2: { cell_value: "Refunded" },
 });
+
+// The panel's reads: the datasets, a dataset's rows, and the rows of d1 this
+// environment holds, asked by dataset_id and nothing else.
+const answerGet = async (
+  url: string,
+  config?: { params?: Record<string, unknown> },
+) => {
+  if (url === DATASETS_URL)
+    return { data: { result: { datasets: fixture.datasets } } };
+  if (url === IMPORTED_URL) {
+    const params = config?.params ?? {};
+    if (Object.keys(params).join() !== "dataset_id")
+      throw new Error(`unexpected params ${JSON.stringify(params)}`);
+    return {
+      data: {
+        statuses: params.dataset_id === "d1" ? fixture.held : {},
+        truncated: false,
+        limit: 2000,
+      },
+    };
+  }
+  if (url.endsWith("/get-dataset-table/")) {
+    // Paged as the server pages it: reading every match takes page after page.
+    const size = Number(config?.params?.page_size ?? fixture.rows.length);
+    const start = Number(config?.params?.current_page_index ?? 0) * size;
+    return {
+      data: {
+        result: {
+          table: fixture.rows.slice(start, start + size),
+          column_config: fixture.columns,
+          metadata: {
+            total_rows: fixture.rows.length,
+            dataset_name: fixture.name,
+            has_more: start + size < fixture.rows.length,
+          },
+        },
+      },
+    };
+  }
+  throw new Error(`unexpected GET ${url}`);
+};
 
 let get: MockInstance;
 let post: MockInstance;
@@ -69,24 +119,8 @@ beforeEach(() => {
     row("r3", "Cancel my plan"),
   ];
   fixture.name = "Support tickets";
-  get = vi.spyOn(axios, "get").mockImplementation(async (url: string) => {
-    if (url === DATASETS_URL)
-      return { data: { result: { datasets: fixture.datasets } } };
-    if (url.endsWith("/get-dataset-table/"))
-      return {
-        data: {
-          result: {
-            table: fixture.rows,
-            column_config: fixture.columns,
-            metadata: {
-              total_rows: fixture.rows.length,
-              dataset_name: fixture.name,
-            },
-          },
-        },
-      };
-    throw new Error(`unexpected GET ${url}`);
-  });
+  fixture.held = {};
+  get = vi.spyOn(axios, "get").mockImplementation(answerGet);
   post = vi
     .spyOn(axios, "post")
     .mockImplementation(async (url: string) =>
@@ -102,17 +136,14 @@ afterEach(() => {
 const renderPanel = (preselected: unknown = null) => {
   const onCreated = vi.fn();
   const onSelectSource = vi.fn();
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: {
-            queries: { retry: false },
-            mutations: { retry: false },
-          },
-        })
-      }
-    >
+    <QueryClientProvider client={client}>
       <DatasetPanel
         env={ENV}
         preselected={preselected as never}
@@ -123,7 +154,7 @@ const renderPanel = (preselected: unknown = null) => {
       />
     </QueryClientProvider>,
   );
-  return { onCreated, onSelectSource };
+  return { onCreated, onSelectSource, client };
 };
 
 const chooseDataset = async (name = "Support tickets") =>
@@ -360,5 +391,199 @@ describe("DatasetPanel", () => {
     );
 
     expect(onSelectSource).toHaveBeenCalledWith("files", { mode: "file" });
+  });
+
+  describe("rows this environment already added or drafted", () => {
+    const pickRow = (n: number) =>
+      screen.getByRole("checkbox", { name: `Pick row ${n}` });
+    const rowOf = (n: number) => pickRow(n).closest("tr") as HTMLElement;
+
+    it("badges them as the Observe picker does, and they can't be picked", async () => {
+      fixture.held = { r1: "added", r3: "drafted" };
+      renderPanel();
+      await chooseDataset();
+
+      expect(await screen.findByText("Already added")).toBeInTheDocument();
+      expect(within(rowOf(1)).getByText("Already added")).toBeInTheDocument();
+      expect(within(rowOf(3)).getByText("Drafted")).toBeInTheDocument();
+      expect(within(rowOf(2)).queryByText(/Already added|Drafted/)).toBeNull();
+      expect(pickRow(1)).toBeDisabled();
+      expect(pickRow(3)).toBeDisabled();
+      expect(pickRow(2)).toBeEnabled();
+      expect(get).toHaveBeenCalledWith(
+        IMPORTED_URL,
+        expect.objectContaining({ params: { dataset_id: "d1" } }),
+      );
+    });
+
+    it("leaves them out of Select all: the import lists them with the rows left out", async () => {
+      fixture.held = { r1: "added" };
+      const { onCreated } = renderPanel();
+      await chooseDataset();
+      await screen.findByText("Already added");
+
+      fireEvent.click(screen.getByRole("button", { name: "Select all 3" }));
+      expect(pickRow(1)).not.toBeChecked();
+      expect(pickRow(3)).toBeChecked();
+      fireEvent.click(pickRow(2));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue with 1 row" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Create 1 draft" }),
+      );
+
+      await waitFor(() => expect(onCreated).toHaveBeenCalledWith(IMPORT));
+      const body = post.mock.calls[0][1];
+      expect(body).toMatchObject({ dataset_id: "d1", selected_all_rows: true });
+      expect([...body.ids].sort()).toEqual(["r1", "r2"]);
+    });
+
+    it("leaves them out of Select all while searching", async () => {
+      fixture.held = { r3: "drafted" };
+      const { onCreated } = renderPanel();
+      await chooseDataset();
+      await screen.findByText("Drafted");
+
+      fireEvent.change(screen.getByLabelText("Search rows"), {
+        target: { value: "my" },
+      });
+      expect(await screen.findByText("3 of 3 rows match")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Select all 3" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Continue with 2 rows" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Create 2 drafts" }),
+      );
+
+      await waitFor(() => expect(onCreated).toHaveBeenCalledWith(IMPORT));
+      const body = post.mock.calls[0][1];
+      expect(body).toMatchObject({ selected_all_rows: false });
+      expect([...body.ids].sort()).toEqual(["r1", "r2"]);
+    });
+
+    it("drops one handed over from the Datasets page from the picks", async () => {
+      fixture.held = { r1: "drafted" };
+      renderPanel({
+        datasetId: "d1",
+        rowIds: ["r1", "r2"],
+        selectedAllRows: false,
+      });
+
+      expect(await screen.findByText("Drafted")).toBeInTheDocument();
+      expect(pickRow(1)).not.toBeChecked();
+      expect(pickRow(1)).toBeDisabled();
+      expect(pickRow(2)).toBeChecked();
+      expect(
+        screen.getByRole("button", { name: "Continue with 1 row" }),
+      ).toBeEnabled();
+    });
+
+    it("still says too many when, searching, more rows match than one import takes besides the held ones", async () => {
+      fixture.datasets = [
+        { id: "d1", name: "Support tickets", number_of_datapoints: 2002 },
+      ];
+      fixture.rows = Array.from({ length: 2002 }, (_, i) =>
+        row(`r${i + 1}`, `Ask ${i + 1}`),
+      );
+      fixture.held = { r1: "drafted" };
+      renderPanel();
+      await chooseDataset();
+      await screen.findByText("Drafted");
+
+      fireEvent.change(screen.getByLabelText("Search rows"), {
+        target: { value: "Ask" },
+      });
+      expect(
+        await screen.findByText("2,002 of 2,002 rows match"),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Select all 2,002" }));
+
+      // 2,002 match and one is held: 2,001 left, one more than an import takes.
+      expect(
+        await screen.findByRole("button", { name: "Continue with 2,001 rows" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByText(
+          "An import takes up to 2,000 rows. Pick fewer, or search to narrow them.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("refuses a Select all that leaves out more rows than one import takes, held ones counted", async () => {
+      fixture.datasets = [
+        { id: "d1", name: "Support tickets", number_of_datapoints: 3000 },
+      ];
+      // Held rows past the first page: Select all leaves each one out.
+      const held: Record<string, "drafted"> = {};
+      for (let n = 1; n <= 2000; n += 1) held[`h${n}`] = "drafted";
+      fixture.held = held;
+      renderPanel();
+      await chooseDataset();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Select all 3,000" }),
+      );
+      expect(
+        await screen.findByRole("button", { name: "Continue with 1,000 rows" }),
+      ).toBeEnabled();
+
+      fireEvent.click(pickRow(2));
+
+      expect(
+        screen.getByRole("button", { name: "Continue with 999 rows" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByText(
+          "An import can leave out up to 2,000 rows, counting the ones already added or drafted. Search to narrow them instead.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps the rows sent once its own import holds them, so Retry still drafts them", async () => {
+      post.mockImplementation(async (url: string) => {
+        if (url === IMPORTS_URL) {
+          // Created: its own row now reads as drafted here.
+          fixture.held = { r1: "drafted" };
+          return { data: { id: IMPORT, cases: [] } };
+        }
+        if (url === `${IMPORTS_URL}${IMPORT}/draft/`) throw new Error("busy");
+        return { data: {} };
+      });
+      const { client } = renderPanel();
+      await chooseDataset();
+      fireEvent.click(
+        await screen.findByRole("checkbox", { name: "Pick row 1" }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continue with 1 row" }),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Create 1 draft" }),
+      );
+
+      expect(
+        await screen.findByText(/drafting didn't start/),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(
+          client.getQueryData([
+            "harness-evidence-imported-sources",
+            ENV.id,
+            "dataset",
+            "d1",
+          ]),
+        ).toMatchObject({ statuses: { r1: "drafted" } }),
+      );
+      // Let the panel render that answer before reading it.
+      await act(async () => {
+        await new Promise((done) => setTimeout(done, 0));
+      });
+
+      expect(
+        screen.getByText("1 row from Support tickets"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    });
   });
 });

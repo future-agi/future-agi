@@ -21,6 +21,7 @@ import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import ContentSkeleton from "src/components/content-skeleton";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import StatusBadge from "src/components/status-badge";
 import { useDebounce } from "src/hooks/use-debounce";
 import { fToNow } from "src/utils/format-time";
 import {
@@ -34,12 +35,15 @@ import type {
   DatasetRow,
   EvidenceDataset,
 } from "src/api/simulate-environments/evidenceDatasets";
+import { useImportedDatasetRows } from "src/api/simulate-environments/evidenceSources";
+import type { ImportedSourcesResponse } from "src/api/simulate-environments/evidenceSources";
 import { focusRing } from "../buildDrawer/drawerStyles";
 import DraftSettings from "./DraftSettings";
 import PanelFooter from "./PanelFooter";
 import PanelHeader from "./PanelHeader";
 import RoleSelect, { guessRoles, hasRequest } from "./ColumnRoles";
 import { DATASET_COPY, MAX_IMPORT_CASES } from "./importCopy";
+import { OBSERVE_COPY } from "./reviewCopy";
 import type {
   ColumnRole,
   DatasetPreselect,
@@ -55,6 +59,18 @@ interface Picks {
   all: boolean;
   ids: Set<string>;
 }
+
+// The rows this environment already added or drafted, by row id.
+type Held = ImportedSourcesResponse["statuses"];
+const NONE_HELD: Held = {};
+
+// The picks as sent: a row the environment holds is never picked. An all-rows
+// pick leaves it out, and a one-by-one pick drops it.
+const withoutHeld = (picks: Picks, held: Held): Picks => {
+  const ids = new Set([...picks.ids].filter((id) => !held[id]));
+  if (picks.all) Object.keys(held).forEach((id) => ids.add(id));
+  return { all: picks.all, ids };
+};
 
 // A dataset handed over before the list names it is known only by its rows.
 type ShownDataset = Pick<
@@ -91,6 +107,9 @@ export default function DatasetPanel({
     all: Boolean(preselected?.selectedAllRows),
     ids: new Set(preselected?.rowIds ?? []),
   }));
+  // The picks as Continue sent them: once the import is created its own rows
+  // read as held, and must not empty the step that retries its drafting.
+  const [sent, setSent] = useState<Picks | null>(null);
   const [roles, setRoles] = useState<Record<string, ColumnRole> | null>(null);
   const [search, setSearch] = useState("");
   const datasetSearch = useDebounce(search, SEARCH_DEBOUNCE_MS) as string;
@@ -116,6 +135,11 @@ export default function DatasetPanel({
           number_of_datapoints: head.total,
         }
       : null);
+  // Until this is read, or if it fails, every row stays pickable: the import's
+  // own repeat check still catches a row it holds, as it does a row past the
+  // answer's limit, which reads as not held.
+  const imported = useImportedDatasetRows(env.id, datasetId);
+  const held = imported.data?.statuses ?? NONE_HELD;
 
   // Another dataset starts afresh: no rows picked, its roles guessed again.
   const choose = (one: EvidenceDataset) => {
@@ -133,14 +157,18 @@ export default function DatasetPanel({
       dataset={dataset}
       picks={picks}
       onPicks={setPicks}
+      held={held}
       roles={roles}
       onRoles={setRoles}
-      onNext={() => setStep("settings")}
+      onNext={(next) => {
+        setSent(next);
+        setStep("settings");
+      }}
       footer={footer}
     />
   );
 
-  if (step === "settings" && datasetId && roles) {
+  if (step === "settings" && datasetId && roles && sent) {
     return (
       <Box>
         <PanelHeader
@@ -152,11 +180,11 @@ export default function DatasetPanel({
           allowProductionScenarios={allowProductionScenarios}
           kind="dataset"
           picks={{
-            count: countOf(picks, dataset?.number_of_datapoints ?? 0),
+            count: countOf(sent, dataset?.number_of_datapoints ?? 0),
             datasetId,
             datasetName: dataset?.name ?? "",
-            rowIds: [...picks.ids],
-            selectedAllRows: picks.all,
+            rowIds: [...sent.ids],
+            selectedAllRows: sent.all,
             roles,
           }}
           onCreated={onCreated}
@@ -355,6 +383,7 @@ function RowsPicker({
   dataset,
   picks,
   onPicks,
+  held,
   roles,
   onRoles,
   onNext,
@@ -364,9 +393,10 @@ function RowsPicker({
   dataset: ShownDataset | null;
   picks: Picks;
   onPicks: (picks: Picks) => void;
+  held: Held;
   roles: Record<string, ColumnRole> | null;
   onRoles: (roles: Record<string, ColumnRole>) => void;
-  onNext: () => void;
+  onNext: (sent: Picks) => void;
   footer: HTMLElement | null;
 }) {
   const [search, setSearch] = useState("");
@@ -412,9 +442,11 @@ function RowsPicker({
 
   // Unfiltered, the read's total is the dataset's.
   const total = dataset?.number_of_datapoints ?? (rowSearch ? 0 : read.total);
-  const count = countOf(picks, total);
+  // Ticks toggle the picks as made; counts and checks read them as sent.
+  const sent = withoutHeld(picks, held);
+  const count = countOf(sent, total);
   const isPicked = (id: string) =>
-    picks.all ? !picks.ids.has(id) : picks.ids.has(id);
+    sent.all ? !sent.ids.has(id) : sent.ids.has(id);
   const toggle = (id: string) => {
     const ids = new Set(picks.ids);
     if (ids.has(id)) ids.delete(id);
@@ -427,10 +459,12 @@ function RowsPicker({
     setSelecting(true);
     setSelectError(false);
     try {
+      // Held rows are dropped from the picks, so read past the cap by as many:
+      // more matches than one import takes still read as over it.
       const matching = await matchingRowIds(
         datasetId,
         rowSearch,
-        MAX_IMPORT_CASES + 1,
+        MAX_IMPORT_CASES + 1 + Object.keys(held).length,
       );
       const ids = new Set(picks.ids);
       matching.forEach((id) => (picks.all ? ids.delete(id) : ids.add(id)));
@@ -443,12 +477,17 @@ function RowsPicker({
   };
 
   const shown = rowSearch ? read.total : total;
+  // A held row can't be picked, so it counts as done here.
   const allShownPicked =
     read.rows.length > 0 &&
-    read.rows.every((row) => isPicked(row.row_id)) &&
+    read.rows.every((row) => held[row.row_id] || isPicked(row.row_id)) &&
     read.rows.length >= shown;
+  const anyHeld = read.rows.some((row) => held[row.row_id]);
   const noRequest = Boolean(roles) && !hasRequest(roles!);
   const overCap = count > MAX_IMPORT_CASES;
+  // An all-rows import names the rows left out, held ones too, and takes no
+  // more of them than of rows.
+  const tooManyLeftOut = sent.all && sent.ids.size > MAX_IMPORT_CASES;
   const updated = dataset?.updated_at ? fToNow(dataset.updated_at) : null;
 
   // The table sits flat in the panel, with hairline rows (DS: never in a card).
@@ -492,8 +531,8 @@ function RowsPicker({
           size="small"
           variant="contained"
           color="primary"
-          disabled={!count || noRequest || overCap}
-          onClick={onNext}
+          disabled={!count || noRequest || overCap || tooManyLeftOut}
+          onClick={() => onNext(sent)}
         >
           {DATASET_COPY.continue(count)}
         </Button>
@@ -553,14 +592,16 @@ function RowsPicker({
           {DATASET_COPY.hint}
         </Typography>
       </Stack>
-      {noRequest || overCap || selectError ? (
+      {noRequest || overCap || tooManyLeftOut || selectError ? (
         <Box sx={{ px: 1.5, pb: 1 }}>
           <Alert severity={selectError ? "error" : "warning"}>
             {selectError
               ? DATASET_COPY.rowsError
               : noRequest
                 ? DATASET_COPY.needsRequest
-                : DATASET_COPY.overCap}
+                : overCap
+                  ? DATASET_COPY.overCap
+                  : DATASET_COPY.leftOutCap}
           </Alert>
         </Box>
       ) : null}
@@ -580,6 +621,7 @@ function RowsPicker({
           <TableHead>
             <TableRow>
               <TableCell padding="checkbox" />
+              {anyHeld ? <TableCell /> : null}
               {columns.map((column) => (
                 <TableCell
                   key={column.id}
@@ -607,36 +649,59 @@ function RowsPicker({
             </TableRow>
           </TableHead>
           <TableBody>
-            {read.rows.map((row: DatasetRow, index: number) => (
-              <TableRow key={row.row_id} hover>
-                <TableCell padding="checkbox">
-                  <Checkbox
-                    size="small"
-                    checked={isPicked(row.row_id)}
-                    onChange={() => toggle(row.row_id)}
-                    inputProps={{
-                      "aria-label": DATASET_COPY.pickRow(index + 1),
-                    }}
-                  />
-                </TableCell>
-                {columns.map((column) => (
-                  <TableCell key={column.id} sx={{ verticalAlign: "top" }}>
-                    <Typography
-                      sx={{
-                        typography: "s1",
-                        display: "-webkit-box",
-                        WebkitLineClamp: 3,
-                        WebkitBoxOrient: "vertical",
-                        overflow: "hidden",
-                        wordBreak: "break-word",
+            {read.rows.map((row: DatasetRow, index: number) => {
+              // Already added or drafted here: shown, but not picked again.
+              const state = held[row.row_id];
+              return (
+                <TableRow key={row.row_id} hover>
+                  <TableCell padding="checkbox">
+                    <Checkbox
+                      size="small"
+                      checked={isPicked(row.row_id)}
+                      disabled={Boolean(state)}
+                      onChange={() => toggle(row.row_id)}
+                      inputProps={{
+                        "aria-label": DATASET_COPY.pickRow(index + 1),
                       }}
-                    >
-                      {cellText(row[column.id])}
-                    </Typography>
+                    />
                   </TableCell>
-                ))}
-              </TableRow>
-            ))}
+                  {anyHeld ? (
+                    <TableCell
+                      sx={{ verticalAlign: "top", whiteSpace: "nowrap" }}
+                    >
+                      {state ? (
+                        <StatusBadge
+                          role={state === "added" ? "success" : "info"}
+                          label={
+                            state === "added"
+                              ? OBSERVE_COPY.alreadyAdded
+                              : OBSERVE_COPY.alreadyDrafted
+                          }
+                          size="sm"
+                        />
+                      ) : null}
+                    </TableCell>
+                  ) : null}
+                  {columns.map((column) => (
+                    <TableCell key={column.id} sx={{ verticalAlign: "top" }}>
+                      <Typography
+                        sx={{
+                          typography: "s1",
+                          display: "-webkit-box",
+                          WebkitLineClamp: 3,
+                          WebkitBoxOrient: "vertical",
+                          overflow: "hidden",
+                          wordBreak: "break-word",
+                          ...(state && { color: "text.disabled" }),
+                        }}
+                      >
+                        {cellText(row[column.id])}
+                      </Typography>
+                    </TableCell>
+                  ))}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </Box>

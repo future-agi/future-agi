@@ -23,11 +23,13 @@ import {
   useErrorFeedEvidenceSources,
   useErrorFeedIssueSituations,
   useFailingCaseEvidenceSources,
+  useImportedDatasetRows,
   useImportedEvidenceSources,
 } from "../evidenceSources";
 
 const ENV_ID = "11111111-1111-1111-1111-111111111111";
 const PROJECT_ID = "33333333-3333-3333-3333-333333333333";
+const DATASET_ID = "44444444-4444-4444-4444-444444444444";
 
 function createWrapper(retry: boolean | number = false) {
   const client = new QueryClient({
@@ -130,6 +132,44 @@ describe("evidence read hooks signal and timeout forwarding", () => {
         timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       },
     );
+  });
+
+  it("asks for a dataset's held rows by dataset_id alone, and reads them again when an import write refreshes the imported sources", async () => {
+    mockAxios.get.mockResolvedValue({
+      data: { statuses: { r1: "added" }, truncated: false, limit: 2000 },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(
+      () => useImportedDatasetRows(ENV_ID, DATASET_ID),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(QueryClientProvider, { client }, children),
+      },
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual({
+      statuses: { r1: "added" },
+      truncated: false,
+      limit: 2000,
+    });
+    expect(mockAxios.get).toHaveBeenCalledTimes(1);
+    expect(mockAxios.get).toHaveBeenCalledWith(
+      `/simulate/api/harness-environments/${ENV_ID}/evidence-sources/imported/`,
+      {
+        params: { dataset_id: DATASET_ID },
+        signal: expect.any(AbortSignal),
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+      },
+    );
+
+    // The key evidenceImports.js and evidenceReview.ts refresh after a write.
+    await client.invalidateQueries({
+      queryKey: ["harness-evidence-imported-sources", ENV_ID],
+    });
+    await waitFor(() => expect(mockAxios.get).toHaveBeenCalledTimes(2));
   });
 
   it("forwards AbortSignal and timeout for evidence-imports and disables implicit retries", async () => {

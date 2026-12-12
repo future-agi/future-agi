@@ -266,6 +266,7 @@ export const DATASET_COPY = {
   needsRequest:
     "Set one column to Caller's request — it's what each scenario's caller asks for.",
   overCap: `An import takes up to ${count(MAX_IMPORT_CASES)} rows. Pick fewer, or search to narrow them.`,
+  leftOutCap: `An import can leave out up to ${count(MAX_IMPORT_CASES)} rows, counting the ones already added or drafted. Search to narrow them instead.`,
   chooseDataset: "Choose a dataset to see its rows.",
   noDatasets: "No datasets in this workspace yet.",
   uploadFile: "Upload a CSV or JSON",

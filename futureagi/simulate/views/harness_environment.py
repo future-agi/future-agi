@@ -34,10 +34,12 @@ from simulate.selectors.agent_fix_outside import (
 from simulate.selectors.error_feed_evidence import (
     agent_observe_project,
     error_feed_issues,
+    imported_dataset_rows,
     imported_observe_sources,
     issue_situations,
 )
 from simulate.selectors.evidence_import import (
+    MAX_IMPORTED_IDS,
     SessionTraces,
     environment_evidence_import,
     evidence_dataset,
@@ -337,6 +339,11 @@ def _limits_refused(errors: dict) -> Response:
         editor_problems(HarnessActorLimitsSerializer(), limits)
     )
     return Response(refused.as_dict(), status=status.HTTP_400_BAD_REQUEST)
+
+
+# A read of the dataset rows an environment already holds, refused: the same
+# whichever of the two was not found, so it never says which one exists.
+IMPORTED_ROWS_NOT_FOUND = "Environment or dataset not found"
 
 
 def _changes_problems(errors: dict) -> list[Problem] | None:
@@ -2778,11 +2785,14 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="evidence-sources/imported")
     def imported_evidence_sources(self, request, pk=None):
-        """Which Observe source IDs are already added or drafted in this environment."""
+        """Which Observe source IDs, or rows of a dataset, are already added or
+        drafted in this environment."""
         job = self._job(request, pk)
+        query = request.validated_query_data
+        if "dataset_id" in query:
+            return self._imported_dataset_rows(request, job, query["dataset_id"])
         if job is None:
             return self._not_found()
-        query = request.validated_query_data
         project = evidence_project(
             project_queryset_for_request(request), job, query["project_id"]
         )
@@ -2790,11 +2800,37 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             raise NotFound("Project not found in this environment's workspace")
         raw_ids = [
             one.strip() for one in (query.get("ids") or "").split(",") if one.strip()
-        ][:100]
+        ]
         return Response(
             ImportedSourcesResponseSerializer(
-                {"statuses": imported_observe_sources(job, project, raw_ids)}
+                {
+                    "statuses": imported_observe_sources(
+                        job, project, raw_ids[:MAX_IMPORTED_IDS]
+                    ),
+                    "truncated": len(raw_ids) > MAX_IMPORTED_IDS,
+                    "limit": MAX_IMPORTED_IDS,
+                }
             ).data
+        )
+
+    def _imported_dataset_rows(self, request, job, dataset_id) -> Response:
+        """The rows of a dataset already added or drafted in ``job``. The
+        environment and the dataset are each found in the caller's organization
+        and workspace before any case is read, and either one missing is the same
+        404: it never says which of the two exists."""
+        dataset: Dataset | None = None
+        if job is not None:
+            # The datasets the caller may read, scoped as Observe's projects are.
+            datasets = Dataset.no_workspace_objects.filter(
+                project_workspace_scope_q(request, project_prefix=""), deleted=False
+            )
+            dataset = evidence_dataset(datasets, job, dataset_id)
+        if job is None or dataset is None:
+            return Response(
+                {"detail": IMPORTED_ROWS_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND
+            )
+        return Response(
+            ImportedSourcesResponseSerializer(imported_dataset_rows(job, dataset)).data
         )
 
     @validated_request(
