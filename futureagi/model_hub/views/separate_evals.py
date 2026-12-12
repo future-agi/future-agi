@@ -162,6 +162,7 @@ from model_hub.utils.eval_playground_span_context import (
 )
 from model_hub.utils.eval_playground_span_context import (
     read_trace_spans,
+    session_context_for_run,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
@@ -7996,8 +7997,16 @@ class EvalPlayGroundAPIView(APIView):
                                 created_at=_ss_fields["first_seen"],
                             )
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch session {_session_id}: {_e}")
+                        if session_context is not None:
+                            session_context = session_context_for_run(
+                                session_context, org
+                            )
+                except Exception as _e:  # noqa: BLE001 - no session context then
+                    session_context = None
+                    logger.warning(
+                        "playground_session_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
 
             # Resolve session-level dotted-path mapping server-side.
             # The TaskLivePreview session branch sends `mapping_paths`
@@ -8097,7 +8106,11 @@ class EvalPlayGroundAPIView(APIView):
                             template_id,
                         )
                 except ValueError as ve:
-                    return self._gm.bad_request(str(ve))
+                    logger.warning(
+                        "eval_playground_session_mapping_failed",
+                        error_type=type(ve).__name__,
+                    )
+                    return self._gm.bad_request("Session mapping could not be resolved")
                 logger.info(
                     "eval_playground_session_mapping_resolved",
                     extra={

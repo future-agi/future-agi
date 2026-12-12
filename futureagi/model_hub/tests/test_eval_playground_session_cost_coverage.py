@@ -131,6 +131,9 @@ def preview(monkeypatch):
         }
     )
     monkeypatch.setattr(playground, "run_eval_func", run_eval)
+    monkeypatch.setattr(
+        playground, "session_context_for_run", lambda context, _org: context
+    )
 
     def post(*, authenticated=True, **overrides):
         payload = {

@@ -10,7 +10,11 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from tracer.services.clickhouse.read_budget import ReadDeadline
-    from tracer.services.simulation_recordings import EvidenceExecute, SpanEvidence
+    from tracer.services.simulation_recordings import (
+        EvidenceExecute,
+        SpanEvidence,
+        TraceKey,
+    )
 
 
 def build_span_context(span) -> dict:
@@ -708,3 +712,129 @@ def span_recordings_withheld(organization):
         _session_traces_memo.reset(session_token)
         _trace_span_memo.reset(memo_token)
         _span_attributes_gate.reset(token)
+
+
+def _trace_rows_metadata(trace_keys: Iterable[TraceKey]) -> dict[TraceKey, Any]:
+    """The metadata of the Postgres trace rows for ``trace_keys``, read in one
+    query, as ``trace_row_metadata`` reads each: ``None`` where a trace has no
+    row in that project, where an id is not a UUID, and where the table is
+    gone. A lookup that fails otherwise raises ``RecordingLookupUnavailable``.
+    """
+    import uuid
+
+    from django.db.utils import ProgrammingError
+
+    from tracer.models.trace import Trace
+    from tracer.services.simulation_recordings import recording_lookups
+
+    wanted: dict[TraceKey, tuple[uuid.UUID, uuid.UUID]] = {}
+    result: dict[TraceKey, Any] = {}
+    for key in trace_keys:
+        try:
+            wanted[key] = (uuid.UUID(key[0]), uuid.UUID(key[1]))
+        except (TypeError, ValueError):
+            result[key] = None
+    if not wanted:
+        return result
+    found: dict[tuple[str, str], Any] = {}
+    rows = Trace.no_workspace_objects.filter(
+        id__in={trace_id for _, trace_id in wanted.values()},
+        project_id__in={project_id for project_id, _ in wanted.values()},
+    ).values_list("project_id", "id", "metadata")
+    with recording_lookups():
+        try:
+            for project_id, trace_id, metadata in rows:
+                found[(str(project_id), str(trace_id))] = metadata
+        except ProgrammingError:
+            found = {}
+    for key, (project_uuid, trace_uuid) in wanted.items():
+        result[key] = found.get((str(project_uuid), str(trace_uuid)))
+    return result
+
+
+def session_context_for_run(
+    session_context: dict,
+    organization: Any,
+    memo: dict | None = None,
+    *,
+    execute: EvidenceExecute | None = None,
+    deadline: ReadDeadline | None = None,
+) -> dict:
+    """A session context as served where any of its traces keeps no recordings.
+
+    Each trace listed in ``session_context["traces"]`` is decided by every
+    physical row of it (superseded and deleted versions included, read once
+    with ``read_trace_evidence`` under ``deadline``, else
+    ``TRACE_SPAN_EVIDENCE_WALL_MS``) and by the metadata of its Postgres trace
+    row (``_trace_rows_metadata``). A trace whose run keeps no recordings,
+    whose link names no call of ``organization``, whose evidence read runs in
+    strict mode (over the bounds, a cap overrun, overflow, or no row in the
+    trace store), or that carries any evidence when ``organization`` is
+    unknown is served in strict mode (``strict_mode_payload``), so its trace
+    ``name`` and each of its spans' ``name`` carry no URL at all while every
+    non-URL field stays intact. When any listed trace is served in strict
+    mode, the session's own ``name`` is passed through ``strict_mode_value``
+    too. Any other trace is left as stored.
+
+    A read or lookup failure raises (``TraceEvidenceUnavailable`` or
+    ``RecordingLookupUnavailable``) so callers hand over no session context at
+    all. Changes ``session_context`` in place and returns it.
+    """
+    from tracer.services import simulation_recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import (
+        TracePageRecordingGate,
+        read_trace_evidence,
+        strict_mode_payload,
+        strict_mode_value,
+        trace_evidence_key,
+    )
+
+    raw_traces = session_context.get("traces") or ()
+    traces = [trace for trace in raw_traces if isinstance(trace, dict)]
+    if not traces:
+        return session_context
+    session_project_id = session_context.get("project_id")
+    keys: list[TraceKey | None] = []
+    for trace in traces:
+        trace_project = (
+            trace.get("project_id") or trace.get("project") or session_project_id
+        )
+        trace_id = trace.get("id")
+        keys.append(
+            trace_evidence_key(trace_project, trace_id)
+            if trace_project and trace_id
+            else None
+        )
+    trace_keys = list(dict.fromkeys(key for key in keys if key is not None))
+    if not trace_keys:
+        return session_context
+    trace_rows_meta = _trace_rows_metadata(trace_keys)
+    metadata = [trace_rows_meta.get(key) if key is not None else None for key in keys]
+    # One attributes object per trace row: TracePageRecordingGate indexes each
+    # row's metadata links by the attributes object's identity.
+    attributes: list[dict[str, Any]] = [{} for _ in traces]
+    run_memo: dict = {} if memo is None else memo
+    evidence = read_trace_evidence(
+        trace_keys,
+        execute=execute or simulation_recordings.evidence_execute,
+        deadline=deadline or ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+        missing="strict",
+        memo=run_memo,
+    )
+    gate = TracePageRecordingGate(
+        organization,
+        attributes,
+        keys,
+        span_metadata=metadata,
+        evidence=evidence,
+        memo=run_memo,
+    )
+    any_strict = False
+    for trace, key in zip(traces, keys, strict=True):
+        if key is not None and gate.withholds_trace(key):
+            strict_mode_payload(trace)
+            any_strict = True
+    if any_strict and isinstance(session_context.get("name"), str):
+        session_context["name"] = strict_mode_value(session_context["name"])
+    return session_context
