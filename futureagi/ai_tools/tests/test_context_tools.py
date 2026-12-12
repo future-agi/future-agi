@@ -8,10 +8,25 @@ from accounts.models.workspace import Workspace
 from ai_tools.base import ToolContext
 from ai_tools.registry import registry
 from ai_tools.tests.conftest import run_tool
-from ai_tools.tests.fixtures import make_dataset, make_project, make_trace
+from ai_tools.tests.fixtures import (
+    make_agent_definition,
+    make_dataset,
+    make_eval_template,
+    make_evaluation,
+    make_project,
+    make_prompt_template,
+    make_trace,
+)
 from tfc.constants.roles import OrganizationRoles
 
 SHARED_NAME = "QA baseline"
+OTHER_ENTITY_TYPES = (
+    "evaluations",
+    "datasets",
+    "agents",
+    "projects",
+    "prompt_templates",
+)
 
 
 def _context_in_new_organization(name):
@@ -69,6 +84,30 @@ def _search(context, query=SHARED_NAME):
     return run_tool(
         "search",
         {"query": query, "entity_types": ["experiments", "traces"]},
+        context,
+    )
+
+
+def _seed_entity(context, entity_type, name=SHARED_NAME):
+    """Create one record of ``entity_type`` named ``name`` owned by ``context``."""
+    if entity_type == "evaluations":
+        template = make_eval_template(context, name=name)
+        return make_evaluation(context, eval_template=template)
+    if entity_type == "datasets":
+        return make_dataset(context, name=name)
+    if entity_type == "agents":
+        return make_agent_definition(context, name=name)
+    if entity_type == "projects":
+        return make_project(context, name=name)
+    if entity_type == "prompt_templates":
+        return make_prompt_template(context, name=name)
+    raise AssertionError(f"Unhandled entity type: {entity_type}")
+
+
+def _search_entity(context, entity_type, query=SHARED_NAME):
+    return run_tool(
+        "search",
+        {"query": query, "entity_types": [entity_type]},
         context,
     )
 
@@ -147,6 +186,99 @@ class TestSearchOwnership:
 
         assert not result.is_error, result.content
         assert result.data["total"] == 0
+
+    @pytest.mark.parametrize("entity_type", OTHER_ENTITY_TYPES)
+    def test_other_handler_scopes_results_to_caller(self, two_callers, entity_type):
+        first, second = two_callers
+        first_row = _seed_entity(first, entity_type)
+        second_row = _seed_entity(second, entity_type)
+
+        first_result = _search_entity(first, entity_type)
+        assert not first_result.is_error, first_result.content
+        assert first_result.data["total"] == 1
+        assert first_result.data["results"][entity_type] == [
+            {"id": str(first_row.id), "name": SHARED_NAME}
+        ]
+        assert str(second_row.id) not in first_result.content
+
+        second_result = _search_entity(second, entity_type)
+        assert not second_result.is_error, second_result.content
+        assert second_result.data["total"] == 1
+        assert second_result.data["results"][entity_type] == [
+            {"id": str(second_row.id), "name": SHARED_NAME}
+        ]
+        assert str(first_row.id) not in second_result.content
+
+    @pytest.mark.parametrize("entity_type", OTHER_ENTITY_TYPES)
+    def test_other_handler_returns_nothing_for_other_only_match(
+        self, two_callers, entity_type
+    ):
+        first, second = two_callers
+        other_row = _seed_entity(second, entity_type, name="Second only run")
+
+        result = _search_entity(first, entity_type, query="Second only run")
+
+        assert not result.is_error, result.content
+        assert result.data == {"query": "Second only run", "total": 0, "results": {}}
+        assert str(other_row.id) not in result.content
+
+    @pytest.mark.parametrize("entity_type", OTHER_ENTITY_TYPES)
+    def test_other_handler_scopes_workspaceless_caller_to_own_organization(
+        self, tool_context, entity_type
+    ):
+        second = _context_in_new_organization("Second Search Org")
+        own_row = _seed_entity(tool_context, entity_type)
+        other_row = _seed_entity(second, entity_type)
+        workspaceless = ToolContext(
+            user=tool_context.user,
+            organization=tool_context.organization,
+            workspace=None,
+        )
+
+        result = _search_entity(workspaceless, entity_type)
+
+        assert not result.is_error, result.content
+        assert result.data["total"] == 1
+        assert result.data["results"][entity_type] == [
+            {"id": str(own_row.id), "name": SHARED_NAME}
+        ]
+        assert str(other_row.id) not in result.content
+
+    @pytest.mark.parametrize("entity_type", OTHER_ENTITY_TYPES)
+    def test_other_handler_hides_other_organization_rows_without_workspace(
+        self, tool_context, entity_type
+    ):
+        second = _context_in_new_organization("Second Search Org")
+        unassigned_second = ToolContext(
+            user=second.user,
+            organization=second.organization,
+            workspace=None,
+        )
+        other_row = _seed_entity(unassigned_second, entity_type)
+        assert other_row.workspace_id is None
+
+        result = _search_entity(tool_context, entity_type)
+
+        assert not result.is_error, result.content
+        assert result.data == {"query": SHARED_NAME, "total": 0, "results": {}}
+        assert str(other_row.id) not in result.content
+
+    @pytest.mark.parametrize("entity_type", OTHER_ENTITY_TYPES)
+    def test_other_handler_matches_nothing_without_organization(
+        self, tool_context, entity_type
+    ):
+        own_row = _seed_entity(tool_context, entity_type)
+        context = ToolContext(
+            user=tool_context.user,
+            organization=None,
+            workspace=tool_context.workspace,
+        )
+
+        result = _search_entity(context, entity_type)
+
+        assert not result.is_error, result.content
+        assert result.data["total"] == 0
+        assert str(own_row.id) not in result.content
 
 
 @pytest.mark.django_db
