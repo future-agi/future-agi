@@ -25874,7 +25874,18 @@ export const ModelHubExperimentsV2CreateBody = zod.object({
 
 export const ModelHubExperimentsV2CreateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.string().min(1),
+  result: zod.object({
+    id: zod.string().uuid(),
+    experiment_id: zod.string().uuid(),
+    run_id: zod.string().optional(),
+    name: zod.string().min(1),
+    status: zod.string().min(1),
+    dataset_id: zod.string().uuid(),
+    snapshot_dataset_id: zod.string().uuid().optional(),
+    experiment_type: zod.string().optional(),
+    workflow_id: zod.string().optional(),
+    message: zod.string().min(1),
+  }),
 });
 
 /**
@@ -153833,6 +153844,8 @@ export const TracerSqlQueryCatalogQueryParams = zod.object({
   project_id: zod.string().uuid(),
 });
 
+export const tracerSqlQueryCatalogResponseQueryExecutionAvailableDefault = true;
+
 export const TracerSqlQueryCatalogResponse = zod.object({
   identity_semantics: zod.string().min(1),
   version: zod.number(),
@@ -153862,6 +153875,10 @@ export const TracerSqlQueryCatalogResponse = zod.object({
   max_rows: zod.number(),
   max_window_days: zod.number(),
   can_save: zod.boolean(),
+  query_execution_available: zod
+    .boolean()
+    .default(tracerSqlQueryCatalogResponseQueryExecutionAvailableDefault),
+  query_unavailable_reason: zod.string().min(1).optional(),
 });
 
 /**

@@ -13197,6 +13197,27 @@ export interface ExperimentCreateV2Api {
   user_eval_metrics: EvalMetricEntryApi[];
 }
 
+export interface ExperimentCreateV2ResultApi {
+  id: string;
+  experiment_id: string;
+  run_id?: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  dataset_id: string;
+  snapshot_dataset_id?: string;
+  experiment_type?: string;
+  workflow_id?: string;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface ExperimentCreateV2ResponseApi {
+  status: boolean;
+  result: ExperimentCreateV2ResultApi;
+}
+
 export type ExperimentListV2ApiStatus =
   (typeof ExperimentListV2ApiStatus)[keyof typeof ExperimentListV2ApiStatus];
 
@@ -60332,6 +60353,9 @@ export interface SQLCatalogApi {
   max_rows: number;
   max_window_days: number;
   can_save: boolean;
+  query_execution_available?: boolean;
+  /** @minLength 1 */
+  query_unavailable_reason?: string;
 }
 
 export interface SQLQueryInputApi {
