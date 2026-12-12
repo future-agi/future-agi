@@ -1018,6 +1018,7 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
     for key, result in results.items():
         verdict = scenario_result(outcomes[key])
         result.passed = None if verdict == "not_scored" else verdict == "passed"
+        result.trial_outcomes = outcomes[key]
     return list(results.values())
 
 
