@@ -155,11 +155,11 @@ journeyTest.describe('static source preflight blocker (requires PLAT-2 flag)', (
   );
 
   journeyTest(
-    'AGENT-E2E-016: static source blocker for an unsupported Go repo surfaces in under 5 s and keeps Connect disabled',
+    'AGENT-E2E-017: static source blocker for an unsupported Go repo surfaces in under 5 s and keeps Connect disabled',
     {
       tag: ['@flow'],
       annotation: flowAnnotation({
-        id: 'AGENT-E2E-016',
+        id: 'AGENT-E2E-017',
         area: 'agents',
         userGoal:
           'A developer uploads an unsupported Go repository folder, runs preflight, and sees the static language_unsupported blocker in under 5 seconds with Connect disabled',

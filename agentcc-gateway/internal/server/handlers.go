@@ -2271,6 +2271,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				outcome := closedStreamOutcome(ctx, errCh)
 				finish(outcome.err)
 				if outcome.err != nil {
+					if errors.Is(outcome.err, context.Canceled) {
+						rc.SetMetadata("outcome", "cancelled")
+					}
 					apiErr := outcome.apiError(ctx)
 					if apiErr != nil {
 						rc.AddError(apiErr)
@@ -2370,6 +2373,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		case <-ctx.Done():
 			outcome := closedStreamOutcome(ctx, errCh)
 			finish(outcome.err)
+			if errors.Is(outcome.err, context.Canceled) {
+				rc.SetMetadata("outcome", "cancelled")
+			}
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. streamCancel() in defer stops the
 			// guardrail goroutines. Drain remaining chunks to unblock the
@@ -2565,6 +2571,9 @@ func applyCallerMetadata(rc *models.RequestContext, r *http.Request, body json.R
 	if meta := r.Header.Get("x-agentcc-metadata"); meta != "" {
 		parseMetadataHeader(meta, rc)
 	}
+	if reason := models.MetadataValidationError(r.Context()); reason != "" {
+		rc.Metadata[metadataErrorKey] = reason
+	}
 }
 
 // metadataErrorKey flags a request whose x-agentcc-metadata header carried no
@@ -2712,6 +2721,10 @@ func mergeCallerMetadata(rc *models.RequestContext, raw json.RawMessage) bool {
 		return false
 	}
 	for k, rv := range m {
+		if rc.CallerMetadata == nil {
+			rc.CallerMetadata = make(map[string]json.RawMessage)
+		}
+		rc.CallerMetadata[k] = rv
 		if isBlockedMetadataKey(k) {
 			continue
 		}
@@ -2742,6 +2755,9 @@ func isBlockedMetadataKey(key string) bool {
 		// for the calling key. Budgets charge rbac_team when the key names no
 		// team, so it must come from the plugin and never from the caller.
 		"rbac_",
+		// Account pool attribution is owned by the server/pool router; callers
+		// must never forge account_pool_id/scope/label via request metadata.
+		"account_pool_",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true

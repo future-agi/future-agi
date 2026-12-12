@@ -80,6 +80,11 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
   const focusTimeoutRef = useRef(null);
   const queryClient = useQueryClient();
   const [openModal, setOpenModal] = useState(false);
+  const [verificationStatus, setVerificationStatus] = useState(
+    data?.verification_status || null,
+  );
+  const isNotVerified =
+    (verificationStatus ?? data?.verification_status) === "not_verified";
   const [editMode, setEditMode] = useState(false);
   const {
     control,
@@ -152,8 +157,20 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
 
   const { mutate: createApiKey, isPending } = useMutation({
     mutationFn: (d) => axios.post(endpoints.develop.apiKey.create, d),
-    onSuccess: () => {
-      enqueueSnackbar("API Key created successfully", { variant: "success" });
+    onSuccess: (res) => {
+      const nextStatus =
+        res?.data?.result?.verification_status ??
+        res?.data?.verification_status ??
+        null;
+      if (nextStatus) {
+        setVerificationStatus(nextStatus);
+      }
+      enqueueSnackbar(
+        nextStatus === "not_verified"
+          ? "API Key saved (Not verified)"
+          : "API Key created successfully",
+        { variant: nextStatus === "not_verified" ? "warning" : "success" },
+      );
 
       queryClient.invalidateQueries({
         queryKey: ["model-list"],
@@ -169,8 +186,20 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
 
   const { mutate: updateApiKey, isPending: isUpdatingApiKey } = useMutation({
     mutationFn: (d) => axios.post(endpoints.develop.apiKey.update, d),
-    onSuccess: () => {
-      enqueueSnackbar("API Key updated successfully", { variant: "success" });
+    onSuccess: (res) => {
+      const nextStatus =
+        res?.data?.result?.verification_status ??
+        res?.data?.verification_status ??
+        null;
+      if (nextStatus) {
+        setVerificationStatus(nextStatus);
+      }
+      enqueueSnackbar(
+        nextStatus === "not_verified"
+          ? "API Key updated (Not verified)"
+          : "API Key updated successfully",
+        { variant: nextStatus === "not_verified" ? "warning" : "success" },
+      );
       queryClient.invalidateQueries({
         queryKey: ["model-list"],
       });
@@ -354,16 +383,27 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
               </Typography>
             </Box>
             <ShowComponent condition={data?.hasKey}>
-              <Icon
-                icon="gg-check-o"
-                width={16}
-                height={16}
-                style={{
-                  color: theme.palette.status.success.fg,
-                  marginRight: "2px",
-                  marginLeft: "0px",
-                }}
-              />
+              {isNotVerified ? (
+                <Typography
+                  variant="caption"
+                  color="warning.main"
+                  data-testid="key-not-verified-badge"
+                >
+                  Not verified
+                </Typography>
+              ) : (
+                <Icon
+                  icon="gg-check-o"
+                  width={16}
+                  height={16}
+                  data-testid="key-verified-check"
+                  style={{
+                    color: theme.palette.status.success.fg,
+                    marginRight: "2px",
+                    marginLeft: "0px",
+                  }}
+                />
+              )}
             </ShowComponent>
           </Box>
 
@@ -410,16 +450,27 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
                 </Typography>
               </Box>
               <ShowComponent condition={data?.maskedKey && !editMode}>
-                <Icon
-                  icon="gg-check-o"
-                  width={16}
-                  height={16}
-                  style={{
-                    color: theme.palette.status.success.fg,
-                    marginRight: "2px",
-                    marginLeft: "0px",
-                  }}
-                />
+                {isNotVerified ? (
+                  <Typography
+                    variant="caption"
+                    color="warning.main"
+                    data-testid="key-not-verified-badge"
+                  >
+                    Not verified
+                  </Typography>
+                ) : (
+                  <Icon
+                    icon="gg-check-o"
+                    width={16}
+                    height={16}
+                    data-testid="key-verified-check"
+                    style={{
+                      color: theme.palette.status.success.fg,
+                      marginRight: "2px",
+                      marginLeft: "0px",
+                    }}
+                  />
+                )}
               </ShowComponent>
             </Box>
 
