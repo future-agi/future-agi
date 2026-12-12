@@ -151,7 +151,7 @@ def test_video_url_reaches_eval_judge_as_text(
     media_io, monkeypatch, body, content_type
 ):
     response, fetch, download_image = media_io
-    response.iter_content.return_value = [body]
+    response.content = body
     response.headers = {"Content-Type": content_type}
     url = "https://cdn.example.com/clip.mp4"
     evaluator = CustomPromptEvaluator(
@@ -174,5 +174,5 @@ def test_video_url_reaches_eval_judge_as_text(
     assert user_message["role"] == "user"
     assert isinstance(user_message["content"], str)
     assert f"<clip>{url}</clip>" in user_message["content"]
-    fetch.assert_called_once_with(url, timeout=100, stream=True)
+    _assert_sniff_fetch(fetch, url)
     download_image.assert_not_called()

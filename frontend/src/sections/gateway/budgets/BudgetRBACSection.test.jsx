@@ -66,7 +66,7 @@ describe("BudgetRBACSection", () => {
   });
 
   it.each([
-    ["priced", "0.5", { cost_source: "catalog" }, "$0.5000"],
+    ["priced", "0.5", { cost_source: "catalog" }, "$0.50"],
     ["free", 0, { cost_source: "org_custom" }, "$0.00"],
     ["unpriced", 0, { cost_source: "unpriced" }, "Unpriced"],
     ["empty unpriced", null, { cost_source: "unpriced" }, "Unpriced"],
@@ -133,6 +133,6 @@ describe("BudgetRBACSection", () => {
     expect(screen.getByText("Budgets")).toBeInTheDocument();
     expect(screen.getByText("Budget levels")).toBeInTheDocument();
     expect(screen.getByText("Hard Limit")).toBeInTheDocument();
-    expect(screen.getByText("$125.00 / $1.0K")).toBeInTheDocument();
+    expect(screen.getByText("$125.00 / $1000.00")).toBeInTheDocument();
   });
 });

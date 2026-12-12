@@ -97,7 +97,7 @@ export default function ErrorState({
           mb: 0.5,
         }}
       >
-        <Iconify icon="mdi:alert-circle-outline" width={20} />
+        <Iconify icon="solar:danger-circle-linear" width={20} />
       </Box>
       <Typography
         sx={{ fontSize: 13, lineHeight: "20px", fontWeight: 600 }}
@@ -120,7 +120,7 @@ export default function ErrorState({
             variant="outlined"
             color="inherit"
             onClick={onRetry}
-            startIcon={<Iconify icon="mdi:refresh" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
             endIcon={
               retryLabel === "Retry" ? (
                 <KeyCap sx={{ height: 18, minWidth: 18, typography: "s3" }}>

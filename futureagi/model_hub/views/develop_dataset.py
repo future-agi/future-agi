@@ -3550,7 +3550,7 @@ class GetDatasetTableView(APIView):
                             or dataset_config.get("synthetic_generation_error")
                             or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
                         )
-                    elif synthetic_progress == 100 or synthetic_progress == 100.0:
+                    elif response_data["synthetic_dataset_percentage"] in (100, 100.0):
                         response_data["synthetic_dataset_status"] = "completed"
                         response_data["synthetic_dataset_error"] = None
                     else:

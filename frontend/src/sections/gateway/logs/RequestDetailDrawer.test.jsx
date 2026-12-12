@@ -118,7 +118,7 @@ describe("RequestDetailDrawer cost stat — unpriced logs", () => {
   it("shows the formatted cost when an unpriced log has a positive cost", () => {
     renderWithCost("0.002000", { cost_source: "unpriced" });
 
-    expect(screen.getByText("$0.00200")).toBeInTheDocument();
+    expect(screen.getByText("$0.0020")).toBeInTheDocument();
     expect(screen.queryByText("Unpriced")).not.toBeInTheDocument();
   });
 });

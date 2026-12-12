@@ -48,7 +48,7 @@ const PathPreviewStrip = ({ value, jsonSchemas, columns }) => {
     >
       {low && (
         <Iconify
-          icon="mdi:alert-outline"
+          icon="solar:danger-triangle-linear"
           width={14}
           sx={{ color: "amber.500", flexShrink: 0 }}
         />

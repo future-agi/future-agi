@@ -7,7 +7,7 @@ import CustomTooltip from "src/components/tooltip";
 /**
  * A small glyph after the row number when a row fails the dataset's
  * enforced schema (R2-SPEC P6 §3.4; `row_meta.validation{ok, issues:[{path,
- * message}]}`): amber `mdi:alert-outline`, the issues in the tooltip.
+ * message}]}`): amber `solar:danger-triangle-linear`, the issues in the tooltip.
  * Renders nothing for valid rows or when no schema is enforced.
  *
  * Props (frozen, R2 manifest row 35):
@@ -48,7 +48,7 @@ const RowIssuesGlyph = ({ rowMeta }) => {
           cursor: "help",
         }}
       >
-        <Iconify icon="mdi:alert-outline" width={14} />
+        <Iconify icon="solar:danger-triangle-linear" width={14} />
       </Box>
     </CustomTooltip>
   );

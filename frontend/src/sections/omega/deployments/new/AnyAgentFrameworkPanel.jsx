@@ -406,7 +406,7 @@ export default function AnyAgentFrameworkPanel({
                 size="small"
                 variant="outlined"
                 label={cap.note}
-                sx={{ height: 20, fontSize: 11, flexShrink: 0 }}
+                sx={{ flexShrink: 0 }}
               />
             </Box>
           ))}

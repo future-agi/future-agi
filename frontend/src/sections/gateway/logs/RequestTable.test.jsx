@@ -363,7 +363,7 @@ describe("RequestTable cost cell — unpriced logs", () => {
   it("shows the formatted cost when an unpriced log has a positive cost", () => {
     renderRow(unpricedRow({ cost: "0.5" }));
 
-    expect(screen.getByText("$0.5000")).toBeInTheDocument();
+    expect(screen.getByText("$0.50")).toBeInTheDocument();
     expect(screen.queryByText("Unpriced")).not.toBeInTheDocument();
   });
 });

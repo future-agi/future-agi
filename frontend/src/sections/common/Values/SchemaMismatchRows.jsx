@@ -2,17 +2,17 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 export default function SchemaMismatchRows({ rows, columns, rowIds, onClose }) {
   const selected = new Set(rowIds ?? []);
   return (
-    <Dialog open={rowIds !== null} onClose={onClose} fullWidth maxWidth="sm">
+    <ClosableDialog open={rowIds !== null} onClose={onClose} fullWidth maxWidth="sm">
       <DialogTitle>Sampled rows that do not match</DialogTitle>
       <DialogContent dividers>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -56,7 +56,7 @@ export default function SchemaMismatchRows({ rows, columns, rowIds, onClose }) {
       <DialogActions>
         <Button onClick={onClose}>Done</Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

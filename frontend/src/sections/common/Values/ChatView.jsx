@@ -13,18 +13,18 @@ import { LazyImage } from "./MediaViewers";
 const PAGE = 200;
 
 const ROLE = {
-  system: { label: "System", accent: "neutral", icon: "mdi:cog-outline" },
-  user: { label: "User", accent: "info", icon: "mdi:account-outline" },
-  assistant: { label: "Assistant", accent: "agent", icon: "mdi:robot-outline" },
-  tool: { label: "Tool", accent: "tool", icon: "mdi:wrench-outline" },
-  function: { label: "Function", accent: "tool", icon: "mdi:function-variant" },
-  developer: { label: "Developer", accent: "pass", icon: "mdi:code-braces" },
+  system: { label: "System", accent: "neutral", icon: "solar:settings-linear" },
+  user: { label: "User", accent: "info", icon: "solar:user-linear" },
+  assistant: { label: "Assistant", accent: "agent", icon: "solar:bot-linear" },
+  tool: { label: "Tool", accent: "tool", icon: "solar:tuning-2-linear" },
+  function: { label: "Function", accent: "tool", icon: "solar:code-linear" },
+  developer: { label: "Developer", accent: "pass", icon: "solar:code-linear" },
 };
 const roleStyle = (role) =>
   ROLE[role] ?? {
     label: role ? role[0].toUpperCase() + role.slice(1) : "Message",
     accent: "neutral",
-    icon: "mdi:message-outline",
+    icon: "solar:chat-round-line-linear",
   };
 
 const parts = (content) => {

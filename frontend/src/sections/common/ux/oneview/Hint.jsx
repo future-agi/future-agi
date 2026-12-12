@@ -123,7 +123,7 @@ export default function Hint({
   id,
   variant = "strip",
   doneWhen = false,
-  icon = "mdi:lightbulb-on-outline",
+  icon = "solar:lightbulb-linear",
   sx,
   children,
 }) {
@@ -194,7 +194,7 @@ export default function Hint({
           onClick={() => useHintStore.getState().dismiss(userId, id)}
           sx={{ p: 0.25, color: "text.secondary", flexShrink: 0 }}
         >
-          <Iconify icon="mdi:close" width={16} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </CustomTooltip>
     </Stack>
@@ -237,7 +237,7 @@ export function HintRecall({ id, sx }) {
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ p: 0.25, color: "text.disabled", ...sx }}
         >
-          <Iconify icon="mdi:information-outline" width={16} />
+          <Iconify icon="solar:info-circle-linear" width={16} />
         </IconButton>
       </CustomTooltip>
       <Popover
@@ -249,7 +249,7 @@ export function HintRecall({ id, sx }) {
       >
         <Stack direction="row" gap={1} alignItems="flex-start">
           <Iconify
-            icon={entry.icon ?? "mdi:lightbulb-on-outline"}
+            icon={entry.icon ?? "solar:lightbulb-linear"}
             width={16}
             sx={{ color: "primary.main", mt: 0.25, flexShrink: 0 }}
           />

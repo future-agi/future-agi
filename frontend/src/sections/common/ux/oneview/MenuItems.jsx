@@ -64,7 +64,6 @@ export function MenuRow({ item, onRun, dense = true }) {
         onRun?.(item, e);
       }}
       sx={{
-        minHeight: 32,
         gap: 0,
         ...(item.disabled
           ? {
@@ -73,12 +72,16 @@ export function MenuRow({ item, onRun, dense = true }) {
               "&:hover": { bgcolor: "transparent" },
             }
           : {}),
-        ...(item.danger && !item.disabled ? { color: "error.main" } : {}),
       }}
     >
-      <ListItemIcon sx={{ minWidth: 28, color: "inherit" }}>
+      <ListItemIcon
+        sx={{
+          minWidth: 28,
+          color: item.danger && !item.disabled ? "error.main" : "inherit",
+        }}
+      >
         {item.checked ? (
-          <Iconify icon="mdi:check" width={16} />
+          <Iconify icon="solar:check-linear" width={16} />
         ) : item.icon ? (
           <Iconify icon={item.icon} width={16} />
         ) : null}
@@ -86,7 +89,11 @@ export function MenuRow({ item, onRun, dense = true }) {
       <ListItemText
         primary={item.label}
         secondary={item.secondary}
-        primaryTypographyProps={{ typography: "s2", noWrap: true }}
+        primaryTypographyProps={{
+          typography: "s2",
+          noWrap: true,
+          color: item.danger && !item.disabled ? "error.main" : undefined,
+        }}
         secondaryTypographyProps={{ typography: "s3", noWrap: true }}
         sx={{ my: 0, minWidth: 0 }}
       />

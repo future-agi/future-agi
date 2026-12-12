@@ -44,6 +44,7 @@ vi.mock("src/components/settings", () => ({
 }));
 vi.mock("src/hooks/useCapabilities", () => ({
   useFeatureAllowed: () => ({ allowed: false }),
+  useOptionalFeatureDenied: () => false,
 }));
 vi.mock("src/hooks/use-responsive", () => ({ useResponsive: () => true }));
 vi.mock("src/routes/hooks", () => ({

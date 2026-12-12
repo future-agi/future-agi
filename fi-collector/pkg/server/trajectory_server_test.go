@@ -1211,8 +1211,9 @@ func TestBillFlagAloneEmitsLegacyEvent(t *testing.T) {
 		return v
 	}
 	dev := streamEntry(New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{}, WithLogger(log)))
-	if dev["properties"] != `{"spans":1,"source":"fi-collector"}` {
-		t.Fatalf("dev properties changed: %v", dev["properties"])
+	wantDevProps := fmt.Sprintf(`{"spans":1,"source":"fi-collector","payload_bytes":%s,"raw_bytes":%s,"stored_bytes":%s}`, dev["amount"], dev["amount"], dev["amount"])
+	if dev["properties"] != wantDevProps {
+		t.Fatalf("dev properties changed: got %v, want %v", dev["properties"], wantDevProps)
 	}
 	for name, opts := range map[string][]Option{
 		"bill flag, dedup off": {WithTrajectory(trajectory.Config{BillDedupedBytes: boolPtr(true)}, nil)},
