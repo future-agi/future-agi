@@ -150,7 +150,7 @@ class TestCapabilitiesEndpointOSSvsEnterprise:
         assert data["display_mode"] == DisplayMode.OSS.value
 
         features = data["features"]
-        assert set(FEATURE_REGISTRY).issubset(set(features))
+        assert set(features) == set(FEATURE_REGISTRY)
 
         for fid in OSS_BASELINE_FEATURES:
             assert features[fid]["allowed"] is True, f"{fid} should be open in OSS"
@@ -197,9 +197,7 @@ class TestCapabilitiesEndpointOSSvsEnterprise:
 
         assert data["display_mode"] == DisplayMode.ENTERPRISE.value
         features = data["features"]
-        for fid, fdef in FEATURE_REGISTRY.items():
-            if fdef.rollout_product is not None or fdef.readiness_part is not None:
-                continue
+        for fid in FEATURE_REGISTRY:
             assert features[fid]["allowed"] is True, f"{fid} should unlock with EE key"
 
     def test_partial_enterprise_license_unlocks_only_included_features(self):

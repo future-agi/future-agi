@@ -13584,6 +13584,13 @@
             "maxLength": 255
           },
           {
+            "name": "account_pool_id",
+            "in": "query",
+            "description": "Comma-separated connected account pool IDs.",
+            "required": false,
+            "type": "string"
+          },
+          {
             "name": "request_id",
             "in": "query",
             "required": false,
@@ -16826,6 +16833,12 @@
               "$ref": "#/definitions/FalconErrorResponse"
             }
           },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/FalconErrorResponse"
+            }
+          },
           "default": {
             "description": "Default error response",
             "schema": {
@@ -16913,6 +16926,12 @@
               "$ref": "#/definitions/FalconErrorResponse"
             }
           },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/FalconErrorResponse"
+            }
+          },
           "502": {
             "description": "",
             "schema": {
@@ -16967,6 +16986,12 @@
             }
           },
           "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/FalconErrorResponse"
+            }
+          },
+          "409": {
             "description": "",
             "schema": {
               "$ref": "#/definitions/FalconErrorResponse"
@@ -17042,6 +17067,12 @@
               "type": "string"
             }
           },
+          "409": {
+            "description": "HTML page that posts CONNECTOR_AUTH_REQUIRED to opener.",
+            "schema": {
+              "type": "string"
+            }
+          },
           "502": {
             "description": "HTML page that posts OAuth token exchange failure to opener.",
             "schema": {
@@ -17096,6 +17127,12 @@
             }
           },
           "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/FalconErrorResponse"
+            }
+          },
+          "409": {
             "description": "",
             "schema": {
               "$ref": "#/definitions/FalconErrorResponse"
@@ -128450,6 +128487,2022 @@
         "x-runtime-response-validation": true
       },
       "parameters": []
+    },
+    "/agentcc/connectors/catalog/": {
+      "get": {
+        "operationId": "agentcc_connectors_catalog_list",
+        "description": "",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "minLength": 1
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1
+          },
+          {
+            "name": "connected",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "true",
+              "false"
+            ]
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 1,
+            "minimum": 1
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ConnectorCatalogListResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "agentcc"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/agentcc/connectors/catalog/{app_id}/": {
+      "get": {
+        "operationId": "agentcc_connectors_catalog_read",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ConnectorCatalogAppResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "agentcc"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "app_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/agentcc/mcp-registry/": {
+      "get": {
+        "operationId": "agentcc_mcp-registry_list",
+        "description": "",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "minimum": 1
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "maximum": 200,
+            "minimum": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/MCPRegistryListResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "agentcc"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "post": {
+        "operationId": "agentcc_mcp-registry_create",
+        "description": "",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/MCPRegistryCreateRequest"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/MCPRegistryResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "agentcc"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/agentcc/mcp-registry/{entry_id}/": {
+      "get": {
+        "operationId": "agentcc_mcp-registry_read",
+        "description": "",
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/MCPRegistryResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "agentcc"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "patch": {
+        "operationId": "agentcc_mcp-registry_partial_update",
+        "description": "",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/MCPRegistryPatchRequest"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/MCPRegistryResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "agentcc"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "delete": {
+        "operationId": "agentcc_mcp-registry_delete",
+        "description": "",
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "type": "integer"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/MCPRegistryDeleteResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentccErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "agentcc"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "entry_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/bulk-exports/": {
+      "get": {
+        "operationId": "tracer_bulk-exports_list",
+        "description": "",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "name": "row_type",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "enum": [
+              "traces",
+              "spans",
+              "sessions"
+            ]
+          },
+          {
+            "name": "filters",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "default": "{}"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true
+      },
+      "post": {
+        "operationId": "tracer_bulk-exports_create",
+        "description": "",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/BulkExportCreate"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/BulkExportStatus"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/tracer/bulk-exports/{job_id}/": {
+      "get": {
+        "operationId": "tracer_bulk-exports_read",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/BulkExportStatus"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "job_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/embedding-projection/": {
+      "get": {
+        "operationId": "tracer_embedding-projection_list",
+        "description": "",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "format": "date-time"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/EmbeddingProjectionApiResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/tracer/eval-task/dataset-source/": {
+      "post": {
+        "operationId": "tracer_eval-task_dataset-source_create",
+        "description": "Create a dataset-sourced EvalTask or attach a dataset to an existing task.",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ]
+      },
+      "parameters": []
+    },
+    "/tracer/eval-task/{task_id}/dataset-progress/": {
+      "get": {
+        "operationId": "tracer_eval-task_dataset-progress_list",
+        "description": "Return live dataset scoring progress for a tenant-scoped EvalTask.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/eval-task/{task_id}/dataset-run/": {
+      "post": {
+        "operationId": "tracer_eval-task_dataset-run_create",
+        "description": "Trigger idempotent row scoring for a dataset-sourced EvalTask.",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "task_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/export-schedules/": {
+      "get": {
+        "operationId": "tracer_export-schedules_list",
+        "description": "",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "format": "uuid"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ExportScheduleList"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "post": {
+        "operationId": "tracer_export-schedules_create",
+        "description": "",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ExportScheduleWrite"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ExportScheduleRead"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/tracer/export-schedules/test-connection/": {
+      "post": {
+        "operationId": "tracer_export-schedules_test-connection_create",
+        "description": "Check warehouse credentials before saving; returns only safe messages.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ExportConnectionTest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ExportConnectionResult"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/tracer/export-schedules/{schedule_id}/": {
+      "get": {
+        "operationId": "tracer_export-schedules_read",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ExportScheduleRead"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "patch": {
+        "operationId": "tracer_export-schedules_partial_update",
+        "description": "",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ExportSchedulePatch"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ExportScheduleRead"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "delete": {
+        "operationId": "tracer_export-schedules_delete",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "schedule_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/internal/observe-media/": {
+      "post": {
+        "operationId": "observe_media_collector_store",
+        "description": "",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ObserveMediaCollectorRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ObserveMediaCollectorResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "503": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/tracer/observe-comments/": {
+      "get": {
+        "operationId": "observe_comments_list",
+        "description": "",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "enum": [
+              "span",
+              "trace",
+              "session"
+            ]
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ObserveCommentListResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "post": {
+        "operationId": "observe_comments_create",
+        "description": "",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/ObserveCommentCreate"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ObserveCommentResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/tracer/observe-comments/counts/": {
+      "get": {
+        "operationId": "observe_comments_counts",
+        "description": "",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "name": "target_type",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "enum": [
+              "span",
+              "trace",
+              "session"
+            ]
+          },
+          {
+            "name": "target_ids",
+            "in": "query",
+            "description": "Comma-separated target ids.",
+            "required": true,
+            "type": "string",
+            "minLength": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ObserveCommentCountsResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/tracer/observe-comments/{comment_id}/": {
+      "delete": {
+        "operationId": "observe_comments_delete",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ObserveCommentDeleteResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "comment_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/observe-media/{media_id}/url/": {
+      "get": {
+        "operationId": "observe_media_url",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ObserveMediaUrlResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "media_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/project/run-summary/": {
+      "get": {
+        "operationId": "tracer_project_run_summary_batch",
+        "description": "",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "description": "Rolling window ending now: 24h (default), 7d or 30d.",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "project_ids",
+            "in": "query",
+            "description": "Comma-separated project ids, at most 50. Ids outside the caller's scope are omitted from the items.",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/TracerRunSummaryBatchResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "500": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "503": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": []
+    },
+    "/tracer/project/{project_id}/otlp-forwarding/": {
+      "get": {
+        "operationId": "tracer_project_otlp-forwarding_list",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/OtlpForwardingRead"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "429": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "put": {
+        "operationId": "tracer_project_otlp-forwarding_update",
+        "description": "",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/OtlpForwardingWrite"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/OtlpForwardingRead"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "429": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "delete": {
+        "operationId": "tracer_project_otlp-forwarding_delete",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "429": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/project/{project_id}/otlp-forwarding/test/": {
+      "post": {
+        "operationId": "tracer_project_otlp-forwarding_test_create",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/OtlpForwardingTestResult"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "429": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/tracer/project/{project_id}/run-summary/": {
+      "get": {
+        "operationId": "tracer_project_run_summary_read",
+        "description": "",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "description": "Rolling window ending now: 24h (default), 7d or 30d.",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/TracerRunSummaryResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "500": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "503": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "tracer"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ]
+    },
+    "/usage/v2/retention/": {
+      "get": {
+        "operationId": "usage_v2_retention_list",
+        "summary": "GET / PATCH organization data retention policy & gateway log storage mode.",
+        "description": "Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).\nOn Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``\n``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every\nretention write goes through the billed ``/usage/v2/retention/update/`` path.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "usage"
+        ]
+      },
+      "patch": {
+        "operationId": "usage_v2_retention_partial_update",
+        "summary": "GET / PATCH organization data retention policy & gateway log storage mode.",
+        "description": "Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).\nOn Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``\n``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every\nretention write goes through the billed ``/usage/v2/retention/update/`` path.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "usage"
+        ]
+      },
+      "parameters": []
+    },
+    "/usage/v2/retention/preview/": {
+      "post": {
+        "operationId": "usage_v2_retention_preview_create",
+        "description": "POST ``/usage/v2/retention/preview/`` \u2014 live incremental cost & shortening preview.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "usage"
+        ]
+      },
+      "parameters": []
+    },
+    "/usage/v2/retention/update/": {
+      "post": {
+        "operationId": "usage_v2_retention_update_create",
+        "description": "POST ``/usage/v2/retention/update/`` \u2014 persist variable retention & log storage update.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "usage"
+        ]
+      },
+      "parameters": []
     }
   },
   "definitions": {
@@ -129155,6 +131208,28 @@
         "call_metadata": {
           "title": "Call metadata",
           "type": "object"
+        },
+        "persona": {
+          "title": "Persona",
+          "type": "object",
+          "x-nullable": true
+        },
+        "scenario": {
+          "title": "Scenario",
+          "type": "string",
+          "maxLength": 2000,
+          "x-nullable": true
+        },
+        "ideal_outcome": {
+          "title": "Ideal outcome",
+          "type": "string",
+          "maxLength": 10000,
+          "x-nullable": true
+        },
+        "allow_positional_mapping": {
+          "title": "Allow positional mapping",
+          "type": "boolean",
+          "default": false
         },
         "benchmark_artifacts": {
           "$ref": "#/definitions/HarnessBenchmarkTrialArtifacts"
@@ -132537,6 +134612,18 @@
         "reading_enabled": {
           "title": "Reading enabled",
           "type": "boolean",
+          "readOnly": true
+        },
+        "hosted_runner_ready": {
+          "title": "Hosted runner ready",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "hosted_runner_blockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HostedRunnerBlocker"
+          },
           "readOnly": true
         }
       }
@@ -145177,6 +147264,16 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "source": {
+          "title": "Source",
+          "description": "Origin of the provider key entry ('model_hub' or 'gateway').",
+          "type": "string",
+          "enum": [
+            "model_hub",
+            "gateway"
+          ],
+          "default": "model_hub"
         }
       }
     },
@@ -148205,6 +150302,11 @@
           "type": "string",
           "readOnly": true
         },
+        "persona_attribution": {
+          "title": "Persona attribution",
+          "type": "string",
+          "readOnly": true
+        },
         "scenario_graph": {
           "title": "Scenario graph",
           "type": "string",
@@ -149026,6 +151128,11 @@
         },
         "harness_outcome_status": {
           "title": "Harness outcome status",
+          "type": "string",
+          "readOnly": true
+        },
+        "persona_attribution": {
+          "title": "Persona attribution",
           "type": "string",
           "readOnly": true
         },
@@ -161314,13 +163421,13 @@
         "sdk_urls": {
           "$ref": "#/definitions/SdkUrls"
         },
-        "account_exists": {
-          "title": "Account exists",
+        "public_signup_open": {
+          "title": "Public signup open",
           "type": "boolean",
           "x-nullable": true
         },
-        "public_signup_open": {
-          "title": "Public signup open",
+        "account_exists": {
+          "title": "Account exists",
           "type": "boolean",
           "x-nullable": true
         }
@@ -179909,6 +182016,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179918,6 +182026,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179927,6 +182036,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179936,6 +182046,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179945,6 +182056,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179954,6 +182066,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179963,6 +182076,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179972,6 +182086,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179981,6 +182096,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179990,6 +182106,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -179999,6 +182116,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -180008,6 +182126,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -180017,6 +182136,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -180025,7 +182145,8 @@
           "title": "Model database",
           "type": "object",
           "additionalProperties": {
-            "type": "object"
+            "type": "object",
+            "x-nullable": true
           }
         },
         "model_map": {
@@ -180033,6 +182154,7 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
+            "x-nullable": true,
             "x-json-value": true,
             "description": "Any valid JSON value."
           }
@@ -184995,6 +187117,8 @@
             "vapi",
             "retell",
             "retell_chat",
+            "http",
+            "chat_endpoint",
             "phone",
             "auto",
             "hosted_agent",
@@ -189423,6 +191547,12 @@
         },
         "persona": {
           "title": "Persona",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "persona_attribution": {
+          "title": "Persona attribution",
           "type": "string",
           "minLength": 1,
           "x-nullable": true
@@ -203258,6 +205388,15 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "details": {
+          "title": "Details",
+          "description": "Optional structured warning metadata such as documentation paths.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
           }
         }
       }
@@ -225686,6 +227825,18 @@
           "title": "Auth header value",
           "type": "string",
           "default": ""
+        },
+        "oauth_client_id": {
+          "title": "Oauth client id",
+          "type": "string",
+          "default": "",
+          "maxLength": 500
+        },
+        "oauth_client_secret": {
+          "title": "Oauth client secret",
+          "type": "string",
+          "default": "",
+          "x-nullable": true
         }
       }
     },
@@ -225737,6 +227888,16 @@
           "title": "Auth header name",
           "type": "string",
           "maxLength": 100
+        },
+        "oauth_client_id": {
+          "title": "Oauth client id",
+          "type": "string",
+          "maxLength": 500
+        },
+        "has_oauth_client_secret": {
+          "title": "Has oauth client secret",
+          "type": "boolean",
+          "readOnly": true
         },
         "is_active": {
           "title": "Is active",
@@ -226003,6 +228164,16 @@
         "auth_header_value": {
           "title": "Auth header value",
           "type": "string"
+        },
+        "oauth_client_id": {
+          "title": "Oauth client id",
+          "type": "string",
+          "maxLength": 500
+        },
+        "oauth_client_secret": {
+          "title": "Oauth client secret",
+          "type": "string",
+          "x-nullable": true
         },
         "is_active": {
           "title": "Is active",
@@ -246633,6 +248804,12 @@
           "minLength": 1,
           "x-nullable": true
         },
+        "persona_attribution": {
+          "title": "Persona attribution",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
         "persona_details": {
           "$ref": "#/definitions/PersonaDetails"
         },
@@ -253878,7 +256055,8 @@
             "imagine",
             "users",
             "user_detail",
-            "sessions"
+            "sessions",
+            "trace_drawer"
           ]
         },
         "visibility": {
@@ -253977,7 +256155,8 @@
             "imagine",
             "users",
             "user_detail",
-            "sessions"
+            "sessions",
+            "trace_drawer"
           ]
         },
         "visibility": {
@@ -256486,7 +258665,8 @@
             "dataset",
             "project",
             "call_execution",
-            "error_feed_issue"
+            "error_feed_issue",
+            "session"
           ],
           "readOnly": true
         },
@@ -256500,7 +258680,8 @@
           "title": "Token",
           "type": "string",
           "readOnly": true,
-          "minLength": 1
+          "minLength": 1,
+          "x-nullable": true
         },
         "access_type": {
           "title": "Access type",
@@ -256568,7 +258749,8 @@
             "dataset",
             "project",
             "call_execution",
-            "error_feed_issue"
+            "error_feed_issue",
+            "session"
           ],
           "readOnly": true
         },
@@ -256582,7 +258764,8 @@
           "title": "Token",
           "type": "string",
           "readOnly": true,
-          "minLength": 1
+          "minLength": 1,
+          "x-nullable": true
         },
         "access_type": {
           "title": "Access type",
@@ -256721,7 +258904,8 @@
             "dataset",
             "project",
             "call_execution",
-            "error_feed_issue"
+            "error_feed_issue",
+            "session"
           ]
         },
         "resource_id": {
@@ -291793,6 +293977,20 @@
             "minLength": 1
           }
         },
+        "slack_webhook_url": {
+          "title": "Slack webhook url",
+          "type": "string",
+          "format": "uri",
+          "maxLength": 200,
+          "x-nullable": true
+        },
+        "webhook_url": {
+          "title": "Webhook url",
+          "type": "string",
+          "format": "uri",
+          "maxLength": 200,
+          "x-nullable": true
+        },
         "created_at": {
           "title": "Created at",
           "type": "string",
@@ -291831,8 +294029,10 @@
             "token_usage",
             "daily_tokens_spent",
             "monthly_tokens_spent",
+            "daily_cost",
             "evaluation_metrics",
-            "derived_metric"
+            "derived_metric",
+            "annotation_score"
           ]
         },
         "metric": {
@@ -291860,11 +294060,12 @@
         },
         "threshold_type": {
           "title": "Threshold type",
-          "description": "Method to set the threshold for the monitor (Static or Percentage change).",
+          "description": "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
           "type": "string",
           "enum": [
             "static",
-            "percentage_change"
+            "percentage_change",
+            "anomaly_detection"
           ]
         },
         "threshold_metric_value": {
@@ -291900,6 +294101,40 @@
           "maximum": 2147483647,
           "minimum": 0
         },
+        "threshold_rule": {
+          "title": "Threshold rule",
+          "description": "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+          "type": "string",
+          "enum": [
+            "earlier",
+            "current"
+          ]
+        },
+        "anomaly_std_multiplier": {
+          "title": "Anomaly std multiplier",
+          "description": "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+          "type": "number"
+        },
+        "anomaly_history_periods": {
+          "title": "Anomaly history periods",
+          "description": "Anomaly detection: how many past evaluation periods form the baseline.",
+          "type": "integer",
+          "maximum": 2147483647,
+          "minimum": 0
+        },
+        "last_evaluation_state": {
+          "title": "Last evaluation state",
+          "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+          "type": "string",
+          "maxLength": 32
+        },
+        "last_evaluation_at": {
+          "title": "Last evaluation at",
+          "description": "Anomaly detection: when the last check ran.",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
         "last_checked_at": {
           "title": "Last checked at",
           "description": "The last time the monitor was checked for alerts.",
@@ -291915,23 +294150,28 @@
           "readOnly": true,
           "x-nullable": true
         },
-        "slack_webhook_url": {
-          "title": "Slack webhook url",
-          "type": "string",
-          "format": "uri",
-          "maxLength": 200,
-          "x-nullable": true
-        },
         "slack_notes": {
           "title": "Slack notes",
           "type": "string",
           "x-nullable": true
         },
-        "webhook_url": {
-          "title": "Webhook url",
+        "pagerduty_routing_key": {
+          "title": "Pagerduty routing key",
+          "type": "string",
+          "maxLength": 255,
+          "x-nullable": true
+        },
+        "dynatrace_environment_url": {
+          "title": "Dynatrace environment url",
           "type": "string",
           "format": "uri",
           "maxLength": 200,
+          "x-nullable": true
+        },
+        "dynatrace_api_token": {
+          "title": "Dynatrace api token",
+          "type": "string",
+          "maxLength": 255,
           "x-nullable": true
         },
         "is_mute": {
@@ -292827,6 +295067,20 @@
             "minLength": 1
           }
         },
+        "slack_webhook_url": {
+          "title": "Slack webhook url",
+          "type": "string",
+          "format": "uri",
+          "maxLength": 200,
+          "x-nullable": true
+        },
+        "webhook_url": {
+          "title": "Webhook url",
+          "type": "string",
+          "format": "uri",
+          "maxLength": 200,
+          "x-nullable": true
+        },
         "created_at": {
           "title": "Created at",
           "type": "string",
@@ -292865,8 +295119,10 @@
             "token_usage",
             "daily_tokens_spent",
             "monthly_tokens_spent",
+            "daily_cost",
             "evaluation_metrics",
-            "derived_metric"
+            "derived_metric",
+            "annotation_score"
           ]
         },
         "metric": {
@@ -292894,11 +295150,12 @@
         },
         "threshold_type": {
           "title": "Threshold type",
-          "description": "Method to set the threshold for the monitor (Static or Percentage change).",
+          "description": "Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).",
           "type": "string",
           "enum": [
             "static",
-            "percentage_change"
+            "percentage_change",
+            "anomaly_detection"
           ]
         },
         "threshold_metric_value": {
@@ -292934,6 +295191,40 @@
           "maximum": 2147483647,
           "minimum": 0
         },
+        "threshold_rule": {
+          "title": "Threshold rule",
+          "description": "How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.",
+          "type": "string",
+          "enum": [
+            "earlier",
+            "current"
+          ]
+        },
+        "anomaly_std_multiplier": {
+          "title": "Anomaly std multiplier",
+          "description": "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
+          "type": "number"
+        },
+        "anomaly_history_periods": {
+          "title": "Anomaly history periods",
+          "description": "Anomaly detection: how many past evaluation periods form the baseline.",
+          "type": "integer",
+          "maximum": 2147483647,
+          "minimum": 0
+        },
+        "last_evaluation_state": {
+          "title": "Last evaluation state",
+          "description": "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
+          "type": "string",
+          "maxLength": 32
+        },
+        "last_evaluation_at": {
+          "title": "Last evaluation at",
+          "description": "Anomaly detection: when the last check ran.",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
         "last_checked_at": {
           "title": "Last checked at",
           "description": "The last time the monitor was checked for alerts.",
@@ -292949,23 +295240,28 @@
           "readOnly": true,
           "x-nullable": true
         },
-        "slack_webhook_url": {
-          "title": "Slack webhook url",
-          "type": "string",
-          "format": "uri",
-          "maxLength": 200,
-          "x-nullable": true
-        },
         "slack_notes": {
           "title": "Slack notes",
           "type": "string",
           "x-nullable": true
         },
-        "webhook_url": {
-          "title": "Webhook url",
+        "pagerduty_routing_key": {
+          "title": "Pagerduty routing key",
+          "type": "string",
+          "maxLength": 255,
+          "x-nullable": true
+        },
+        "dynatrace_environment_url": {
+          "title": "Dynatrace environment url",
           "type": "string",
           "format": "uri",
           "maxLength": 200,
+          "x-nullable": true
+        },
+        "dynatrace_api_token": {
+          "title": "Dynatrace api token",
+          "type": "string",
+          "maxLength": 255,
           "x-nullable": true
         },
         "is_mute": {
@@ -297449,6 +299745,1756 @@
           "title": "Reason",
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "ConnectorCatalogMeta": {
+      "required": [
+        "version",
+        "sha256",
+        "source_commit"
+      ],
+      "type": "object",
+      "properties": {
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        },
+        "source_commit": {
+          "title": "Source commit",
+          "type": "string"
+        }
+      }
+    },
+    "ConnectorCatalogListResponse": {
+      "required": [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results",
+        "catalog"
+      ],
+      "type": "object",
+      "properties": {
+        "count": {
+          "title": "Count",
+          "type": "integer"
+        },
+        "next": {
+          "title": "Next",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "previous": {
+          "title": "Previous",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "total_pages": {
+          "title": "Total pages",
+          "type": "integer"
+        },
+        "current_page": {
+          "title": "Current page",
+          "type": "integer"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "x-nullable": true
+            }
+          }
+        },
+        "catalog": {
+          "$ref": "#/definitions/ConnectorCatalogMeta"
+        }
+      }
+    },
+    "ConnectorCatalogAppResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "title": "Result",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          }
+        }
+      }
+    },
+    "MCPRegistryEntry": {
+      "required": [
+        "id",
+        "name",
+        "version",
+        "description",
+        "remote_url",
+        "transport",
+        "source",
+        "review_status",
+        "mirror",
+        "editable",
+        "server_json",
+        "probe",
+        "reviewed_at",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "title": "Version",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "remote_url": {
+          "title": "Remote url",
+          "type": "string"
+        },
+        "transport": {
+          "title": "Transport",
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "title": "Source",
+          "type": "string",
+          "enum": [
+            "official",
+            "org",
+            "futureagi"
+          ]
+        },
+        "review_status": {
+          "title": "Review status",
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected"
+          ]
+        },
+        "mirror": {
+          "title": "Mirror",
+          "type": "boolean"
+        },
+        "editable": {
+          "title": "Editable",
+          "type": "boolean"
+        },
+        "server_json": {
+          "title": "Server json",
+          "type": "object"
+        },
+        "probe": {
+          "title": "Probe",
+          "type": "object",
+          "x-nullable": true
+        },
+        "reviewed_at": {
+          "title": "Reviewed at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "title": "Updated at",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "MCPRegistryListResponse": {
+      "required": [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results"
+      ],
+      "type": "object",
+      "properties": {
+        "count": {
+          "title": "Count",
+          "type": "integer"
+        },
+        "next": {
+          "title": "Next",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "previous": {
+          "title": "Previous",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "total_pages": {
+          "title": "Total pages",
+          "type": "integer"
+        },
+        "current_page": {
+          "title": "Current page",
+          "type": "integer"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MCPRegistryEntry"
+          }
+        }
+      }
+    },
+    "MCPRegistryCreateRequest": {
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)",
+          "maxLength": 255,
+          "minLength": 1
+        },
+        "version": {
+          "title": "Version",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\\n)",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "default": "",
+          "maxLength": 1000
+        },
+        "remote_url": {
+          "title": "Remote url",
+          "description": "Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.",
+          "type": "string",
+          "default": "",
+          "maxLength": 2048
+        },
+        "transport": {
+          "title": "Transport",
+          "type": "string",
+          "enum": [
+            "streamable-http",
+            "sse"
+          ],
+          "default": "streamable-http"
+        },
+        "review_status": {
+          "title": "Review status",
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected"
+          ],
+          "default": "approved"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MCPRegistryResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/MCPRegistryEntry"
+        }
+      }
+    },
+    "MCPRegistryPatchRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)",
+          "maxLength": 255,
+          "minLength": 1
+        },
+        "version": {
+          "title": "Version",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\\n)",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "maxLength": 1000
+        },
+        "remote_url": {
+          "title": "Remote url",
+          "description": "Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.",
+          "type": "string",
+          "maxLength": 2048
+        },
+        "transport": {
+          "title": "Transport",
+          "type": "string",
+          "enum": [
+            "streamable-http",
+            "sse"
+          ]
+        },
+        "review_status": {
+          "title": "Review status",
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "MCPRegistryDeleteResult": {
+      "required": [
+        "deleted",
+        "id"
+      ],
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "title": "Deleted",
+          "type": "boolean"
+        },
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        }
+      }
+    },
+    "MCPRegistryDeleteResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/MCPRegistryDeleteResult"
+        }
+      }
+    },
+    "HostedRunnerBlocker": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "docs_path": {
+          "title": "Docs path",
+          "type": "string",
+          "readOnly": true
+        }
+      }
+    },
+    "BulkExportCreate": {
+      "required": [
+        "project_id",
+        "row_type"
+      ],
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
+          },
+          "default": [],
+          "maxItems": 1000
+        },
+        "compression": {
+          "title": "Compression",
+          "type": "string",
+          "enum": [
+            "none",
+            "gzip"
+          ],
+          "default": "none"
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "row_type": {
+          "title": "Row type",
+          "type": "string",
+          "enum": [
+            "traces",
+            "spans",
+            "sessions"
+          ]
+        },
+        "filters": {
+          "title": "Filters",
+          "type": "object",
+          "default": {}
+        },
+        "format": {
+          "title": "Format",
+          "type": "string",
+          "enum": [
+            "csv",
+            "parquet"
+          ],
+          "default": "csv"
+        }
+      }
+    },
+    "BulkExportStatus": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "readOnly": true
+        },
+        "row_type": {
+          "title": "Row type",
+          "type": "string",
+          "enum": [
+            "traces",
+            "spans",
+            "sessions"
+          ],
+          "readOnly": true
+        },
+        "format": {
+          "title": "Format",
+          "type": "string",
+          "enum": [
+            "csv",
+            "parquet"
+          ],
+          "readOnly": true
+        },
+        "fields": {
+          "title": "Fields",
+          "type": "object",
+          "readOnly": true
+        },
+        "compression": {
+          "title": "Compression",
+          "type": "string",
+          "enum": [
+            "none",
+            "gzip"
+          ],
+          "readOnly": true
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed"
+          ],
+          "readOnly": true
+        },
+        "row_count": {
+          "title": "Row count",
+          "type": "integer",
+          "readOnly": true
+        },
+        "error": {
+          "title": "Error",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        },
+        "updated_at": {
+          "title": "Updated at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        },
+        "started_at": {
+          "title": "Started at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "finished_at": {
+          "title": "Finished at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "download_url": {
+          "title": "Download url",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        }
+      }
+    },
+    "EmbeddingProjectionPoint": {
+      "required": [
+        "trace_id",
+        "x",
+        "y",
+        "cluster_id",
+        "has_issues",
+        "eval_score"
+      ],
+      "type": "object",
+      "properties": {
+        "trace_id": {
+          "title": "Trace id",
+          "type": "string",
+          "minLength": 1
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "has_issues": {
+          "title": "Has issues",
+          "type": "boolean"
+        },
+        "eval_score": {
+          "title": "Eval score",
+          "type": "number",
+          "x-nullable": true
+        }
+      }
+    },
+    "EmbeddingProjection": {
+      "required": [
+        "status",
+        "method",
+        "sample_size",
+        "sample_limit",
+        "points"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "pending",
+            "ready",
+            "failed",
+            "busy"
+          ]
+        },
+        "stale": {
+          "title": "Stale",
+          "type": "boolean",
+          "default": false
+        },
+        "method": {
+          "title": "Method",
+          "type": "string",
+          "minLength": 1
+        },
+        "sample_size": {
+          "title": "Sample size",
+          "type": "integer"
+        },
+        "sample_limit": {
+          "title": "Sample limit",
+          "type": "integer"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EmbeddingProjectionPoint"
+          }
+        }
+      }
+    },
+    "EmbeddingProjectionApiResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/EmbeddingProjection"
+        }
+      }
+    },
+    "ExportDestinationRead": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "type": "string",
+          "readOnly": true
+        },
+        "bucket": {
+          "title": "Bucket",
+          "type": "string",
+          "minLength": 1
+        },
+        "prefix": {
+          "title": "Prefix",
+          "type": "string",
+          "minLength": 1
+        },
+        "region": {
+          "title": "Region",
+          "type": "string",
+          "minLength": 1
+        },
+        "endpoint_url": {
+          "title": "Endpoint url",
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "minLength": 1
+        },
+        "dataset": {
+          "title": "Dataset",
+          "type": "string",
+          "minLength": 1
+        },
+        "table": {
+          "title": "Table",
+          "type": "string",
+          "minLength": 1
+        },
+        "location": {
+          "title": "Location",
+          "type": "string",
+          "minLength": 1
+        },
+        "account": {
+          "title": "Account",
+          "type": "string",
+          "minLength": 1
+        },
+        "user": {
+          "title": "User",
+          "type": "string",
+          "minLength": 1
+        },
+        "warehouse": {
+          "title": "Warehouse",
+          "type": "string",
+          "minLength": 1
+        },
+        "database": {
+          "title": "Database",
+          "type": "string",
+          "minLength": 1
+        },
+        "schema": {
+          "title": "Schema",
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "title": "Role",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ExportScheduleRead": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "readOnly": true
+        },
+        "row_type": {
+          "title": "Row type",
+          "type": "string",
+          "enum": [
+            "traces",
+            "spans",
+            "sessions"
+          ],
+          "readOnly": true
+        },
+        "filters": {
+          "title": "Filters",
+          "type": "object",
+          "readOnly": true
+        },
+        "format": {
+          "title": "Format",
+          "type": "string",
+          "enum": [
+            "csv",
+            "parquet"
+          ],
+          "readOnly": true
+        },
+        "fields": {
+          "title": "Fields",
+          "type": "object",
+          "readOnly": true
+        },
+        "compression": {
+          "title": "Compression",
+          "type": "string",
+          "enum": [
+            "none",
+            "gzip"
+          ],
+          "readOnly": true
+        },
+        "destination": {
+          "$ref": "#/definitions/ExportDestinationRead"
+        },
+        "interval": {
+          "title": "Interval",
+          "type": "string",
+          "enum": [
+            "hourly",
+            "daily"
+          ],
+          "readOnly": true
+        },
+        "last_run_at": {
+          "title": "Last run at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        },
+        "updated_at": {
+          "title": "Updated at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        }
+      }
+    },
+    "ExportScheduleList": {
+      "required": [
+        "results"
+      ],
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExportScheduleRead"
+          }
+        }
+      }
+    },
+    "ExportDestination": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "type": "string",
+          "enum": [
+            "s3",
+            "bigquery",
+            "snowflake"
+          ]
+        },
+        "bucket": {
+          "title": "Bucket",
+          "type": "string",
+          "minLength": 1
+        },
+        "prefix": {
+          "title": "Prefix",
+          "type": "string"
+        },
+        "region": {
+          "title": "Region",
+          "type": "string",
+          "minLength": 1
+        },
+        "endpoint_url": {
+          "title": "Endpoint url",
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "minLength": 1
+        },
+        "dataset": {
+          "title": "Dataset",
+          "type": "string",
+          "minLength": 1
+        },
+        "table": {
+          "title": "Table",
+          "type": "string",
+          "minLength": 1
+        },
+        "location": {
+          "title": "Location",
+          "type": "string",
+          "minLength": 1
+        },
+        "account": {
+          "title": "Account",
+          "type": "string",
+          "minLength": 1
+        },
+        "user": {
+          "title": "User",
+          "type": "string",
+          "minLength": 1
+        },
+        "warehouse": {
+          "title": "Warehouse",
+          "type": "string",
+          "minLength": 1
+        },
+        "database": {
+          "title": "Database",
+          "type": "string",
+          "minLength": 1
+        },
+        "schema": {
+          "title": "Schema",
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "title": "Role",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ExportCredentials": {
+      "type": "object",
+      "properties": {
+        "aws_access_key_id": {
+          "title": "Aws access key id",
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        },
+        "aws_secret_access_key": {
+          "title": "Aws secret access key",
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "aws_session_token": {
+          "title": "Aws session token",
+          "type": "string",
+          "maxLength": 16384,
+          "minLength": 1
+        },
+        "service_account_json": {
+          "title": "Service account json",
+          "type": "string",
+          "maxLength": 16384,
+          "minLength": 1
+        },
+        "private_key": {
+          "title": "Private key",
+          "type": "string",
+          "maxLength": 16384,
+          "minLength": 1
+        },
+        "private_key_passphrase": {
+          "title": "Private key passphrase",
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        }
+      }
+    },
+    "ExportScheduleWrite": {
+      "required": [
+        "project_id",
+        "row_type",
+        "destination",
+        "credentials",
+        "interval"
+      ],
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
+          },
+          "default": [],
+          "maxItems": 1000
+        },
+        "compression": {
+          "title": "Compression",
+          "type": "string",
+          "enum": [
+            "none",
+            "gzip"
+          ],
+          "default": "none"
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "row_type": {
+          "title": "Row type",
+          "type": "string",
+          "enum": [
+            "traces",
+            "spans",
+            "sessions"
+          ]
+        },
+        "filters": {
+          "title": "Filters",
+          "type": "object",
+          "default": {}
+        },
+        "format": {
+          "title": "Format",
+          "type": "string",
+          "enum": [
+            "csv",
+            "parquet"
+          ],
+          "default": "csv"
+        },
+        "destination": {
+          "$ref": "#/definitions/ExportDestination"
+        },
+        "credentials": {
+          "$ref": "#/definitions/ExportCredentials"
+        },
+        "interval": {
+          "title": "Interval",
+          "type": "string",
+          "enum": [
+            "hourly",
+            "daily"
+          ]
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "ExportConnectionTest": {
+      "required": [
+        "project_id",
+        "destination",
+        "credentials"
+      ],
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "destination": {
+          "$ref": "#/definitions/ExportDestination"
+        },
+        "credentials": {
+          "$ref": "#/definitions/ExportCredentials"
+        }
+      }
+    },
+    "ExportConnectionResult": {
+      "required": [
+        "ok",
+        "error"
+      ],
+      "type": "object",
+      "properties": {
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "error": {
+          "title": "Error",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      }
+    },
+    "ExportSchedulePatch": {
+      "required": [
+        "project_id",
+        "row_type",
+        "destination",
+        "credentials",
+        "interval"
+      ],
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
+          },
+          "default": [],
+          "maxItems": 1000
+        },
+        "compression": {
+          "title": "Compression",
+          "type": "string",
+          "enum": [
+            "none",
+            "gzip"
+          ],
+          "default": "none"
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "row_type": {
+          "title": "Row type",
+          "type": "string",
+          "enum": [
+            "traces",
+            "spans",
+            "sessions"
+          ]
+        },
+        "filters": {
+          "title": "Filters",
+          "type": "object",
+          "default": {}
+        },
+        "format": {
+          "title": "Format",
+          "type": "string",
+          "enum": [
+            "csv",
+            "parquet"
+          ],
+          "default": "csv"
+        },
+        "destination": {
+          "$ref": "#/definitions/ExportDestination"
+        },
+        "credentials": {
+          "$ref": "#/definitions/ExportCredentials"
+        },
+        "interval": {
+          "title": "Interval",
+          "type": "string",
+          "enum": [
+            "hourly",
+            "daily"
+          ]
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "ObserveMediaCollectorRequest": {
+      "required": [
+        "project_id",
+        "mime_type",
+        "data"
+      ],
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "mime_type": {
+          "title": "Mime type",
+          "type": "string",
+          "enum": [
+            "audio/mpeg",
+            "audio/ogg",
+            "audio/wav",
+            "image/gif",
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "video/mp4",
+            "video/webm"
+          ]
+        },
+        "data": {
+          "title": "Data",
+          "type": "string",
+          "maxLength": 13981016,
+          "minLength": 1
+        }
+      }
+    },
+    "ObserveMediaCollectorResponse": {
+      "required": [
+        "id",
+        "mime_type",
+        "size_bytes",
+        "token"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "mime_type": {
+          "title": "Mime type",
+          "type": "string",
+          "minLength": 1
+        },
+        "size_bytes": {
+          "title": "Size bytes",
+          "type": "integer"
+        },
+        "token": {
+          "title": "Token",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ObserveComment": {
+      "required": [
+        "id",
+        "target_type",
+        "target_id",
+        "body",
+        "created_at"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "target_type": {
+          "title": "Target type",
+          "type": "string",
+          "enum": [
+            "span",
+            "trace",
+            "session"
+          ]
+        },
+        "target_id": {
+          "title": "Target id",
+          "type": "string",
+          "minLength": 1
+        },
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "minLength": 1
+        },
+        "author": {
+          "title": "Author",
+          "type": "object",
+          "readOnly": true
+        },
+        "mentioned_users": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "readOnly": true
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time"
+        },
+        "can_delete": {
+          "title": "Can delete",
+          "type": "boolean",
+          "readOnly": true
+        }
+      }
+    },
+    "ObserveCommentListResult": {
+      "required": [
+        "comments",
+        "count",
+        "has_more"
+      ],
+      "type": "object",
+      "properties": {
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ObserveComment"
+          }
+        },
+        "count": {
+          "title": "Count",
+          "type": "integer"
+        },
+        "has_more": {
+          "title": "Has more",
+          "description": "True when older comments exist beyond the newest 200 returned.",
+          "type": "boolean"
+        }
+      }
+    },
+    "ObserveCommentListResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/ObserveCommentListResult"
+        }
+      }
+    },
+    "ObserveCommentCreate": {
+      "required": [
+        "project_id",
+        "target_type",
+        "target_id",
+        "body"
+      ],
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "target_type": {
+          "title": "Target type",
+          "type": "string",
+          "enum": [
+            "span",
+            "trace",
+            "session"
+          ]
+        },
+        "target_id": {
+          "title": "Target id",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1
+        },
+        "body": {
+          "title": "Body",
+          "type": "string",
+          "maxLength": 10000,
+          "minLength": 1
+        },
+        "mentioned_user_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "default": [],
+          "maxItems": 50
+        }
+      }
+    },
+    "ObserveCommentResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/ObserveComment"
+        }
+      }
+    },
+    "ObserveCommentCountsResult": {
+      "required": [
+        "counts"
+      ],
+      "type": "object",
+      "properties": {
+        "counts": {
+          "title": "Counts",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "ObserveCommentCountsResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/ObserveCommentCountsResult"
+        }
+      }
+    },
+    "ObserveCommentDeleteResult": {
+      "required": [
+        "id",
+        "deleted"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "deleted": {
+          "title": "Deleted",
+          "type": "boolean"
+        }
+      }
+    },
+    "ObserveCommentDeleteResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/ObserveCommentDeleteResult"
+        }
+      }
+    },
+    "ObserveMediaUrlResponse": {
+      "required": [
+        "url",
+        "mime_type",
+        "size_bytes",
+        "expires_in"
+      ],
+      "type": "object",
+      "properties": {
+        "url": {
+          "title": "Url",
+          "type": "string",
+          "minLength": 1
+        },
+        "mime_type": {
+          "title": "Mime type",
+          "type": "string",
+          "minLength": 1
+        },
+        "size_bytes": {
+          "title": "Size bytes",
+          "type": "integer"
+        },
+        "expires_in": {
+          "title": "Expires in",
+          "type": "integer"
+        }
+      }
+    },
+    "TracerRunSummaryLatency": {
+      "required": [
+        "p50",
+        "p95"
+      ],
+      "type": "object",
+      "properties": {
+        "p50": {
+          "title": "P50",
+          "type": "number",
+          "x-nullable": true
+        },
+        "p95": {
+          "title": "P95",
+          "type": "number",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
+    "TracerRunSummaryCost": {
+      "required": [
+        "estimated_usd",
+        "source"
+      ],
+      "type": "object",
+      "properties": {
+        "estimated_usd": {
+          "title": "Estimated usd",
+          "type": "number"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string",
+          "enum": [
+            "traces"
+          ]
+        }
+      },
+      "x-nullable": true
+    },
+    "TracerRunSummary": {
+      "required": [
+        "project_id",
+        "window",
+        "window_start",
+        "window_end",
+        "runs",
+        "errors",
+        "error_rate",
+        "latency_ms",
+        "cost",
+        "last_run_at"
+      ],
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "window": {
+          "title": "Window",
+          "type": "string",
+          "enum": [
+            "24h",
+            "7d",
+            "30d"
+          ]
+        },
+        "window_start": {
+          "title": "Window start",
+          "type": "string",
+          "format": "date-time"
+        },
+        "window_end": {
+          "title": "Window end",
+          "type": "string",
+          "format": "date-time"
+        },
+        "runs": {
+          "title": "Runs",
+          "type": "integer",
+          "minimum": 0
+        },
+        "errors": {
+          "title": "Errors",
+          "type": "integer",
+          "minimum": 0
+        },
+        "error_rate": {
+          "title": "Error rate",
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0,
+          "x-nullable": true
+        },
+        "latency_ms": {
+          "$ref": "#/definitions/TracerRunSummaryLatency"
+        },
+        "cost": {
+          "$ref": "#/definitions/TracerRunSummaryCost"
+        },
+        "last_run_at": {
+          "title": "Last run at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        }
+      }
+    },
+    "TracerRunSummaryBatchResult": {
+      "required": [
+        "window",
+        "items"
+      ],
+      "type": "object",
+      "properties": {
+        "window": {
+          "title": "Window",
+          "type": "string",
+          "enum": [
+            "24h",
+            "7d",
+            "30d"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TracerRunSummary"
+          }
+        }
+      }
+    },
+    "TracerRunSummaryBatchResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/TracerRunSummaryBatchResult"
+        }
+      }
+    },
+    "OtlpForwardingRead": {
+      "required": [
+        "endpoint_url",
+        "enabled",
+        "sampling_ratio",
+        "has_headers"
+      ],
+      "type": "object",
+      "properties": {
+        "endpoint_url": {
+          "title": "Endpoint url",
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "sampling_ratio": {
+          "title": "Sampling ratio",
+          "type": "number"
+        },
+        "has_headers": {
+          "title": "Has headers",
+          "type": "boolean"
+        }
+      }
+    },
+    "OtlpForwardingWrite": {
+      "required": [
+        "endpoint_url",
+        "enabled",
+        "sampling_ratio"
+      ],
+      "type": "object",
+      "properties": {
+        "endpoint_url": {
+          "title": "Endpoint url",
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1
+        },
+        "headers": {
+          "title": "Headers",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "sampling_ratio": {
+          "title": "Sampling ratio",
+          "type": "number",
+          "maximum": 1.0,
+          "minimum": 0.0
+        }
+      }
+    },
+    "OtlpForwardingTestResult": {
+      "required": [
+        "ok"
+      ],
+      "type": "object",
+      "properties": {
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "status_code": {
+          "title": "Status code",
+          "type": "integer"
+        },
+        "error": {
+          "title": "Error",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "TracerRunSummaryResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/TracerRunSummary"
         }
       }
     }

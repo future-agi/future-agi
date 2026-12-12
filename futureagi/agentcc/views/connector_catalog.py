@@ -34,6 +34,9 @@ from tfc.utils.general_methods import GeneralMethods
 _DEFAULT_BUNDLE_PATH = (
     Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
 )
+_DEFAULT_GZ_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
+)
 _GATEWAY_FALLBACK_BUNDLE_PATH = (
     Path(__file__).resolve().parents[3]
     / "agentcc-gateway"
@@ -55,6 +58,8 @@ def _bundle_path() -> Path:
         return Path(override)
     if _DEFAULT_BUNDLE_PATH.exists():
         return _DEFAULT_BUNDLE_PATH
+    if _DEFAULT_GZ_BUNDLE_PATH.exists():
+        return _DEFAULT_GZ_BUNDLE_PATH
     if _GATEWAY_FALLBACK_BUNDLE_PATH.exists():
         return _GATEWAY_FALLBACK_BUNDLE_PATH
     return _DEFAULT_BUNDLE_PATH

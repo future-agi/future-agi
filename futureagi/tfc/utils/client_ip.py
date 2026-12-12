@@ -35,26 +35,6 @@ _MAX_FORWARDED_HOPS = 20
 _IPV4_MAPPED_NETWORK = ipaddress.IPv6Network("::ffff:0:0/96")
 
 
-def _parse_client_ip(value):
-    """Return ``(host, address)`` for an address-like header value, or None."""
-    if not isinstance(value, str):
-        return None
-    host = value.strip()
-    candidates = [host]
-    if host.startswith("["):
-        closing = host.find("]")
-        if closing != -1:
-            candidates.append(host[1:closing])
-    elif host.count(":") == 1:
-        candidates.append(host.split(":", 1)[0])
-    for candidate in candidates:
-        try:
-            return candidate, ipaddress.ip_address(candidate)
-        except ValueError:
-            continue
-    return None
-
-
 def _is_routable(address):
     # Only the private IPv4 ranges count as non-routable.
     return not (

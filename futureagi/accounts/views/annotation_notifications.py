@@ -36,7 +36,6 @@ from rest_framework.renderers import JSONRenderer, StaticHTMLRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.authentication import allows_no_workspace
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     EmailLinkQuerySerializer,
@@ -76,7 +75,6 @@ class UserTimezoneView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    @allows_no_workspace("POST")
     @validated_request(
         request_serializer=TimezoneRequestSerializer,
         responses={200: TimezoneResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},

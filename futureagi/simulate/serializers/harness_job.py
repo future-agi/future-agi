@@ -1673,6 +1673,10 @@ class HarnessRunWarningSerializer(serializers.Serializer):
         required=False,
         help_text="Every scenario the warning is about, when it names scenarios.",
     )
+    details = serializers.DictField(
+        required=False,
+        help_text="Optional structured warning metadata such as documentation paths.",
+    )
 
 
 class HarnessCapabilityExcludedSerializer(serializers.Serializer):
