@@ -820,6 +820,58 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 	}
 }
 
+// Two configured keys with the same raw value get two IDs but share one hash,
+// so only the last one is in the hash index. A sync must keep both IDs
+// resolvable as config keys and keep both reserved against synced keys.
+func TestSyncFromHashes_KeepsConfigKeyOnlyInByID(t *testing.T) {
+	const shared = "sk-agentcc-shared-config"
+	ks := NewKeyStore(authCfg(
+		config.AuthKeyConfig{Name: "config-first", Key: shared},
+		config.AuthKeyConfig{Name: "config-second", Key: shared},
+	))
+	const firstID, secondID = "cfg_1", "cfg_2"
+
+	for _, id := range []string{firstID, secondID} {
+		if k := ks.Get(id); k == nil || k.Source != "config" {
+			t.Fatalf("before sync, Get(%q) = %+v, want the config key", id, k)
+		}
+	}
+	if k := ks.Authenticate(shared); k == nil || k.ID != secondID {
+		t.Fatalf("shared raw key authenticated as %+v, want %s (the last one wins the hash)", k, secondID)
+	}
+
+	if n := ks.SyncFromHashes([]SyncedKey{{ID: "sync-a", Name: "synced", KeyHash: HashKey("sk-agentcc-sync-a")}}); n != 1 {
+		t.Fatalf("first sync loaded %d keys, want 1", n)
+	}
+	for _, id := range []string{firstID, secondID} {
+		if k := ks.Get(id); k == nil || k.Source != "config" {
+			t.Errorf("after sync, Get(%q) = %+v, want the config key", id, k)
+		}
+	}
+	if ks.Get("sync-a") == nil {
+		t.Error("the synced key was not loaded")
+	}
+	if ks.Count() != 3 {
+		t.Errorf("Count() = %d, want 3 (both config IDs and the synced key)", ks.Count())
+	}
+
+	// The first config ID is still taken, so a synced key that reuses it with a
+	// different hash is skipped and the config key stays in place.
+	n := ks.SyncFromHashes([]SyncedKey{
+		{ID: "sync-a", Name: "synced", KeyHash: HashKey("sk-agentcc-sync-a")},
+		{ID: firstID, Name: "clashing", KeyHash: HashKey("sk-agentcc-clashing")},
+	})
+	if n != 1 {
+		t.Errorf("second sync loaded %d keys, want 1 (the clashing key skipped)", n)
+	}
+	if k := ks.Get(firstID); k == nil || k.Source != "config" || k.Name != "config-first" {
+		t.Errorf("Get(%q) = %+v, want the first config key", firstID, k)
+	}
+	if ks.Authenticate("sk-agentcc-clashing") != nil {
+		t.Error("a synced key reusing a config ID was loaded")
+	}
+}
+
 // ========== Managed Keys & Credits Tests ==========
 
 // ---------- USDToMicros ----------
