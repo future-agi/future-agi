@@ -20,11 +20,53 @@ from ee.falcon_ai.serializers_skills import (
     SkillListSerializer,
 )
 from ee.falcon_ai.workspace_scope import scoped_workspace
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 _gm = GeneralMethods()
+
+SKILL_MANAGE_DENIED = (
+    "Only the skill creator or an organization admin can update or delete it."
+)
+
+# Organization roles that count as organization admin when a membership has
+# no numeric level. Workspace role names stored there never count as
+# organization admin.
+_ORG_ADMIN_ROLES = (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
+
+
+def _is_org_admin(user, organization) -> bool:
+    """Whether ``user`` is an active admin or owner of ``organization``."""
+    if user is None or not user.is_authenticated or organization is None:
+        return False
+    membership = user.get_membership(organization)
+    if membership is not None and membership.level is not None:
+        return bool(membership.level >= Level.ADMIN)
+    return user.get_organization_role(organization) in _ORG_ADMIN_ROLES
+
+
+def _can_manage_skill(request, skill) -> bool:
+    """Whether the requester may update or delete a custom ``skill``.
+
+    Allowed only for the skill's creator (with active access to the skill's
+    organization and workspace) or an organization Admin/Owner.
+    """
+    user = getattr(request, "user", None)
+    organization = skill.organization or getattr(request, "organization", None)
+    if user is None or not user.is_authenticated or organization is None:
+        return False
+    if _is_org_admin(user, organization):
+        return True
+    if not user.can_access_organization(organization):
+        return False
+    if skill.created_by_id is None or skill.created_by_id != user.id:
+        return False
+    if skill.workspace_id is None:
+        return True
+    return bool(user.can_access_workspace(skill.workspace))
 
 
 def visible_skills_q(organization):
@@ -163,7 +205,9 @@ class SkillDetailView(APIView):
             filters &= Q(workspace__isnull=True)
 
         try:
-            skill = Skill.no_workspace_objects.select_related("created_by").get(
+            skill = Skill.no_workspace_objects.select_related(
+                "created_by", "organization", "workspace"
+            ).get(
                 filters,
             )
             return skill, None
@@ -203,6 +247,8 @@ class SkillDetailView(APIView):
             return _gm.forbidden_response(
                 "Cannot edit builtin skills",
             )
+        if not _can_manage_skill(request, skill):
+            return _gm.forbidden_response(SKILL_MANAGE_DENIED)
 
         updatable_fields = [
             "name",
@@ -242,6 +288,8 @@ class SkillDetailView(APIView):
             return _gm.forbidden_response(
                 "Cannot delete builtin skills",
             )
+        if not _can_manage_skill(request, skill):
+            return _gm.forbidden_response(SKILL_MANAGE_DENIED)
 
         skill.delete()
         return Response({"status": True}, status=status.HTTP_204_NO_CONTENT)
