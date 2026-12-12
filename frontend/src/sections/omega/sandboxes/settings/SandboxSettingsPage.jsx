@@ -37,6 +37,7 @@ import { useMayEditSandboxSettings } from "../lib/settingsRole";
 import {
   buildSettingsPayload,
   defaultTemplateChoices,
+  effectiveMaxActiveCeiling,
   keptLocked,
   orderSizes,
   reconcileDefaults,
@@ -511,6 +512,11 @@ function SettingsForm({ view, onCheckAgain }) {
   }, [hash]);
 
   const errors = validateSettings(form, view);
+  const { maxActiveCeiling, clampedByDeployment } =
+    effectiveMaxActiveCeiling(view);
+  const maxActiveHelper = clampedByDeployment
+    ? `Hibernated sandboxes do not count. Up to ${maxActiveCeiling} on this deployment (set by deployment ceiling).`
+    : `Hibernated sandboxes do not count. Up to ${maxActiveCeiling} on this deployment.`;
   const payload = buildSettingsPayload(form, view);
   const dirty =
     JSON.stringify(payload) !==
@@ -790,13 +796,10 @@ function SettingsForm({ view, onCheckAgain }) {
             disabled={!canEdit}
             error={Boolean(errors.maxActive)}
             {...warningErrorProps}
-            helperText={
-              errors.maxActive ||
-              `Hibernated sandboxes do not count. Up to ${operator.maxActivePerWorkspace} on this deployment.`
-            }
+            helperText={errors.maxActive || maxActiveHelper}
             inputProps={{
               min: 1,
-              max: operator.maxActivePerWorkspace,
+              max: maxActiveCeiling,
               "data-testid": "settings-max-active",
             }}
           />
