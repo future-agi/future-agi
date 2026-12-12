@@ -1452,7 +1452,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 	retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
 	outerTimeout := timeout
-	if len(h.effectiveFallbackPlan(rc, fallbackRouteFor(rc, rc.Model, rc.Model))) > 0 || len(rc.CallerFallbacks) > 0 {
+	if h.hasConfiguredModelFallbacks(rc, orgCfg) {
 		if ot, _ := h.resolveOuterRequestTimeout(rc, r); ot > outerTimeout {
 			outerTimeout = ot
 		}

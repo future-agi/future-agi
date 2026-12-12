@@ -110,12 +110,12 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	meta := copyErrorMetadata(e.Metadata)
 	meta["provider"], meta["provider_status"], meta["provider_message"] = name, e.ProviderStatus, providerMessage
 	if e.ProviderStatus > 0 {
-		if e.Type != "" {
+		if e.Type != "" && !e.SyntheticType {
 			meta["provider_type"] = e.Type
 		}
 		// An adapter that answered provider_error for a code of the
 		// gateway's (models.ReserveGatewayCode) kept the provider's own.
-		if _, kept := meta["provider_code"]; !kept && wellFormedProviderCode(e.Code) {
+		if _, kept := meta["provider_code"]; !kept && !e.SyntheticCode && wellFormedProviderCode(e.Code) {
 			meta["provider_code"] = e.Code
 		}
 	}
@@ -124,10 +124,18 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 			meta["error_class"] = class
 		}
 	}
+	outType := e.Type
+	if e.SyntheticType {
+		outType = ""
+	}
+	outCode := e.Code
+	if e.SyntheticCode {
+		outCode = ""
+	}
 	out := &models.APIError{
 		Status:        e.Status,
-		Type:          e.Type,
-		Code:          e.Code,
+		Type:          outType,
+		Code:          outCode,
 		Param:         e.Param,
 		Metadata:      meta,
 		RetryAfterSec: e.RetryAfterSec,
