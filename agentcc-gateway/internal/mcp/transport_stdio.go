@@ -332,7 +332,7 @@ func (t *StdioTransport) shutdown() {
 	p := t.proc
 	p.Stdin().Close()
 	t.pendMu.Lock()
-	alreadyDead := t.deadErr != nil && t.deadErr != errStdioTransportClosed
+	alreadyDead := t.deadErr != nil && t.deadErr != errStdioTransportClosed && !errors.Is(t.deadErr, ErrUpstreamMessageTooLarge)
 	t.pendMu.Unlock()
 	grace := t.opts.grace
 	if alreadyDead {

@@ -22,7 +22,7 @@ func TestSIGTERMDuringStdioStartup(t *testing.T) {
 	if err := os.WriteFile(config, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGatewayMainFixture$", "--", config)
 	if err := cmd.Start(); err != nil {
