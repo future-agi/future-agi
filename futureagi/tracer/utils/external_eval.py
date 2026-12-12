@@ -411,7 +411,8 @@ def run_external_eval_config(config_id):
         _execute_evaluation_on_external_platform(config)
 
         config.status = StatusChoices.COMPLETED
-        config.save(update_fields=["status", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(update_fields=["status", "credentials", "updated_at"])
         logger.info(f"Successfully processed external eval config: {config.id}")
 
     except Exception as e:
@@ -420,7 +421,10 @@ def run_external_eval_config(config_id):
         logger.exception(f"Failed to process external eval config {config.id}: {e}")
         config.status = StatusChoices.FAILED
         config.error_message = jev_error_message(e) or str(e)
-        config.save(update_fields=["status", "error_message", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(
+            update_fields=["status", "error_message", "credentials", "updated_at"]
+        )
 
 
 def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):

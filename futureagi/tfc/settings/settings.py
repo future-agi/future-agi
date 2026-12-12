@@ -290,6 +290,7 @@ INSTALLED_APPS = [
     "tfc.deployment_telemetry",
     "tfc.licensing",
     "tfc.capabilities",
+    "omega_rollout.apps.OmegaRolloutConfig",
     # gRPC framework
     "django_socio_grpc",
     # "djstripe"
@@ -626,8 +627,11 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ("accounts.authentication.APIKeyAuthentication",),
     "DEFAULT_RENDERER_CLASSES": ("rest_framework.renderers.JSONRenderer",),
     "DEFAULT_PARSER_CLASSES": (
-        "rest_framework.parsers.JSONParser",
+        "tfc.utils.drf_hardening.SafeJSONParser",
         "rest_framework.parsers.MultiPartParser",
+    ),
+    "DEFAULT_CONTENT_NEGOTIATION_CLASS": (
+        "tfc.utils.drf_hardening.BoundedContentNegotiation"
     ),
     "DEFAULT_PAGINATION_CLASS": "tfc.utils.pagination.ExtendedPageNumberPagination",
     "PAGE_SIZE": 10,  # Number of objects per page.
@@ -2333,8 +2337,14 @@ FAILED_ATTEMPTS_TIMEOUT = 3600  # 1 hour in seconds
 MAX_LOGIN_ATTEMPTS_PER_HOUR = 10  # Rate limiting per IP
 IP_BLOCK_DURATION = 3600  # 1 hour in seconds
 
-DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
-FILE_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
+# Bounded in-memory upload limits to prevent unauthenticated memory DoS.
+# Larger multipart file uploads stream to TemporaryFileUploadHandler on disk.
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv("DJANGO_DATA_UPLOAD_MAX_MEMORY_SIZE", str(10 * 1024 * 1024))
+)  # 10 MiB default
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(
+    os.getenv("DJANGO_FILE_UPLOAD_MAX_MEMORY_SIZE", str(25 * 1024 * 1024))
+)  # 25 MiB default
 # The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
 # A folder upload sends one `paths` field per file plus `name`, so the field
@@ -2373,6 +2383,7 @@ def _normalize_webauthn_origin(raw_url: str) -> str:
 def _resolve_webauthn_settings():
     primary_raw = (
         os.getenv("WEBAUTHN_ORIGIN", "").strip()
+        or os.getenv("FRONTEND_BASE_URL", "").strip()
         or os.getenv("FRONTEND_URL", "").strip()
         or os.getenv("APP_URL", "").strip()
         or "http://localhost:3000"
@@ -2385,6 +2396,7 @@ def _resolve_webauthn_settings():
     allowed: list[str] = []
     for candidate in [
         primary_origin,
+        _normalize_webauthn_origin(os.getenv("FRONTEND_BASE_URL", "")),
         _normalize_webauthn_origin(os.getenv("FRONTEND_URL", "")),
         _normalize_webauthn_origin(os.getenv("APP_URL", "")),
         *(

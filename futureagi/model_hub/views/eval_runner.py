@@ -1562,7 +1562,7 @@ class EvaluationRunner:
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=credits,
+                            amount=1,
                             properties={
                                 "source": self.source,
                                 "source_id": str(
@@ -1573,6 +1573,9 @@ class EvaluationRunner:
                                         else ""
                                     )
                                 ),
+                                "unit": "check" if _is_code_eval else "run",
+                                "count_is_runs": True,
+                                "legacy_credits": str(credits),
                                 "raw_cost_usd": str(actual_cost),
                                 **token_usage_properties(_token_usage),
                             },
