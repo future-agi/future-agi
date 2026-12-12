@@ -109,6 +109,7 @@ TRANSCRIPT_STATE_MISSING = (
 )
 ROW_UNAVAILABLE = "The row or its dataset was deleted."
 READ_LATER = "Read when drafted."
+READ_ON_OPEN = "Open the case to read its source."
 # A blocked case whose source a later import of the environment brought in again:
 # that import's case is the one to draft now.
 RETRIED_LATER = "Retried in a later import."
@@ -966,6 +967,27 @@ def redacted_texts(texts: list[str]) -> list[str]:
     return [redact(text, hits) for text, hits in zip(texts, found, strict=True)]
 
 
+def _batch_read_cases(
+    cases: list[EvidenceImportCase],
+) -> tuple[list[EvidenceImportCase], set[str]]:
+    """Read cases limited to at most DRAFT_BATCH unique sources, and the
+    source ids left unread for this bundle because they fall past that cap."""
+    picked: list[EvidenceImportCase] = []
+    loaded_ids: set[str] = set()
+    deferred_ids: set[str] = set()
+    for case in cases:
+        if case.parts is None or case.status == EvidenceImportCase.Status.UNAVAILABLE:
+            continue
+        if case.source_id in loaded_ids:
+            picked.append(case)
+        elif len(loaded_ids) < DRAFT_BATCH:
+            loaded_ids.add(case.source_id)
+            picked.append(case)
+        else:
+            deferred_ids.add(case.source_id)
+    return picked, deferred_ids
+
+
 def import_bundle(
     evidence_import: EvidenceImport,
     evidence: dict[str, SourceEvidence] | None = None,
@@ -991,17 +1013,34 @@ def import_bundle(
         traces=traces,
     )
     also, repeated = _provenance(cases)
+    deferred_ids: set[str] = set()
+    current: dict[str, SourceEvidence | None]
     if evidence is None:
         # A source not read yet is read when its batch drafts, never here.
-        evidence = current_evidence(
-            evidence_import, [case for case in cases if case.parts is not None]
-        )
-    # A source the import found nothing for stays unavailable: it was frozen so.
-    current = {
-        case.source_id: evidence.get(case.source_id)
-        for case in cases
-        if case.status != EvidenceImportCase.Status.UNAVAILABLE
-    }
+        # At most one batch of unique sources is read per bundle so large
+        # imports stay within MAX_IMPORT_CHARS.
+        batch, deferred_ids = _batch_read_cases(cases)
+        evidence = {}
+        if batch:
+            evidence = current_evidence(evidence_import, batch)
+        current = {case.source_id: evidence.get(case.source_id) for case in batch}
+    else:
+        # A source the import found nothing for stays unavailable: it was frozen so.
+        # Cap at DRAFT_BATCH unique sources so redaction stays within MAX_IMPORT_CHARS.
+        current = {}
+        for case in cases:
+            if (
+                case.status == EvidenceImportCase.Status.UNAVAILABLE
+                or case.source_id in current
+            ):
+                continue
+            found = evidence.get(case.source_id)
+            if found is None:
+                continue
+            if len(current) < DRAFT_BATCH:
+                current[case.source_id] = found
+            else:
+                deferred_ids.add(case.source_id)
     transcript = is_transcript(evidence_import)
     return ImportBundle(
         id=evidence_import.id,
@@ -1027,6 +1066,7 @@ def import_bundle(
                 duplicate_of=(
                     repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
                 ),
+                deferred=case.parts is not None and case.source_id in deferred_ids,
             )
             for case in cases
         ),
@@ -1543,13 +1583,43 @@ def _case(
     name: str = "",
     also_from: int = 0,
     duplicate_of: DuplicateOf | None = None,
+    deferred: bool = False,
 ) -> CaseBundle:
     """One case as the review shows it; ``stored`` is a transcript case's text and
     ``name`` what any other case is called (blank for an Observe source).
-    ``also_from`` and ``duplicate_of`` are its other sources (``_provenance``)."""
+    ``also_from`` and ``duplicate_of`` are its other sources (``_provenance``).
+    ``deferred`` is True when a read source was skipped to keep the bundle within
+    one batch."""
     row = source_kind == EvidenceImport.SourceKind.DATASET
     unread = case.parts is None and stored is None
     if evidence is None:
+        if deferred and not unread:
+            return CaseBundle(
+                id=case.id,
+                source_id=case.source_id,
+                name=name,
+                status=case.status,
+                reason=case.reason,
+                source_available=True,
+                scenario_key=case.scenario_key,
+                scenario_name=case.scenario_name,
+                new_checks=_new_checks(case),
+                changed_since_import=None,
+                trace_ids=(),
+                started_at=None,
+                ended_at=None,
+                transcript=TranscriptPart(status="missing", reason=READ_ON_OPEN),
+                tool_calls=ToolCallsPart(status="missing", reason=READ_ON_OPEN),
+                tool_inputs=EvidencePart(status="missing", reason=READ_ON_OPEN),
+                tool_outputs=EvidencePart(status="missing", reason=READ_ON_OPEN),
+                starting_state=EvidencePart(status="missing", reason=STATE_MISSING),
+                labels=LabelsPart(status="missing", reason=READ_ON_OPEN),
+                expected_outcome=ExpectedOutcomePart(
+                    status="missing", reason=READ_ON_OPEN
+                ),
+                also_from=also_from,
+                duplicate_of=duplicate_of,
+            )
         # A drafted, blocked or added case keeps what became of it; only one
         # still waiting reads as unavailable. Its evidence is gone either way.
         # One not read yet is read when its batch drafts.
@@ -1761,6 +1831,32 @@ def _import_kind(evidence_import: EvidenceImport) -> ImportKind:
     return cast(ImportKind, evidence_import.source_kind)
 
 
+def _source_texts(source: SourceEvidence) -> list[tuple[str, int, str, str]]:
+    """Every text a source carries, as (part, index, field, text)."""
+    values: list[tuple[str, int, str, str]] = [
+        ("transcript", i, "text", t.text) for i, t in enumerate(source.turns)
+    ]
+    for i, call in enumerate(source.tool_calls or ()):
+        values += [
+            ("tool_calls", i, field, text)
+            for field, text in (
+                ("name", call.name),
+                ("input", call.input),
+                ("output", call.output),
+                ("error", call.error),
+            )
+        ]
+    for i, label in enumerate(source.labels):
+        values += [
+            ("labels", i, "name", label.name),
+            ("labels", i, "value", _label_text(label.value)),
+            ("labels", i, "notes", label.notes),
+        ]
+    if source.expected:
+        values.append(("expected_outcome", 0, "text", source.expected))
+    return values
+
+
 def _texts(
     cases: list[EvidenceImportCase], evidence: Mapping[str, SourceEvidence | None]
 ) -> list[tuple[EvidenceImportCase, str, int, str, str]]:
@@ -1771,26 +1867,9 @@ def _texts(
         if source is None:
             continue
         values += [
-            (case, "transcript", i, "text", t.text) for i, t in enumerate(source.turns)
+            (case, part, index, field, text)
+            for part, index, field, text in _source_texts(source)
         ]
-        for i, call in enumerate(source.tool_calls or ()):
-            values += [
-                (case, "tool_calls", i, field, text)
-                for field, text in (
-                    ("name", call.name),
-                    ("input", call.input),
-                    ("output", call.output),
-                    ("error", call.error),
-                )
-            ]
-        for i, label in enumerate(source.labels):
-            values += [
-                (case, "labels", i, "name", label.name),
-                (case, "labels", i, "value", _label_text(label.value)),
-                (case, "labels", i, "notes", label.notes),
-            ]
-        if source.expected:
-            values.append((case, "expected_outcome", 0, "text", source.expected))
     return values
 
 
@@ -1811,12 +1890,44 @@ def _analysed(
     return found, "presidio", ""
 
 
+def _analysed_sources(
+    cases: list[EvidenceImportCase], evidence: Mapping[str, SourceEvidence | None]
+) -> tuple[
+    dict[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    RedactionMethod,
+    str,
+]:
+    """Each unique source's texts analysed once, keyed by
+    (source_id, part, index, field). Variants share a ``source_id``, so
+    deduplicating keeps redaction within one pass per unique source."""
+    unique: list[tuple[str, str, int, str, str]] = []
+    seen: set[str] = set()
+    for case in cases:
+        if case.source_id in seen:
+            continue
+        source = evidence.get(case.source_id)
+        if source is None:
+            continue
+        seen.add(case.source_id)
+        unique += [
+            (case.source_id, part, index, field, text)
+            for part, index, field, text in _source_texts(source)
+        ]
+    found, method, reason = _analysed([text for *_, text in unique])
+    by_slot = {
+        (source_id, part, index, field): (text, hits)
+        for (source_id, part, index, field, text), hits in zip(
+            unique, found, strict=True
+        )
+    }
+    return by_slot, method, reason
+
+
 def _redaction(
     cases: list[EvidenceImportCase], evidence: dict[str, SourceEvidence | None]
 ) -> Redaction:
     """What redaction would replace in every text the bundle carries."""
-    values = _texts(cases, evidence)
-    found, method, reason = _analysed([text for *_, text in values])
+    by_slot, method, reason = _analysed_sources(cases, evidence)
     findings = [
         RedactionFinding(
             case_id=case.id,
@@ -1829,8 +1940,8 @@ def _redaction(
             value=finding.value,
             replacement=finding.replacement,
         )
-        for (case, part, index, field, _), hits in zip(values, found, strict=True)
-        for finding in hits
+        for case, part, index, field, _ in _texts(cases, evidence)
+        for finding in by_slot[(case.source_id, part, index, field)][1]
     ]
     return Redaction(
         method=method,
@@ -1858,22 +1969,17 @@ def evidence_document(
     ]
     if evidence is None:
         evidence = current_evidence(evidence_import, cases)
-    values = _texts(cases, evidence)
     if is_transcript(evidence_import):
         # Redacted when it was stored.
         reason = StoredRedaction.model_validate(evidence_import.redaction).reason
         redacted = {
-            (case.id, part, index, field): text
-            for case, part, index, field, text in values
+            (source_id, part, index, field): text
+            for source_id, source in evidence.items()
+            for part, index, field, text in _source_texts(source)
         }
     else:
-        found, _method, reason = _analysed([text for *_, text in values])
-        redacted = {
-            (case.id, part, index, field): redact(text, hits)
-            for (case, part, index, field, text), hits in zip(
-                values, found, strict=True
-            )
-        }
+        by_slot, _method, reason = _analysed_sources(cases, evidence)
+        redacted = {slot: redact(text, hits) for slot, (text, hits) in by_slot.items()}
     lines = _document_head(evidence_import, reason)
     for case in cases:
         source = evidence.get(case.source_id)
@@ -1887,26 +1993,27 @@ def evidence_document(
         for i, turn in enumerate(source.turns):
             lines += _wrapped(
                 f"[turn {i + 1}] {turn.role}",
-                redacted[(case.id, "transcript", i, "text")],
+                redacted[(case.source_id, "transcript", i, "text")],
             )
         lines.append(f"-- tool calls: {_tools(source).tool_calls.status}")
         for i, call in enumerate(source.tool_calls or ()):
+            call_name = redacted[(case.source_id, "tool_calls", i, "name")]
             lines.append(
-                f"[call {i + 1}] {redacted[(case.id, 'tool_calls', i, 'name')]} "
-                f"at {call.at.isoformat()}" + (" FAILED" if call.failed else "")
+                f"[call {i + 1}] {call_name} at {call.at.isoformat()}"
+                + (" FAILED" if call.failed else "")
             )
             for field in ("input", "output", "error"):
-                text = redacted[(case.id, "tool_calls", i, field)]
+                text = redacted[(case.source_id, "tool_calls", i, field)]
                 if text:
                     lines += _wrapped(f"[call {i + 1}] {field}", text)
         lines.append(f"-- labels: {_labels(source).status}")
         for i, label in enumerate(source.labels):
-            name = redacted[(case.id, "labels", i, "name")]
+            name = redacted[(case.source_id, "labels", i, "name")]
             lines += _wrapped(
                 f"[label {i + 1}] {name} on the {label.target}",
-                redacted[(case.id, "labels", i, "value")],
+                redacted[(case.source_id, "labels", i, "value")],
             )
-            notes = redacted[(case.id, "labels", i, "notes")]
+            notes = redacted[(case.source_id, "labels", i, "notes")]
             if notes:
                 lines += _wrapped(f"[label {i + 1}] notes", notes)
         if is_dataset(evidence_import):
@@ -1914,7 +2021,7 @@ def evidence_document(
             if source.expected:
                 lines += _wrapped(
                     "[expected outcome]",
-                    redacted[(case.id, "expected_outcome", 0, "text")],
+                    redacted[(case.source_id, "expected_outcome", 0, "text")],
                 )
     return "\n".join(lines) + "\n"
 
