@@ -1383,7 +1383,8 @@ def upload_file_to_s3(
                     )
                 )
 
-        # Generate and return the public URL of the uploaded file
+        # Return the object URL of the uploaded file; models and users read
+        # knowledge base files through signed links or the download route.
         url = get_object_url(bucket_name, object_key)
         return url
 
