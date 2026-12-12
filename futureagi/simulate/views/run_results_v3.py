@@ -1872,6 +1872,7 @@ def _csv_rows(
         "trials_passed",
         "trials_scored",
         "trials_total",
+        "started_at",
         "scenario_details",
         "goal",
         "ideal_outcome",
@@ -1909,6 +1910,7 @@ def _csv_rows(
             )
             sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
         rollup = rollups.get(str(row["id"]))
+        started_at = row.get("started_at")
         yield writer.writerow(
             [
                 _escape_csv_cell(value)
@@ -1920,6 +1922,8 @@ def _csv_rows(
                     rollup["trials_passed"] if rollup else None,
                     rollup["trials_scored"] if rollup else None,
                     rollup["trials_total"] if rollup else None,
+                    # Explicit ISO text; str(datetime) uses a space separator.
+                    started_at.isoformat() if started_at else None,
                     row["scenario_details"],
                     row["goal"],
                     row["ideal_outcome"],
