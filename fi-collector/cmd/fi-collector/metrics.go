@@ -94,6 +94,8 @@ func writePIIMetrics(w io.Writer, p server.PIIScrubStats) {
 	}
 	counter("scrubbed_spans", "Accepted spans scanned for redaction.", p.ScrubbedSpans)
 	counter("dropped_spans", "Spans reported through partial success for an unresolved project setting.", p.DroppedSpans)
+	counter("dropped_metadata", "Flattened metadata entries omitted at the map rename limit.", p.DroppedMetadata)
+	counter("dropped_identities", "End-user identities omitted at the map rename limit, for a structured ID refused under a project key, or for disagreeing user.id.type values.", p.DroppedIdentities)
 	counter("unscannable_values", "Values masked because they could not be scanned.", p.UnscannableValues)
 	const masks = "fi_collector_pii_masked_values_total"
 	_, _ = io.WriteString(w, "# HELP "+masks+" Unscannable values in accepted requests by reason.\n# TYPE "+masks+" counter\n")
@@ -126,6 +128,8 @@ func writePIIProjectMetrics(w io.Writer, projects map[string]server.PIIScrubProj
 	}
 	counter("scrubbed_spans", "Accepted spans scanned for redaction by project.", func(p server.PIIScrubProjectStats) int64 { return p.ScrubbedSpans })
 	counter("dropped_spans", "Spans rejected through partial success by project.", func(p server.PIIScrubProjectStats) int64 { return p.DroppedSpans })
+	counter("dropped_metadata", "Flattened metadata entries omitted at the map rename limit by project.", func(p server.PIIScrubProjectStats) int64 { return p.DroppedMetadata })
+	counter("dropped_identities", "End-user identities omitted at the map rename limit, for a structured ID refused under a project key, or for disagreeing user.id.type values by project.", func(p server.PIIScrubProjectStats) int64 { return p.DroppedIdentities })
 	counter("unscannable_values", "Values masked because scanning failed by project.", func(p server.PIIScrubProjectStats) int64 { return p.UnscannableValues })
 	counter("stale_redacts", "Decisions to redact an aged off reading by project.", func(p server.PIIScrubProjectStats) int64 { return p.StaleRedacts })
 	counter("grace_passes", "Decisions to pass within the failed-read grace interval by project.", func(p server.PIIScrubProjectStats) int64 { return p.GracePasses })

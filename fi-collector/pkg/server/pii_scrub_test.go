@@ -38,6 +38,8 @@ const piiSecret = "sk-live-abcdefghij0123456789XY"
 const (
 	piiOnProject      = "aaaaaaaa-0000-4000-8000-000000000001"
 	piiOffProject     = "aaaaaaaa-0000-4000-8000-000000000002"
+	piiSecondProject  = "aaaaaaaa-0000-4000-8000-000000000005"
+	piiNoKeyProject   = "aaaaaaaa-0000-4000-8000-000000000006"
 	piiUnknownProject = "aaaaaaaa-0000-4000-8000-000000000003"
 	piiDeletedProject = "aaaaaaaa-0000-4000-8000-000000000004"
 )
@@ -68,6 +70,10 @@ func (r *piiTestResolver) GetOrCreateProject(_ context.Context, _, _, name, _ st
 		return piiOnProject, nil
 	case "pii-off":
 		return piiOffProject, nil
+	case "pii-second":
+		return piiSecondProject, nil
+	case "pii-no-key":
+		return piiNoKeyProject, nil
 	case "pii-unknown":
 		return piiUnknownProject, nil
 	case "pii-deleted":
@@ -84,7 +90,7 @@ func (r *piiTestResolver) ReadProjectPIIRedaction(_ context.Context, ids []strin
 	out := make(map[string]auth.PIIRead, len(ids))
 	for _, id := range ids {
 		switch id {
-		case piiOnProject:
+		case piiOnProject, piiSecondProject, piiNoKeyProject:
 			out[id] = auth.PIIRead{Enabled: true, Known: true}
 		case piiOffProject:
 			out[id] = auth.PIIRead{Known: true}
@@ -1432,6 +1438,42 @@ func piiCheckBudgetExport(t *testing.T, s *Server, resp ptraceotlp.ExportRespons
 	}
 	if event, _ := rows[1]["span_events"].(string); !strings.Contains(event, "new clean text") {
 		t.Fatal("uncached clean event value was not retained after exhaustion")
+	}
+}
+
+func TestPIILargeAttributeMapDropsOnlyChangedMetadataNames(t *testing.T) {
+	var logs bytes.Buffer
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	td := piiTraces("pii-on", "pii-second")
+	attrs := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr("user.metadata.first@example.org", "first-omitted-value")
+	attrs.PutStr("user.metadata.note", "reader@example.org")
+	for i := 0; attrs.Len() < 4096; i++ {
+		attrs.PutStr("label."+strconv.Itoa(i), "kept")
+	}
+	attrs.PutStr("user.metadata.last@example.org", "last-omitted-value")
+	const ct = "application/x-protobuf"
+	resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+	rows := piiRows(s)
+	if resp.PartialSuccess().RejectedSpans() != 0 || len(rows[piiOnProject]) != 1 || len(rows[piiSecondProject]) != 1 {
+		t.Fatal("a metadata rename must not reject either project's span")
+	}
+	stored, _ := rows[piiOnProject][0]["attrs_string"].(map[string]string)
+	if stored["label.0"] != "kept" || stored["user.metadata.note"] != "<EMAIL_ADDRESS>" {
+		t.Error("unchanged names must retain their scrubbed values")
+	}
+	for key, value := range stored {
+		if (strings.HasPrefix(key, "user.metadata.") && key != "user.metadata.note") || strings.Contains(value, "omitted-value") {
+			t.Fatal("stored an entry that needed a rename")
+		}
+	}
+	log := logs.String()
+	if !strings.Contains(log, "event=pii_metadata_name_limit dropped_entries=2") || strings.Contains(log, "@example.org") || strings.Contains(log, "omitted-value") {
+		t.Error("expected a counted metadata drop log without attribute names or values")
+	}
+	// The count is also kept in the scrub stats, not only in a sampled log.
+	if got := s.PIIScrubProjectStats(piiOnProject).DroppedMetadata; got != 2 || s.PIIScrubStats().DroppedMetadata != 2 {
+		t.Errorf("dropped metadata stats = %d, want 2", got)
 	}
 }
 

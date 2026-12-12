@@ -51,7 +51,9 @@ func TestIsContentKey(t *testing.T) {
 		{"openinference.span.kind", false},
 		{"user.id", false},
 		{"session.id", false},
-		{"user.metadata", false},
+		{"user.metadata", true},
+		{"User.Metadata.Contact.Name", true},
+		{"user.metadata_extra", false},
 		{"fi.project_id", false},
 		{"", false},
 

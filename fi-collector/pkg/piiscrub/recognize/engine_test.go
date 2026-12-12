@@ -165,7 +165,7 @@ func TestCandidateCollectionStopsAtLimit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			visits := 0
-			found, ok := collectCandidates(strings.Repeat(tc.field, 8*tc.limit), func() bool {
+			found, ok := contentScan.collectCandidates(strings.Repeat(tc.field, 8*tc.limit), func() bool {
 				visits++
 				return visits <= tc.limit
 			})

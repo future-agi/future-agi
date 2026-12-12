@@ -94,3 +94,23 @@ func TestLenientNetloc(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactMetadataNameEndsAddressAtSegment(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"alice@example.com.is_primary", "<EMAIL_ADDRESS>.is_primary"},
+		{"alice@example.co.uk.is_primary", "<EMAIL_ADDRESS>.is_primary"},
+		{"alice@mail.corp-zz.is_primary", "<EMAIL_ADDRESS>_primary"},
+		{"alice@mail.corp-zz", "<EMAIL_ADDRESS>"},
+		{"a@x.com.b@y.co.uk.flag", "<EMAIL_ADDRESS>.<EMAIL_ADDRESS>.flag"},
+		{"app.version", "app.version"},
+	} {
+		got, limit := new(FindingBudget).RedactMetadataName(tc.text)
+		if limit != WithinLimits || got != tc.want {
+			t.Errorf("RedactMetadataName(%q) = %q, want %q", tc.text, got, tc.want)
+		}
+		// Content keeps the whole-candidate rule for the same text.
+		if content, _ := new(FindingBudget).Redact(tc.text); content != tc.text {
+			t.Errorf("Redact(%q) = %q, want it unchanged", tc.text, content)
+		}
+	}
+}

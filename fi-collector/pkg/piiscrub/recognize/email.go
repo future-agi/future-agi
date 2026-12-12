@@ -3,6 +3,7 @@ package recognize
 import (
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize/suffixlist"
 )
@@ -60,6 +61,47 @@ func emailHasDomain(match string) bool {
 	labels := strings.Split(fullStops.Replace(lenientNetloc(match)), ".")
 	i := suffixlist.SuffixStart(labels)
 	return i > 0 && i < len(labels) && labels[i-1] != ""
+}
+
+// metadataEmailEnd bounds an address that emailHasDomain rejects as a whole
+// in a flattened metadata name, such as "<address>.is_primary", where later
+// name segments read as domain labels. start and end bound the email
+// pattern's match in w. The address ends at the longest domain prefix that
+// ends in a listed suffix and is followed by a '.' segment boundary. With no
+// such prefix (an unlisted suffix), it runs to the first rune that cannot
+// appear in a domain label, so a miss redacts more, not less. The suffixes
+// come from the embedded snapshot, never a network lookup. One suffix check
+// per label keeps this linear in the length of the match.
+func metadataEmailEnd(w string, start, end int) int {
+	at := start + strings.IndexByte(w[start:end], '@') + 1
+	domain := w[at:end]
+	var labels []string
+	var dots []int // offset in domain of the '.' after each label but the last
+	for rest, off := domain, 0; ; {
+		i := strings.IndexByte(rest, '.')
+		if i < 0 {
+			labels = append(labels, rest)
+			break
+		}
+		labels = append(labels, rest[:i])
+		dots = append(dots, off+i)
+		rest, off = rest[i+1:], off+i+1
+	}
+	// The whole domain was already rejected; try each shorter prefix.
+	for n := len(labels) - 1; n >= 2; n-- {
+		if i := suffixlist.SuffixStart(labels[:n]); i > 0 && i < n && labels[i-1] != "" {
+			return at + dots[n-1]
+		}
+	}
+	for i, r := range domain {
+		if r != '.' && r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.Is(unicode.M, r) {
+			if i == 0 {
+				break // nothing of the domain would be covered: keep the whole match
+			}
+			return at + i
+		}
+	}
+	return end
 }
 
 // fullStops maps the ideographic and fullwidth full stops tldextract accepts

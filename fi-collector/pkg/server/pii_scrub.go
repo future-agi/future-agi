@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,7 +50,57 @@ func ParsePIIScrubMode(v string) (PIIScrubMode, error) {
 
 // PIIScrubConfig controls redaction for authenticated requests.
 type PIIScrubConfig struct {
-	Mode PIIScrubMode
+	Mode   PIIScrubMode
+	IDKeys piiscrub.IDTokenKeySource // optional; missing keys produce plain entity tokens
+}
+
+// ErrIDTokenSecretRequired is the fixed startup refusal for a deployment that
+// requires signed ID tokens. It names the settings, never a value.
+var ErrIDTokenSecretRequired = errors.New("ID_TOKEN_SECRET is empty but FI_REQUIRE_ID_TOKEN_SECRET=true; the collector will not start without it")
+
+// parseRequireIDTokenSecret reads FI_REQUIRE_ID_TOKEN_SECRET. Unset means
+// false, so self-hosted collectors keep plain tokens. An unrecognised value
+// is an error, never false.
+func parseRequireIDTokenSecret(v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	}
+	return false, errors.New("FI_REQUIRE_ID_TOKEN_SECRET must be true or false")
+}
+
+// StartupPIIScrubOption reads the scrub settings and logs the effective mode.
+// An empty ID_TOKEN_SECRET selects plain tokens with one warning, unless
+// FI_REQUIRE_ID_TOKEN_SECRET=true, which makes it a startup error.
+func StartupPIIScrubOption(log *slog.Logger, authEnabled bool, getenv func(string) string) (Option, error) {
+	mode, err := ParsePIIScrubMode(getenv("FI_PII_SCRUB"))
+	if err != nil {
+		return Option{}, err
+	}
+	require, err := parseRequireIDTokenSecret(getenv("FI_REQUIRE_ID_TOKEN_SECRET"))
+	if err != nil {
+		return Option{}, err
+	}
+	cfg := PIIScrubConfig{Mode: mode, IDKeys: piiscrub.NewIDTokenKeySource(getenv("ID_TOKEN_SECRET"))}
+	if cfg.IDKeys == nil {
+		if require {
+			return Option{}, ErrIDTokenSecretRequired
+		}
+		log.Warn("ID_TOKEN_SECRET is empty; ID redaction uses plain entity tokens")
+	}
+	switch {
+	case !authEnabled:
+		cfg.Mode = PIIScrubOff
+		log.Warn("PII scrub is off (authentication disabled)", "pii_scrub", cfg.Mode.String())
+	case cfg.Mode == PIIScrubOff:
+		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
+			"pii_scrub", cfg.Mode.String())
+	default:
+		log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
+	}
+	return WithPIIScrub(cfg), nil
 }
 
 // WithPIIScrub sets the server's PII scrub configuration.
@@ -276,7 +327,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		id := ids[i]
 		c := caches[id]
 		if c == nil {
-			c = piiscrub.NewCacheWithBudget(budget)
+			c = piiscrub.NewProjectCache(budget, id, s.pii.cfg.IDKeys)
 			caches[id] = c
 		}
 		st, err := walk(resources.At(i), c)
@@ -284,6 +335,8 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 			return rejectPIIScrub
 		}
 		d := out.project(id)
+		d.DroppedMetadata += int64(st.DroppedMetadata)
+		d.DroppedIdentities += int64(st.DroppedIdentities)
 		d.ScrubbedSpans += int64(st.Spans)
 		d.UnscannableValues += int64(st.Unscannable)
 		if groups[id]--; groups[id] == 0 {
@@ -356,6 +409,8 @@ type PIIScrubStats struct {
 type PIIScrubProjectStats struct {
 	ScrubbedSpans     int64 `json:"scrubbed_spans"`
 	DroppedSpans      int64 `json:"dropped_spans"`
+	DroppedMetadata   int64 `json:"dropped_metadata"`
+	DroppedIdentities int64 `json:"dropped_identities"`
 	UnscannableValues int64 `json:"unscannable_values"`
 	BudgetMasks       int64 `json:"budget_masks"`
 	ValueCapMasks     int64 `json:"value_cap_masks"`
@@ -367,6 +422,8 @@ type PIIScrubProjectStats struct {
 func (p *PIIScrubProjectStats) add(d *PIIScrubProjectStats) {
 	p.ScrubbedSpans += d.ScrubbedSpans
 	p.DroppedSpans += d.DroppedSpans
+	p.DroppedMetadata += d.DroppedMetadata
+	p.DroppedIdentities += d.DroppedIdentities
 	p.UnscannableValues += d.UnscannableValues
 	p.BudgetMasks += d.BudgetMasks
 	p.ValueCapMasks += d.ValueCapMasks
@@ -406,7 +463,7 @@ func (s *Server) recordPIIOutcome(o piiOutcome) bool {
 	if len(o.projects) == 0 {
 		return false
 	}
-	var budget, valueCap int64
+	var budget, valueCap, droppedMetadata int64
 	p := &s.pii.stats
 	p.mu.Lock()
 	for id, d := range o.projects {
@@ -414,8 +471,13 @@ func (s *Server) recordPIIOutcome(o piiOutcome) bool {
 		p.totals.add(d)
 		budget += d.BudgetMasks
 		valueCap += d.ValueCapMasks
+		droppedMetadata += d.DroppedMetadata
 	}
 	p.mu.Unlock()
+	const dropEvent = "pii_metadata_name_limit"
+	if droppedMetadata > 0 && s.log != nil && s.refusalLog.Allow(dropEvent, time.Now()) {
+		s.log.Warn("omitted metadata entries from large attribute maps", "event", dropEvent, "dropped_entries", droppedMetadata)
+	}
 	if budget == 0 && valueCap == 0 {
 		return false
 	}

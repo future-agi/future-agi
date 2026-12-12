@@ -1,9 +1,11 @@
 package piiscrub
 
 import (
+	"crypto/sha256"
 	"strings"
 	"testing"
 
+	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
@@ -82,14 +84,12 @@ func TestScrubResourceSpansWalksContentStatusAndEvents(t *testing.T) {
 		for i := 0; i < ss.Spans().Len(); i++ {
 			sp := ss.Spans().At(i)
 			tracesAssertRaw(t, "span name", sp.Name())
-			for _, key := range []string{"input.value", "span.output"} {
+			for _, key := range []string{"input.value", "span.output", "user.id"} {
 				got, _ = sp.Attributes().Get(key)
 				tracesAssertScrubbed(t, "span "+key, got.Str())
 			}
-			for _, key := range []string{"user.id", "gen_ai.request.model"} {
-				got, _ = sp.Attributes().Get(key)
-				tracesAssertRaw(t, "span "+key, got.Str())
-			}
+			got, _ = sp.Attributes().Get("gen_ai.request.model")
+			tracesAssertRaw(t, "span gen_ai.request.model", got.Str())
 			tracesAssertScrubbed(t, "status message", sp.Status().Message())
 			if sp.Status().Code() != ptrace.StatusCodeError {
 				t.Errorf("status code changed: %v", sp.Status().Code())
@@ -214,6 +214,91 @@ func TestScrubResourceSpansLeavesEmptyStatusMessage(t *testing.T) {
 	}
 }
 
+// A flattened metadata name can carry an address followed by more name
+// segments. The address ends at a '.' segment boundary; with no listed
+// suffix there, it runs to the first rune a domain label cannot hold.
+func TestFlattenedMetadataNameEndsEmailAtSegment(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"user.metadata.alice@example.com.is_primary", "user.metadata.<EMAIL_ADDRESS>.is_primary"},
+		{"user.metadata.alice@example.co.uk.is_primary", "user.metadata.<EMAIL_ADDRESS>.is_primary"},
+		{"user.metadata.alice@mail.corp-zz.is_primary", "user.metadata.<EMAIL_ADDRESS>_primary"},
+		{"user.metadata.alice@mail.corp-zz", "user.metadata.<EMAIL_ADDRESS>"},
+		{"user.metadata.app.version", "user.metadata.app.version"},
+	} {
+		for _, keyed := range []bool{false, true} {
+			rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+			attrs := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes()
+			attrs.PutBool(tc.name, true)
+			// The same text as a content value keeps the whole-address rule.
+			value := strings.TrimPrefix(tc.name, "user.metadata.")
+			attrs.PutStr("user.metadata.note", value)
+			c := NewCache()
+			if keyed {
+				// Metadata is content: its names keep plain tokens.
+				c.sign = NewIDTokenSigner(sha256.Sum256([]byte("synthetic project key")))
+			}
+			if _, err := ScrubResourceSpans(rs, c); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := attrs.Get(tc.want)
+			_, kept := attrs.Get(tc.name)
+			if !ok || !got.Bool() || attrs.Len() != 2 || (kept && tc.want != tc.name) {
+				t.Errorf("%s (keyed=%t): want the name %s", tc.name, keyed, tc.want)
+			}
+			if note, _ := attrs.Get("user.metadata.note"); note.Str() != value {
+				t.Errorf("%s: the content value changed to %q", tc.name, note.Str())
+			}
+		}
+	}
+}
+
+// A decoded attribute map can repeat user.id.type. When the occurrences
+// disagree, the span keeps no end-user ID attributes and the drop is counted.
+func TestRepeatedUserIDTypeMustAgree(t *testing.T) {
+	kv := func(k, v string) string { return `{"key":"` + k + `","value":{"stringValue":"` + v + `"}}` }
+	for _, tc := range []struct {
+		name    string
+		types   []string
+		want    string // stored user.id, or "" when the identity is dropped
+		dropped int
+	}{
+		{"declared phone first", []string{"phone", "custom"}, "", 1},
+		{"declared phone last", []string{"custom", "phone"}, "", 1},
+		{"agreeing types", []string{"phone", "phone"}, "<PHONE_NUMBER>", 0},
+	} {
+		attrs := kv("user.id", "14155550100") + "," + kv("user.id.hash", "reader@example.org")
+		for _, typ := range tc.types {
+			attrs += "," + kv("user.id.type", typ)
+		}
+		doc := `{"resourceSpans":[{"scopeSpans":[{"spans":[{"attributes":[` + attrs + `]}]}]}]}`
+		td, err := (&ptrace.JSONUnmarshaler{}).UnmarshalTraces([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rs := td.ResourceSpans().At(0)
+		span := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+		repeats := 0
+		span.Range(func(k string, _ pcommon.Value) bool {
+			if k == "user.id.type" {
+				repeats++
+			}
+			return true
+		})
+		if repeats != len(tc.types) {
+			t.Fatal("the decoder did not keep the repeated key")
+		}
+		st, err := ScrubResourceSpansWithStats(rs, NewCache())
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, hasID := span.Get("user.id")
+		_, hasHash := span.Get("user.id.hash")
+		if st.DroppedIdentities != tc.dropped || hasID != (tc.want != "") || hasHash != (tc.want != "") || (hasID && id.Str() != tc.want) {
+			t.Errorf("%s: dropped %d identities, user.id present=%t", tc.name, st.DroppedIdentities, hasID)
+		}
+	}
+}
+
 func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -239,6 +324,28 @@ func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
 			list.AppendEmpty().SetInt(1_700_000_000_000) // epoch milliseconds
 			list.AppendEmpty().SetInt(42)
 		}, 11},
+		{"end-user ids and content have separate scan results", func(rs ptrace.ResourceSpans, sp ptrace.Span) {
+			rs.Resource().Attributes().PutStr("langfuse.user.id", "hello")
+			sp.Attributes().PutStr("user.id", "hello")
+			sp.Attributes().PutStr("user.metadata", "hello")
+			sp.Attributes().PutInt("user.id.hash", 42)
+		}, 5 + 5 + 2},
+		{"metadata names and ID phone modes", func(rs ptrace.ResourceSpans, sp ptrace.Span) {
+			rs.Resource().Attributes().PutInt("user.id", 12345678)
+			sp.Attributes().PutStr("user.id.type", "phone")
+			sp.Attributes().PutDouble("user.id", 12345678)
+			leaves := sp.Attributes().PutEmptySlice("user.id.hash")
+			leaves.AppendEmpty().SetDouble(87654321) // too short inside a structured ID
+			leaves.AppendEmpty().SetInt(1_700_000_000_000)
+			leaves.AppendEmpty().SetDouble(14155550100)
+			sp.Attributes().PutStr("user.metadata.12345678", "")
+		}, 3*len("12345678") + len("14155550100")},
+		// The walk scans the top-level keys of a user.metadata map as it scans
+		// flattened suffixes, and deeper keys as content.
+		{"nested metadata names", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("user.metadata.ab", "")
+			sp.Attributes().PutEmptyMap("user.metadata").PutEmptyMap("ab").PutStr("cd", "")
+		}, len("ab") + len("cd")},
 		{"call number", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
 			sp.Attributes().PutStr("gen_ai.voice.from_number", "+1 202 555 0142")
 		}, 0},

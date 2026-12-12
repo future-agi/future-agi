@@ -150,6 +150,48 @@ func token(entity string) string {
 	return "<" + entity + ">"
 }
 
+// anonymizeID mirrors _without_overlaps: touching runs stay distinct and
+// the highest score in an overlap wins (earliest start, then end on ties).
+func anonymizeID(text string, found []Finding, sign func(string) string) string {
+	if len(found) == 0 {
+		return text
+	}
+	slices.SortStableFunc(found, func(a, b Finding) int {
+		if a.Start != b.Start {
+			return cmp.Compare(a.Start, b.Start)
+		}
+		return cmp.Compare(a.End, b.End)
+	})
+	var out strings.Builder
+	pos := 0
+	for i := 0; i < len(found); {
+		best := found[i]
+		start, end := best.Start, best.End
+		i++
+		for i < len(found) && found[i].Start < end {
+			f := found[i]
+			end = max(end, f.End)
+			if f.Score > best.Score {
+				best = f
+			}
+			i++
+		}
+		out.WriteString(text[pos:start])
+		label := token(best.Entity)
+		if sign == nil {
+			out.WriteString(label)
+		} else {
+			out.WriteString(label[:len(label)-1])
+			out.WriteByte(':')
+			out.WriteString(sign(text[start:end]))
+			out.WriteByte('>')
+		}
+		pos = end
+	}
+	out.WriteString(text[pos:])
+	return out.String()
+}
+
 // spaceGap implements Python's ^( )+$ including its optional final newline.
 func spaceGap(text string, from, to int) bool {
 	if from >= to {

@@ -374,7 +374,7 @@ func TestScrubValueKeyCollisions(t *testing.T) {
 }
 
 func TestValueRenameKeys(t *testing.T) {
-	if names := valueRenameKeys([]string{"a", "b"}, []string{"a", "b"}); names != nil {
+	if names := valueRenameKeys([]string{"a", "b"}, []string{"a", "b"}, false); names != nil {
 		t.Errorf("no key changed: got %q, want nil", names)
 	}
 	cases := []struct {
@@ -398,7 +398,7 @@ func TestValueRenameKeys(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		got := valueRenameKeys(tc.keys, tc.scanned)
+		got := valueRenameKeys(tc.keys, tc.scanned, false)
 		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
 			t.Errorf("valueRenameKeys(%q, %q) = %q, want %q", tc.keys, tc.scanned, got, tc.want)
 		}

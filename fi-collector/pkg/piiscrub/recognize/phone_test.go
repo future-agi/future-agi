@@ -10,7 +10,7 @@ import (
 func checkPhoneCollectors(t *testing.T, text string, other []Finding) []Finding {
 	t.Helper()
 	want := findPhones(text, append([]Finding(nil), other...))
-	got, ok := collectPhones(text, append([]Finding(nil), other...), func() bool { return true })
+	got, ok := contentScan.collectPhones(text, append([]Finding(nil), other...), func() bool { return true })
 	if !ok || !reflect.DeepEqual(sortedFindings(got), sortedFindings(want)) {
 		t.Fatal("streaming and unbudgeted phone findings differ")
 	}
