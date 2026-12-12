@@ -37,6 +37,35 @@ class AuditAction:
     GATEWAY_KEY_CREATED = "gateway_api_key.created"
     GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
     GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
+    USER_PRIVILEGED_CREATED = "user.privileged_created"
+
+    # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
+    # `action` is a CharField with no DB constraint, so no accounts migration is needed.
+    ROLLOUT_STAGE_CHANGED = "omega_rollout.stage_changed"
+    ROLLOUT_PERCENTAGE_CHANGED = "omega_rollout.percentage_changed"
+    ROLLOUT_KILLED = "omega_rollout.killed"
+    ROLLOUT_RESTORED = "omega_rollout.restored"
+    ROLLOUT_ALLOW_SET = "omega_rollout.allow_set"
+    ROLLOUT_DENY_SET = "omega_rollout.deny_set"
+    ROLLOUT_ACCESS_REMOVED = "omega_rollout.access_removed"
+    ROLLOUT_ACCESS_REQUESTED = "omega_rollout.access_requested"
+    ROLLOUT_INVITED = "omega_rollout.invited"
+    ROLLOUT_REQUEST_DECLINED = "omega_rollout.request_declined"
+    ROLLOUT_ACTIONS = frozenset(
+        {
+            ROLLOUT_STAGE_CHANGED,
+            ROLLOUT_PERCENTAGE_CHANGED,
+            ROLLOUT_KILLED,
+            ROLLOUT_RESTORED,
+            ROLLOUT_ALLOW_SET,
+            ROLLOUT_DENY_SET,
+            ROLLOUT_ACCESS_REMOVED,
+            ROLLOUT_ACCESS_REQUESTED,
+            ROLLOUT_INVITED,
+            ROLLOUT_REQUEST_DECLINED,
+        }
+    )
+>>>>>>> origin/release/2026-12-11
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),

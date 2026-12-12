@@ -92622,6 +92622,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92631,6 +92632,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92640,6 +92642,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92649,6 +92652,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92658,6 +92662,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92667,6 +92672,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92676,6 +92682,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92685,6 +92692,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92694,6 +92702,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92703,6 +92712,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92712,6 +92722,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92721,6 +92732,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92730,6 +92742,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -92739,6 +92752,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
           },
         },
         model_map: {
@@ -92746,6 +92760,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },

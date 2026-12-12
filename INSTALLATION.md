@@ -147,6 +147,29 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py create_u
 
 On Helm: `kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user`.
 
+#### Bootstrap a rollout operator without SQL or `manage.py shell`
+
+Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
+`manage.py shell` is refused by design. Use the audited management commands
+`create_user` and `omega_rollout` instead (no direct SQL needed):
+
+```bash
+# 1. Create an active superuser approver and a staff operator account:
+printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
+  --email approver@example.com --name "Approver" --superuser
+printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
+  --email operator@example.com --name "Operator" --staff
+
+# 2. Grant rollout-operator permission (dual-party audited; --by != --email):
+docker compose exec -T app python manage.py omega_rollout grant-operator \
+  --email operator@example.com --by approver@example.com --reason "initial rollout operator"
+
+# 3. Inspect or change product rollout admission:
+docker compose exec -T app python manage.py omega_rollout status
+docker compose exec -T app python manage.py omega_rollout allow all \
+  --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
+```
+
 ### Reset a password
 
 With [email](#email) configured, "Forgot password" on the sign-in page emails
