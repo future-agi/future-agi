@@ -15,7 +15,8 @@
 #      left out
 #   4. a Real a-b-c marker records BASE's tree, and its run:
 #      - is a pull request from a release/dev-<sha> branch, a dev-to-main
-#        promotion branch (the distributed trials run on pull requests only)
+#        promotion branch, or from a release/vX.Y release line branch (the
+#        distributed trials run on pull requests only)
 #      - every pull request ever opened from that branch, at least one and
 #        fewer than 100 of them, targets main or dev (a pull_request run tests the merge with
 #        its base, and a closed pull request is no longer named by the run)
@@ -64,7 +65,7 @@ id_re='^[1-9][0-9]{0,15}$'
 sha_re='^[0-9a-f]{40}$'
 repo_re='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$'
 release_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
-release_branch_re='^release/dev-[0-9a-f]{7,40}$'
+release_branch_re='^(release/dev-[0-9a-f]{7,40}|release/v[0-9]+\.[0-9]+)$'
 scenario_re='^(forward|restore)$'
 upgrade_name_re='^real-rehearsal-proof-upgrade(-(forward|restore))?$'
 image_re='^docker\.io/futureagi/([a-z0-9-]+):(v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9]+)?)$'
@@ -361,8 +362,10 @@ check_run() {
   [[ $head_sha =~ $sha_re ]] || { reject "run $R has no head commit"; return 1; }
   # Only pull request runs have the distributed trials.
   [[ $event == pull_request ]] || { reject "run $R was not started by a pull request"; return 1; }
-  # Only release/dev-<sha> promotion branches; other branch names, such as
-  # the release-please branch, are reused across releases.
+  # Only release/dev-<sha> promotion branches and release/vX.Y release line
+  # branches; other branch names, such as the release-please branch, are
+  # reused across every release. A release line is reused only by its own
+  # patches, and every pull request from it is still checked below.
   [[ $branch =~ $release_branch_re ]] ||
     { reject "run $R is a pull request from a branch that is not a release branch"; return 1; }
   # A pull_request run executes the merge of its head with its pull
@@ -617,7 +620,7 @@ check_run() {
 
 api "repos/$REPO/actions/artifacts?name=$ABC_ARTIFACT&per_page=100" "$work/abc-artifacts.json" ||
   no "could not list the a-b-c markers"
-# Only markers of pull requests from release/dev-<sha> branches can qualify,
+# Only markers of pull requests from release/dev-<sha> or release/vX.Y branches can qualify,
 # so the window of 10 is spent on those (among the newest 100 markers).
 # check_run checks the run's branch again.
 jq -r --argjson rid "$REPO_ID" --arg name "$ABC_ARTIFACT" '
@@ -625,7 +628,7 @@ jq -r --argjson rid "$REPO_ID" --arg name "$ABC_ARTIFACT" '
     and (.workflow_run | type) == "object"
     and .workflow_run.head_repository_id == $rid
     and ((.workflow_run | has("repository_id") | not) or .workflow_run.repository_id == $rid)
-    and (.workflow_run.head_branch | type == "string" and test("\\Arelease/dev-[0-9a-f]{7,40}\\z")))]
+    and (.workflow_run.head_branch | type == "string" and test("\\A(release/dev-[0-9a-f]{7,40}|release/v[0-9]+\\.[0-9]+)\\z")))]
   | sort_by(.created_at // "") | reverse | .[:10] | .[]
   | "\(.id) \(.workflow_run.id) \(.size_in_bytes | tojson)"
 ' "$work/abc-artifacts.json" > "$work/abc-candidates" 2>/dev/null || no "the a-b-c marker list is not readable"

@@ -1427,14 +1427,34 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+func expandEnvWithDefaults(s string) string {
+	return os.Expand(s, func(expr string) string {
+		if idx := strings.Index(expr, ":-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+2:]
+			if val := os.Getenv(name); val != "" {
+				return val
+			}
+			return fallback
+		}
+		if idx := strings.Index(expr, "-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+1:]
+			if val, ok := os.LookupEnv(name); ok {
+				return val
+			}
+			return fallback
+		}
+		return os.Getenv(expr)
+	})
+}
+
 func loadFromFile(cfg *Config, path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	warnUnreadKeys(data)
-	// Expand ${VAR} and $VAR references from environment variables.
-	expanded := os.ExpandEnv(string(data))
+	// Expand ${VAR}, $VAR, ${VAR:-default}, and ${VAR-default} references from environment variables.
+	expanded := expandEnvWithDefaults(string(data))
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
 		return err

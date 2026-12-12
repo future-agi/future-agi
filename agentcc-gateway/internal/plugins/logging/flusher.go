@@ -196,8 +196,20 @@ func encodeLogs(records []TraceRecord) ([]byte, error) {
 			reqHeaders, _ = json.Marshal(rec.RequestHeaders)
 		}
 		// Extract cost from metadata to promote as top-level field.
+		// Gateway cache hits incur zero upstream cost and record cost_source="cache_hit".
 		var cost float64
-		if costStr, ok := rec.Metadata["cost"]; ok {
+		meta := rec.Metadata
+		if rec.CacheHit {
+			cost = 0
+			if meta == nil || meta["cost_source"] == "" {
+				copied := make(map[string]string, len(meta)+1)
+				for k, v := range meta {
+					copied[k] = v
+				}
+				copied["cost_source"] = "cache_hit"
+				meta = copied
+			}
+		} else if costStr, ok := rec.Metadata["cost"]; ok {
 			cost, _ = strconv.ParseFloat(costStr, 64)
 		}
 		entries[i] = logEntry{
@@ -222,7 +234,7 @@ func encodeLogs(records []TraceRecord) ([]byte, error) {
 			AuthKeyID:          rec.AuthKeyID,
 			UserID:             rec.UserID,
 			SessionID:          rec.SessionID,
-			Metadata:           rec.Metadata,
+			Metadata:           meta,
 			RequestBody:        reqBody,
 			ResponseBody:       respBody,
 			RequestHeaders:     reqHeaders,

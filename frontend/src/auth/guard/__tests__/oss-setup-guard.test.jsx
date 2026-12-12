@@ -1,8 +1,10 @@
+import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import OssSetupGuard from "../oss-setup-guard";
 
 const state = vi.hoisted(() => ({
+  authenticated: false,
   isOSS: true,
   accountExists: false,
   isLoading: false,
@@ -29,6 +31,10 @@ vi.mock("src/components/loading-screen", () => ({
   SplashScreen: () => <div>Loading</div>,
 }));
 
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ authenticated: state.authenticated }),
+}));
+
 vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({
     isOSS: state.isOSS,
@@ -43,6 +49,7 @@ vi.mock("src/sections/oss-first-run/ossFlowState", () => ({
 }));
 
 beforeEach(() => {
+  state.authenticated = false;
   state.isOSS = true;
   state.accountExists = false;
   state.isLoading = false;
@@ -52,6 +59,17 @@ beforeEach(() => {
 });
 
 describe("OssSetupGuard", () => {
+  it("never redirects signed-in users back to /setup", () => {
+    state.authenticated = true;
+    render(
+      <OssSetupGuard>
+        <div>Register Form</div>
+      </OssSetupGuard>,
+    );
+    expect(state.redirectTo).toBeNull();
+    expect(screen.getByText("Register Form")).toBeTruthy();
+  });
+
   it("redirects /register to login on self-hosted installs once an owner exists", () => {
     state.accountExists = true;
     render(
