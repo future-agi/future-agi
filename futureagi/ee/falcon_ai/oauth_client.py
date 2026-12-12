@@ -13,9 +13,11 @@ import secrets
 from datetime import timedelta
 from urllib.parse import urlencode, urlsplit
 
+import httpx
 import structlog
 from django.utils import timezone
 
+from ee.falcon_ai import outbound
 from ee.falcon_ai.credentials import (
     FalconCredentialError,
     decrypt_falcon_token,
@@ -547,17 +549,21 @@ def get_valid_access_token(connector) -> str:
                 access_token = _decode_token(connector.oauth_access_token)
             except FalconCredentialError:
                 raise
-            except Exception as exc:
-                from ee.falcon_ai import outbound
-
+            except (outbound.ResponseTooLarge, outbound.ResponseEncoded) as exc:
                 logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
-                if isinstance(
-                    exc, (outbound.ResponseTooLarge, outbound.ResponseEncoded)
-                ):
-                    raise RuntimeError(
-                        f"OAuth token expired and refresh failed: "
-                        f"{outbound.oauth_failure_message(exc)}"
-                    ) from None
+                raise RuntimeError(
+                    f"OAuth token expired and refresh failed: "
+                    f"{outbound.oauth_failure_message(exc)}"
+                ) from None
+            except (
+                httpx.HTTPError,
+                RuntimeError,
+                ValueError,
+                KeyError,
+                TypeError,
+                OSError,
+            ):
+                logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
                 raise RuntimeError("OAuth token expired and refresh failed") from None
 
     return access_token

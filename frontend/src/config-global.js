@@ -12,14 +12,28 @@ const API_HOST_MAP = {
   "eu.futureagi.com": "https://api-eu.futureagi.com",
 };
 
-function resolveApiHost() {
-  // Runtime > build-time > hostname map > dev default. See frontend/docker-entrypoint.sh.
-  const runtime =
-    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
-  if (runtime.VITE_HOST_API) return runtime.VITE_HOST_API;
-  if (import.meta.env.VITE_HOST_API) return import.meta.env.VITE_HOST_API;
-  return API_HOST_MAP[window.location.hostname] || "http://localhost:8000";
+// A page served from this machine: the dev default API is on it too.
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
+
+export function apiHostFor({ runtime, buildHost, hostname, origin, dev }) {
+  if (runtime?.VITE_HOST_API)
+    return { host: runtime.VITE_HOST_API, missing: false };
+  if (buildHost) return { host: buildHost, missing: false };
+  if (API_HOST_MAP[hostname])
+    return { host: API_HOST_MAP[hostname], missing: false };
+  if (runtime === undefined && !dev && !LOCAL_HOSTNAMES.has(hostname))
+    return { host: origin, missing: true };
+  return { host: "http://localhost:8000", missing: false };
 }
+
+const API = apiHostFor({
+  runtime:
+    typeof window !== "undefined" ? window.__FUTURE_AGI_CONFIG__ : undefined,
+  buildHost: import.meta.env.VITE_HOST_API,
+  hostname: window.location.hostname,
+  origin: window.location.origin,
+  dev: Boolean(import.meta.env.DEV),
+});
 
 function resolveHelpLink() {
   // Runtime > build-time. Empty in OSS images unless the operator sets
@@ -88,7 +102,11 @@ function resolveDeployControlPlane() {
   }
 }
 
-export const HOST_API = resolveApiHost();
+export const HOST_API = API.host;
+/** A Vite dev build (the dev server): its loopback HOST_API is the dev default. */
+export const DEV_BUILD = Boolean(import.meta.env.DEV);
+/** /config.js did not load, so the API address is unknown (see apiHostFor). */
+export const RUNTIME_CONFIG_MISSING = API.missing;
 export const HELP_LINK = resolveHelpLink();
 export const AG_GRID_LICENSE_KEY = resolveAgGridLicenseKey();
 export const OMEGA_DEPLOY_CONTROL_PLANE = resolveDeployControlPlane();
