@@ -425,8 +425,6 @@ def _parse_pyproject(
         data = tomllib.loads(text)
     except (tomllib.TOMLDecodeError, ValueError):
         return [], []
-    if not isinstance(data, dict):
-        return [], []
     project = data.get("project")
     extras: set[str] = set()
     scripts: list[tuple[str, str]] = []

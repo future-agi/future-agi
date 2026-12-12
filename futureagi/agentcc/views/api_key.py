@@ -102,6 +102,7 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 models=data.get("allowed_models"),
                 providers=data.get("allowed_providers"),
                 metadata=data.get("metadata"),
+                metadata_enforcement=data["metadata_enforcement"],
                 organization=org,
             )
 
