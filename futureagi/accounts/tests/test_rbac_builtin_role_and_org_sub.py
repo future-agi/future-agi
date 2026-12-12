@@ -1,7 +1,10 @@
+
 """Unit tests for built-in RBAC role gating, Security Pack CTAs, retention
 data-type normalization, and additional-org subscription provisioning."""
 
 from __future__ import annotations
+
+import pytest
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -195,3 +198,48 @@ def test_create_additional_org_sets_skip_signup_credit_and_enforces_cap_and_rate
         assert len(captured_orgs) == 1
         assert getattr(captured_orgs[0], "_skip_signup_credit", False) is True
         assert getattr(captured_orgs[0], "_created_by_user_id", None) == "user-1"
+
+
+@pytest.mark.django_db
+def test_create_additional_org_provisions_real_subscription_in_db():
+    """Real ORM test: creating an additional org provisions an OrganizationSubscription
+    row without mocking _provision_default_subscription and sets _skip_signup_credit."""
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from accounts.models.organization import Organization
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.views.organization_views import AdditionalOrganizationCreateAPIView
+    from ee.usage.models.usage import OrganizationSubscription
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    primary_org = Organization.objects.create(name="Primary Org Real DB")
+    user = User.objects.create(
+        email="multi-org-owner@example.com",
+        first_name="Multi",
+        last_name="Owner",
+        organization=primary_org,
+        organization_role=OrganizationRoles.OWNER.value,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=primary_org,
+        role=OrganizationRoles.OWNER,
+        level=Level.OWNER,
+        is_active=True,
+    )
+
+    factory = APIRequestFactory()
+    request = factory.post(
+        "/accounts/organizations/new/",
+        {"name": "Second Real DB Org", "display_name": "Second Real DB Org"},
+        format="json",
+    )
+    force_authenticate(request, user=user)
+
+    response = AdditionalOrganizationCreateAPIView.as_view()(request)
+    assert response.status_code == 201
+    new_org_id = response.data["result"]["organization"]["id"]
+    sub = OrganizationSubscription.objects.filter(organization_id=new_org_id).first()
+    assert sub is not None

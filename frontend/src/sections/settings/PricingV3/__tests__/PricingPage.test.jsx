@@ -579,4 +579,78 @@ describe("PricingPage", () => {
       screen.getByRole("button", { name: "Raise limit to $600" }),
     ).toBeInTheDocument();
   });
+
+
+  it("renders V2 plan columns in Compare plans and catalog-driven usage rates without $0-only rows", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          current_plan: "developer",
+          billing_mode: "storage",
+          tiers: [
+            {
+              key: "developer",
+              display_name: "Developer",
+              platform_fee_monthly: 0,
+              features: { has_audit_logs: false, max_concurrency: 5 },
+            },
+            {
+              key: "team",
+              display_name: "Team",
+              platform_fee_monthly: 29,
+              features: { has_audit_logs: false, max_concurrency: 20 },
+            },
+          ],
+          addons: [
+            {
+              key: "business",
+              display_name: "Business",
+              platform_fee_monthly: 150,
+              features: { has_audit_logs: true, max_concurrency: 100 },
+            },
+            {
+              key: "enterprise",
+              display_name: "Enterprise",
+              platform_fee_monthly: null,
+              features: { has_audit_logs: true, max_concurrency: -1 },
+            },
+          ],
+          pricing: {
+            seat_fee: {
+              display_name: "Seat fee",
+              display_unit: "seat",
+              tiers: [{ up_to: null, price_per_unit: 0 }],
+            },
+            free_only_meter: {
+              display_name: "Free Only Meter",
+              display_unit: "events",
+              tiers: [{ up_to: 1000, price_per_unit: 0 }],
+            },
+            observe_ingest_gb: {
+              display_name: "Observe Trace Ingest",
+              display_unit: "GB",
+              tiers: [
+                { up_to: 1, price_per_unit: 0 },
+                { up_to: null, price_per_unit: 0.5 },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    const PricingPage = (await import("../PricingPage")).default;
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByText("Developer ($0/mo)")).toBeInTheDocument();
+    expect(screen.getByText("Team ($29.00/mo)")).toBeInTheDocument();
+    expect(screen.getByText("Business ($150.00/mo)")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawerBody = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawerBody).toHaveTextContent("Observe Trace Ingest");
+    expect(drawerBody).toHaveTextContent("$0.50 / GB");
+    expect(drawerBody).not.toHaveTextContent("Seat fee");
+    expect(drawerBody).not.toHaveTextContent("Free Only Meter");
+  });
 });

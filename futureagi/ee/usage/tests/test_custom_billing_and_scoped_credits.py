@@ -56,6 +56,20 @@ from ee.usage.views.custom_billing import CustomBillingSummaryView
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def _enable_cloud_netting_for_startup_tests(request):
+    from unittest.mock import patch
+
+    if request.node.name == "test_netting_available_follows_cloud_control_plane_install":
+        yield
+        return
+    with patch(
+        "ee.usage.services.scoped_credits.scoped_credit_netting_available",
+        return_value=True,
+    ):
+        yield
+
+
 def _make_org(name: str = "Acme AI"):
     return Organization.objects.create(name=name)
 

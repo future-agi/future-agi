@@ -127,7 +127,7 @@ function CurrentPeriodSummary({ data }) {
                   sx={{ "&:last-child td": { borderBottom: 0 } }}
                 >
                   <TableCell sx={{ pl: 0 }}>
-                    <Typography variant="body2">{item.description}</Typography>
+                    <Typography variant="body2">{formatInvoiceLineDescription(item)}</Typography>
                   </TableCell>
                   <TableCell
                     align="right"
@@ -297,7 +297,7 @@ function InvoiceRow({ inv }) {
                       >
                         <TableCell>
                           <Typography variant="caption">
-                            {item.description}
+                            {formatInvoiceLineDescription(item)}
                           </Typography>
                         </TableCell>
                         <TableCell
@@ -425,6 +425,44 @@ function InvoiceHistory() {
       </Table>
     </TableContainer>
   );
+}
+
+const INVOICE_METER_DISPLAY_NAMES = {
+  observe_ingest_gb: "Observe Trace Ingest",
+  gateway_logs_gb: "Gateway Log Storage",
+  eval_code_checks: "Hosted Code Checks",
+  eval_judge_runs: "Hosted Judge Runs",
+  protect_checks: "Protect Checks",
+  voice_sim_minutes: "Voice Simulation",
+  real_call_scoring_minutes: "Real-Call Scoring",
+  sandbox_vcpu_hours: "Sandbox Compute (vCPU-hr)",
+  sandbox_ram_gib_hours: "Sandbox Memory (GiB-hr)",
+  deployment_vcpu_hours: "Deployment Compute (vCPU-hr)",
+  deployment_ram_gib_hours: "Deployment Memory (GiB-hr)",
+  deployment_edge_requests: "Deployment Edge Requests",
+  rl_environment_model_usd: "RL Environments (1.2× model usage)",
+  mcp_byo_calls: "MCP Tool Calls",
+  mcp_managed_calls: "Managed MCP Calls",
+  retention_traces_gb_month: "Extended Trace Retention",
+  retention_gateway_logs_gb_month: "Extended Gateway Log Retention",
+  retention_eval_results_gb_month: "Extended Eval Results Retention",
+  retention_sim_recordings_gb_month: "Extended Simulation Recording Retention",
+};
+
+export function formatInvoiceLineDescription(item) {
+  const raw = String(item?.description || item?.dimension || "").trim();
+  if (!raw) return "Usage charge";
+  const key = raw.toLowerCase();
+  if (INVOICE_METER_DISPLAY_NAMES[key]) {
+    return INVOICE_METER_DISPLAY_NAMES[key];
+  }
+  if (/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(raw)) {
+    return raw
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  }
+  return raw;
 }
 
 const MANAGED_MODELS_DISABLED_RE =
