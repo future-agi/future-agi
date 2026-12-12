@@ -41,6 +41,7 @@ from simulate.selectors.evidence_import import (
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.utils.transcript_parse import MAX_TRANSCRIPT_CHARS
 from simulate.views.harness_environment import IMPORTED_ROWS_NOT_FOUND
+from tfc.utils.api_errors import build_error_envelope
 from tracer.selectors.observe_evidence import TURN_CHARS
 
 from .hosted_job_payloads import hosted_job_payload
@@ -1101,7 +1102,9 @@ class TestImportedRows:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         # Never which of the two it was.
-        assert response.data == {"detail": IMPORTED_ROWS_NOT_FOUND}
+        assert response.data == build_error_envelope(
+            IMPORTED_ROWS_NOT_FOUND, status_code=status.HTTP_404_NOT_FOUND
+        )
 
     def test_at_most_the_limit_is_listed_and_the_rest_said_to_be_left_out(
         self, client, environment, dataset

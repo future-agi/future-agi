@@ -2827,7 +2827,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             dataset = evidence_dataset(datasets, job, dataset_id)
         if job is None or dataset is None:
             return Response(
-                {"detail": IMPORTED_ROWS_NOT_FOUND}, status=status.HTTP_404_NOT_FOUND
+                build_error_envelope(
+                    IMPORTED_ROWS_NOT_FOUND, status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
             )
         return Response(
             ImportedSourcesResponseSerializer(imported_dataset_rows(job, dataset)).data

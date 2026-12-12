@@ -716,7 +716,8 @@ describe("DatasetPanel", () => {
       fireEvent.change(screen.getByLabelText("Search rows"), {
         target: { value: "my" },
       });
-      expect(await screen.findByText("3 of 3 rows match")).toBeInTheDocument();
+      // One row is picked, so the count line also says so.
+      expect(await screen.findByText(/3 of 3 rows match/)).toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "Select all 3" }),
       ).toBeDisabled();
