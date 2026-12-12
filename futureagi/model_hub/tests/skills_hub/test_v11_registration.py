@@ -53,4 +53,8 @@ def test_embedded_standalone_worker_plans_register_skills_maintenance_activities
         for fn in plans["tasks_l"].activities
         if (definition := activity._Definition.from_callable(fn)) is not None
     }
-    assert {"reconcile_skills_jobs", "purge_skills_payloads"} <= names
+    assert {
+        "reconcile_skills_jobs",
+        "purge_skills_payloads",
+        "record_skill_label_consequences",
+    } <= names
