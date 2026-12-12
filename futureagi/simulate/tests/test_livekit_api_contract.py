@@ -3,9 +3,11 @@ import json
 import secrets
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
+import structlog.testing
 from asgiref.sync import async_to_sync
 from django.test import RequestFactory, override_settings
 from rest_framework.response import Response
@@ -430,6 +432,100 @@ def test_livekit_webhook_rejects_missing_authorization_before_verification():
     assert response.status_code == 401
     assert response.data["code"] == "not_authenticated"
     assert response.data["message"] == "Missing Authorization header"
+
+
+@override_settings(
+    LIVEKIT_API_KEY="test-livekit-key",
+    LIVEKIT_API_SECRET="test-livekit-secret",
+)
+def test_livekit_webhook_failure_hides_verifier_error_and_token():
+    token = "synthetic-token-abcdefghijklmnopqrstuvwxyz"
+
+    class _FailingReceiver:
+        def __init__(self, verifier):
+            pass
+
+        def receive(self, body, auth_token):
+            raise ValueError("verifier detail " + auth_token)
+
+    class _FakeApi:
+        TokenVerifier = staticmethod(lambda **kwargs: object())
+        WebhookReceiver = _FailingReceiver
+
+    factory = APIRequestFactory()
+    request = factory.post(
+        "/simulate/api/livekit/webhook/",
+        {},
+        format="json",
+        HTTP_AUTHORIZATION=token,
+    )
+
+    with (
+        patch("tfc.ee_gates.voice_sim_oss_gate_response", return_value=None),
+        patch("tfc.utils.lazy_extras.load_extra", return_value=_FakeApi),
+        structlog.testing.capture_logs() as captured,
+    ):
+        response = _dispatch_view(LiveKitWebhookView, request)
+
+    assert response.status_code == 401
+    assert response.data["message"] == "Webhook verification failed"
+    assert "verifier detail" not in str(response.data)
+    assert token not in str(response.data)
+    failed = [
+        e for e in captured if e.get("event") == "livekit_webhook_verification_failed"
+    ]
+    assert len(failed) == 1
+    assert failed[0]["error_type"] == "ValueError"
+    assert failed[0]["log_level"] == "warning"
+    for entry in captured:
+        assert "exc_info" not in entry
+        rendered = str(entry)
+        assert token not in rendered
+        assert "verifier detail" not in rendered
+        assert "synthetic-token" not in rendered
+
+
+@override_settings(
+    LIVEKIT_API_KEY="test-livekit-key",
+    LIVEKIT_API_SECRET="test-livekit-secret",
+)
+def test_livekit_webhook_valid_event_returns_ok_and_runs_handler():
+    event = SimpleNamespace(
+        event="room_started", room=SimpleNamespace(name="room-synthetic")
+    )
+
+    class _OkReceiver:
+        def __init__(self, verifier):
+            pass
+
+        def receive(self, body, auth_token):
+            return event
+
+    class _FakeApi:
+        TokenVerifier = staticmethod(lambda **kwargs: object())
+        WebhookReceiver = _OkReceiver
+
+    factory = APIRequestFactory()
+    request = factory.post(
+        "/simulate/api/livekit/webhook/",
+        {},
+        format="json",
+        HTTP_AUTHORIZATION="synthetic-valid-token",
+    )
+
+    with (
+        patch("tfc.ee_gates.voice_sim_oss_gate_response", return_value=None),
+        patch("tfc.utils.lazy_extras.load_extra", return_value=_FakeApi),
+        patch(
+            "simulate.views.livekit_api._handle_room_started",
+            new_callable=AsyncMock,
+        ) as handler,
+    ):
+        response = _dispatch_view(LiveKitWebhookView, request)
+
+    assert response.status_code == 200
+    assert response.data == {"ok": True}
+    handler.assert_awaited_once_with(event)
 
 
 @pytest.mark.django_db
