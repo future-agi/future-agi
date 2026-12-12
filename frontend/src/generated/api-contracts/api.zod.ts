@@ -3791,6 +3791,56 @@ export const AgentPlaygroundNodeTemplatesReadResponse = zod.object({
 });
 
 /**
+ * Per-user and per-API-key usage attribution with org-scoped enrichment.
+ */
+export const AgentccAnalyticsAttributionQueryParams = zod.object({
+  page: zod
+    .number()
+    .optional()
+    .describe("A page number within the paginated result set."),
+  limit: zod
+    .number()
+    .optional()
+    .describe("Number of results to return per page."),
+});
+
+export const AgentccAnalyticsAttributionResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().url().optional(),
+  previous: zod.string().url().optional(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid().optional(),
+      request_id: zod.string().min(1).optional(),
+      model: zod.string().min(1).optional(),
+      provider: zod.string().min(1).optional(),
+      resolved_model: zod.string().min(1).optional(),
+      latency_ms: zod.number().optional(),
+      started_at: zod.string().datetime({ offset: true }).optional(),
+      input_tokens: zod.number().optional(),
+      output_tokens: zod.number().optional(),
+      total_tokens: zod.number().optional(),
+      cost: zod.string().optional(),
+      status_code: zod.number().optional(),
+      is_stream: zod.boolean().optional(),
+      is_error: zod.boolean().optional(),
+      error_message: zod.string().min(1).optional(),
+      cache_hit: zod.boolean().optional(),
+      fallback_used: zod.boolean().optional(),
+      guardrail_triggered: zod.boolean().optional(),
+      api_key_id: zod.string().min(1).optional(),
+      user_id: zod.string().min(1).optional(),
+      session_id: zod.string().min(1).optional(),
+      routing_strategy: zod.string().min(1).optional(),
+      metadata: zod.object({}).passthrough().optional(),
+      organization: zod.string().uuid().optional(),
+      workspace: zod.string().uuid().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+    }),
+  ),
+});
+
+/**
  * Cost breakdown by dimension.
  */
 export const AgentccAnalyticsCostBreakdownQueryParams = zod.object({

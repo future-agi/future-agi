@@ -191,3 +191,131 @@ class AgentccAnalyticsViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
         except Exception as e:
             logger.exception("analytics_guardrail_trends_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    @action(detail=False, methods=["get"], url_path="attribution")
+    def attribution(self, request):
+        """Per-user and per-API-key usage attribution with org-scoped enrichment."""
+        from django.db.models import Avg, Count, Max, Q, Sum  # noqa: PLC0415
+        from django.utils import timezone  # noqa: PLC0415
+
+        from agentcc.services.attribution_enrichment import (  # noqa: PLC0415
+            api_key_info_for,
+            format_iso_utc,
+            parse_analytics_window,
+            resolve_api_keys,
+            resolve_users,
+            user_info_for,
+        )
+
+        range_key, scope_key, cutoff, error_msg = parse_analytics_window(
+            request.query_params
+        )
+        if error_msg:
+            return self._gm.bad_request(error_msg)
+
+        qs = self.get_queryset().filter(started_at__gte=cutoff)
+        account_pool_id = (request.query_params.get("account_pool_id") or "").strip()
+        if account_pool_id:
+            qs = qs.filter(metadata__account_pool_id=account_pool_id)
+        if scope_key == "personal" and getattr(request.user, "id", None):
+            qs = qs.filter(user_id=str(request.user.id))
+
+        org_id = getattr(request.user, "organization_id", None) or getattr(
+            getattr(request.user, "current_organization", None), "id", None
+        )
+        totals = qs.aggregate(
+            total_requests=Count("id"),
+            error_count=Count("id", filter=Q(is_error=True)),
+            total_cost=Sum("cost"),
+            total_tokens=Sum("total_tokens"),
+            avg_latency_ms=Avg("latency_ms"),
+        )
+        total_requests = totals["total_requests"] or 0
+        error_count = totals["error_count"] or 0
+
+        user_rows = list(
+            qs.exclude(user_id="")
+            .values("user_id")
+            .annotate(
+                request_count=Count("id"),
+                error_count=Count("id", filter=Q(is_error=True)),
+                total_cost=Sum("cost"),
+                total_tokens=Sum("total_tokens"),
+                avg_latency_ms=Avg("latency_ms"),
+                last_seen=Max("started_at"),
+            )
+            .order_by("-request_count")[:50]
+        )
+        key_rows = list(
+            qs.exclude(api_key_id="")
+            .values("api_key_id")
+            .annotate(
+                request_count=Count("id"),
+                error_count=Count("id", filter=Q(is_error=True)),
+                total_cost=Sum("cost"),
+                total_tokens=Sum("total_tokens"),
+                avg_latency_ms=Avg("latency_ms"),
+                last_seen=Max("started_at"),
+            )
+            .order_by("-request_count")[:50]
+        )
+
+        resolved_users = (
+            resolve_users(org_id, [r["user_id"] for r in user_rows]) if org_id else {}
+        )
+        resolved_keys = (
+            resolve_api_keys(org_id, [r["api_key_id"] for r in key_rows])
+            if org_id
+            else {}
+        )
+
+        by_user = [
+            {
+                "user_id": row["user_id"],
+                **user_info_for(resolved_users, row["user_id"]),
+                "request_count": row["request_count"],
+                "error_count": row["error_count"],
+                "total_cost": float(row["total_cost"] or 0),
+                "total_tokens": int(row["total_tokens"] or 0),
+                "avg_latency_ms": round(float(row["avg_latency_ms"] or 0), 2),
+                "last_seen": format_iso_utc(row["last_seen"]),
+            }
+            for row in user_rows
+        ]
+        by_api_key = [
+            {
+                "api_key_id": row["api_key_id"],
+                **api_key_info_for(resolved_keys, row["api_key_id"]),
+                "request_count": row["request_count"],
+                "error_count": row["error_count"],
+                "total_cost": float(row["total_cost"] or 0),
+                "total_tokens": int(row["total_tokens"] or 0),
+                "avg_latency_ms": round(float(row["avg_latency_ms"] or 0), 2),
+                "last_seen": format_iso_utc(row["last_seen"]),
+            }
+            for row in key_rows
+        ]
+
+        return self._gm.success_response(
+            {
+                "range": range_key,
+                "scope": scope_key,
+                "generated_at": format_iso_utc(timezone.now()),
+                "summary": {
+                    "total_requests": total_requests,
+                    "error_count": error_count,
+                    "error_rate": (
+                        round(error_count / total_requests, 4)
+                        if total_requests
+                        else 0.0
+                    ),
+                    "total_cost": float(totals["total_cost"] or 0),
+                    "total_tokens": int(totals["total_tokens"] or 0),
+                    "avg_latency_ms": round(float(totals["avg_latency_ms"] or 0), 2),
+                    "unique_users": len(by_user),
+                    "unique_api_keys": len(by_api_key),
+                },
+                "by_user": by_user,
+                "by_api_key": by_api_key,
+            }
+        )

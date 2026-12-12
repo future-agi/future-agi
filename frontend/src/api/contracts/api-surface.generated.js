@@ -135,6 +135,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/agent-playground/node-templates/{id}/": ["get"],
     },
     agentcc: {
+      "/agentcc/analytics/attribution/": ["get"],
       "/agentcc/analytics/cost-breakdown/": ["get"],
       "/agentcc/analytics/error-breakdown/": ["get"],
       "/agentcc/analytics/guardrail-overview/": ["get"],
@@ -2103,6 +2104,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/agent-playground/node-templates/": ["get"],
   "/agent-playground/node-templates/{id}/": ["get"],
+  "/agentcc/analytics/attribution/": ["get"],
   "/agentcc/analytics/cost-breakdown/": ["get"],
   "/agentcc/analytics/error-breakdown/": ["get"],
   "/agentcc/analytics/guardrail-overview/": ["get"],
