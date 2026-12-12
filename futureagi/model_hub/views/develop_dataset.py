@@ -3474,7 +3474,7 @@ class GetDatasetTableView(APIView):
                 has_more = end < total_rows
                 next_page_index = current_page + 1 if has_more else None
                 next_cursor = None
-            response_data = {
+            response_data: dict[str, Any] = {
                 "metadata": {
                     "dataset_name": dataset.name,
                     "total_rows": total_rows,
@@ -3507,14 +3507,55 @@ class GetDatasetTableView(APIView):
                 # repeatable-read transaction is open. These cache-backed
                 # advisory fields are irrelevant to the GT importer.
                 task_manager = SyntheticTaskManager()
-                response_data["synthetic_dataset_percentage"] = (
-                    task_manager.get_progress(dataset_id=dataset.id, request_uuid=None)
-                )
+                task_info = task_manager.get_task_info(str(dataset.id))
+                if getattr(dataset, "status", None) == StatusType.FAILED.value or (
+                    isinstance(task_info, dict) and task_info.get("status") == "failed"
+                ):
+                    response_data["synthetic_dataset_percentage"] = 100.0
+                    task_error = (
+                        task_info.get("error") if isinstance(task_info, dict) else None
+                    )
+                    if task_error and task_error not in error_messages:
+                        error_messages.append(task_error)
+                else:
+                    response_data["synthetic_dataset_percentage"] = (
+                        task_manager.get_progress(
+                            dataset_id=str(dataset.id), request_uuid=None
+                        )
+                    )
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
-                        op="get", dataset_id=dataset.id
+                        op="get", dataset_id=str(dataset.id)
                     )
                 )
+                if dataset.synthetic_dataset_config:
+                    task_failed = (
+                        isinstance(task_info, dict)
+                        and task_info.get("status") == "failed"
+                    )
+                    config_failed = (
+                        dataset_config.get("synthetic_generation_status") == "failed"
+                    )
+                    dataset_failed = (
+                        getattr(dataset, "status", None) == StatusType.FAILED.value
+                    )
+                    if task_failed or config_failed or dataset_failed:
+                        response_data["synthetic_dataset_status"] = "failed"
+                        response_data["synthetic_dataset_error"] = (
+                            (
+                                task_info.get("error")
+                                if isinstance(task_info, dict)
+                                else None
+                            )
+                            or dataset_config.get("synthetic_generation_error")
+                            or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
+                        )
+                    elif synthetic_progress == 100 or synthetic_progress == 100.0:
+                        response_data["synthetic_dataset_status"] = "completed"
+                        response_data["synthetic_dataset_error"] = None
+                    else:
+                        response_data["synthetic_dataset_status"] = "running"
+                        response_data["synthetic_dataset_error"] = None
 
             exact_checkpoint()
             if snapshot_bound:
@@ -4320,6 +4361,23 @@ class GetExperimentDatasetTableView(APIView):
             )
 
 
+def _resolve_source_choice(raw_source: str | None) -> str | None:
+    """Resolve a column source query/body param against both SourceChoices values
+    (e.g. ``run_prompt``, ``others``) and enum member names (e.g. ``RUN_PROMPT``,
+    ``OTHERS``), returning the canonical stored value or ``None`` if unknown."""
+    if not isinstance(raw_source, str):
+        return None
+    normalized = raw_source.strip()
+    if not normalized:
+        return None
+    lower = normalized.lower()
+    upper = normalized.upper()
+    for choice in SourceChoices:
+        if choice.value.lower() == lower or choice.name.upper() == upper:
+            return choice.value
+    return None
+
+
 class GetColumnDetailView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -4348,10 +4406,13 @@ class GetColumnDetailView(APIView):
             # Get column configuration
             if dataset:
                 column_order = dataset.column_order or []
-                if source and getattr(SourceChoices, source, None):
-                    sources = [source]
+                if source is not None and str(source).strip() != "":
+                    resolved_source = _resolve_source_choice(source)
+                    if resolved_source is None:
+                        return self._gm.bad_request(f"Invalid source: {source}")
+                    sources = [resolved_source]
                 else:
-                    if not include_prompt or include_prompt.lower() == "false":
+                    if not include_prompt or str(include_prompt).lower() == "false":
                         sources = [SourceChoices.OTHERS.value]
                     else:
                         sources = [
@@ -4906,9 +4967,7 @@ class AddStaticColumnView(APIView):
                     name=new_column_name,
                     data_type=column_type,
                     source=(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
+                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
                     ),
                     dataset=dataset,
                 )
@@ -5011,9 +5070,7 @@ class AddMultipleStaticColumnsView(APIView):
                     new_column_names.append(new_column_name)
                     column_types.append(column_type)
                     sources.append(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
+                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
                     )
 
                 # Check for duplicate names in the request
@@ -5219,6 +5276,8 @@ class DeleteColumnView(APIView):
 
             return self._gm.success_response("Column deleted successfully")
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the column: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -9776,6 +9835,11 @@ class GetProviderStatusView(APIView):
             # Format response with provider status
             provider_status = []
             for provider_id, display_name in providers:
+                if (
+                    provider_id == LiteLlmModelProvider.PALM.value
+                    and provider_id not in existing_keys_dict
+                ):
+                    continue
                 key_info = existing_keys_dict.get(provider_id, {})
                 provider_status.append(
                     {
@@ -17161,30 +17225,44 @@ class ExistingKnowledgeBaseView(APIView):
                 if error is not None:
                     table_rows[-1]["error"] = error
 
+            kb_obj = kb.first()
+            active_kb_files = kb_obj.files.filter(deleted=False)
+            processing_files = active_kb_files.filter(
+                status=StatusType.PROCESSING.value
+            ).count()
+            deleting_files = active_kb_files.filter(
+                status=StatusType.DELETING.value
+            ).count()
+            failed_files = active_kb_files.filter(
+                status__in=[StatusType.FAILED.value, StatusType.ERROR.value]
+            ).count()
+            completed_files = active_kb_files.filter(
+                status=StatusType.COMPLETED.value
+            ).count()
+
             count = 0
-            kb_status = StatusType.COMPLETED.value
-            processing_files = (
-                kb.first()
-                .files.filter(status=StatusType.PROCESSING.value, deleted=False)
-                .all()
-                .count()
-            )
-            deleting_files = (
-                kb.first()
-                .files.filter(status=StatusType.DELETING.value, deleted=False)
-                .all()
-                .count()
-            )
-            if processing_files > 0:
-                count = processing_files
-                kb_status = StatusType.PROCESSING.value
             if deleting_files > 0:
                 count = deleting_files
                 kb_status = StatusType.DELETING.value
+            elif processing_files > 0:
+                count = processing_files
+                kb_status = StatusType.PROCESSING.value
+            elif failed_files > 0 and completed_files == 0:
+                count = failed_files
+                kb_status = StatusType.FAILED.value
+            elif failed_files > 0 and completed_files > 0:
+                count = failed_files
+                kb_status = StatusType.PARTIAL_COMPLETED.value
+            elif completed_files > 0:
+                kb_status = StatusType.COMPLETED.value
+            else:
+                kb_status = (
+                    kb_obj.status if kb_obj is not None else None
+                ) or StatusType.NOT_STARTED.value
 
             response = {
                 "table_data": table_rows,
-                "last_updated": kb.first().updated_at,
+                "last_updated": kb_obj.updated_at,
                 "status": kb_status,
                 "status_count": count,
                 "total_rows": len(data),

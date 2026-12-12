@@ -915,7 +915,7 @@ export default function WidgetChart({
                     sx={{
                       display: "block",
                       fontWeight: 400,
-                      fontSize: "10px",
+                      fontSize: "11px",
                       color: "text.disabled",
                       whiteSpace: "nowrap",
                     }}
