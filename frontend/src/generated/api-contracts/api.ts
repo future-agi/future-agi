@@ -23761,7 +23761,10 @@ export const getIntegrationsConnectionsSyncNowUrl = (id: string) => {
 };
 
 /**
- * Trigger an immediate sync for this connection.
+ * Answers 200 only when a sync was dispatched; otherwise it refuses
+with the reason (action-only, already syncing, paused, or within a
+minute of the last attempt).
+ * @summary Sync this connection now; on a connection in Error, retry it.
  */
 export const integrationsConnectionsSyncNow = async (
   id: string,

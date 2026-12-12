@@ -18380,7 +18380,8 @@
     "/integrations/connections/{id}/sync_now/": {
       "post": {
         "operationId": "integrations_connections_sync_now",
-        "description": "Trigger an immediate sync for this connection.",
+        "summary": "Sync this connection now; on a connection in Error, retry it.",
+        "description": "Answers 200 only when a sync was dispatched; otherwise it refuses\nwith the reason (action-only, already syncing, paused, or within a\nminute of the last attempt).",
         "parameters": [
           {
             "name": "data",
@@ -221230,6 +221231,11 @@
           "type": "string",
           "x-nullable": true
         },
+        "credentials_unreadable": {
+          "title": "Credentials unreadable",
+          "type": "boolean",
+          "readOnly": true
+        },
         "external_project_name": {
           "title": "External project name",
           "type": "string",
@@ -221407,6 +221413,11 @@
           "type": "string",
           "x-nullable": true
         },
+        "credentials_unreadable": {
+          "title": "Credentials unreadable",
+          "type": "boolean",
+          "readOnly": true
+        },
         "external_project_name": {
           "title": "External project name",
           "type": "string",
@@ -221530,6 +221541,15 @@
           "type": "integer",
           "maximum": 3600,
           "minimum": 60
+        },
+        "credentials": {
+          "title": "Credentials",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1
+          }
         }
       }
     },
