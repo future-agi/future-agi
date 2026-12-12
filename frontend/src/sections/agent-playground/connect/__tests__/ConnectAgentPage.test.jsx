@@ -39,15 +39,19 @@ vi.mock("src/api/integrations", () => ({
   integrationKeys: { all: ["integrations"] },
   useStartGitHubInstall: () => ({ mutate: mockStartInstall }),
   useGitHubConnection: (...args) => mockGitHubConnection(...args),
+  useGitHubInstallRequest: () => ({ data: null }),
   useSourceRepositories: (...args) => mockRepositories(...args),
   useSourceBranches: (...args) => mockBranches(...args),
 }));
 
-vi.mock("src/api/agents/agentConnect", () => ({
+vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
+  scanOpen: (await importOriginal()).scanOpen,
   useConnectAvailability: () => mockAvailability(),
   useStartScan: () => ({ mutate: mockStartScan, isPending: false }),
   useAgentScan: () => ({ data: null, isLoading: false, isError: false }),
   useConnectAgent: () => ({ mutate: vi.fn(), isPending: false }),
+  useStopReplacedScan: () => vi.fn(),
+  useStopScan: () => vi.fn(),
 }));
 
 const mockCopy = vi.hoisted(() => vi.fn());
@@ -145,7 +149,7 @@ describe("ConnectAgentPage", () => {
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 3" }),
+      screen.getByRole("tab", { name: "Other ways 5" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();
@@ -640,6 +644,78 @@ describe("ConnectAgentPage", () => {
     expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
   });
 
+  it("closes the upload drawer without asking, offers its draft back, and asks before discarding it", async () => {
+    sessionStorage.clear();
+    const key = "agents.connect.upload.draft";
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({
+        stage: "pick",
+        folder: { kind: "folder", name: "support-agent", sourceId: "src-1" },
+        scanId: "scan-1",
+      }),
+    );
+    renderPage("/dashboard/agents/connect?source=upload");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    const strip = await screen.findByTestId("draft-strip");
+    expect(within(strip).getByText("support-agent")).toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem(key)).scanId).toBe("scan-1");
+
+    // The row's × asks first, with Cancel focused so Enter keeps the draft.
+    fireEvent.click(
+      within(strip).getByRole("button", { name: "Discard this folder" }),
+    );
+    const asked = await screen.findByRole("dialog", {
+      name: /Discard changes/,
+    });
+    expect(within(asked).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
+    expect(JSON.parse(sessionStorage.getItem(key)).scanId).toBe("scan-1");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // From inside the drawer, Discard changes asks too, then closes it empty.
+    fireEvent.click(within(strip).getByRole("button", { name: "Open" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: /Discard changes/ }),
+      ).getByRole("button", { name: "Discard" }),
+    );
+    expect(sessionStorage.getItem(key)).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Close" })).toBeNull(),
+    );
+    expect(screen.queryByTestId("draft-strip")).toBeNull();
+  });
+
+  it("holds the drawer and what is behind it while a folder uploads", async () => {
+    sessionStorage.clear();
+    mockUpload.mockReturnValue(new Promise(() => {}));
+    renderPage("/dashboard/agents/connect?source=upload");
+    const file = new File(["x"], "main.py");
+    Object.defineProperty(file, "webkitRelativePath", {
+      value: "agent/main.py",
+    });
+
+    fireEvent.change(
+      document.querySelector('input[type="file"][webkitdirectory]'),
+      { target: { files: [file] } },
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Close" })).toBeDisabled(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Back to agents" }),
+    ).toBeDisabled();
+    expect(row("GitHub")).toBeDisabled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+  });
+
   it("connects Vapi and Retell AI as hosted platforms, nothing coming soon", () => {
     renderPage();
 
@@ -688,7 +764,6 @@ describe("ConnectAgentPage", () => {
     fireEvent.click(row("Vapi"));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    expect(screen.queryByText("Discard this agent?")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("textbox", { name: "Assistant ID" }),
     ).not.toBeInTheDocument();
