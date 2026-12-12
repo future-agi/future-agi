@@ -17,6 +17,7 @@ import socket
 import types
 import typing
 import uuid
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1162,8 +1163,15 @@ def test_diff_error_is_not_repeated(organization, auth_client):
         ("get", f"{GATEWAY}providers/", None, READ_FAILED, RuntimeError),
         ("get", f"{GATEWAY}providers/", None, READ_FAILED, GatewayClientError),
         (
+            "post",
+            f"{GATEWAY}submit-batch/",
+            {"requests": [{"model": "m"}]},
+            GATEWAY_FAILED,
+            GatewayClientError,
+        ),
+        (
             "get",
-            f"{GATEWAY}get-batch/?batch_id=batch-1",
+            f"{GATEWAY}get-batch/?batch_id=batch-0123456789abcdef0123456789abcdef",
             None,
             GATEWAY_FAILED,
             GatewayClientError,
@@ -1181,6 +1189,16 @@ def test_gateway_error_is_not_repeated(
     organization, auth_client, method, path, body, message, error
 ):
     _config(organization)
+    # Batch submission is off on this deployment unless turned on; the
+    # submit-batch row turns it on so the request reaches the gateway client.
+    submission_on = (
+        patch(
+            "agentcc.views.gateway.console_batch_submission_available",
+            return_value=True,
+        )
+        if path.endswith("submit-batch/")
+        else nullcontext()
+    )
 
     with (
         patch(
@@ -1188,6 +1206,7 @@ def test_gateway_error_is_not_repeated(
             side_effect=error(ERROR_TEXT),
         ),
         patch("agentcc.views.gateway.logger") as logger,
+        submission_on,
     ):
         if method == "get":
             response = auth_client.get(path)

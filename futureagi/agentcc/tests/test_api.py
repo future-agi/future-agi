@@ -40,6 +40,11 @@ def gateway_id():
 
 AGENTCC_TEST_ADMIN_TOKEN = "agentcc-admin-secret"
 
+# Batch IDs of a form the gateway accepts (batch- and 12 or 32 lowercase hex),
+# so a lookup is decided by organization, not refused for its form.
+BATCH_ID = "batch-0123456789abcdef0123456789abcdef"
+UNRECORDED_BATCH_ID = "batch-fedcba9876543210fedcba9876543210"
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -338,11 +343,12 @@ class TestAgentccGatewayAPI:
         # with an organization (test_gateway_batch_availability.py).
         with patch.object(AgentccGatewayViewSet, "_current_org_id", return_value=""):
             unknown_batch = auth_client.get(
-                f"/agentcc/gateways/{gateway_id}/get-batch/?batch_id=unknown-batch"
+                f"/agentcc/gateways/{gateway_id}/get-batch/",
+                {"batch_id": UNRECORDED_BATCH_ID},
             )
             unknown_cancel = auth_client.post(
                 f"/agentcc/gateways/{gateway_id}/cancel-batch/",
-                {"batch_id": "unknown-batch"},
+                {"batch_id": UNRECORDED_BATCH_ID},
                 format="json",
             )
         assert unknown_batch.status_code == status.HTTP_404_NOT_FOUND
@@ -406,8 +412,8 @@ class TestAgentccGatewayAPI:
         from agentcc.views.gateway import AgentccGatewayViewSet
 
         client = mock_get_client.return_value
-        client.get_batch.return_value = {"batch_id": "old"}
-        client.cancel_batch.return_value = {"batch_id": "old"}
+        client.get_batch.return_value = {"batch_id": BATCH_ID}
+        client.cancel_batch.return_value = {"batch_id": BATCH_ID}
         with (
             patch.object(
                 AgentccGatewayViewSet, "_current_org_id", return_value=caller_org
@@ -416,17 +422,20 @@ class TestAgentccGatewayAPI:
         ):
             mock_cache.get.return_value = cached_org
             get = auth_client.get(
-                f"/agentcc/gateways/{gateway_id}/get-batch/?batch_id=old"
+                f"/agentcc/gateways/{gateway_id}/get-batch/", {"batch_id": BATCH_ID}
             )
             cancel = auth_client.post(
                 f"/agentcc/gateways/{gateway_id}/cancel-batch/",
-                {"batch_id": "old"},
+                {"batch_id": BATCH_ID},
                 format="json",
             )
+        # Both lookups passed the ID form check and read the batch's record.
+        assert mock_cache.get.call_count == 2
+        mock_cache.get.assert_called_with(f"agentcc_batch:{BATCH_ID}")
         if expected_org is not None:
             assert get.status_code == cancel.status_code == status.HTTP_200_OK
-            client.get_batch.assert_called_once_with("old", org_id=expected_org)
-            client.cancel_batch.assert_called_once_with("old", org_id=expected_org)
+            client.get_batch.assert_called_once_with(BATCH_ID, org_id=expected_org)
+            client.cancel_batch.assert_called_once_with(BATCH_ID, org_id=expected_org)
         else:
             assert get.status_code == cancel.status_code == status.HTTP_404_NOT_FOUND
             client.get_batch.assert_not_called()
@@ -439,9 +448,9 @@ class TestAgentccGatewayAPI:
         from agentcc.views.gateway import AgentccGatewayViewSet
 
         mock_client = MagicMock()
-        mock_client.submit_batch.return_value = {"batch_id": "batch-owner-1"}
-        mock_client.get_batch.return_value = {"batch_id": "batch-owner-1"}
-        mock_client.cancel_batch.return_value = {"batch_id": "batch-owner-1"}
+        mock_client.submit_batch.return_value = {"batch_id": BATCH_ID}
+        mock_client.get_batch.return_value = {"batch_id": BATCH_ID}
+        mock_client.cancel_batch.return_value = {"batch_id": BATCH_ID}
         mock_get_client.return_value = mock_client
         with (
             patch(
@@ -463,12 +472,12 @@ class TestAgentccGatewayAPI:
             )
             assert submit.status_code == status.HTTP_200_OK
             get = auth_client.get(
-                f"/agentcc/gateways/{gateway_id}/get-batch/?batch_id=batch-owner-1"
+                f"/agentcc/gateways/{gateway_id}/get-batch/", {"batch_id": BATCH_ID}
             )
             assert get.status_code == status.HTTP_200_OK
             cancel = auth_client.post(
                 f"/agentcc/gateways/{gateway_id}/cancel-batch/",
-                {"batch_id": "batch-owner-1"},
+                {"batch_id": BATCH_ID},
                 format="json",
             )
             assert cancel.status_code == status.HTTP_200_OK

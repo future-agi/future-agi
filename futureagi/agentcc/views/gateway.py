@@ -41,6 +41,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
+from agentcc.permissions import is_gateway_admin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -165,9 +166,17 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# The forms of batch IDs the gateway accepts (batch.issuedBatchID and the
+# delegated batch routes): "batch-" and 12 or 32 lowercase hex digits.
+_BATCH_ID_FORM = re.compile(r"batch-(?:[0-9a-f]{12}|[0-9a-f]{32})")
+
 # Never submit tenant work under the control plane's shared gateway credential
 # alone. The organization comes from the request context, not a caller header.
 BATCH_ORG_REQUIRED = "An organization is required for batch requests"
+
+# Cancelling takes the role that may submit a batch: an organization Owner or
+# Admin (is_gateway_admin). Reading a batch stays open to the organization.
+BATCH_CANCEL_ADMIN = "Only an organization Owner or Admin can cancel a batch."
 
 BATCH_NOT_CONFIRMED = (
     "The gateway could not confirm the batch was accepted. "
@@ -2145,8 +2154,11 @@ class AgentccGatewayViewSet(ViewSet):
         gateway finds only a batch of exactly that organization, so another
         organization's batch reads as not found. A caller with no organization
         is not looked up, since an empty org_id finds batches of no
-        organization.
+        organization. An ID that is not of a form the gateway accepts
+        (batch- and 12 or 32 lowercase hex digits) is not found and never sent.
         """
+        if not isinstance(batch_id, str) or not _BATCH_ID_FORM.fullmatch(batch_id):
+            return None
         caller_org_id = self._current_org_id(request)
         recorded_org_id = cache.get(f"agentcc_batch:{batch_id}")
         if recorded_org_id is not None:
@@ -2188,6 +2200,12 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="cancel-batch")
     def cancel_batch(self, request, pk=None):
+        # Refused before the lookup, the cache and any gateway call, so the
+        # answer is the same whether or not the batch exists. A batch recorded
+        # here carries no workspace (agentcc_batch:{id} holds the organization
+        # alone), so the organization role is the whole rule.
+        if not is_gateway_admin(request):
+            return self._gm.forbidden_response(BATCH_CANCEL_ADMIN)
         try:
             client = get_gateway_client()
             batch_id = request.validated_data.get("batch_id")

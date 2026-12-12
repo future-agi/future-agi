@@ -1,5 +1,6 @@
 import json
 import os
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -277,14 +278,14 @@ class GatewayClient:
     def get_batch(self, batch_id, org_id=None):
         return self._request(
             "GET",
-            f"/-/batches/{batch_id}",
+            f"/-/batches/{quote(batch_id, safe='')}",
             params=self._batch_lookup_params(batch_id, org_id),
         )
 
     def cancel_batch(self, batch_id, org_id=None):
         return self._request(
             "POST",
-            f"/-/batches/{batch_id}/cancel",
+            f"/-/batches/{quote(batch_id, safe='')}/cancel",
             params=self._batch_lookup_params(batch_id, org_id),
         )
 
