@@ -886,12 +886,13 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: &ee_checkout
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a
@@ -1327,6 +1328,7 @@ jobs:
           : > "$RUNNER_TEMP/saml-worker.pids"
           for port in 38001 38002; do
             DJANGO_SETTINGS_MODULE=tfc.settings.test PG_DB=test_tfc_test \
+            CLOUD_DEPLOYMENT=DEV \
             BASE_URL=http://127.0.0.1:38001 APP_URL=127.0.0.1:38001 \
             SAML_TX_B_BARRIERS_ENABLED=1 \
               .venv/bin/granian --interface asgi --host 127.0.0.1 --port "$port" \
@@ -1426,7 +1428,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
 
       - uses: ./.github/actions/backend-test-packages/database
@@ -1571,7 +1573,7 @@ jobs:
 
       - name: Check out the extended overlay
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "getfeedback"
+version: "1.0.0"
+name: "GetFeedback"
+description: "Customer experience survey platform capturing omnichannel CSAT, CES, and NPS signals into CRM."
+vendor:
+  name: "SurveyMonkey"
+  domains:
+    - "getfeedback.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cx-surveys"
+  - "csat"
+  - "feedback"
+tags:
+  - "csat"
+  - "nps"
+  - "salesforce-cx"
+  - "surveys"
+docsUrl: "https://docs.getfeedback.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getfeedback.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

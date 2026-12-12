@@ -2517,6 +2517,223 @@ export interface NodeTemplateDetailApi {
   readonly config_schema?: NodeTemplateDetailApiConfigSchema;
 }
 
+export interface AccountPoolItemApi {
+  id?: string;
+  provider?: string;
+  label?: string;
+  auth_type?: string;
+  scope?: string;
+  owner_user_id?: string;
+  paused?: boolean;
+  models?: string[];
+  user_models?: string[];
+  discovered_models?: string[];
+  models_verified?: boolean;
+  models_status?: string;
+  oauth_provider?: string;
+  owner_name?: string;
+  owner_email?: string;
+  priority?: number;
+  weight?: number;
+  daily_token_cap?: number;
+  monthly_usd_cap?: number;
+  needs_reconnect?: boolean;
+  created_at?: string;
+}
+
+export interface AccountPoolsListResponseApi {
+  accounts?: AccountPoolItemApi[];
+  rehydrated?: boolean;
+  source?: string;
+}
+
+export type AccountPoolCreateRequestApiCredentials = { [key: string]: string };
+
+export interface AccountPoolCreateRequestApi {
+  id?: string;
+  provider?: string;
+  label?: string;
+  auth_type?: string;
+  scope?: string;
+  owner_user_id?: string;
+  credentials?: AccountPoolCreateRequestApiCredentials;
+  models?: string[];
+  user_models?: string[];
+  oauth_provider?: string;
+}
+
+export interface AccountPoolMutationResponseApi {
+  id?: string;
+  status?: string;
+  account?: AccountPoolItemApi;
+}
+
+export interface AccountPoolsAnalyticsSummaryApi {
+  total_requests: number;
+  total_tokens: number;
+  cached_tokens: number;
+  total_cost_usd: number;
+  error_count: number;
+  error_rate_pct: number;
+  avg_latency_ms: number;
+  unique_users: number;
+  unique_api_keys: number;
+}
+
+export interface AccountPoolsAnalyticsByAccountApi {
+  /** @minLength 1 */
+  account_pool_id: string;
+  label: string;
+  provider: string;
+  scope: string;
+  requests: number;
+  tokens: number;
+  cost_usd: number;
+  error_rate_pct: number;
+  top_model: string;
+}
+
+export interface AccountPoolsAnalyticsByUserApi {
+  /** @minLength 1 */
+  user_id: string;
+  email: string;
+  name: string;
+  requests: number;
+  tokens: number;
+  cost_usd: number;
+  error_rate_pct: number;
+  account_count: number;
+}
+
+export interface AccountPoolsAnalyticsByApiKeyApi {
+  /** @minLength 1 */
+  api_key_id: string;
+  name: string;
+  key_prefix: string;
+  requests: number;
+  tokens: number;
+  cost_usd: number;
+  error_rate_pct: number;
+  account_count: number;
+}
+
+export interface AccountPoolsAnalyticsLogApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  timestamp: string;
+  /** @minLength 1 */
+  account_pool_id: string;
+  account_label: string;
+  provider: string;
+  model: string;
+  user_id: string;
+  api_key_id: string;
+  status_code: number;
+  total_tokens: number;
+  cost_usd: number;
+  latency_ms: number;
+}
+
+export interface AccountPoolsAnalyticsResponseApi {
+  /** @minLength 1 */
+  range: string;
+  /** @minLength 1 */
+  scope: string;
+  summary: AccountPoolsAnalyticsSummaryApi;
+  by_account: AccountPoolsAnalyticsByAccountApi[];
+  by_user: AccountPoolsAnalyticsByUserApi[];
+  by_api_key: AccountPoolsAnalyticsByApiKeyApi[];
+  recent_logs: AccountPoolsAnalyticsLogApi[];
+}
+
+export interface AccountPoolsHealthResponseApi {
+  status?: string;
+  accounts?: AccountPoolItemApi[];
+}
+
+export interface AccountPoolOAuthClientConfigRequestApi {
+  provider?: string;
+  client_id?: string;
+  client_secret?: string;
+  redirect_uri?: string;
+  auth_url?: string;
+  token_url?: string;
+  scopes?: string[];
+}
+
+export interface AccountPoolOAuthClientConfigResponseApi {
+  provider?: string;
+  client_id?: string;
+}
+
+export interface AccountPoolOAuthExchangeRequestApi {
+  code?: string;
+  state?: string;
+  provider?: string;
+  label?: string;
+  scope?: string;
+  redirect_uri?: string;
+}
+
+export interface AccountPoolOAuthStartRequestApi {
+  provider?: string;
+  label?: string;
+  scope?: string;
+  redirect_uri?: string;
+  auth_url?: string;
+  token_url?: string;
+  scopes?: string[];
+}
+
+export interface AccountPoolOAuthStartResponseApi {
+  authorization_url?: string;
+  state?: string;
+  provider?: string;
+}
+
+export interface AccountPoolPolicyResponseApi {
+  strategy?: string;
+  allow_personal_accounts?: boolean;
+  allow_workspace_accounts?: boolean;
+  require_admin_approval?: boolean;
+  fallback_to_byok?: boolean;
+  fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
+  source?: string;
+}
+
+export interface AccountPoolPolicyRequestApi {
+  strategy?: string;
+  allow_personal_accounts?: boolean;
+  allow_workspace_accounts?: boolean;
+  require_admin_approval?: boolean;
+  fallback_to_byok?: boolean;
+  fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
+}
+
+export interface AccountPoolUpdateRequestApi {
+  label?: string;
+  auth_type?: string;
+  scope?: string;
+  paused?: boolean;
+  models?: string[];
+  user_models?: string[];
+  oauth_provider?: string;
+  priority?: number;
+  weight?: number;
+  /** @minimum 0 */
+  daily_token_cap?: number;
+  /** @minimum 0 */
+  monthly_usd_cap?: number;
+  strategy?: string;
+}
+
+export interface AgentccEmptyRequestApi {
+  [key: string]: unknown;
+}
+
 export type AgentccRequestLogApiMetadata = { [key: string]: unknown };
 
 export interface AgentccRequestLogApi {
@@ -2933,10 +3150,6 @@ export interface GatewayBatchDetailResultApi {
 export interface GatewayBatchDetailResponseApi {
   status: boolean;
   result: GatewayBatchDetailResultApi;
-}
-
-export interface AgentccEmptyRequestApi {
-  [key: string]: unknown;
 }
 
 export type GatewayConfiguredProviderApiModelsItem = { [key: string]: unknown };
@@ -4233,6 +4446,7 @@ export interface DeploymentInfoResultApi {
   host_update_status: boolean;
   sdk_urls: SdkUrlsApi | null;
   account_exists?: boolean | null;
+  public_signup_open?: boolean | null;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -5240,6 +5454,17 @@ export interface LangfuseIngestionErrorApi {
 export interface LangfuseIngestionResponseApi {
   successes: LangfuseIngestionSuccessApi[];
   errors: LangfuseIngestionErrorApi[];
+}
+
+export interface LangfuseProjectItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface LangfuseProjectsResponseApi {
+  data: LangfuseProjectItemApi[];
 }
 
 export type LangfuseTracesResponseApiDataItem = { [key: string]: unknown };
@@ -6269,6 +6494,7 @@ export interface IntegrationConnectionListApi {
   host_url: string;
   status?: IntegrationConnectionListApiStatus;
   status_message?: string;
+  readonly credentials_unreadable?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -6462,6 +6688,7 @@ export interface IntegrationConnectionDetailApi {
   host_url: string;
   status?: IntegrationConnectionDetailApiStatus;
   status_message?: string;
+  readonly credentials_unreadable?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -6659,6 +6886,10 @@ export interface SlackChannelsResponseApi {
   result: SlackChannelsResultApi;
 }
 
+export type IntegrationConnectionUpdateApiCredentials = {
+  [key: string]: string;
+};
+
 export interface IntegrationConnectionUpdateApi {
   /**
    * @minLength 1
@@ -6686,6 +6917,7 @@ export interface IntegrationConnectionUpdateApi {
    * @maximum 3600
    */
   sync_interval_seconds?: number;
+  credentials?: IntegrationConnectionUpdateApiCredentials;
 }
 
 export interface IntegrationEmptyRequestApi {
@@ -26097,6 +26329,13 @@ export type AgentVersionCheckFailureApi = {
   limit?: number;
 } | null;
 
+export type AgentVersionReadingEnvironmentApi = {
+  /** @minLength 1 */
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly name?: string;
+} | null;
+
 export type AgentVersionSourceApi = {
   /** @minLength 1 */
   kind: string;
@@ -26171,6 +26410,7 @@ export interface AgentVersionListResponseApi {
   check_failure?: AgentVersionCheckFailureApi | null;
   check_started_at?: string | null;
   readonly environments_count?: number;
+  reading_environment?: AgentVersionReadingEnvironmentApi | null;
   source?: AgentVersionSourceApi | null;
   readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
@@ -26352,6 +26592,7 @@ export interface AgentVersionResponseApi {
   check_failure?: AgentVersionCheckFailureApi | null;
   check_started_at?: string | null;
   readonly environments_count?: number;
+  reading_environment?: AgentVersionReadingEnvironmentApi | null;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -26524,6 +26765,7 @@ export interface AgentVersionDetailResponseApi {
   check_failure?: AgentVersionCheckFailureApi | null;
   check_started_at?: string | null;
   readonly environments_count?: number;
+  reading_environment?: AgentVersionReadingEnvironmentApi | null;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly participants?: readonly HarnessEnvironmentWorkerApi[];
@@ -26628,10 +26870,24 @@ export type StoredModelSourceApi = {
   line: number | null;
 } | null;
 
+export interface StoredToolBindingEntryApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  binding: string;
+  path: string | null;
+  line: number | null;
+}
+
+export type StoredToolBindingApi = {
+  tools: StoredToolBindingEntryApi[];
+} | null;
+
 export interface StoredExtensionApi {
   framework: StoredFrameworkApi;
   source: StoredSourceEchoApi;
   model_source: StoredModelSourceApi | null;
+  tool_binding: StoredToolBindingApi | null;
 }
 
 export interface StoredAgentApi {
@@ -27545,6 +27801,22 @@ export const AgentScanResponseApiStatus = {
   failed: "failed",
 } as const;
 
+export type FoundAgentEntryOptionApiReason =
+  (typeof FoundAgentEntryOptionApiReason)[keyof typeof FoundAgentEntryOptionApiReason];
+
+export const FoundAgentEntryOptionApiReason = {
+  start_command: "start_command",
+  serves: "serves",
+  picked: "picked",
+  runnable: "runnable",
+} as const;
+
+export interface FoundAgentEntryOptionApi {
+  /** @minLength 1 */
+  readonly path?: string;
+  readonly reason?: FoundAgentEntryOptionApiReason;
+}
+
 export interface FoundAgentFrameworkApi {
   /** @minLength 1 */
   readonly name?: string;
@@ -27574,6 +27846,7 @@ export interface FoundAgentApi {
   readonly subfolder?: string;
   /** @minLength 1 */
   readonly entry?: string;
+  readonly entry_options?: readonly FoundAgentEntryOptionApi[];
   framework?: FoundAgentFrameworkApi;
   readonly confidence?: FoundAgentApiConfidence;
   readonly evidence?: readonly string[];
@@ -31104,6 +31377,8 @@ export type HarnessAdaptationDesignApiFailure = {
   [key: string]: unknown;
 } | null;
 
+export type HarnessAdaptationDesignApiRetry = { [key: string]: unknown } | null;
+
 export type HarnessAdaptationDesignApiRecovery = {
   [key: string]: unknown;
 } | null;
@@ -31231,6 +31506,7 @@ export interface HarnessAdaptationDesignApi {
   /** checking: the mapping is still being checked on every case; awaiting_approval: Approve and build may be pressed; building: approved; ready: the environment exists. */
   state: HarnessAdaptationDesignApiState;
   failure: HarnessAdaptationDesignApiFailure;
+  retry?: HarnessAdaptationDesignApiRetry;
   composition_id: string | null;
   recovery?: HarnessAdaptationDesignApiRecovery;
   /** Ready release to use for a fresh adaptation with a revised agent or pairing. */
@@ -39009,6 +39285,37 @@ export interface HarnessNudgeVariablesApi {
   unknown: string[];
 }
 
+export type HarnessNudgeReuseApiStatus =
+  (typeof HarnessNudgeReuseApiStatus)[keyof typeof HarnessNudgeReuseApiStatus];
+
+export const HarnessNudgeReuseApiStatus = {
+  checking: "checking",
+  keep: "keep",
+  start_over: "start_over",
+} as const;
+
+export type HarnessNudgeReuseApiRunsAgainFrom =
+  (typeof HarnessNudgeReuseApiRunsAgainFrom)[keyof typeof HarnessNudgeReuseApiRunsAgainFrom];
+
+export const HarnessNudgeReuseApiRunsAgainFrom = {
+  start: "start",
+  world: "world",
+  scenarios: "scenarios",
+  validation: "validation",
+  checks: "checks",
+} as const;
+
+/**
+ * What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.
+ */
+export interface HarnessNudgeReuseApi {
+  status: HarnessNudgeReuseApiStatus;
+  runs_again_from: HarnessNudgeReuseApiRunsAgainFrom;
+  steps_again: string[];
+  /** @minLength 1 */
+  reason: string;
+}
+
 /**
  * The agent source's kind, whether it changed, and its from/to ids.
  */
@@ -39034,6 +39341,9 @@ export interface HarnessNudgeFactsApi {
   settings_changed?: string[];
   /** Whether the agent version is already this environment's default. */
   agent_default_moved?: boolean;
+  /** An offer to try a stopped first build again on a newer version. */
+  first_build?: boolean;
+  reuse?: HarnessNudgeReuseApi;
   environment_diff?: HarnessNudgeFactsApiEnvironmentDiff | null;
   environment_summary?: string;
   from_environment_version_id?: string | null;
@@ -39167,6 +39477,20 @@ export interface HarnessBlockedToolApi {
   scenarios: HarnessBlockedScenarioApi[];
 }
 
+export type HarnessRunPlanSelectionApiReasons = { [key: string]: string };
+
+/**
+ * For ready-release environments, runnable cases and the binding proof's held-back reasons.
+ */
+export interface HarnessRunPlanSelectionApi {
+  /** @minimum 0 */
+  requested: number;
+  /** @minimum 0 */
+  running: number;
+  held_back: HarnessRunHeldBackApi;
+  reasons: HarnessRunPlanSelectionApiReasons;
+}
+
 export interface HarnessRunCostEstimateApi {
   available: boolean;
   reason: "no_history" | "no_price" | "billing_off" | null;
@@ -39192,12 +39516,13 @@ export interface HarnessRunPlanApi {
   /** Why the run would be refused; null when it is runnable. */
   blocked_code: HarnessRunPlanApiBlockedCode;
   /**
-   * Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.
+   * Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.
    * @minimum 0
    */
   held_back: number;
-  /** The scenarios a run of the split would run, in suite order; absent without a split. */
+  /** The scenarios a split or ready-release run would run, in suite order. */
   scenario_keys?: string[];
+  selection?: HarnessRunPlanSelectionApi;
   /** Trials per scenario, as asked. */
   trials: number;
   /** The calls the run would make: selected scenarios × trials. */
@@ -40900,6 +41225,11 @@ export interface HarnessSourceApi {
    * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
    */
   subfolder?: string;
+  /**
+   * @maxLength 512
+   * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
+   */
+  entry?: string;
   archive_artifact_id?: string;
   bundle_artifact_id?: string;
   /** @minLength 1 */
@@ -41021,6 +41351,8 @@ export interface HarnessJobCreateApi {
    */
   test_focus?: string;
   source_selection?: HarnessDesignSourceSelectionApi;
+  /** When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready. */
+  hold_until_checked?: boolean;
   schema_version?: HarnessJobCreateApiSchemaVersion;
   run_id?: string;
   source?: HarnessSourceApi;
@@ -42328,6 +42660,54 @@ export interface HarnessReleaseFitRequestApi {
   agent_version_id: string;
   retry_reading?: boolean;
   pairing?: HarnessReleaseFitRequestApiPairing;
+  /**
+   * An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9_-]{1,64}$
+   */
+  progress_id?: string;
+}
+
+export type HarnessReleaseFitStepApiKey =
+  (typeof HarnessReleaseFitStepApiKey)[keyof typeof HarnessReleaseFitStepApiKey];
+
+export const HarnessReleaseFitStepApiKey = {
+  agent: "agent",
+  map: "map",
+  count: "count",
+} as const;
+
+export type HarnessReleaseFitStepApiState =
+  (typeof HarnessReleaseFitStepApiState)[keyof typeof HarnessReleaseFitStepApiState];
+
+export const HarnessReleaseFitStepApiState = {
+  pending: "pending",
+  running: "running",
+  done: "done",
+  skipped: "skipped",
+  failed: "failed",
+} as const;
+
+export interface HarnessReleaseFitStepApi {
+  key: HarnessReleaseFitStepApiKey;
+  /** @minLength 1 */
+  label: string;
+  state: HarnessReleaseFitStepApiState;
+  /**
+   * What the step found, or why it failed.
+   * @minLength 1
+   */
+  detail: string;
+}
+
+export interface HarnessReleaseFitProgressApi {
+  steps: HarnessReleaseFitStepApi[];
+  done: number;
+  total: number;
+  /** @minLength 1 */
+  current: string;
+  failed: boolean;
 }
 
 export type HarnessSourceReviewCreateApiDocumentPurposes = {
@@ -45262,6 +45642,10 @@ export interface CallExecutionDetailApi {
   readonly csat_score?: string;
   readonly processing_skipped?: string;
   readonly processing_skip_reason?: string;
+  readonly ttfw_ms?: number;
+  readonly media_connected_offset_ms?: number;
+  /** @minLength 1 */
+  readonly provider_end_reason?: string;
   readonly rerun_snapshots?: string;
   readonly is_snapshot?: string;
   readonly snapshot_timestamp?: string;
@@ -48305,6 +48689,10 @@ export interface CallExecutionV3DetailResponseApi {
   readonly csat_score?: string;
   readonly processing_skipped?: string;
   readonly processing_skip_reason?: string;
+  readonly ttfw_ms?: number;
+  readonly media_connected_offset_ms?: number;
+  /** @minLength 1 */
+  readonly provider_end_reason?: string;
   readonly rerun_snapshots?: string;
   readonly is_snapshot?: string;
   readonly snapshot_timestamp?: string;
@@ -62313,10 +62701,6 @@ export interface UserAlertMonitorApi {
   name: string;
   readonly metric_name?: string;
   notification_emails?: string[];
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62355,7 +62739,11 @@ export interface UserAlertMonitorApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
   slack_notes?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorApiFilters;
   readonly logs?: readonly UserAlertMonitorApiLogsItem[];
@@ -62596,10 +62984,6 @@ export interface UserAlertMonitorPreviewGraphApi {
   name?: string;
   readonly metric_name?: string;
   notification_emails?: string[];
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62638,7 +63022,11 @@ export interface UserAlertMonitorPreviewGraphApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
   slack_notes?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorPreviewGraphApiFilters;
   readonly logs?: readonly UserAlertMonitorPreviewGraphApiLogsItem[];
@@ -64356,6 +64744,693 @@ export interface ActivationResponseApi {
   scope: ActivationResponseApiScope;
 }
 
+export type DeliveryOutApiLastAttempt = { [key: string]: string };
+
+export interface DeliveryOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  event_id: string;
+  /** @minLength 1 */
+  event_type: string;
+  /** @minLength 1 */
+  subject: string;
+  /** @minLength 1 */
+  endpoint_id: string;
+  seq: number;
+  /** @minLength 1 */
+  status: string;
+  attempts_count: number;
+  is_test: boolean;
+  last_attempt: DeliveryOutApiLastAttempt;
+  /** @minLength 1 */
+  body?: string;
+}
+
+export interface DeliveryPageOutApi {
+  results: DeliveryOutApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+}
+
+export interface WebhookDeliveryPageResponseApi {
+  result: DeliveryPageOutApi;
+  status?: boolean;
+}
+
+export type BulkRedeliverRequestApiStatus =
+  (typeof BulkRedeliverRequestApiStatus)[keyof typeof BulkRedeliverRequestApiStatus];
+
+export const BulkRedeliverRequestApiStatus = {
+  failed: "failed",
+  succeeded: "succeeded",
+  skipped: "skipped",
+} as const;
+
+export type BulkRedeliverRequestApiEventType =
+  (typeof BulkRedeliverRequestApiEventType)[keyof typeof BulkRedeliverRequestApiEventType];
+
+export const BulkRedeliverRequestApiEventType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+} as const;
+
+export interface BulkRedeliverRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  endpoint: string;
+  status: BulkRedeliverRequestApiStatus;
+  event_type?: BulkRedeliverRequestApiEventType;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  subject?: string;
+  since?: string;
+  until?: string;
+  /** @minimum 1 */
+  seq_from?: number;
+  /** @minimum 1 */
+  seq_to?: number;
+  dry_run?: boolean;
+}
+
+export interface BulkRedeliverOutApi {
+  count: number;
+  queued: number;
+  expired: number;
+  dry_run: boolean;
+}
+
+export interface WebhookBulkRedeliverResponseApi {
+  result: BulkRedeliverOutApi;
+  status?: boolean;
+}
+
+export type DeliveryDetailOutApiLastAttempt = { [key: string]: string };
+
+export type DeliveryDetailOutApiRequestHeaders = { [key: string]: string };
+
+export type DeliveryDetailOutApiAttemptsItem = { [key: string]: string };
+
+export interface DeliveryDetailOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  event_id: string;
+  /** @minLength 1 */
+  event_type: string;
+  /** @minLength 1 */
+  subject: string;
+  /** @minLength 1 */
+  endpoint_id: string;
+  seq: number;
+  /** @minLength 1 */
+  status: string;
+  attempts_count: number;
+  is_test: boolean;
+  last_attempt: DeliveryDetailOutApiLastAttempt;
+  /** @minLength 1 */
+  body?: string;
+  request_headers: DeliveryDetailOutApiRequestHeaders;
+  attempts: DeliveryDetailOutApiAttemptsItem[];
+}
+
+export interface WebhookDeliveryDetailResponseApi {
+  result: DeliveryDetailOutApi;
+  status?: boolean;
+}
+
+export interface RedeliverOutApi {
+  /** @minLength 1 */
+  delivery_id: string;
+  queued: boolean;
+  attempt: number;
+}
+
+export interface WebhookRedeliverResponseApi {
+  result: RedeliverOutApi;
+  status?: boolean;
+}
+
+export type EgressOutApiRegionsItem = { [key: string]: string };
+
+export interface EgressOutApi {
+  hosted: boolean;
+  regions: EgressOutApiRegionsItem[];
+}
+
+export interface WebhookEgressResponseApi {
+  result: EgressOutApi;
+  status?: boolean;
+}
+
+export type EndpointWarningOutApiCode =
+  (typeof EndpointWarningOutApiCode)[keyof typeof EndpointWarningOutApiCode];
+
+export const EndpointWarningOutApiCode = {
+  webhook_url_unencrypted: "webhook_url_unencrypted",
+} as const;
+
+export interface EndpointWarningOutApi {
+  code: EndpointWarningOutApiCode;
+  /** @minLength 1 */
+  message: string;
+}
+
+export type EndpointOutApiUrlScheme =
+  (typeof EndpointOutApiUrlScheme)[keyof typeof EndpointOutApiUrlScheme];
+
+export const EndpointOutApiUrlScheme = {
+  http: "http",
+  https: "https",
+} as const;
+
+export type SubscriptionOutApiFilters = { [key: string]: string };
+
+export interface SubscriptionOutApi {
+  /** @minLength 1 */
+  event_type: string;
+  filters: SubscriptionOutApiFilters;
+}
+
+export type EndpointOutApiHealth = { [key: string]: string };
+
+export type EndpointOutApiSecretsItem = { [key: string]: string };
+
+export type EndpointOutApiBacklog = { [key: string]: string };
+
+export interface EndpointOutApi {
+  warnings?: EndpointWarningOutApi[];
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  /** @minLength 1 */
+  workspace_id: string;
+  org_wide: boolean;
+  url_host: string;
+  url_scheme: EndpointOutApiUrlScheme;
+  /**
+   * Query values masked; admins only
+   * @minLength 1
+   */
+  url: string;
+  header_names: string[];
+  subscriptions: SubscriptionOutApi[];
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  disabled_reason: string;
+  disabled_at: string;
+  /** @minLength 1 */
+  payload_mode: string;
+  include_people_names: boolean;
+  accepts_run_targeting: boolean;
+  /** @minLength 1 */
+  api_version: string;
+  timeout_ms: number;
+  rate_limit_per_s: number;
+  max_in_flight: number;
+  max_age_s: number;
+  /** @minLength 1 */
+  owner_id: string;
+  created_at: string;
+  updated_at: string;
+  can_manage: boolean;
+  health: EndpointOutApiHealth;
+  secrets?: EndpointOutApiSecretsItem[];
+  backlog?: EndpointOutApiBacklog;
+}
+
+export interface EndpointListOutApi {
+  results: EndpointOutApi[];
+}
+
+export interface WebhookEndpointListResponseApi {
+  result: EndpointListOutApi;
+  status?: boolean;
+}
+
+export type EndpointCreateRequestApiKind =
+  (typeof EndpointCreateRequestApiKind)[keyof typeof EndpointCreateRequestApiKind];
+
+export const EndpointCreateRequestApiKind = {
+  http: "http",
+} as const;
+
+export type EndpointCreateRequestApiHeaders = { [key: string]: string };
+
+export type EndpointCreateRequestApiPayloadMode =
+  (typeof EndpointCreateRequestApiPayloadMode)[keyof typeof EndpointCreateRequestApiPayloadMode];
+
+export const EndpointCreateRequestApiPayloadMode = {
+  thin: "thin",
+  full: "full",
+} as const;
+
+export type SubscriptionInputApiFilters = { [key: string]: string };
+
+export interface SubscriptionInputApi {
+  /**
+   * A catalog type or prompt.* / deployment.run.*
+   * @minLength 1
+   * @maxLength 100
+   */
+  event_type: string;
+  filters?: SubscriptionInputApiFilters;
+}
+
+export interface EndpointCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /** @maxLength 2000 */
+  description?: string;
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  url: string;
+  kind?: EndpointCreateRequestApiKind;
+  /** Absent: the current workspace. Null: org-wide (org admins). */
+  workspace_id?: string;
+  subscriptions: SubscriptionInputApi[];
+  headers?: EndpointCreateRequestApiHeaders;
+  payload_mode?: EndpointCreateRequestApiPayloadMode;
+  include_people_names?: boolean;
+  accepts_run_targeting?: boolean;
+  /**
+   * @minimum 5000
+   * @maximum 30000
+   */
+  timeout_ms?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  rate_limit_per_s?: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  max_in_flight?: number;
+  /**
+   * @minimum 3600
+   * @maximum 259200
+   */
+  max_age_s?: number;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  secret?: string;
+}
+
+export type CreateWarningOutApiCode =
+  (typeof CreateWarningOutApiCode)[keyof typeof CreateWarningOutApiCode];
+
+export const CreateWarningOutApiCode = {
+  webhook_url_unencrypted: "webhook_url_unencrypted",
+  WEBHOOK_URL_QUERY_SECRET: "WEBHOOK_URL_QUERY_SECRET",
+} as const;
+
+export interface CreateWarningOutApi {
+  code: CreateWarningOutApiCode;
+  /** @minLength 1 */
+  message: string;
+  params?: string[];
+}
+
+export interface EndpointCreatedOutApi {
+  endpoint: EndpointOutApi;
+  /**
+   * whsec_…, shown once
+   * @minLength 1
+   */
+  secret: string;
+  warnings: CreateWarningOutApi[];
+}
+
+export interface WebhookEndpointCreatedResponseApi {
+  result: EndpointCreatedOutApi;
+  status?: boolean;
+}
+
+export interface WebhookEndpointResponseApi {
+  result: EndpointOutApi;
+  status?: boolean;
+}
+
+export type EndpointUpdateRequestApiHeaders = { [key: string]: string };
+
+export type EndpointUpdateRequestApiPayloadMode =
+  (typeof EndpointUpdateRequestApiPayloadMode)[keyof typeof EndpointUpdateRequestApiPayloadMode];
+
+export const EndpointUpdateRequestApiPayloadMode = {
+  thin: "thin",
+  full: "full",
+} as const;
+
+export interface EndpointUpdateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name?: string;
+  /** @maxLength 2000 */
+  description?: string;
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  url?: string;
+  subscriptions?: SubscriptionInputApi[];
+  headers?: EndpointUpdateRequestApiHeaders;
+  payload_mode?: EndpointUpdateRequestApiPayloadMode;
+  include_people_names?: boolean;
+  accepts_run_targeting?: boolean;
+  /**
+   * @minimum 5000
+   * @maximum 30000
+   */
+  timeout_ms?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  rate_limit_per_s?: number;
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  max_in_flight?: number;
+  /**
+   * @minimum 3600
+   * @maximum 259200
+   */
+  max_age_s?: number;
+}
+
+/**
+ * {deleted: true, cancelled_deliveries}
+ */
+export type WebhookEndpointDeletedResponseApiResult = { [key: string]: string };
+
+export interface WebhookEndpointDeletedResponseApi {
+  /** {deleted: true, cancelled_deliveries} */
+  result: WebhookEndpointDeletedResponseApiResult;
+  status?: boolean;
+}
+
+export interface ActivityActorOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+/**
+ * Before and after per field; only for those who see the endpoint's URL, else null.
+ */
+export type ActivityOutApiChanges = { [key: string]: string };
+
+export type ActivityOutApiMetadata = { [key: string]: string };
+
+export interface ActivityOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  action: string;
+  at: string;
+  actor: ActivityActorOutApi;
+  /** No person did it (the dispatcher, a health rule, offboarding). */
+  system: boolean;
+  /** The names of the fields that changed. */
+  changed: string[];
+  /** Before and after per field; only for those who see the endpoint's URL, else null. */
+  changes: ActivityOutApiChanges;
+  metadata: ActivityOutApiMetadata;
+}
+
+export interface ActivityPageOutApi {
+  results: ActivityOutApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+}
+
+export interface WebhookActivityPageResponseApi {
+  result: ActivityPageOutApi;
+  status?: boolean;
+}
+
+export interface ToggleRequestApi {
+  /** @maxLength 500 */
+  reason?: string;
+}
+
+export type ResumeRequestApiMode =
+  (typeof ResumeRequestApiMode)[keyof typeof ResumeRequestApiMode];
+
+export const ResumeRequestApiMode = {
+  send: "send",
+  skip: "skip",
+} as const;
+
+export interface ResumeRequestApi {
+  mode: ResumeRequestApiMode;
+}
+
+export interface ResumeOutApi {
+  /** @minLength 1 */
+  mode: string;
+  sent: number;
+  skipped: number;
+  past_max_age: number;
+  backlog_capped: number;
+}
+
+export interface WebhookResumeResponseApi {
+  result: ResumeOutApi;
+  status?: boolean;
+}
+
+export interface RevokeOutApi {
+  revoked_tails: string[];
+}
+
+export interface WebhookRevokePreviousResponseApi {
+  result: RevokeOutApi;
+  status?: boolean;
+}
+
+export interface RotateRequestApi {
+  /**
+   * @minimum 0
+   * @maximum 604800
+   */
+  overlap_seconds?: number;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  secret?: string;
+}
+
+export type RotateOutApiPrevious = { [key: string]: string };
+
+export interface RotateOutApi {
+  /** @minLength 1 */
+  secret: string;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  tail: string;
+  previous: RotateOutApiPrevious;
+  revoked_tails: string[];
+}
+
+export interface WebhookRotateSecretResponseApi {
+  result: RotateOutApi;
+  status?: boolean;
+}
+
+export interface TestRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  event_type: string;
+}
+
+export interface TestOutApi {
+  /** @minLength 1 */
+  event_id: string;
+  /** @minLength 1 */
+  delivery_id: string;
+  status_code?: number;
+  /** @minLength 1 */
+  outcome?: string;
+  latency_ms?: number;
+  /** @minLength 1 */
+  response_excerpt?: string;
+}
+
+export interface WebhookTestResponseApi {
+  result: TestOutApi;
+  status?: boolean;
+}
+
+export type EventTypeOutApiSchema = { [key: string]: string };
+
+export interface EventTypeOutApi {
+  /** @minLength 1 */
+  type: string;
+  /** @minLength 1 */
+  group: string;
+  /** @minLength 1 */
+  description: string;
+  filters: string[];
+  schema: EventTypeOutApiSchema;
+}
+
+/**
+ * The schemas the per-type schemas refer to by $id (the envelope, deployment.run)
+ */
+export type EventTypesOutApiSharedSchemas = { [key: string]: string };
+
+export interface EventTypesOutApi {
+  results: EventTypeOutApi[];
+  groups: string[];
+  /** The schemas the per-type schemas refer to by $id (the envelope, deployment.run) */
+  shared_schemas: EventTypesOutApiSharedSchemas;
+}
+
+export interface WebhookEventTypesResponseApi {
+  result: EventTypesOutApi;
+  status?: boolean;
+}
+
+export type EventOutApiData = { [key: string]: string };
+
+export interface EventOutApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  type: string;
+  /** @minLength 1 */
+  api_version: string;
+  timestamp: string;
+  /** @minLength 1 */
+  workspace_id: string;
+  /** @minLength 1 */
+  subject: string;
+  data: EventOutApiData;
+  delivery_count: number;
+}
+
+export interface EventPageOutApi {
+  results: EventOutApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+}
+
+export interface WebhookEventPageResponseApi {
+  result: EventPageOutApi;
+  status?: boolean;
+}
+
+export interface UrlPolicyOutApi {
+  http_allowed: boolean;
+  private_addresses_blocked: boolean;
+}
+
+export type PolicyOutApiEffective = { [key: string]: string };
+
+export interface PolicyOutApi {
+  url_policy: UrlPolicyOutApi;
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  workspace_id: string;
+  allowed_hosts: string[];
+  members_can_manage: boolean;
+  effective: PolicyOutApiEffective;
+  blocked_endpoint_ids?: string[];
+  /** Full-mode endpoints moved to thin because full_payload_allowed is off. */
+  downgraded_endpoint_ids?: string[];
+}
+
+export interface WebhookPolicyResponseApi {
+  result: PolicyOutApi;
+  status?: boolean;
+}
+
+export interface PolicyRequestApi {
+  allowed_hosts?: string[];
+  members_can_manage?: boolean;
+  full_payload_allowed?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  max_endpoints_per_workspace?: number;
+  /**
+   * @minimum 7
+   * @maximum 365
+   */
+  log_retention_days?: number;
+}
+
+export interface WorkspacePolicyRequestApi {
+  allowed_hosts?: string[];
+  members_can_manage?: boolean;
+}
+
+export type PreviewRequestApiPayloadMode =
+  (typeof PreviewRequestApiPayloadMode)[keyof typeof PreviewRequestApiPayloadMode];
+
+export const PreviewRequestApiPayloadMode = {
+  thin: "thin",
+  full: "full",
+} as const;
+
+export type PreviewRequestApiHeaders = { [key: string]: string };
+
+export interface PreviewRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  event_type: string;
+  payload_mode?: PreviewRequestApiPayloadMode;
+  include_people_names?: boolean;
+  headers?: PreviewRequestApiHeaders;
+}
+
+export interface PreviewOutApi {
+  /** @minLength 1 */
+  method: string;
+  headers: string[][];
+  /** @minLength 1 */
+  body: string;
+  body_bytes: number;
+}
+
+export interface WebhookPreviewResponseApi {
+  result: PreviewOutApi;
+  status?: boolean;
+}
+
 export interface WorkspaceRefApi {
   id: string;
   /** @minLength 1 */
@@ -64593,202 +65668,6 @@ export interface WorkspaceConfigStateResponseApi {
   workspace: WorkspaceRefApi;
   items: ManagedSettingItemApi[];
   document: WorkspaceSettingsDocumentApi;
-}
-
-export interface AccountPoolItemApi {
-  id?: string;
-  provider?: string;
-  label?: string;
-  auth_type?: string;
-  scope?: string;
-  owner_user_id?: string;
-  paused?: boolean;
-  models?: string[];
-  oauth_provider?: string;
-}
-
-export interface AccountPoolsListResponseApi {
-  accounts?: AccountPoolItemApi[];
-  rehydrated?: boolean;
-  source?: string;
-}
-
-export type AccountPoolCreateRequestApiCredentials = { [key: string]: string };
-
-export interface AccountPoolCreateRequestApi {
-  id?: string;
-  provider?: string;
-  label?: string;
-  auth_type?: string;
-  scope?: string;
-  owner_user_id?: string;
-  credentials?: AccountPoolCreateRequestApiCredentials;
-  models?: string[];
-  oauth_provider?: string;
-}
-
-export interface AccountPoolMutationResponseApi {
-  id?: string;
-  status?: string;
-  account?: AccountPoolItemApi;
-}
-
-export interface AccountPoolsAnalyticsSummaryApi {
-  total_requests: number;
-  total_tokens: number;
-  cached_tokens: number;
-  total_cost_usd: number;
-  error_count: number;
-  error_rate_pct: number;
-  avg_latency_ms: number;
-  unique_users: number;
-  unique_api_keys: number;
-}
-
-export interface AccountPoolsAnalyticsByAccountApi {
-  /** @minLength 1 */
-  account_pool_id: string;
-  label: string;
-  provider: string;
-  scope: string;
-  requests: number;
-  tokens: number;
-  cost_usd: number;
-  error_rate_pct: number;
-  top_model: string;
-}
-
-export interface AccountPoolsAnalyticsByUserApi {
-  /** @minLength 1 */
-  user_id: string;
-  email: string;
-  name: string;
-  requests: number;
-  tokens: number;
-  cost_usd: number;
-  error_rate_pct: number;
-  account_count: number;
-}
-
-export interface AccountPoolsAnalyticsByApiKeyApi {
-  /** @minLength 1 */
-  api_key_id: string;
-  name: string;
-  key_prefix: string;
-  requests: number;
-  tokens: number;
-  cost_usd: number;
-  error_rate_pct: number;
-  account_count: number;
-}
-
-export interface AccountPoolsAnalyticsLogApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  timestamp: string;
-  /** @minLength 1 */
-  account_pool_id: string;
-  account_label: string;
-  provider: string;
-  model: string;
-  user_id: string;
-  api_key_id: string;
-  status_code: number;
-  total_tokens: number;
-  cost_usd: number;
-  latency_ms: number;
-}
-
-export interface AccountPoolsAnalyticsResponseApi {
-  /** @minLength 1 */
-  range: string;
-  /** @minLength 1 */
-  scope: string;
-  summary: AccountPoolsAnalyticsSummaryApi;
-  by_account: AccountPoolsAnalyticsByAccountApi[];
-  by_user: AccountPoolsAnalyticsByUserApi[];
-  by_api_key: AccountPoolsAnalyticsByApiKeyApi[];
-  recent_logs: AccountPoolsAnalyticsLogApi[];
-}
-
-export interface AccountPoolsHealthResponseApi {
-  status?: string;
-  accounts?: AccountPoolItemApi[];
-}
-
-export interface AccountPoolOAuthClientConfigRequestApi {
-  provider?: string;
-  client_id?: string;
-  client_secret?: string;
-  redirect_uri?: string;
-  auth_url?: string;
-  token_url?: string;
-  scopes?: string[];
-}
-
-export interface AccountPoolOAuthClientConfigResponseApi {
-  provider?: string;
-  client_id?: string;
-}
-
-export interface AccountPoolOAuthExchangeRequestApi {
-  code?: string;
-  state?: string;
-  provider?: string;
-  label?: string;
-  scope?: string;
-  redirect_uri?: string;
-}
-
-export interface AccountPoolOAuthStartRequestApi {
-  provider?: string;
-  label?: string;
-  scope?: string;
-  redirect_uri?: string;
-  auth_url?: string;
-  token_url?: string;
-  scopes?: string[];
-}
-
-export interface AccountPoolOAuthStartResponseApi {
-  authorization_url?: string;
-  state?: string;
-  provider?: string;
-}
-
-export interface AccountPoolPolicyResponseApi {
-  strategy?: string;
-  allow_personal_accounts?: boolean;
-  allow_workspace_accounts?: boolean;
-  require_admin_approval?: boolean;
-}
-
-export interface AccountPoolPolicyRequestApi {
-  strategy?: string;
-  allow_personal_accounts?: boolean;
-  allow_workspace_accounts?: boolean;
-  require_admin_approval?: boolean;
-}
-
-export interface AccountPoolUpdateRequestApi {
-  label?: string;
-  auth_type?: string;
-  scope?: string;
-  paused?: boolean;
-  models?: string[];
-  oauth_provider?: string;
-}
-
-export interface LangfuseProjectItemApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  name: string;
-}
-
-export interface LangfuseProjectsResponseApi {
-  data: LangfuseProjectItemApi[];
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
@@ -65079,6 +65958,20 @@ export type AgentPlaygroundNodeTemplatesList200 = {
   next?: string;
   previous?: string;
   results: NodeTemplateListApi[];
+};
+
+export type AgentccAccountPoolsAnalyticsListParams = {
+  /**
+   * @minLength 1
+   */
+  range?: string;
+  /**
+   * @minLength 1
+   */
+  scope?: string;
+  account_pool_id?: string;
+  api_key_id?: string;
+  user_id?: string;
 };
 
 export type AgentccAnalyticsAttributionParams = {
@@ -68185,6 +69078,365 @@ export type ModelHubTtsVoicesList200 = {
   next?: string;
   previous?: string;
   results: TTSVoiceApi[];
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubInternalCheckerClaimCreateBody = { [key: string]: unknown };
+
+export type OmegaHubInternalCheckerJobsContextCreateBody = {
+  name?: string;
+  version?: string;
+  remixOf?: string;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubInternalCheckerJobsHeartbeatCreateBody = {
+  [key: string]: unknown;
+};
+
+export type OmegaHubInternalCheckerJobsResultCreateBody = {
+  report: Blob;
+  bundle?: Blob;
+  log?: Blob;
+  cast?: Blob;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1EntriesLikeCreateBody = { [key: string]: unknown };
+
+export type OmegaHubV1EntriesUnlistCreateBody = {
+  note?: string;
+};
+
+export type OmegaHubV1EntriesVersionsYankCreateBody = {
+  reason: string;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1MeEmailVerificationCreateBody = {
+  [key: string]: unknown;
+};
+
+export type OmegaHubV1MeEmailVerificationConfirmCreateBody = {
+  token: string;
+};
+
+export type OmegaHubV1MeTokensCreateBody = {
+  publisher: string;
+  name: string;
+  /**
+   * @minimum 1
+   * @maximum 365
+   */
+  days?: number;
+};
+
+export type OmegaHubV1PublishersCreateBodyKind =
+  (typeof OmegaHubV1PublishersCreateBodyKind)[keyof typeof OmegaHubV1PublishersCreateBodyKind];
+
+export const OmegaHubV1PublishersCreateBodyKind = {
+  user: "user",
+  organization: "organization",
+} as const;
+
+export type OmegaHubV1PublishersCreateBody = {
+  handle: string;
+  kind: OmegaHubV1PublishersCreateBodyKind;
+  organizationId?: string;
+  displayName: string;
+};
+
+export type OmegaHubV1PublishersPartialUpdateBody = {
+  displayName?: string;
+  bio?: string;
+  website?: string;
+  githubLogin?: string;
+};
+
+export type OmegaHubV1PublishersAvatarCreateBody = {
+  avatar: Blob;
+};
+
+export type OmegaHubV1PublishersVerificationRequestCreateBody = {
+  /** @maxLength 1000 */
+  evidence: string;
+};
+
+export type OmegaHubV1ReportsCreateBodyReason =
+  (typeof OmegaHubV1ReportsCreateBodyReason)[keyof typeof OmegaHubV1ReportsCreateBodyReason];
+
+export const OmegaHubV1ReportsCreateBodyReason = {
+  security: "security",
+  licence: "licence",
+  impersonation: "impersonation",
+  broken: "broken",
+  spam: "spam",
+  other: "other",
+} as const;
+
+export type OmegaHubV1ReportsCreateBody = {
+  entry: string;
+  version?: string;
+  reason: OmegaHubV1ReportsCreateBodyReason;
+  /**
+   * @minLength 20
+   * @maxLength 2000
+   */
+  details: string;
+};
+
+export type OmegaHubV1ReviewAppealsCreateBodyTargetType =
+  (typeof OmegaHubV1ReviewAppealsCreateBodyTargetType)[keyof typeof OmegaHubV1ReviewAppealsCreateBodyTargetType];
+
+export const OmegaHubV1ReviewAppealsCreateBodyTargetType = {
+  submission: "submission",
+  entry: "entry",
+  version: "version",
+  publisher: "publisher",
+} as const;
+
+export type OmegaHubV1ReviewAppealsCreateBodyOutcome =
+  (typeof OmegaHubV1ReviewAppealsCreateBodyOutcome)[keyof typeof OmegaHubV1ReviewAppealsCreateBodyOutcome];
+
+export const OmegaHubV1ReviewAppealsCreateBodyOutcome = {
+  upheld: "upheld",
+  granted: "granted",
+} as const;
+
+export type OmegaHubV1ReviewAppealsCreateBody = {
+  targetType: OmegaHubV1ReviewAppealsCreateBodyTargetType;
+  targetId: string;
+  outcome: OmegaHubV1ReviewAppealsCreateBodyOutcome;
+  note: string;
+};
+
+export type OmegaHubV1ReviewBlocklistCreateBody = {
+  digest?: string;
+  bundleSha256?: string;
+  category: string;
+  note: string;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1ReviewBlocklistLiftCreateBody = {
+  [key: string]: unknown;
+};
+
+export type OmegaHubV1ReviewEntriesMoveCreateBody = {
+  toPublisher?: string;
+  toName?: string;
+  note: string;
+};
+
+export type OmegaHubV1ReviewEntriesRemoveCreateBodyCategory =
+  (typeof OmegaHubV1ReviewEntriesRemoveCreateBodyCategory)[keyof typeof OmegaHubV1ReviewEntriesRemoveCreateBodyCategory];
+
+export const OmegaHubV1ReviewEntriesRemoveCreateBodyCategory = {
+  security_issue: "security issue",
+  licence_issue: "licence issue",
+  breaks_Hub_rules: "breaks Hub rules",
+  "publisher's_request": "publisher's request",
+} as const;
+
+export type OmegaHubV1ReviewEntriesRemoveCreateBody = {
+  category: OmegaHubV1ReviewEntriesRemoveCreateBodyCategory;
+  note: string;
+};
+
+export type OmegaHubV1ReviewEntriesRerankCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewEntriesRestoreCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewEntriesUnrankCreateBodyReason =
+  (typeof OmegaHubV1ReviewEntriesUnrankCreateBodyReason)[keyof typeof OmegaHubV1ReviewEntriesUnrankCreateBodyReason];
+
+export const OmegaHubV1ReviewEntriesUnrankCreateBodyReason = {
+  rules_change_not_yet_met: "rules change not yet met",
+  quality: "quality",
+  misleading_listing: "misleading listing",
+  under_investigation: "under investigation",
+  other: "other",
+} as const;
+
+export type OmegaHubV1ReviewEntriesUnrankCreateBody = {
+  reason: OmegaHubV1ReviewEntriesUnrankCreateBodyReason;
+  note: string;
+};
+
+export type OmegaHubV1ReviewPicksCreateBody = {
+  entry: string;
+  week?: string;
+  /**
+   * @minLength 20
+   * @maxLength 140
+   */
+  why: string;
+};
+
+export type OmegaHubV1ReviewPublishersRenameCreateBody = {
+  toHandle: string;
+  note: string;
+};
+
+export type OmegaHubV1ReviewPublishersSuspendCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewPublishersUnsuspendCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewPublishersUnverifyCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewPublishersVerifyCreateBody = {
+  note: string;
+};
+
+export type OmegaHubV1ReviewReportsResolveCreateBodyAction =
+  (typeof OmegaHubV1ReviewReportsResolveCreateBodyAction)[keyof typeof OmegaHubV1ReviewReportsResolveCreateBodyAction];
+
+export const OmegaHubV1ReviewReportsResolveCreateBodyAction = {
+  dismiss: "dismiss",
+  ask_publisher: "ask_publisher",
+  unrank_entry: "unrank_entry",
+  yank_version: "yank_version",
+  remove_entry: "remove_entry",
+  suspend_publisher: "suspend_publisher",
+  restore: "restore",
+} as const;
+
+export type OmegaHubV1ReviewReportsResolveCreateBody = {
+  action: OmegaHubV1ReviewReportsResolveCreateBodyAction;
+  category?: string;
+  reason?: string;
+  version?: string;
+  note: string;
+};
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision =
+  (typeof OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision)[keyof typeof OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision];
+
+export const OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision = {
+  approve: "approve",
+  reject: "reject",
+  request_changes: "request_changes",
+} as const;
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBodyChecklist = {
+  [key: string]: true;
+};
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosure = {
+  /**
+   * @minLength 20
+   * @maxLength 200
+   */
+  summary: string;
+  /**
+   * @minLength 4
+   * @maxLength 1200
+   */
+  network: string;
+  /**
+   * @minLength 4
+   * @maxLength 1200
+   */
+  files: string;
+  /**
+   * @minLength 4
+   * @maxLength 300
+   */
+  shell: string;
+  /**
+   * @minLength 4
+   * @maxLength 300
+   */
+  background: string;
+  /**
+   * @minLength 4
+   * @maxLength 1200
+   */
+  credentials: string;
+};
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBodyNotesItem = {
+  file: string;
+  line?: number;
+  /** @maxLength 500 */
+  note: string;
+};
+
+export type OmegaHubV1ReviewSubmissionsDecisionCreateBody = {
+  decision: OmegaHubV1ReviewSubmissionsDecisionCreateBodyDecision;
+  rulesVersion: number;
+  /**
+   * @minLength 20
+   * @maxLength 2000
+   */
+  reason?: string;
+  checklist?: OmegaHubV1ReviewSubmissionsDecisionCreateBodyChecklist;
+  acknowledgedFlags?: string[];
+  disclosure?: OmegaHubV1ReviewSubmissionsDecisionCreateBodyDisclosure;
+  /** @maxItems 30 */
+  notes?: OmegaHubV1ReviewSubmissionsDecisionCreateBodyNotesItem[];
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1ReviewSubmissionsRecheckCreateBody = {
+  [key: string]: unknown;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1ReviewSubmissionsStartCreateBody = {
+  [key: string]: unknown;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1ReviewSubmissionsTakeOverCreateBody = {
+  [key: string]: unknown;
+};
+
+export type OmegaHubV1ReviewVersionsYankCreateBody = {
+  reason: string;
+};
+
+export type OmegaHubV1SubmissionsCreateBody = {
+  bundle: Blob;
+  publisher?: string;
+  channel?: string;
+  name?: string;
+  version?: string;
+  notes?: string;
+  githubCommit?: string;
+};
+
+/**
+ * No body: send nothing, or {}.
+ */
+export type OmegaHubV1SubmissionsWithdrawCreateBody = {
+  [key: string]: unknown;
 };
 
 export type Saml2AuthAcsCreateBodyOne = {
@@ -75288,6 +76540,213 @@ export type UsageWorkspaceUsageSummaryListParams = {
   year?: number;
 };
 
+export type WebhooksDeliveriesListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  endpoint?: string;
+  status?: WebhooksDeliveriesListStatus;
+  event_type?: WebhooksDeliveriesListEventType;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  event?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  subject?: string;
+  since?: string;
+  until?: string;
+  /**
+   * @minimum 1
+   */
+  seq_from?: number;
+  /**
+   * @minimum 1
+   */
+  seq_to?: number;
+  include_body?: boolean;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type WebhooksDeliveriesListStatus =
+  (typeof WebhooksDeliveriesListStatus)[keyof typeof WebhooksDeliveriesListStatus];
+
+export const WebhooksDeliveriesListStatus = {
+  pending: "pending",
+  sending: "sending",
+  retrying: "retrying",
+  succeeded: "succeeded",
+  failed: "failed",
+  paused: "paused",
+  skipped: "skipped",
+  cancelled: "cancelled",
+} as const;
+
+export type WebhooksDeliveriesListEventType =
+  (typeof WebhooksDeliveriesListEventType)[keyof typeof WebhooksDeliveriesListEventType];
+
+export const WebhooksDeliveriesListEventType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+} as const;
+
+export type WebhooksEndpointsListParams = {
+  workspace?: string;
+  event_type?: WebhooksEndpointsListEventType;
+  status?: WebhooksEndpointsListStatus;
+  kind?: WebhooksEndpointsListKind;
+};
+
+export type WebhooksEndpointsListEventType =
+  (typeof WebhooksEndpointsListEventType)[keyof typeof WebhooksEndpointsListEventType];
+
+export const WebhooksEndpointsListEventType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  "prompt*": "prompt.*",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+  "deploymentrun*": "deployment.run.*",
+} as const;
+
+export type WebhooksEndpointsListStatus =
+  (typeof WebhooksEndpointsListStatus)[keyof typeof WebhooksEndpointsListStatus];
+
+export const WebhooksEndpointsListStatus = {
+  enabled: "enabled",
+  disabled_manual: "disabled_manual",
+  disabled_auto: "disabled_auto",
+  blocked_by_policy: "blocked_by_policy",
+} as const;
+
+export type WebhooksEndpointsListKind =
+  (typeof WebhooksEndpointsListKind)[keyof typeof WebhooksEndpointsListKind];
+
+export const WebhooksEndpointsListKind = {
+  http: "http",
+  github_dispatch: "github_dispatch",
+} as const;
+
+export type WebhooksEndpointsActivityListParams = {
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type WebhooksEndpointsDeliveriesListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  endpoint?: string;
+  status?: WebhooksEndpointsDeliveriesListStatus;
+  event_type?: WebhooksEndpointsDeliveriesListEventType;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  event?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  subject?: string;
+  since?: string;
+  until?: string;
+  /**
+   * @minimum 1
+   */
+  seq_from?: number;
+  /**
+   * @minimum 1
+   */
+  seq_to?: number;
+  include_body?: boolean;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type WebhooksEndpointsDeliveriesListStatus =
+  (typeof WebhooksEndpointsDeliveriesListStatus)[keyof typeof WebhooksEndpointsDeliveriesListStatus];
+
+export const WebhooksEndpointsDeliveriesListStatus = {
+  pending: "pending",
+  sending: "sending",
+  retrying: "retrying",
+  succeeded: "succeeded",
+  failed: "failed",
+  paused: "paused",
+  skipped: "skipped",
+  cancelled: "cancelled",
+} as const;
+
+export type WebhooksEndpointsDeliveriesListEventType =
+  (typeof WebhooksEndpointsDeliveriesListEventType)[keyof typeof WebhooksEndpointsDeliveriesListEventType];
+
+export const WebhooksEndpointsDeliveriesListEventType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+} as const;
+
+export type WebhooksEventsListParams = {
+  type?: WebhooksEventsListType;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  subject?: string;
+  since?: string;
+  until?: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+};
+
+export type WebhooksEventsListType =
+  (typeof WebhooksEventsListType)[keyof typeof WebhooksEventsListType];
+
+export const WebhooksEventsListType = {
+  promptversioncreated: "prompt.version.created",
+  promptlabelchanged: "prompt.label.changed",
+  deploymentruncompleted: "deployment.run.completed",
+  deploymentrunfailed: "deployment.run.failed",
+} as const;
+
 export type WorkspaceConfigPlansListParams = {
   applied?: boolean;
   status?: WorkspaceConfigPlansListStatus;
@@ -75313,17 +76772,3 @@ export const WorkspaceConfigPlansListStatus = {
   partially_applied: "partially_applied",
   failed: "failed",
 } as const;
-
-export type AgentccAccountPoolsAnalyticsListParams = {
-  /**
-   * @minLength 1
-   */
-  range?: string;
-  /**
-   * @minLength 1
-   */
-  scope?: string;
-  account_pool_id?: string;
-  api_key_id?: string;
-  user_id?: string;
-};

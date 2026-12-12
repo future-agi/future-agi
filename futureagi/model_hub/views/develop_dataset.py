@@ -3508,10 +3508,21 @@ class GetDatasetTableView(APIView):
                 # advisory fields are irrelevant to the GT importer.
                 task_manager = SyntheticTaskManager()
                 task_info = task_manager.get_task_info(str(dataset.id))
-                synthetic_progress = task_manager.get_progress(
-                    dataset_id=str(dataset.id), request_uuid=None
-                )
-                response_data["synthetic_dataset_percentage"] = synthetic_progress
+                if getattr(dataset, "status", None) == StatusType.FAILED.value or (
+                    isinstance(task_info, dict) and task_info.get("status") == "failed"
+                ):
+                    response_data["synthetic_dataset_percentage"] = 100.0
+                    task_error = (
+                        task_info.get("error") if isinstance(task_info, dict) else None
+                    )
+                    if task_error and task_error not in error_messages:
+                        error_messages.append(task_error)
+                else:
+                    response_data["synthetic_dataset_percentage"] = (
+                        task_manager.get_progress(
+                            dataset_id=str(dataset.id), request_uuid=None
+                        )
+                    )
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
                         op="get", dataset_id=str(dataset.id)
@@ -4350,6 +4361,23 @@ class GetExperimentDatasetTableView(APIView):
             )
 
 
+def _resolve_source_choice(raw_source: str | None) -> str | None:
+    """Resolve a column source query/body param against both SourceChoices values
+    (e.g. ``run_prompt``, ``others``) and enum member names (e.g. ``RUN_PROMPT``,
+    ``OTHERS``), returning the canonical stored value or ``None`` if unknown."""
+    if not isinstance(raw_source, str):
+        return None
+    normalized = raw_source.strip()
+    if not normalized:
+        return None
+    lower = normalized.lower()
+    upper = normalized.upper()
+    for choice in SourceChoices:
+        if choice.value.lower() == lower or choice.name.upper() == upper:
+            return choice.value
+    return None
+
+
 class GetColumnDetailView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -4378,10 +4406,13 @@ class GetColumnDetailView(APIView):
             # Get column configuration
             if dataset:
                 column_order = dataset.column_order or []
-                if source and getattr(SourceChoices, source, None):
-                    sources = [source]
+                if source is not None and str(source).strip() != "":
+                    resolved_source = _resolve_source_choice(source)
+                    if resolved_source is None:
+                        return self._gm.bad_request(f"Invalid source: {source}")
+                    sources = [resolved_source]
                 else:
-                    if not include_prompt or include_prompt.lower() == "false":
+                    if not include_prompt or str(include_prompt).lower() == "false":
                         sources = [SourceChoices.OTHERS.value]
                     else:
                         sources = [
@@ -4936,9 +4967,7 @@ class AddStaticColumnView(APIView):
                     name=new_column_name,
                     data_type=column_type,
                     source=(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
+                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
                     ),
                     dataset=dataset,
                 )
@@ -5041,9 +5070,7 @@ class AddMultipleStaticColumnsView(APIView):
                     new_column_names.append(new_column_name)
                     column_types.append(column_type)
                     sources.append(
-                        source
-                        if source and getattr(SourceChoices, source, None)
-                        else SourceChoices.OTHERS.value
+                        _resolve_source_choice(source) or SourceChoices.OTHERS.value
                     )
 
                 # Check for duplicate names in the request
@@ -9808,6 +9835,11 @@ class GetProviderStatusView(APIView):
             # Format response with provider status
             provider_status = []
             for provider_id, display_name in providers:
+                if (
+                    provider_id == LiteLlmModelProvider.PALM.value
+                    and provider_id not in existing_keys_dict
+                ):
+                    continue
                 key_info = existing_keys_dict.get(provider_id, {})
                 provider_status.append(
                     {

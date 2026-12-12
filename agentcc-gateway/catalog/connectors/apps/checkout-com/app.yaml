@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "checkout-com"
+version: "1.0.0"
+name: "Checkout.com"
+description: "Global cloud payment acquiring and issuing platform with 3DS2, payouts, and fraud detection."
+vendor:
+  name: "Checkout.com"
+  domains:
+    - "checkout.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "acquiring"
+  - "fintech"
+tags:
+  - "checkout-com"
+  - "emv-3ds"
+  - "cards"
+  - "payouts"
+docsUrl: "https://api-reference.checkout.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-reference.checkout.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

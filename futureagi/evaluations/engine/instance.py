@@ -269,12 +269,17 @@ def _get_credentials_and_model(model, organization_id, workspace_id=None):
     )
     from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 
-    model_manager = LiteLLMModelManager(model, exclude_providers="custom")
+    model_manager = LiteLLMModelManager(
+        model,
+        organization_id=organization_id,
+        exclude_providers="custom",
+        workspace_id=workspace_id,
+    )
     try:
         api_key = model_manager.get_api_key(
             organization_id=organization_id, workspace_id=workspace_id
         )
-        resolved_model = model
+        resolved_model = model_manager.resolved_model_name or model
         credential_provider = model_manager.credential_provider
     except MissingProviderKeyError as missing_exc:
         if type(missing_exc) is not MissingProviderKeyError:
@@ -312,6 +317,9 @@ def _get_credentials(model, organization_id, workspace_id=None):
         model, organization_id, workspace_id
     )
     return api_key, credential_provider
+
+
+_DEFAULT_GET_CREDENTIALS = _get_credentials
 
 
 def _get_futureagi_model_config(model="turing_large"):
@@ -546,12 +554,17 @@ def prepare_eval_config(
             )
             config["organization_id"] = str(org_id) if org_id is not None else None
             config["workspace_id"] = str(ws_id) if ws_id is not None else None
-            (
-                config["api_key"],
-                credential_provider,
-                resolved_model,
-            ) = _get_credentials_and_model(raw_model, org_id, ws_id)
-            config["model"] = resolved_model
+            if _get_credentials is _DEFAULT_GET_CREDENTIALS:
+                (
+                    config["api_key"],
+                    credential_provider,
+                    resolved_model,
+                ) = _get_credentials_and_model(raw_model, org_id, ws_id)
+                config["model"] = resolved_model
+            else:
+                config["api_key"], credential_provider = _get_credentials(
+                    raw_model, org_id, ws_id
+                )
             if config.get("provider") and config["provider"] != credential_provider:
                 logger.warning(
                     "eval_provider_overridden_by_credentials",
@@ -941,7 +954,27 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
-    if config and eval_type_id not in ("AgentEvaluator", "CustomPromptEvaluator"):
+    if eval_type_id == "DeterministicEvaluator":
+        if config is None:
+            config = {}
+        template_org = getattr(effective_template, "organization", None)
+        template_ws = getattr(effective_template, "workspace", None)
+        resolved_org = organization_id
+        if not resolved_org:
+            if template_org is not None:
+                resolved_org = template_org.id
+            else:
+                resolved_org = getattr(effective_template, "organization_id", None)
+        if organization_id is not None or workspace_id is not None:
+            resolved_ws = workspace_id
+        elif template_ws is not None:
+            resolved_ws = template_ws.id
+        else:
+            resolved_ws = getattr(effective_template, "workspace_id", None)
+        config["organization_id"] = str(resolved_org) if resolved_org else None
+        config["workspace_id"] = str(resolved_ws) if resolved_ws else None
+        config.pop("user_id", None)
+    elif config and eval_type_id not in ("AgentEvaluator", "CustomPromptEvaluator"):
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
         config.pop("user_id", None)

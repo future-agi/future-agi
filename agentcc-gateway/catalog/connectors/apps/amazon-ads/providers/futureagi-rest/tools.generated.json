@@ -1,0 +1,735 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://advertising.amazon.com/API/docs/en-us",
+    "sha256": "a8287789edaf1f621e017720e24ad4b314798c1eeff9357d303c396fd0f15c6c"
+  },
+  "tools": [
+    {
+      "name": "list_sp_ad_campaigns",
+      "title": "List Amazon Ads sp ad campaigns",
+      "description": "Retrieve a paginated list of sp ad campaigns from Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sp/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp ad campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_ad_campaign",
+      "title": "Get Amazon Ads sp ad campaign",
+      "description": "Fetch full details for one Amazon Ads sp ad campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sp/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Amazon Ads sp ad campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_ad_campaign",
+      "title": "Create Amazon Ads sp ad campaign",
+      "description": "Create a new sp ad campaign record in Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sp/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sponsored Products campaign name"
+          },
+          "targeting_type": {
+            "type": "string",
+            "description": "MANUAL or AUTO"
+          },
+          "budget": {
+            "type": "object",
+            "description": "Daily budget spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "name",
+          "targeting_type",
+          "budget"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sp_ad_campaign",
+      "title": "Update Amazon Ads sp ad campaign",
+      "description": "Update fields on an existing Amazon Ads sp ad campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sp/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Amazon Ads sp ad campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sponsored Products campaign name"
+          },
+          "targeting_type": {
+            "type": "string",
+            "description": "MANUAL or AUTO"
+          },
+          "budget": {
+            "type": "object",
+            "description": "Daily budget spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sp_ad_campaign",
+      "title": "Delete Amazon Ads sp ad campaign",
+      "description": "Permanently delete a sp ad campaign from Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sp/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Amazon Ads sp ad campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sp_ad_groups",
+      "title": "List Amazon Ads sp ad groups",
+      "description": "Retrieve a paginated list of sp ad groups from Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sp/adGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp ad groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_ad_group",
+      "title": "Get Amazon Ads sp ad group",
+      "description": "Fetch full details for one Amazon Ads sp ad group by ad_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sp/adGroups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_group_id": {
+            "type": "string",
+            "description": "Amazon Ads sp ad group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_ad_group",
+      "title": "Create Amazon Ads sp ad group",
+      "description": "Create a new sp ad group record in Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sp/adGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          },
+          "default_bid": {
+            "type": "number",
+            "description": "Default CPC bid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "campaign_id",
+          "name",
+          "default_bid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sp_ad_group",
+      "title": "Update Amazon Ads sp ad group",
+      "description": "Update fields on an existing Amazon Ads sp ad group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sp/adGroups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_group_id": {
+            "type": "string",
+            "description": "Amazon Ads sp ad group identifier"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          },
+          "default_bid": {
+            "type": "number",
+            "description": "Default CPC bid"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_product_ads",
+      "title": "List Amazon Ads product ads",
+      "description": "Retrieve a paginated list of product ads from Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sp/productAds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum product ads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_product_ad",
+      "title": "Get Amazon Ads product ad",
+      "description": "Fetch full details for one Amazon Ads product ad by ad_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sp/productAds/{ad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_id": {
+            "type": "string",
+            "description": "Amazon Ads product ad identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "ad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_product_ad",
+      "title": "Create Amazon Ads product ad",
+      "description": "Create a new product ad record in Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sp/productAds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Ad group ID"
+          },
+          "asin": {
+            "type": "string",
+            "description": "Advertised ASIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "campaign_id",
+          "ad_group_id",
+          "asin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_product_ad",
+      "title": "Delete Amazon Ads product ad",
+      "description": "Permanently delete a product ad from Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sp/productAds/{ad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_id": {
+            "type": "string",
+            "description": "Amazon Ads product ad identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "ad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_asin_targets",
+      "title": "List Amazon Ads asin targets",
+      "description": "Retrieve a paginated list of asin targets from Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sp/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum asin targets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_asin_target",
+      "title": "Get Amazon Ads asin target",
+      "description": "Fetch full details for one Amazon Ads asin target by target_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sp/targets/{target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "description": "Amazon Ads asin target identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_asin_target",
+      "title": "Create Amazon Ads asin target",
+      "description": "Create a new asin target record in Amazon Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sp/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Ad group ID"
+          },
+          "expression": {
+            "type": "array",
+            "description": "ASIN or category targeting",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "campaign_id",
+          "ad_group_id",
+          "expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_asin_target",
+      "title": "Update Amazon Ads asin target",
+      "description": "Update fields on an existing Amazon Ads asin target.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sp/targets/{target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "description": "Amazon Ads asin target identifier"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Ad group ID"
+          },
+          "expression": {
+            "type": "array",
+            "description": "ASIN or category targeting",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_amazon_ads_report",
+      "title": "Request Amazon Ads ACOS report",
+      "description": "Generate an asynchronous Sponsored Products spend, sales, and ACOS report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sp/reporting/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "columns": {
+            "type": "array",
+            "description": "Requested metrics",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "start_date",
+          "end_date",
+          "columns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_amazon_bid_recs",
+      "title": "Get Amazon keyword bid recommendations",
+      "description": "Retrieve suggested low, median, and high bids for Sponsored Products keywords.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/sp/targets/bid/recommendations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_group_id": {
+            "type": "string",
+            "description": "Ad group ID"
+          },
+          "targeting_expressions": {
+            "type": "array",
+            "description": "Target expressions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://advertising-api.amazon.com",
+        "required": [
+          "ad_group_id",
+          "targeting_expressions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

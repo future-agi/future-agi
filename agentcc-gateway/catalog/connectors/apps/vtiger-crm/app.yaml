@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vtiger-crm"
+version: "1.0.0"
+name: "Vtiger CRM"
+description: "All-in-one open-source and cloud CRM server for managing leads, deals, and sales quotes."
+vendor:
+  name: "Vtiger"
+  domains:
+    - "vtiger.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "sales"
+  - "open-source-crm"
+tags:
+  - "vtiger"
+  - "deals"
+  - "contacts"
+  - "pipelines"
+docsUrl: "https://www.vtiger.com/docs/rest-api-for-vtiger"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.vtiger.com/docs/rest-api-for-vtiger"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,748 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.netdata.cloud/docs/netdata-cloud/api/",
+    "sha256": "3ffa52b8842617ce6927b7c307d6ac17dc04809e60948306ddbac72f94b94657"
+  },
+  "tools": [
+    {
+      "name": "list_nd_spaces",
+      "title": "List Netdata Cloud nd spaces",
+      "description": "Retrieve a paginated list of nd spaces from Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nd spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nd_space",
+      "title": "Get Netdata Cloud nd space",
+      "description": "Fetch full details for one Netdata Cloud nd space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nd_space",
+      "title": "Update Netdata Cloud nd space",
+      "description": "Update fields on an existing Netdata Cloud nd space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Netdata space name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Space description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nd_rooms",
+      "title": "List Netdata Cloud nd rooms",
+      "description": "Retrieve a paginated list of nd rooms from Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}/rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nd rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nd_room",
+      "title": "Get Netdata Cloud nd room",
+      "description": "Fetch full details for one Netdata Cloud nd room by room_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nd_room",
+      "title": "Create Netdata Cloud nd room",
+      "description": "Create a new nd room record in Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/spaces/{space_id}/rooms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "War Room name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Room purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nd_room",
+      "title": "Update Netdata Cloud nd room",
+      "description": "Update fields on an existing Netdata Cloud nd room.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd room identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "War Room name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Room purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nd_room",
+      "title": "Delete Netdata Cloud nd room",
+      "description": "Permanently delete a nd room from Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd room identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nd_nodes",
+      "title": "List Netdata Cloud nd nodes",
+      "description": "Retrieve a paginated list of nd nodes from Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}/nodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Room UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nd nodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nd_node",
+      "title": "Get Netdata Cloud nd node",
+      "description": "Fetch full details for one Netdata Cloud nd node by node_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}/nodes/{node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Room UUID"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd node identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id",
+          "node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nd_node",
+      "title": "Delete Netdata Cloud nd node",
+      "description": "Permanently delete a nd node from Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}/nodes/{node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Room UUID"
+          },
+          "node_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd node identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id",
+          "node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nd_silence_rules",
+      "title": "List Netdata Cloud nd silence rules",
+      "description": "Retrieve a paginated list of nd silence rules from Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}/alerting/silencing_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nd silence rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nd_silence_rule",
+      "title": "Get Netdata Cloud nd silence rule",
+      "description": "Fetch full details for one Netdata Cloud nd silence rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}/alerting/silencing_rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd silence rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nd_silence_rule",
+      "title": "Create Netdata Cloud nd silence rule",
+      "description": "Create a new nd silence rule record in Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/spaces/{space_id}/alerting/silencing_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Silencing rule label"
+          },
+          "alert_names": {
+            "type": "array",
+            "description": "Matching alert names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "starts_at": {
+            "type": "string",
+            "description": "ISO start time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "name",
+          "alert_names",
+          "starts_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nd_silence_rule",
+      "title": "Delete Netdata Cloud nd silence rule",
+      "description": "Permanently delete a nd silence rule from Netdata Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/spaces/{space_id}/alerting/silencing_rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Netdata Cloud nd silence rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_nd_chart_data",
+      "title": "Query Netdata per-second chart",
+      "description": "Fetch high-resolution per-second metric series across a Netdata War Room.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Room UUID"
+          },
+          "contexts": {
+            "type": "string",
+            "description": "Metric context e.g. system.cpu"
+          },
+          "after": {
+            "type": "integer",
+            "description": "Relative seconds e.g. -300"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id",
+          "contexts",
+          "after"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_nd_active_alerts",
+      "title": "Fetch Netdata active alerts",
+      "description": "Retrieve currently raised WARNING and CRITICAL alerts in a War Room.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Room UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "detect_nd_anomalies",
+      "title": "Run Netdata Metric Correlations",
+      "description": "Identify correlated anomalous metrics across nodes during a timeframe.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/spaces/{space_id}/rooms/{room_id}/weights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space UUID"
+          },
+          "room_id": {
+            "type": "string",
+            "description": "Room UUID"
+          },
+          "after": {
+            "type": "integer",
+            "description": "Highlight start epoch"
+          },
+          "before": {
+            "type": "integer",
+            "description": "Highlight end epoch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.netdata.cloud",
+        "required": [
+          "space_id",
+          "room_id",
+          "after",
+          "before"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

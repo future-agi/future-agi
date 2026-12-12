@@ -626,15 +626,22 @@ def create_synthetic_dataset(
     except Exception as e:
         logger.exception(f"Error in create_synthetic_dataset: {str(e)}")
         user_error = str(e).strip() or "Synthetic dataset generation failed."
-        try:
-            task_manager = SyntheticTaskManager()
-            task_manager.mark_failed(str(dataset_id), request_uuid, user_error)
-        except (OSError, RuntimeError, TypeError, ValueError) as task_err:
-            logger.error(
-                "synthetic_task_mark_failed_error",
-                dataset_id=str(dataset_id),
-                error=str(task_err),
-            )
+        from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+
+        # A refused knowledge base fails before any task state exists, so
+        # there is no task to mark failed.
+        if not isinstance(e, KnowledgeBaseUnavailable):
+            try:
+                task_manager = SyntheticTaskManager()
+                task_manager.mark_failed(
+                    str(dataset_id), error=user_error, request_uuid=request_uuid
+                )
+            except (OSError, RuntimeError, TypeError, ValueError) as task_err:
+                logger.error(
+                    "synthetic_task_mark_failed_error",
+                    dataset_id=str(dataset_id),
+                    error=str(task_err),
+                )
         try:
             dataset = Dataset.objects.get(id=dataset_id)
             dataset.status = StatusType.FAILED.value

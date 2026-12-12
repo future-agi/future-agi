@@ -6,6 +6,7 @@ from simulate.constants.harness_environment import (
     ADAPTATION_STATES,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
+    FIT_PROGRESS_ID_PATTERN,
 )
 from simulate.serializers.harness_image_world import (
     HarnessReleaseContainerImageSerializer,
@@ -14,6 +15,7 @@ from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
     HarnessAgentSerializer,
+    is_valid_hosted_agent_model,
 )
 from simulate.serializers.harness_source_review import (
     HarnessDesignSourceSelectionSerializer,
@@ -256,13 +258,24 @@ class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
         return attrs
 
 
+class _HostedAgentModelField(serializers.ChoiceField):
+    """Accepts curated hosted models as well as self-hosted gateway model IDs."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            cleaned = data.strip()
+            if is_valid_hosted_agent_model(cleaned):
+                return cleaned
+        self.fail("invalid_choice", input=data)
+
+
 class HarnessHostedAgentRequestSerializer(serializers.Serializer):
     """Our own agent on a release suite (contract §6.4): its spec and the suite it runs on."""
 
     suite_id = serializers.UUIDField()
     name = serializers.CharField(max_length=255)
     instructions = serializers.CharField(max_length=65536)
-    model = serializers.ChoiceField(choices=HOSTED_AGENT_MODELS)
+    model = _HostedAgentModelField(choices=HOSTED_AGENT_MODELS)
     idempotency_key = serializers.CharField(max_length=255)
     parallelism = _parallelism_field()
 
@@ -332,6 +345,38 @@ class HarnessReleaseFitRequestSerializer(serializers.Serializer):
     pairing = serializers.DictField(
         child=serializers.CharField(allow_null=True), required=False
     )
+    # Any short id the page makes: a UUID where the browser can make one, else another random
+    # key (`crypto.randomUUID` is missing outside secure contexts), so the fit never fails on it.
+    progress_id = serializers.RegexField(
+        FIT_PROGRESS_ID_PATTERN,
+        max_length=64,
+        required=False,
+        help_text="An id the page makes, to read this fit's steps while it runs "
+        "(`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, "
+        "dashes or underscores.",
+    )
+
+
+class HarnessReleaseFitStepSerializer(serializers.Serializer):
+    key = serializers.ChoiceField(choices=("agent", "map", "count"))
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
+    state = serializers.ChoiceField(
+        choices=("pending", "running", "done", "skipped", "failed")
+    )
+    detail = serializers.CharField(
+        allow_null=True,
+        help_text="What the step found, or why it failed.",
+    )
+
+
+class HarnessReleaseFitProgressSerializer(serializers.Serializer):
+    """Where a fit has got: every step, how many are finished, the one under way."""
+
+    steps = HarnessReleaseFitStepSerializer(many=True)
+    done = serializers.IntegerField()
+    total = serializers.IntegerField()
+    current = serializers.CharField(allow_null=True)
+    failed = serializers.BooleanField()
 
 
 class HarnessReleaseFitRowSerializer(serializers.Serializer):
@@ -427,6 +472,14 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
         ),
     )
     failure = serializers.JSONField(allow_null=True)
+    retry = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "For a failed adaptation: the request that starts it again (POST "
+            "harness-adaptations/ with a new idempotency_key). Null otherwise."
+        ),
+    )
     composition_id = serializers.UUIDField(allow_null=True)
     recovery = serializers.JSONField(
         required=False,

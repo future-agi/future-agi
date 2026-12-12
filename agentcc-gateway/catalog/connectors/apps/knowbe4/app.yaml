@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "knowbe4"
+version: "1.0.0"
+name: "KnowBe4"
+description: "Track security training completions, phishing click rates, and human risk scores in KnowBe4."
+vendor:
+  name: "KnowBe4"
+  domains:
+    - "knowbe4.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "security-awareness"
+  - "hr-training"
+  - "phishing"
+tags:
+  - "knowbe4"
+  - "phishing-sim"
+  - "risk-score"
+  - "training"
+docsUrl: "https://developer.knowbe4.com/rest/reporting"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.knowbe4.com/rest/reporting"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

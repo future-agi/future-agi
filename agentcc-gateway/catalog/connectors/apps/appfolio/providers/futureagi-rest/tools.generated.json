@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.appfolio.com/",
+    "sha256": "a2ccef8664f797697d457c6a5bd3a6aa4096c0aed096749e2dc276000349c71e"
+  },
+  "tools": [
+    {
+      "name": "list_managed_properties",
+      "title": "List AppFolio managed properties",
+      "description": "Retrieve a paginated list of managed properties from AppFolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum managed properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_managed_property",
+      "title": "Get AppFolio managed property",
+      "description": "Fetch full details for one AppFolio managed property by property_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "AppFolio managed property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_managed_properties",
+      "title": "Search AppFolio managed properties",
+      "description": "Search and filter AppFolio managed properties by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/properties/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for managed properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_managed_property",
+      "title": "Update AppFolio managed property",
+      "description": "Update fields on an existing AppFolio managed property.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "AppFolio managed property identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Building or HOA community name"
+          },
+          "portfolio_name": {
+            "type": "string",
+            "description": "Owner portfolio label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rental_units",
+      "title": "List AppFolio rental units",
+      "description": "Retrieve a paginated list of rental units from AppFolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/units"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rental units per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rental_unit",
+      "title": "Get AppFolio rental unit",
+      "description": "Fetch full details for one AppFolio rental unit by unit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/units/{unit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "description": "AppFolio rental unit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rental_units",
+      "title": "Search AppFolio rental units",
+      "description": "Search and filter AppFolio rental units by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/units/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rental units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rental_unit",
+      "title": "Update AppFolio rental unit",
+      "description": "Update fields on an existing AppFolio rental unit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/units/{unit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unit_id": {
+            "type": "string",
+            "description": "AppFolio rental unit identifier"
+          },
+          "market_rent": {
+            "type": "number",
+            "description": "Monthly asking rent USD"
+          },
+          "status": {
+            "type": "string",
+            "description": "Occupied, Vacant, or Notice"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tenant_leases",
+      "title": "List AppFolio tenant leases",
+      "description": "Retrieve a paginated list of tenant leases from AppFolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tenant leases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tenant_lease",
+      "title": "Get AppFolio tenant lease",
+      "description": "Fetch full details for one AppFolio tenant lease by tenant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "AppFolio tenant lease identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tenant_leases",
+      "title": "Search AppFolio tenant leases",
+      "description": "Search and filter AppFolio tenant leases by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tenants/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tenant leases"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tenant_lease",
+      "title": "Update AppFolio tenant lease",
+      "description": "Update fields on an existing AppFolio tenant lease.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tenants/{tenant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "AppFolio tenant lease identifier"
+          },
+          "lease_end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD lease expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_maint_work_orders",
+      "title": "List AppFolio maint work orders",
+      "description": "Retrieve a paginated list of maint work orders from AppFolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/work_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum maint work orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_maint_work_order",
+      "title": "Get AppFolio maint work order",
+      "description": "Fetch full details for one AppFolio maint work order by work_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/work_orders/{work_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_order_id": {
+            "type": "string",
+            "description": "AppFolio maint work order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "work_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_maint_work_order",
+      "title": "Create AppFolio maint work order",
+      "description": "Create a new maint work order record in AppFolio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/work_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "AppFolio property ID"
+          },
+          "unit_id": {
+            "type": "string",
+            "description": "Affected unit ID"
+          },
+          "job_description": {
+            "type": "string",
+            "description": "Maintenance issue details"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "property_id",
+          "unit_id",
+          "job_description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_maint_work_order",
+      "title": "Update AppFolio maint work order",
+      "description": "Update fields on an existing AppFolio maint work order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/work_orders/{work_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_order_id": {
+            "type": "string",
+            "description": "AppFolio maint work order identifier"
+          },
+          "property_id": {
+            "type": "string",
+            "description": "AppFolio property ID"
+          },
+          "unit_id": {
+            "type": "string",
+            "description": "Affected unit ID"
+          },
+          "job_description": {
+            "type": "string",
+            "description": "Maintenance issue details"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "work_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_maint_work_order",
+      "title": "Delete AppFolio maint work order",
+      "description": "Permanently delete a maint work order from AppFolio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/work_orders/{work_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_order_id": {
+            "type": "string",
+            "description": "AppFolio maint work order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com",
+        "required": [
+          "work_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rent_roll_report",
+      "title": "Export AppFolio rent roll",
+      "description": "Retrieve unit-by-unit monthly rent charges, deposits, and delinquency balances.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/rent_roll.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD snapshot date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_delinquency_aging",
+      "title": "Fetch AppFolio delinquency aging",
+      "description": "Inspect past-due 30/60/90-day tenant balances across a portfolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/delinquency.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Optional property ID filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appfolio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

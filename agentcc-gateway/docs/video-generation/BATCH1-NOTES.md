@@ -5,7 +5,7 @@ Date: 2026-10-02. Worktree: `feat/TH-8088-gateway-video-generation`, starting HE
 **Implementation is present in the worktree. No implementation commits were created.** Git could not write the worktree metadata outside the sandbox's writable roots. The first two step-boundary commit attempts both failed before staging:
 
 ```text
-fatal: Unable to create '/Users/nikhilpareek/rick-workspace/tickets/TH-8088/future-agi/.git/worktrees/impl/index.lock': Operation not permitted
+fatal: Unable to create '<repo>/.git/worktrees/impl/index.lock': Operation not permitted
 ```
 
 There was no permission escalation or push. The requested commit order and exact file groups are recorded below so the prepared changes can be committed when Git metadata is writable. This notes file is also uncommitted for the same reason.

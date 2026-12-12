@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trinet"
+version: "1.0.0"
+name: "TriNet"
+description: "Full-service PEO HRIS managing employee directories, benefits, and pay runs."
+vendor:
+  name: "TriNet"
+  domains:
+    - "trinet.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "peo"
+  - "hris"
+  - "benefits"
+tags:
+  - "trinet"
+  - "peo"
+  - "payroll"
+  - "benefits"
+docsUrl: "https://developers.trinet.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.trinet.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

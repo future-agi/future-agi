@@ -1,8 +1,16 @@
 import PropTypes from "prop-types";
-import { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import {
+  useState,
+  useMemo,
+  useRef,
+  useEffect,
+  useCallback,
+  useId,
+} from "react";
 import { enqueueSnackbar } from "notistack";
 import {
   Box,
+  Button,
   CircularProgress,
   Divider,
   IconButton,
@@ -14,6 +22,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   useAnnotationQueuesList,
   useAddQueueItems,
@@ -48,6 +57,8 @@ AddToQueueDialog.propTypes = {
   // true, the resolver excludes VAPI simulator calls so the queue receives
   // the same set the grid shows.
   removeSimulationCalls: PropTypes.bool,
+  requireConfirmation: PropTypes.bool,
+  maxItems: PropTypes.number,
 };
 
 export default function AddToQueueDialog({
@@ -62,13 +73,17 @@ export default function AddToQueueDialog({
   projectId = null,
   isVoiceCall = false,
   removeSimulationCalls = false,
+  requireConfirmation = false,
+  maxItems,
 }) {
   const open = Boolean(anchorEl);
   const [searchQuery, setSearchQuery] = useState("");
   const [focusIndex, setFocusIndex] = useState(0);
   const [page, setPage] = useState(0);
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState(null);
   const searchRef = useRef(null);
+  const titleId = `add-to-queue-title-${useId().replace(/:/g, "")}`;
 
   const { data: queuesData, isLoading: queuesLoading } =
     useAnnotationQueuesList(
@@ -114,6 +129,24 @@ export default function AddToQueueDialog({
       const errors = Array.isArray(result?.errors) ? result.errors : [];
       const label = itemName || "Item";
       const plural = (n, s = "s") => (n === 1 ? "" : s);
+      if (result?.incompleteScan) {
+        const details = [
+          `${added} ${label.toLowerCase()}${plural(added)} added to ${queue.name}`,
+        ];
+        if (duplicates) details.push(`${duplicates} already in queue`);
+        if (errors.length) details.push(errors[0]);
+        enqueueSnackbar(
+          `${details.join(" · ")}. The scan didn't finish. Narrow the time range or refine your filters and try again.`,
+          { variant: "warning" },
+        );
+        return;
+      }
+      if (result?.limited) {
+        enqueueSnackbar(
+          `Reached the limit of ${maxItems.toLocaleString()} matching items. Narrow your filters to check for more.`,
+          { variant: "info" },
+        );
+      }
       if (added === 0 && duplicates === 0 && errors.length > 0) {
         // Backend returned 200 but resolution failed — surface the
         // real reason instead of pretending the add succeeded.
@@ -154,12 +187,16 @@ export default function AddToQueueDialog({
         );
       }
     },
-    [itemName],
+    [itemName, maxItems],
   );
 
   const handleSelect = useCallback(
-    (queue) => {
+    (queue, confirmed = false) => {
       if (isPending) return;
+      if (requireConfirmation && !confirmed) {
+        setConfirmation(queue);
+        return;
+      }
       const isFilterMode = selectionMode === "filter";
       if (!isFilterMode && sourceIds.length === 0) return;
 
@@ -185,16 +222,21 @@ export default function AddToQueueDialog({
             ...(projectId ? { project_id: projectId } : {}),
           };
 
+      if (maxItems) mutationArgs.maxItems = maxItems;
       addItems(mutationArgs, {
         onSuccess: (data) => {
+          setConfirmation(null);
           showAddResult(queue, data);
-          onSuccess?.();
+          // Keep the selection and exclusions available while the user refines it.
+          if (!data?.data?.result?.incompleteScan) onSuccess?.();
           onClose();
         },
       });
     },
     [
       isPending,
+      requireConfirmation,
+      maxItems,
       sourceIds,
       sourceType,
       selectionMode,
@@ -233,41 +275,89 @@ export default function AddToQueueDialog({
     [pagedQueues, focusIndex, handleSelect],
   );
 
+  const count =
+    selectionMode === "filter"
+      ? `up to ${(maxItems || 1000).toLocaleString()}`
+      : sourceIds.length.toLocaleString();
+
   return (
     <>
+      <ConfirmDialog
+        open={Boolean(confirmation)}
+        title={`Add ${count} items to ${confirmation?.name || "queue"}?`}
+        content={
+          selectionMode === "filter"
+            ? "Uses the current filters and exclusions. Existing queue items are skipped; narrow filters to add more."
+            : "Existing queue items are skipped."
+        }
+        closeDisabled={isPending}
+        onClose={() => {
+          if (!isPending) setConfirmation(null);
+        }}
+        action={
+          <Button
+            variant="contained"
+            disabled={isPending}
+            onClick={() => handleSelect(confirmation, true)}
+          >
+            Confirm add
+          </Button>
+        }
+      />
       <Popover
-        open={open}
+        open={open && !confirmation}
         anchorEl={anchorEl}
         onClose={onClose}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
         slotProps={{
           paper: {
+            role: "dialog",
+            "aria-labelledby": titleId,
             sx: {
               width: 320,
+              maxWidth: "calc(100vw - 32px)",
               mt: 0.5,
               borderRadius: "6px",
             },
           },
         }}
       >
-        <Box sx={{ p: 1 }} onKeyDown={handleKeyDown}>
-          {/* Header */}
+        {/* Header: a title and a close button. It sits outside the list's
+            key handler so Enter on Close closes instead of adding. */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 1,
+            pl: 1.5,
+            pr: 0.5,
+            pt: 0.5,
+          }}
+        >
           <Typography
-            variant="caption"
+            id={titleId}
+            component="h2"
             sx={{
-              px: 0.5,
-              py: 0.25,
-              fontSize: 12,
-              color: "text.secondary",
+              fontSize: 13,
+              fontWeight: 600,
+              color: "text.primary",
               textTransform: "none",
               letterSpacing: 0,
-              display: "block",
             }}
           >
             Annotation Queues
           </Typography>
-
+          <IconButton
+            size="small"
+            aria-label="Close annotation queues"
+            onClick={onClose}
+          >
+            <Iconify icon="mingcute:close-line" width={16} />
+          </IconButton>
+        </Box>
+        <Box sx={{ p: 1, pt: 0 }} onKeyDown={handleKeyDown}>
           {/* Search */}
           <TextField
             inputRef={searchRef}
@@ -411,6 +501,11 @@ export default function AddToQueueDialog({
         onClose={() => setCreateDrawerOpen(false)}
         onCreated={(queue) => {
           if (!queue?.id) return;
+          if (requireConfirmation) {
+            setCreateDrawerOpen(false);
+            setConfirmation(queue);
+            return;
+          }
           const isFilterMode = selectionMode === "filter";
           if (!isFilterMode && sourceIds.length === 0) return;
 

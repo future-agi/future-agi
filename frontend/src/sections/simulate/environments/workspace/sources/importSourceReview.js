@@ -14,6 +14,19 @@ export const SOURCE_DIAGNOSTIC_MESSAGES = {
     "Personal data needs review before this file can be used.",
   source_schema_ambiguous: "Choose the table to use for these records.",
   source_schema_needs_repair: "Review the column types and row identifier.",
+  source_processor_unavailable:
+    "The document reader is unavailable right now. Try again in a moment.",
+  source_prepare_dispatch_failed: "Reading couldn't start. Try again.",
+  source_read_timed_out:
+    "Reading this file took too long. Split it into smaller files, or try again.",
+  source_text_unstorable:
+    "Some text in this file couldn't be saved. Re-export or save a fresh copy and upload it again.",
+  source_request_invalid:
+    "This file couldn't be sent to the reader. Remove it and add it again.",
+  source_processor_invalid:
+    "The document reader returned an unreadable response. Try again.",
+  source_snapshot_invalid:
+    "The saved source snapshot couldn't be verified. Remove the file and add it again.",
 };
 
 export const sourceAcceptanceErrorMessage = (code) =>

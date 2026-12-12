@@ -88,11 +88,9 @@ from a variable defined earlier. A user's POD_IP keeps this place. */ -}}
 {{- /* ALLOWED_HOSTS: an explicit list (plus the names the probes and the
 in-cluster callers use, and the pod's IP, the Host of load balancers that
 health-check pods directly: an AWS ALB with target-type ip, GKE), an explicit
-"*", or, when empty, the API host once the API has a public URL ("*" while it
-is only port-forwarded). */ -}}
+"*", or, when empty, localhost + in-cluster service names + the API host (never
+wildcard "*" by default). */ -}}
 {{- $allowedHosts := $v.config.allowedHosts | toString -}}
-{{- $apiPublic := and (ne $apiUrl "") (eq (include "futureagi.isLocalUrl" $apiUrl) "") -}}
-{{- if not $allowedHosts }}{{ $allowedHosts = ternary "" "*" $apiPublic }}{{ end -}}
 {{- if ne $allowedHosts "*" -}}
 {{- /* [$(POD_IP)]: on an IPv6 pod Django matches the bracketed address. */ -}}
 {{- $extraHosts := list "localhost" "127.0.0.1" "$(POD_IP)" "[$(POD_IP)]" $backend (printf "%s.%s" $backend $root.Release.Namespace) (printf "%s.%s.svc" $backend $root.Release.Namespace) (printf "%s.%s.svc.cluster.local" $backend $root.Release.Namespace) -}}
@@ -181,11 +179,12 @@ is only port-forwarded). */ -}}
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
-origin); empty allows the UI's origin (and extraCsrfOrigins) once the UI has
-a public URL, and every origin while it is only port-forwarded. */ -}}
+origin); empty derives the UI's origin (public URL or default local UI origin)
+plus extraCsrfOrigins rather than allowing all origins (security-hardening / security-hardening). */ -}}
 {{- $cors := $v.config.corsAllowedOrigins | toString | trim -}}
-{{- if and (not $cors) $appUrl (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
-{{- $origins := list (include "futureagi.urlOrigin" $appUrl) -}}
+{{- if not $cors -}}
+{{- $defaultAppOrigin := include "futureagi.urlOrigin" ($appUrl | default "http://localhost:3000") -}}
+{{- $origins := list $defaultAppOrigin -}}
 {{- range splitList "," ($v.config.extraCsrfOrigins | toString) }}{{ with trim . }}{{ $origins = append $origins (include "futureagi.urlOrigin" .) }}{{ end }}{{ end -}}
 {{- $cors = $origins | uniq | join "," -}}
 {{- end -}}
@@ -420,6 +419,7 @@ redis.external.tls. */}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY") -}}
 {{- range $secretEnv }}
 {{- if not (hasKey $overrides .name) }}
 {{ include "futureagi.secretEnv" . }}
@@ -437,6 +437,9 @@ redis.external.tls. */}}
       "FI_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
       "GOMEMLIMIT" $g.goMemLimit
 -}}
+{{- if $g.poolStorePath -}}
+{{- $_ := set $plain "GATEWAY_POOL_STORE_PATH" $g.poolStorePath -}}
+{{- end -}}
 {{- /* The backend's own BASE_URL: the control plane names it in each
        organization's Future AGI check, so the gateway connects to it the way
        it connects for its own checks. */ -}}
@@ -451,6 +454,15 @@ redis.external.tls. */}}
 {{- end -}}
 {{- if $g.gcpCredentials.existingSecret -}}
 {{- $_ := set $plain "GOOGLE_APPLICATION_CREDENTIALS" "/var/run/secrets/futureagi/gcp/credentials.json" -}}
+{{- end -}}
+{{- if $g.hostedMcpQualification -}}
+{{- $_ := set $plain "AGENTCC_HOSTED_MCP_QUALIFICATION" (toString $g.hostedMcpQualification) -}}
+{{- end -}}
+{{- if $g.hostedToolsQualification -}}
+{{- $_ := set $plain "AGENTCC_HOSTED_TOOLS_QUALIFICATION" (toString $g.hostedToolsQualification) -}}
+{{- end -}}
+{{- if $g.deploymentEnvironment -}}
+{{- $_ := set $plain "AGENTCC_DEPLOYMENT_ENVIRONMENT" (toString $g.deploymentEnvironment) -}}
 {{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "gateway") | fromYaml) $overrides -}}
 {{- if $g.tls.enabled -}}

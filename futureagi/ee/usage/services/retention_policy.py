@@ -1201,6 +1201,50 @@ def clamp_org_retention_policies_to_plan(
     return changed
 
 
+def _resolve_active_contract_retention_days(
+    org_id: str, data_type: str
+) -> int | None:
+    """Return retention days granted by an active, non-expired billing contract
+    when no explicit ``OrganizationRetentionPolicy`` row exists yet."""
+    try:
+        from django.db.models import Q
+
+        from ee.usage.models.custom_billing import (
+            ContractStatusChoices,
+            OrganizationBillingContract,
+        )
+
+        today = timezone.now().date()
+        contract = (
+            OrganizationBillingContract.objects.filter(
+                organization_id=org_id,
+                deleted=False,
+                status=ContractStatusChoices.ACTIVE,
+            )
+            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+            .only("observe_retention_days", "extra_limits")
+            .first()
+        )
+        if contract is None:
+            return None
+        raw_days = None
+        extra = contract.extra_limits if isinstance(contract.extra_limits, dict) else {}
+        per_type = extra.get("retention_days")
+        if isinstance(per_type, dict) and data_type in per_type:
+            raw_days = per_type.get(data_type)
+        if raw_days is None:
+            raw_days = contract.observe_retention_days
+        if raw_days is None:
+            raw_days = extra.get("observe_retention_days")
+        if raw_days is not None:
+            parsed = int(raw_days)
+            if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
+                return parsed
+    except Exception:  # noqa: BLE001 - best-effort contract lookup
+        logger.debug("effective_retention_contract_lookup_failed", exc_info=True)
+    return None
+
+
 def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
     """Return active ``OrganizationRetentionPolicy.retention_days`` for an org+data_type if set,
     clamped strictly to the organization's current plan ceiling."""
@@ -1223,7 +1267,7 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
         .first()
     )
     if row is None:
-        return None
+        return _resolve_active_contract_retention_days(str(org_id), canonical)
     if (
         row.pending_days is not None
         and row.pending_effective_at is not None

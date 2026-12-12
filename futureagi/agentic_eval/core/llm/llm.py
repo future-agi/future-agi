@@ -252,7 +252,7 @@ class LLM:
         self.last_finish_reason: str | None = None
 
         # Initialize usage tracking
-        self.cost = {
+        self.cost: dict[str, Any] = {
             "total_cost": 0,
             "prompt_cost": 0,
             "completion_cost": 0,
@@ -507,6 +507,19 @@ class LLM:
         except Exception:
             if self._requires_managed_transport():
                 raise
+
+    def _given_key_arguments(self) -> dict[str, Any]:
+        """Return LiteLLM credential kwargs when an explicit BYOK ``api_key`` was passed."""
+        raw_key = getattr(self, "api_key", None)
+        if not raw_key:
+            return {}
+        if isinstance(raw_key, str):
+            cleaned = raw_key.strip()
+            return {"api_key": cleaned} if is_filled_secret(cleaned) else {}
+        if isinstance(raw_key, dict):
+            key_fields = api_key_kwargs(raw_key)
+            return {k: v for k, v in key_fields.items() if v}
+        return {}
 
     def _endpoint_key(self, api_key: Any, env_var: str) -> str | None:
         """Key for an OpenAI-compatible client on ``self.provider``'s endpoint.
@@ -767,7 +780,7 @@ class LLM:
         """
         catalog = calculate_total_cost(self.model_name, self.token_usage)
 
-        if catalog.get("pricing_source") != "default":
+        if catalog.get("pricing_source") not in ("default", "unknown"):
             self.cost.update(catalog)
             return
 
@@ -778,7 +791,8 @@ class LLM:
                 response_cost = hidden.get("response_cost", 0) or 0
 
         if response_cost > 0:
-            self.cost["total_cost"] = self.cost.get("total_cost", 0) + response_cost
+            self.cost["total_cost"] = (self.cost.get("total_cost") or 0) + response_cost
+            self.cost["pricing_source"] = "response"
         else:
             self.cost.update(catalog)
 
@@ -923,6 +937,9 @@ class LLM:
                         payload["messages"] = preprocess_messages_for_provider(
                             payload["messages"], self.provider
                         )
+
+                    for key_arg, key_val in self._given_key_arguments().items():
+                        payload.setdefault(key_arg, key_val)
 
                     response = litellm.completion(
                         **payload,
@@ -1103,6 +1120,9 @@ class LLM:
                         raise ValueError("Empty response from gateway")
                     return gw_response
 
+                for key_arg, key_val in self._given_key_arguments().items():
+                    payload.setdefault(key_arg, key_val)
+
                 remaining = remaining_timeout()
                 response = litellm.completion(
                     **payload,
@@ -1256,6 +1276,9 @@ class LLM:
                         payload["messages"] = preprocess_messages_for_provider(
                             payload["messages"], self.provider
                         )
+
+                    for key_arg, key_val in self._given_key_arguments().items():
+                        payload.setdefault(key_arg, key_val)
 
                     response = await litellm.acompletion(
                         **payload,

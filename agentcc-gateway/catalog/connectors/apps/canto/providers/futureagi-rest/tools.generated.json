@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.canto.com/",
+    "sha256": "19706c8c114f6b08c1e4cb30108d09553d27cb7002b33fe251eb5b2de9dcf33f"
+  },
+  "tools": [
+    {
+      "name": "list_canto_albums",
+      "title": "List Canto canto albums",
+      "description": "Retrieve a paginated list of canto albums from Canto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/album"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canto albums per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canto_album",
+      "title": "Get Canto canto album",
+      "description": "Fetch full details for one Canto canto album by album_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/album/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "album_id": {
+            "type": "string",
+            "description": "Canto canto album identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canto_album",
+      "title": "Create Canto canto album",
+      "description": "Create a new canto album record in Canto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/album"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Canto album name"
+          },
+          "parent_folder_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_canto_album",
+      "title": "Update Canto canto album",
+      "description": "Update fields on an existing Canto canto album.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/album/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "album_id": {
+            "type": "string",
+            "description": "Canto canto album identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Canto album name"
+          },
+          "parent_folder_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_canto_album",
+      "title": "Delete Canto canto album",
+      "description": "Permanently delete a canto album from Canto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/album/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "album_id": {
+            "type": "string",
+            "description": "Canto canto album identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canto_contents",
+      "title": "List Canto canto contents",
+      "description": "Retrieve a paginated list of canto contents from Canto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canto contents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canto_content",
+      "title": "Get Canto canto content",
+      "description": "Fetch full details for one Canto canto content by content_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/{content_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "Canto canto content identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "content_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_canto_contents",
+      "title": "Search Canto canto contents",
+      "description": "Search and filter Canto canto contents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for canto contents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_canto_content",
+      "title": "Update Canto canto content",
+      "description": "Update fields on an existing Canto canto content.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/search/{content_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "Canto canto content identifier"
+          },
+          "approval_status": {
+            "type": "string",
+            "description": "Approved, Pending, or Restricted"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "content_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_canto_content",
+      "title": "Delete Canto canto content",
+      "description": "Permanently delete a canto content from Canto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/search/{content_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "Canto canto content identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "content_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_share_portals",
+      "title": "List Canto share portals",
+      "description": "Retrieve a paginated list of share portals from Canto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/portal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum share portals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_share_portal",
+      "title": "Get Canto share portal",
+      "description": "Fetch full details for one Canto share portal by portal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/portal/{portal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portal_id": {
+            "type": "string",
+            "description": "Canto share portal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "portal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_share_portal",
+      "title": "Create Canto share portal",
+      "description": "Create a new share portal record in Canto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/portal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "External distribution portal title"
+          },
+          "access_mode": {
+            "type": "string",
+            "description": "public or login_required"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_share_portal",
+      "title": "Update Canto share portal",
+      "description": "Update fields on an existing Canto share portal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/portal/{portal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portal_id": {
+            "type": "string",
+            "description": "Canto share portal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "External distribution portal title"
+          },
+          "access_mode": {
+            "type": "string",
+            "description": "public or login_required"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "portal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smart_tag_rules",
+      "title": "List Canto smart tag rules",
+      "description": "Retrieve a paginated list of smart tag rules from Canto.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart tag rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_tag_rule",
+      "title": "Get Canto smart tag rule",
+      "description": "Fetch full details for one Canto smart tag rule by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Canto smart tag rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_tag_rule",
+      "title": "Create Canto smart tag rule",
+      "description": "Create a new smart tag rule record in Canto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_name": {
+            "type": "string",
+            "description": "Controlled keyword tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smart_tag_rule",
+      "title": "Delete Canto smart tag rule",
+      "description": "Permanently delete a smart tag rule from Canto.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Canto smart tag rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canto_share_link",
+      "title": "Create Canto download link",
+      "description": "Generate a time-limited watermarked download link for selected files.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/share/link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content_ids": {
+            "type": "array",
+            "description": "Canto content IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expires_days": {
+            "type": "integer",
+            "description": "Link expiration in days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com",
+        "required": [
+          "content_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canto_upload_setting",
+      "title": "Get Canto upload policy",
+      "description": "Fetch signed upload endpoint and max file size policy for ingestion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/upload/setting"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.canto.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

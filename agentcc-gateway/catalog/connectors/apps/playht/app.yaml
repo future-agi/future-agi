@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "playht"
+version: "1.0.0"
+name: "PlayHT"
+description: "Real-time expressive text-to-speech synthesis and instant voice cloning API."
+vendor:
+  name: "PlayHT"
+  domains:
+    - "play.ht"
+eeCategory: "research"
+group: "other"
+categories:
+  - "voice-ai"
+  - "text-to-speech"
+  - "audio"
+tags:
+  - "playht"
+  - "tts"
+  - "voice-cloning"
+  - "speech"
+docsUrl: "https://docs.play.ht"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.play.ht"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -37190,6 +37190,1491 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/omega-hub/internal/checker/claim": {
+      post: {
+        operationId: "omega-hub_internal_checker_claim_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/bundle": {
+      get: {
+        operationId: "omega-hub_internal_checker_jobs_bundle_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/context": {
+      post: {
+        operationId: "omega-hub_internal_checker_jobs_context_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          type: "object",
+          properties: {
+            name: {
+              type: "string",
+            },
+            version: {
+              type: "string",
+            },
+            remixOf: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/heartbeat": {
+      post: {
+        operationId: "omega-hub_internal_checker_jobs_heartbeat_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/previous-bundle": {
+      get: {
+        operationId: "omega-hub_internal_checker_jobs_previous-bundle_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/checker/jobs/{job_id}/result": {
+      post: {
+        operationId: "omega-hub_internal_checker_jobs_result_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/internal/ops/metrics": {
+      get: {
+        operationId: "omega-hub_internal_ops_metrics_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/blocklist": {
+      get: {
+        operationId: "omega-hub_v1_blocklist_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries": {
+      get: {
+        operationId: "omega-hub_v1_entries_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}": {
+      get: {
+        operationId: "omega-hub_v1_entries_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/like": {
+      post: {
+        operationId: "omega-hub_v1_entries_like_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "omega-hub_v1_entries_like_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/remixes": {
+      get: {
+        operationId: "omega-hub_v1_entries_remixes_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/unlist": {
+      post: {
+        operationId: "omega-hub_v1_entries_unlist_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions": {
+      get: {
+        operationId: "omega-hub_v1_entries_versions_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}": {
+      get: {
+        operationId: "omega-hub_v1_entries_versions_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/bundle": {
+      get: {
+        operationId: "omega-hub_v1_entries_versions_bundle_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/cast": {
+      get: {
+        operationId: "omega-hub_v1_entries_versions_cast_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/files/{path}":
+      {
+        get: {
+          operationId: "omega-hub_v1_entries_versions_files_read",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: false,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/yank": {
+      post: {
+        operationId: "omega-hub_v1_entries_versions_yank_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["reason"],
+          type: "object",
+          properties: {
+            reason: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/export": {
+      get: {
+        operationId: "omega-hub_v1_export_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me": {
+      get: {
+        operationId: "omega-hub_v1_me_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/email-verification": {
+      post: {
+        operationId: "omega-hub_v1_me_email-verification_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/email-verification/confirm": {
+      post: {
+        operationId: "omega-hub_v1_me_email-verification_confirm_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["token"],
+          type: "object",
+          properties: {
+            token: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/likes": {
+      get: {
+        operationId: "omega-hub_v1_me_likes_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/tokens": {
+      get: {
+        operationId: "omega-hub_v1_me_tokens_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_me_tokens_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["publisher", "name"],
+          type: "object",
+          properties: {
+            publisher: {
+              type: "string",
+            },
+            name: {
+              type: "string",
+            },
+            days: {
+              type: "integer",
+              maximum: 365,
+              minimum: 1,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/me/tokens/{token_id}": {
+      delete: {
+        operationId: "omega-hub_v1_me_tokens_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/picks": {
+      get: {
+        operationId: "omega-hub_v1_picks_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/publishers": {
+      get: {
+        operationId: "omega-hub_v1_publishers_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_publishers_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["handle", "kind", "displayName"],
+          type: "object",
+          properties: {
+            handle: {
+              type: "string",
+            },
+            kind: {
+              type: "string",
+              enum: ["user", "organization"],
+            },
+            organizationId: {
+              type: "string",
+            },
+            displayName: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/publishers/{handle}": {
+      get: {
+        operationId: "omega-hub_v1_publishers_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "omega-hub_v1_publishers_partial_update",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          type: "object",
+          properties: {
+            displayName: {
+              type: "string",
+            },
+            bio: {
+              type: "string",
+            },
+            website: {
+              type: "string",
+            },
+            githubLogin: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/publishers/{handle}/avatar": {
+      get: {
+        operationId: "omega-hub_v1_publishers_avatar_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_publishers_avatar_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/publishers/{handle}/verification-request": {
+      post: {
+        operationId: "omega-hub_v1_publishers_verification-request_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["evidence"],
+          type: "object",
+          properties: {
+            evidence: {
+              type: "string",
+              maxLength: 1000,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/reports": {
+      post: {
+        operationId: "omega-hub_v1_reports_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["entry", "reason", "details"],
+          type: "object",
+          properties: {
+            entry: {
+              type: "string",
+            },
+            version: {
+              type: "string",
+            },
+            reason: {
+              type: "string",
+              enum: [
+                "security",
+                "licence",
+                "impersonation",
+                "broken",
+                "spam",
+                "other",
+              ],
+            },
+            details: {
+              type: "string",
+              maxLength: 2000,
+              minLength: 20,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/appeals": {
+      post: {
+        operationId: "omega-hub_v1_review_appeals_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["targetType", "targetId", "outcome", "note"],
+          type: "object",
+          properties: {
+            targetType: {
+              type: "string",
+              enum: ["submission", "entry", "version", "publisher"],
+            },
+            targetId: {
+              type: "string",
+            },
+            outcome: {
+              type: "string",
+              enum: ["upheld", "granted"],
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/audit": {
+      get: {
+        operationId: "omega-hub_v1_review_audit_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/blocklist": {
+      get: {
+        operationId: "omega-hub_v1_review_blocklist_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_review_blocklist_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["category", "note"],
+          type: "object",
+          properties: {
+            digest: {
+              type: "string",
+            },
+            bundleSha256: {
+              type: "string",
+            },
+            category: {
+              type: "string",
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/blocklist/{block_id}/lift": {
+      post: {
+        operationId: "omega-hub_v1_review_blocklist_lift_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/likers": {
+      get: {
+        operationId: "omega-hub_v1_review_entries_likers_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/move": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_move_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            toPublisher: {
+              type: "string",
+            },
+            toName: {
+              type: "string",
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/remove": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_remove_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["category", "note"],
+          type: "object",
+          properties: {
+            category: {
+              type: "string",
+              enum: [
+                "security issue",
+                "licence issue",
+                "breaks Hub rules",
+                "publisher's request",
+              ],
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/rerank": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_rerank_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/restore": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_restore_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/entries/{publisher}/{name}/unrank": {
+      post: {
+        operationId: "omega-hub_v1_review_entries_unrank_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["reason", "note"],
+          type: "object",
+          properties: {
+            reason: {
+              type: "string",
+              enum: [
+                "rules change not yet met",
+                "quality",
+                "misleading listing",
+                "under investigation",
+                "other",
+              ],
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/picks": {
+      get: {
+        operationId: "omega-hub_v1_review_picks_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_review_picks_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["entry", "why"],
+          type: "object",
+          properties: {
+            entry: {
+              type: "string",
+            },
+            week: {
+              type: "string",
+              format: "date",
+            },
+            why: {
+              type: "string",
+              maxLength: 140,
+              minLength: 20,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/picks/{pick_id}": {
+      delete: {
+        operationId: "omega-hub_v1_review_picks_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers": {
+      get: {
+        operationId: "omega-hub_v1_review_publishers_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/rename": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_rename_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["toHandle", "note"],
+          type: "object",
+          properties: {
+            toHandle: {
+              type: "string",
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/suspend": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_suspend_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/unsuspend": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_unsuspend_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/unverify": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_unverify_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/publishers/{handle}/verify": {
+      post: {
+        operationId: "omega-hub_v1_review_publishers_verify_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["note"],
+          type: "object",
+          properties: {
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/queue": {
+      get: {
+        operationId: "omega-hub_v1_review_queue_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/reports": {
+      get: {
+        operationId: "omega-hub_v1_review_reports_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/reports/{report_id}/resolve": {
+      post: {
+        operationId: "omega-hub_v1_review_reports_resolve_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["action", "note"],
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              enum: [
+                "dismiss",
+                "ask_publisher",
+                "unrank_entry",
+                "yank_version",
+                "remove_entry",
+                "suspend_publisher",
+                "restore",
+              ],
+            },
+            category: {
+              type: "string",
+            },
+            reason: {
+              type: "string",
+            },
+            version: {
+              type: "string",
+            },
+            note: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}": {
+      get: {
+        operationId: "omega-hub_v1_review_submissions_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/decision": {
+      post: {
+        operationId: "omega-hub_v1_review_submissions_decision_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["decision", "rulesVersion"],
+          type: "object",
+          properties: {
+            decision: {
+              type: "string",
+              enum: ["approve", "reject", "request_changes"],
+            },
+            rulesVersion: {
+              type: "integer",
+            },
+            reason: {
+              type: "string",
+              maxLength: 2000,
+              minLength: 20,
+            },
+            checklist: {
+              type: "object",
+              properties: {},
+              additionalProperties: {
+                type: "boolean",
+                enum: [true],
+              },
+            },
+            acknowledgedFlags: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+            disclosure: {
+              required: [
+                "summary",
+                "network",
+                "files",
+                "shell",
+                "background",
+                "credentials",
+              ],
+              type: "object",
+              properties: {
+                summary: {
+                  type: "string",
+                  maxLength: 200,
+                  minLength: 20,
+                },
+                network: {
+                  type: "string",
+                  maxLength: 1200,
+                  minLength: 4,
+                },
+                files: {
+                  type: "string",
+                  maxLength: 1200,
+                  minLength: 4,
+                },
+                shell: {
+                  type: "string",
+                  maxLength: 300,
+                  minLength: 4,
+                },
+                background: {
+                  type: "string",
+                  maxLength: 300,
+                  minLength: 4,
+                },
+                credentials: {
+                  type: "string",
+                  maxLength: 1200,
+                  minLength: 4,
+                },
+              },
+            },
+            notes: {
+              type: "array",
+              items: {
+                required: ["file", "note"],
+                type: "object",
+                properties: {
+                  file: {
+                    type: "string",
+                  },
+                  line: {
+                    type: "integer",
+                  },
+                  note: {
+                    type: "string",
+                    maxLength: 500,
+                  },
+                },
+              },
+              maxItems: 30,
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/diff": {
+      get: {
+        operationId: "omega-hub_v1_review_submissions_diff_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/files/{path}": {
+      get: {
+        operationId: "omega-hub_v1_review_submissions_files_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/recheck": {
+      post: {
+        operationId: "omega-hub_v1_review_submissions_recheck_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/start": {
+      post: {
+        operationId: "omega-hub_v1_review_submissions_start_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/submissions/{submission_id}/take-over": {
+      post: {
+        operationId: "omega-hub_v1_review_submissions_take-over_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/review/versions/{publisher}/{name}/{version}/yank": {
+      post: {
+        operationId: "omega-hub_v1_review_versions_yank_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          required: ["reason"],
+          type: "object",
+          properties: {
+            reason: {
+              type: "string",
+            },
+          },
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/rules": {
+      get: {
+        operationId: "omega-hub_v1_rules_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/submissions": {
+      get: {
+        operationId: "omega-hub_v1_submissions_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-hub_v1_submissions_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/submissions/{submission_id}": {
+      get: {
+        operationId: "omega-hub_v1_submissions_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/submissions/{submission_id}/bundle": {
+      get: {
+        operationId: "omega-hub_v1_submissions_bundle_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/submissions/{submission_id}/withdraw": {
+      post: {
+        operationId: "omega-hub_v1_submissions_withdraw_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          description: "No body: send nothing, or {}.",
+          type: "object",
+          properties: {},
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-hub/v1/tags": {
+      get: {
+        operationId: "omega-hub_v1_tags_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/saml2_auth/acs/": {
       post: {
         operationId: "saml2_auth_acs_create",
@@ -45897,6 +47382,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/fit/progress/{progress_id}/": {
+      get: {
+        operationId: "simulate_api_harness-releases_fit_fit_progress",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessReleaseFitProgress",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -69746,6 +71248,764 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/webhooks/deliveries/": {
+      get: {
+        operationId: "webhooks_deliveries_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          endpoint: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "pending",
+                "sending",
+                "retrying",
+                "succeeded",
+                "failed",
+                "paused",
+                "skipped",
+                "cancelled",
+              ],
+            },
+          },
+          event_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "prompt.version.created",
+                "prompt.label.changed",
+                "deployment.run.completed",
+                "deployment.run.failed",
+              ],
+            },
+          },
+          event: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          subject: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 200,
+            },
+          },
+          since: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          until: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          seq_from: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          seq_to: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          include_body: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookDeliveryPageResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/deliveries/redeliver/": {
+      post: {
+        operationId: "webhooks_deliveries_redeliver_bulk",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/BulkRedeliverRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookBulkRedeliverResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/deliveries/{delivery_id}/": {
+      get: {
+        operationId: "webhooks_deliveries_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookDeliveryDetailResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/deliveries/{delivery_id}/redeliver/": {
+      post: {
+        operationId: "webhooks_deliveries_redeliver_one",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/WebhookRedeliverResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/egress-ips/": {
+      get: {
+        operationId: "webhooks_egress-ips_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEgressResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/": {
+      get: {
+        operationId: "webhooks_endpoints_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          workspace: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          event_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "prompt.version.created",
+                "prompt.label.changed",
+                "prompt.*",
+                "deployment.run.completed",
+                "deployment.run.failed",
+                "deployment.run.*",
+              ],
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "enabled",
+                "disabled_manual",
+                "disabled_auto",
+                "blocked_by_policy",
+              ],
+            },
+          },
+          kind: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["http", "github_dispatch"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "webhooks_endpoints_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EndpointCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/WebhookEndpointCreatedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/": {
+      get: {
+        operationId: "webhooks_endpoints_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "webhooks_endpoints_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EndpointUpdateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "webhooks_endpoints_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointDeletedResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/activity/": {
+      get: {
+        operationId: "webhooks_endpoints_activity_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookActivityPageResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/deliveries/": {
+      get: {
+        operationId: "webhooks_endpoints_deliveries_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          endpoint: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "pending",
+                "sending",
+                "retrying",
+                "succeeded",
+                "failed",
+                "paused",
+                "skipped",
+                "cancelled",
+              ],
+            },
+          },
+          event_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "prompt.version.created",
+                "prompt.label.changed",
+                "deployment.run.completed",
+                "deployment.run.failed",
+              ],
+            },
+          },
+          event: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          subject: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 200,
+            },
+          },
+          since: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          until: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          seq_from: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          seq_to: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          include_body: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookDeliveryPageResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/disable/": {
+      post: {
+        operationId: "webhooks_endpoints_disable_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ToggleRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/enable/": {
+      post: {
+        operationId: "webhooks_endpoints_enable_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ToggleRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEndpointResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/resume/": {
+      post: {
+        operationId: "webhooks_endpoints_resume_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ResumeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookResumeResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/revoke-previous-secret/": {
+      post: {
+        operationId: "webhooks_endpoints_revoke-previous-secret_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookRevokePreviousResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/rotate-secret/": {
+      post: {
+        operationId: "webhooks_endpoints_rotate-secret_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RotateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookRotateSecretResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/endpoints/{endpoint_id}/test/": {
+      post: {
+        operationId: "webhooks_endpoints_test_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookTestResponse",
+          },
+          202: {
+            $ref: "#/definitions/WebhookTestResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/event-types/": {
+      get: {
+        operationId: "webhooks_event-types_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEventTypesResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/events/": {
+      get: {
+        operationId: "webhooks_events_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "prompt.version.created",
+                "prompt.label.changed",
+                "deployment.run.completed",
+                "deployment.run.failed",
+              ],
+            },
+          },
+          subject: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 200,
+            },
+          },
+          since: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          until: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          cursor: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 40,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookEventPageResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/policy/": {
+      get: {
+        operationId: "webhooks_policy_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "webhooks_policy_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/PolicyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/policy/workspace/{workspace_id}/": {
+      get: {
+        operationId: "webhooks_policy_workspace_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "webhooks_policy_workspace_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WorkspacePolicyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPolicyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/webhooks/preview/": {
+      post: {
+        operationId: "webhooks_preview_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/PreviewRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WebhookPreviewResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/workspace-config/plans/": {
       get: {
         operationId: "workspace-config_plans_list",
@@ -70483,7 +72743,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         auth_type: {
           title: "Auth type",
           type: "string",
-          default: "oauth",
         },
         scope: {
           title: "Scope",
@@ -70504,6 +72763,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        user_models: {
           type: "array",
           items: {
             type: "string",
@@ -70684,6 +72950,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Require admin approval",
           type: "boolean",
         },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
       },
     },
     AccountPoolPolicyResponse: {
@@ -70704,6 +72982,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         require_admin_approval: {
           title: "Require admin approval",
           type: "boolean",
+        },
+        fallback_to_byok: {
+          title: "Fallback to byok",
+          type: "boolean",
+        },
+        fallback_to_credits: {
+          title: "Fallback to credits",
+          type: "boolean",
+        },
+        allow_shared_codex_subscriptions: {
+          title: "Allow shared codex subscriptions",
+          type: "boolean",
+        },
+        source: {
+          title: "Source",
+          type: "string",
         },
       },
     },
@@ -70733,8 +73027,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         oauth_provider: {
           title: "Oauth provider",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+          minimum: 0,
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+          minimum: 0,
+        },
+        strategy: {
+          title: "Strategy",
           type: "string",
         },
       },
@@ -76260,6 +78583,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -76411,6 +78737,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Environments count",
           type: "integer",
           readOnly: true,
+        },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
         source: {
           $ref: "#/definitions/AgentVersionSource",
@@ -79826,6 +82155,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    BulkRedeliverRequest: {
+      required: ["endpoint", "status"],
+      type: "object",
+      properties: {
+        endpoint: {
+          title: "Endpoint",
+          type: "string",
+          maxLength: 40,
+          minLength: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["failed", "succeeded", "skipped"],
+        },
+        event_type: {
+          title: "Event type",
+          type: "string",
+          enum: [
+            "prompt.version.created",
+            "prompt.label.changed",
+            "deployment.run.completed",
+            "deployment.run.failed",
+          ],
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        since: {
+          title: "Since",
+          type: "string",
+          format: "date-time",
+        },
+        until: {
+          title: "Until",
+          type: "string",
+          format: "date-time",
+        },
+        seq_from: {
+          title: "Seq from",
+          type: "integer",
+          minimum: 1,
+        },
+        seq_to: {
+          title: "Seq to",
+          type: "integer",
+          minimum: 1,
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     BulkRemoveItems: {
       required: ["item_ids"],
       type: "object",
@@ -80580,6 +82967,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        ttfw_ms: {
+          title: "Ttfw ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        media_connected_offset_ms: {
+          title: "Media connected offset ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        provider_end_reason: {
+          title: "Provider end reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
         rerun_snapshots: {
           title: "Rerun snapshots",
           type: "string",
@@ -81201,6 +83607,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Processing skip reason",
           type: "string",
           readOnly: true,
+        },
+        ttfw_ms: {
+          title: "Ttfw ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        media_connected_offset_ms: {
+          title: "Media connected offset ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        provider_end_reason: {
+          title: "Provider end reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
         },
         rerun_snapshots: {
           title: "Rerun snapshots",
@@ -87360,6 +89785,171 @@ export const OPENAPI_CONTRACT = Object.freeze({
       type: "object",
       properties: {},
       additionalProperties: false,
+    },
+    EndpointCreateRequest: {
+      required: ["name", "url", "subscriptions"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 2000,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["http"],
+        },
+        workspace_id: {
+          title: "Workspace id",
+          description:
+            "Absent: the current workspace. Null: org-wide (org admins).",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        subscriptions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SubscriptionInput",
+          },
+        },
+        headers: {
+          title: "Headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+        },
+        payload_mode: {
+          title: "Payload mode",
+          type: "string",
+          enum: ["thin", "full"],
+        },
+        include_people_names: {
+          title: "Include people names",
+          type: "boolean",
+        },
+        accepts_run_targeting: {
+          title: "Accepts run targeting",
+          type: "boolean",
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+          maximum: 30000,
+          minimum: 5000,
+        },
+        rate_limit_per_s: {
+          title: "Rate limit per s",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+        max_in_flight: {
+          title: "Max in flight",
+          type: "integer",
+          maximum: 16,
+          minimum: 1,
+        },
+        max_age_s: {
+          title: "Max age s",
+          type: "integer",
+          maximum: 259200,
+          minimum: 3600,
+        },
+        secret: {
+          title: "Secret",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+      },
+    },
+    EndpointUpdateRequest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 2000,
+        },
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        subscriptions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SubscriptionInput",
+          },
+        },
+        headers: {
+          title: "Headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+          "x-nullable": true,
+        },
+        payload_mode: {
+          title: "Payload mode",
+          type: "string",
+          enum: ["thin", "full"],
+        },
+        include_people_names: {
+          title: "Include people names",
+          type: "boolean",
+        },
+        accepts_run_targeting: {
+          title: "Accepts run targeting",
+          type: "boolean",
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+          maximum: 30000,
+          minimum: 5000,
+        },
+        rate_limit_per_s: {
+          title: "Rate limit per s",
+          type: "integer",
+          maximum: 100,
+          minimum: 1,
+        },
+        max_in_flight: {
+          title: "Max in flight",
+          type: "integer",
+          maximum: 16,
+          minimum: 1,
+        },
+        max_age_s: {
+          title: "Max age s",
+          type: "integer",
+          maximum: 259200,
+          minimum: 3600,
+        },
+      },
     },
     EnterpriseHeartbeatResponse: {
       required: ["status"],
@@ -94282,6 +96872,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        retry: {
+          title: "Retry",
+          description:
+            "For a failed adaptation: the request that starts it again (POST harness-adaptations/ with a new idempotency_key). Null otherwise.",
+          type: "object",
+          "x-nullable": true,
+        },
         composition_id: {
           title: "Composition id",
           type: "string",
@@ -97550,6 +100147,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         source_selection: {
           $ref: "#/definitions/HarnessDesignSourceSelection",
         },
+        hold_until_checked: {
+          title: "Hold until checked",
+          description:
+            "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+          type: "boolean",
+        },
         schema_version: {
           title: "Schema version",
           type: "string",
@@ -98576,6 +101179,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessReleaseFitProgress: {
+      required: ["steps", "done", "total", "current", "failed"],
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessReleaseFitStep",
+          },
+        },
+        done: {
+          title: "Done",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        current: {
+          title: "Current",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failed: {
+          title: "Failed",
+          type: "boolean",
+        },
+      },
+    },
     HarnessReleaseFitRequest: {
       required: ["suite_id", "agent_version_id"],
       type: "object",
@@ -98603,6 +101236,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
             "x-nullable": true,
           },
+        },
+        progress_id: {
+          title: "Progress id",
+          description:
+            "An id the page makes, to read this fit's steps while it runs (`GET harness-releases/fit/progress/{progress_id}/`): up to 64 letters, digits, dashes or underscores.",
+          type: "string",
+          pattern: "^[A-Za-z0-9_-]{1,64}$",
+          maxLength: 64,
+          minLength: 1,
         },
       },
     },
@@ -99043,18 +101685,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         held_back: {
           title: "Held back",
           description:
-            "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
+            "Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.",
           type: "integer",
           minimum: 0,
         },
         scenario_keys: {
           description:
-            "The scenarios a run of the split would run, in suite order; absent without a split.",
+            "The scenarios a split or ready-release run would run, in suite order.",
           type: "array",
           items: {
             type: "string",
             minLength: 1,
           },
+        },
+        selection: {
+          $ref: "#/definitions/HarnessRunPlanSelection",
         },
         trials: {
           title: "Trials",
@@ -105003,6 +107648,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
+        credentials_unreadable: {
+          title: "Credentials unreadable",
+          type: "boolean",
+          readOnly: true,
+        },
         external_project_name: {
           title: "External project name",
           type: "string",
@@ -105169,6 +107819,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 3600,
           minimum: 60,
+        },
+        credentials: {
+          title: "Credentials",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 500,
+            minLength: 1,
+          },
         },
       },
     },
@@ -111541,6 +114200,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PolicyRequest: {
+      type: "object",
+      properties: {
+        allowed_hosts: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 260,
+            minLength: 1,
+          },
+        },
+        members_can_manage: {
+          title: "Members can manage",
+          type: "boolean",
+        },
+        full_payload_allowed: {
+          title: "Full payload allowed",
+          type: "boolean",
+        },
+        max_endpoints_per_workspace: {
+          title: "Max endpoints per workspace",
+          type: "integer",
+          maximum: 200,
+          minimum: 1,
+        },
+        log_retention_days: {
+          title: "Log retention days",
+          type: "integer",
+          maximum: 365,
+          minimum: 7,
+        },
+      },
+    },
     PreviewAnnotationsRequest: {
       required: ["dataset_id"],
       type: "object",
@@ -111630,6 +114322,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/PreviewDatasetOperationResult",
+        },
+      },
+    },
+    PreviewRequest: {
+      required: ["event_type"],
+      type: "object",
+      properties: {
+        event_type: {
+          title: "Event type",
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        payload_mode: {
+          title: "Payload mode",
+          type: "string",
+          enum: ["thin", "full"],
+        },
+        include_people_names: {
+          title: "Include people names",
+          type: "boolean",
+        },
+        headers: {
+          title: "Headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
         },
       },
     },
@@ -114372,6 +117092,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ResumeRequest: {
+      required: ["mode"],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["send", "skip"],
+        },
+      },
+    },
     RetentionPolicyUpdateRequest: {
       type: "object",
       properties: {
@@ -115495,6 +118226,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+      },
+    },
+    RotateRequest: {
+      type: "object",
+      properties: {
+        overlap_seconds: {
+          title: "Overlap seconds",
+          type: "integer",
+          maximum: 604800,
+          minimum: 0,
+        },
+        secret: {
+          title: "Secret",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
         },
       },
     },
@@ -127013,6 +129761,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    TestRequest: {
+      required: ["event_type"],
+      type: "object",
+      properties: {
+        event_type: {
+          title: "Event type",
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+      },
+    },
     TimezoneRequest: {
       required: ["timezone"],
       type: "object",
@@ -127033,6 +129793,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Timezone",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    ToggleRequest: {
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 500,
         },
       },
     },
@@ -129521,20 +132291,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -129651,9 +132407,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -130288,20 +133058,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -130418,9 +133174,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -131461,6 +134231,166 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WebhookActivityPageResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/ActivityPageOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookBulkRedeliverResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/BulkRedeliverOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookDeliveryDetailResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DeliveryDetailOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookDeliveryPageResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/DeliveryPageOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEgressResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EgressOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEndpointCreatedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EndpointCreatedOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEndpointDeletedResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          title: "Result",
+          description: "{deleted: true, cancelled_deliveries}",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEndpointListResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EndpointListOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEndpointResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EndpointOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEventPageResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EventPageOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookEventTypesResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/EventTypesOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
     WebhookIngestResponse: {
       required: ["status", "result"],
       type: "object",
@@ -131490,6 +134420,104 @@ export const OPENAPI_CONTRACT = Object.freeze({
               "x-nullable": true,
             },
           },
+        },
+      },
+    },
+    WebhookPolicyResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/PolicyOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookPreviewResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/PreviewOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookRedeliverResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RedeliverOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookResumeResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/ResumeOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookRevokePreviousResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RevokeOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookRotateSecretResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/RotateOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+      },
+    },
+    WebhookTestResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        result: {
+          $ref: "#/definitions/TestOut",
+        },
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
         },
       },
     },
@@ -131942,6 +134970,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
               "x-nullable": true,
             },
           },
+        },
+      },
+    },
+    WorkspacePolicyRequest: {
+      type: "object",
+      properties: {
+        allowed_hosts: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 260,
+            minLength: 1,
+          },
+        },
+        members_can_manage: {
+          title: "Members can manage",
+          type: "boolean",
         },
       },
     },
@@ -132650,13 +135695,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        user_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        discovered_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        models_verified: {
+          title: "Models verified",
+          type: "boolean",
+          default: false,
+        },
+        models_status: {
+          title: "Models status",
+          type: "string",
+        },
         oauth_provider: {
           title: "Oauth provider",
           type: "string",
         },
+        owner_name: {
+          title: "Owner name",
+          type: "string",
+        },
+        owner_email: {
+          title: "Owner email",
+          type: "string",
+        },
+        priority: {
+          title: "Priority",
+          type: "integer",
+        },
+        weight: {
+          title: "Weight",
+          type: "integer",
+        },
+        daily_token_cap: {
+          title: "Daily token cap",
+          type: "integer",
+        },
+        monthly_usd_cap: {
+          title: "Monthly usd cap",
+          type: "number",
+        },
+        needs_reconnect: {
+          title: "Needs reconnect",
+          type: "boolean",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          "x-nullable": true,
+        },
       },
       default: {
         models: [],
+        user_models: [],
+        discovered_models: [],
+        models_verified: false,
+        created_at: null,
       },
     },
     AccountPoolsAnalyticsByAccount: {
@@ -136948,6 +140055,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           minLength: 1,
         },
+        entry_options: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FoundAgentEntryOption",
+          },
+          readOnly: true,
+          default: [],
+        },
         framework: {
           $ref: "#/definitions/FoundAgentFramework",
         },
@@ -137184,6 +140299,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -137369,6 +140487,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
         },
       },
+    },
+    AgentVersionReadingEnvironment: {
+      description:
+        "The environment still reading this version; nothing is built from it until the read finishes.",
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     AgentVersionSource: {
       required: ["kind"],
@@ -143671,6 +146809,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        public_signup_open: {
+          title: "Public signup open",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     TelemetryUser: {
@@ -144896,6 +148039,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         embedding: {
           $ref: "#/definitions/EmbeddingProvider",
+        },
+      },
+    },
+    SubscriptionInput: {
+      required: ["event_type"],
+      type: "object",
+      properties: {
+        event_type: {
+          title: "Event type",
+          description: "A catalog type or prompt.* / deployment.run.*",
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        filters: {
+          title: "Filters",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
         },
       },
     },
@@ -156035,6 +159200,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 512,
           "x-nullable": true,
         },
+        entry: {
+          title: "Entry",
+          type: "string",
+          pattern:
+            "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+          maxLength: 512,
+          "x-nullable": true,
+        },
         archive_artifact_id: {
           title: "Archive artifact id",
           type: "string",
@@ -156794,6 +159967,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Whether the agent version is already this environment's default.",
           type: "boolean",
         },
+        first_build: {
+          title: "First build",
+          description:
+            "An offer to try a stopped first build again on a newer version.",
+          type: "boolean",
+        },
+        reuse: {
+          $ref: "#/definitions/HarnessNudgeReuse",
+        },
         environment_diff: {
           title: "Environment diff",
           type: "object",
@@ -157108,6 +160290,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    HarnessReleaseFitStep: {
+      required: ["key", "label", "state", "detail"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          enum: ["agent", "map", "count"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["pending", "running", "done", "skipped", "failed"],
+        },
+        detail: {
+          title: "Detail",
+          description: "What the step found, or why it failed.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
     },
     HarnessReleaseFitCase: {
       required: ["key", "title"],
@@ -157865,6 +161075,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessRunPlanSelection: {
+      description:
+        "For ready-release environments, runnable cases and the binding proof's held-back reasons.",
+      required: ["requested", "running", "held_back", "reasons"],
+      type: "object",
+      properties: {
+        requested: {
+          title: "Requested",
+          type: "integer",
+          minimum: 0,
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+          minimum: 0,
+        },
+        held_back: {
+          $ref: "#/definitions/HarnessRunHeldBack",
+        },
+        reasons: {
+          title: "Reasons",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },
@@ -183962,6 +187201,459 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ActivityPageOut: {
+      required: ["results", "next_cursor"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ActivityOut",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    BulkRedeliverOut: {
+      required: ["count", "queued", "expired", "dry_run"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        queued: {
+          title: "Queued",
+          type: "integer",
+        },
+        expired: {
+          title: "Expired",
+          type: "integer",
+        },
+        dry_run: {
+          title: "Dry run",
+          type: "boolean",
+        },
+      },
+    },
+    DeliveryDetailOut: {
+      required: [
+        "id",
+        "event_id",
+        "event_type",
+        "subject",
+        "endpoint_id",
+        "seq",
+        "status",
+        "attempts_count",
+        "is_test",
+        "last_attempt",
+        "request_headers",
+        "attempts",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        event_id: {
+          title: "Event id",
+          type: "string",
+          minLength: 1,
+        },
+        event_type: {
+          title: "Event type",
+          type: "string",
+          minLength: 1,
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_id: {
+          title: "Endpoint id",
+          type: "string",
+          minLength: 1,
+        },
+        seq: {
+          title: "Seq",
+          type: "integer",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        attempts_count: {
+          title: "Attempts count",
+          type: "integer",
+        },
+        is_test: {
+          title: "Is test",
+          type: "boolean",
+        },
+        last_attempt: {
+          title: "Last attempt",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        body: {
+          title: "Body",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        request_headers: {
+          title: "Request headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        attempts: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    DeliveryPageOut: {
+      required: ["results", "next_cursor"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DeliveryOut",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    EgressOut: {
+      required: ["hosted", "regions"],
+      type: "object",
+      properties: {
+        hosted: {
+          title: "Hosted",
+          type: "boolean",
+        },
+        regions: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+      },
+    },
+    EndpointCreatedOut: {
+      required: ["endpoint", "secret", "warnings"],
+      type: "object",
+      properties: {
+        endpoint: {
+          $ref: "#/definitions/EndpointOut",
+        },
+        secret: {
+          title: "Secret",
+          description: "whsec_…, shown once",
+          type: "string",
+          minLength: 1,
+        },
+        warnings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CreateWarningOut",
+          },
+        },
+      },
+    },
+    EndpointListOut: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EndpointOut",
+          },
+        },
+      },
+    },
+    EndpointOut: {
+      required: [
+        "id",
+        "kind",
+        "name",
+        "description",
+        "workspace_id",
+        "org_wide",
+        "url_host",
+        "url_scheme",
+        "url",
+        "header_names",
+        "subscriptions",
+        "status",
+        "disabled_reason",
+        "disabled_at",
+        "payload_mode",
+        "include_people_names",
+        "accepts_run_targeting",
+        "api_version",
+        "timeout_ms",
+        "rate_limit_per_s",
+        "max_in_flight",
+        "max_age_s",
+        "owner_id",
+        "created_at",
+        "updated_at",
+        "can_manage",
+        "health",
+      ],
+      type: "object",
+      properties: {
+        warnings: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EndpointWarningOut",
+          },
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        org_wide: {
+          title: "Org wide",
+          type: "boolean",
+        },
+        url_host: {
+          title: "Url host",
+          type: "string",
+        },
+        url_scheme: {
+          title: "Url scheme",
+          type: "string",
+          enum: ["http", "https"],
+          "x-nullable": true,
+        },
+        url: {
+          title: "Url",
+          description: "Query values masked; admins only",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        header_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        subscriptions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SubscriptionOut",
+          },
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        disabled_reason: {
+          title: "Disabled reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        disabled_at: {
+          title: "Disabled at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        payload_mode: {
+          title: "Payload mode",
+          type: "string",
+          minLength: 1,
+        },
+        include_people_names: {
+          title: "Include people names",
+          type: "boolean",
+        },
+        accepts_run_targeting: {
+          title: "Accepts run targeting",
+          type: "boolean",
+        },
+        api_version: {
+          title: "Api version",
+          type: "string",
+          minLength: 1,
+        },
+        timeout_ms: {
+          title: "Timeout ms",
+          type: "integer",
+        },
+        rate_limit_per_s: {
+          title: "Rate limit per s",
+          type: "integer",
+        },
+        max_in_flight: {
+          title: "Max in flight",
+          type: "integer",
+        },
+        max_age_s: {
+          title: "Max age s",
+          type: "integer",
+        },
+        owner_id: {
+          title: "Owner id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+        can_manage: {
+          title: "Can manage",
+          type: "boolean",
+        },
+        health: {
+          title: "Health",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        secrets: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          "x-nullable": true,
+        },
+        backlog: {
+          title: "Backlog",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    EventPageOut: {
+      required: ["results", "next_cursor"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EventOut",
+          },
+        },
+        next_cursor: {
+          title: "Next cursor",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    EventTypesOut: {
+      required: ["results", "groups", "shared_schemas"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EventTypeOut",
+          },
+        },
+        groups: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        shared_schemas: {
+          title: "Shared schemas",
+          description:
+            "The schemas the per-type schemas refer to by $id (the envelope, deployment.run)",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
     WebhookIngestResult: {
       required: ["ingested"],
       type: "object",
@@ -183969,6 +187661,232 @@ export const OPENAPI_CONTRACT = Object.freeze({
         ingested: {
           title: "Ingested",
           type: "integer",
+        },
+      },
+    },
+    PolicyOut: {
+      required: [
+        "url_policy",
+        "scope",
+        "workspace_id",
+        "allowed_hosts",
+        "members_can_manage",
+        "effective",
+      ],
+      type: "object",
+      properties: {
+        url_policy: {
+          $ref: "#/definitions/UrlPolicyOut",
+        },
+        scope: {
+          title: "Scope",
+          type: "string",
+          minLength: 1,
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        allowed_hosts: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        members_can_manage: {
+          title: "Members can manage",
+          type: "boolean",
+        },
+        effective: {
+          title: "Effective",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        blocked_endpoint_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        downgraded_endpoint_ids: {
+          description:
+            "Full-mode endpoints moved to thin because full_payload_allowed is off.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    PreviewOut: {
+      required: ["method", "headers", "body", "body_bytes"],
+      type: "object",
+      properties: {
+        method: {
+          title: "Method",
+          type: "string",
+          minLength: 1,
+        },
+        headers: {
+          type: "array",
+          items: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        body: {
+          title: "Body",
+          type: "string",
+          minLength: 1,
+        },
+        body_bytes: {
+          title: "Body bytes",
+          type: "integer",
+        },
+      },
+    },
+    RedeliverOut: {
+      required: ["delivery_id", "queued", "attempt"],
+      type: "object",
+      properties: {
+        delivery_id: {
+          title: "Delivery id",
+          type: "string",
+          minLength: 1,
+        },
+        queued: {
+          title: "Queued",
+          type: "boolean",
+        },
+        attempt: {
+          title: "Attempt",
+          type: "integer",
+        },
+      },
+    },
+    ResumeOut: {
+      required: ["mode", "sent", "skipped", "past_max_age", "backlog_capped"],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        sent: {
+          title: "Sent",
+          type: "integer",
+        },
+        skipped: {
+          title: "Skipped",
+          type: "integer",
+        },
+        past_max_age: {
+          title: "Past max age",
+          type: "integer",
+        },
+        backlog_capped: {
+          title: "Backlog capped",
+          type: "integer",
+        },
+      },
+    },
+    RevokeOut: {
+      required: ["revoked_tails"],
+      type: "object",
+      properties: {
+        revoked_tails: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    RotateOut: {
+      required: ["secret", "id", "tail", "previous", "revoked_tails"],
+      type: "object",
+      properties: {
+        secret: {
+          title: "Secret",
+          type: "string",
+          minLength: 1,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        tail: {
+          title: "Tail",
+          type: "string",
+          minLength: 1,
+        },
+        previous: {
+          title: "Previous",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        revoked_tails: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    TestOut: {
+      required: ["event_id", "delivery_id"],
+      type: "object",
+      properties: {
+        event_id: {
+          title: "Event id",
+          type: "string",
+          minLength: 1,
+        },
+        delivery_id: {
+          title: "Delivery id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status_code: {
+          title: "Status code",
+          type: "integer",
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          minLength: 1,
+        },
+        latency_ms: {
+          title: "Latency ms",
+          type: "integer",
+          "x-nullable": true,
+        },
+        response_excerpt: {
+          title: "Response excerpt",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -185327,6 +189245,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    FoundAgentEntryOption: {
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["start_command", "serves", "picked", "runnable"],
+          readOnly: true,
+        },
+      },
+      default: {},
     },
     FoundAgentEstimates: {
       type: "object",
@@ -195262,6 +199198,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessNudgeReuse: {
+      description:
+        "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
+      required: ["status", "runs_again_from", "steps_again", "reason"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["checking", "keep", "start_over"],
+        },
+        runs_again_from: {
+          title: "Runs again from",
+          type: "string",
+          enum: ["start", "world", "scenarios", "validation", "checks"],
+          "x-nullable": true,
+        },
+        steps_again: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     HarnessNudgeVariables: {
       required: ["added", "removed", "changed", "unknown"],
       type: "object",
@@ -197179,6 +201146,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status message",
           type: "string",
           "x-nullable": true,
+        },
+        credentials_unreadable: {
+          title: "Credentials unreadable",
+          type: "boolean",
+          readOnly: true,
         },
         external_project_name: {
           title: "External project name",
@@ -208471,7 +212443,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     StoredExtension: {
-      required: ["framework", "source", "model_source"],
+      required: ["framework", "source", "model_source", "tool_binding"],
       type: "object",
       properties: {
         framework: {
@@ -208482,6 +212454,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         model_source: {
           $ref: "#/definitions/StoredModelSource",
+        },
+        tool_binding: {
+          $ref: "#/definitions/StoredToolBinding",
         },
       },
     },
@@ -210682,6 +214657,315 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    ActivityOut: {
+      required: [
+        "id",
+        "action",
+        "at",
+        "actor",
+        "system",
+        "changed",
+        "changes",
+        "metadata",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          minLength: 1,
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        actor: {
+          $ref: "#/definitions/ActivityActorOut",
+        },
+        system: {
+          title: "System",
+          description:
+            "No person did it (the dispatcher, a health rule, offboarding).",
+          type: "boolean",
+        },
+        changed: {
+          description: "The names of the fields that changed.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        changes: {
+          title: "Changes",
+          description:
+            "Before and after per field; only for those who see the endpoint's URL, else null.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    DeliveryOut: {
+      required: [
+        "id",
+        "event_id",
+        "event_type",
+        "subject",
+        "endpoint_id",
+        "seq",
+        "status",
+        "attempts_count",
+        "is_test",
+        "last_attempt",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        event_id: {
+          title: "Event id",
+          type: "string",
+          minLength: 1,
+        },
+        event_type: {
+          title: "Event type",
+          type: "string",
+          minLength: 1,
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        endpoint_id: {
+          title: "Endpoint id",
+          type: "string",
+          minLength: 1,
+        },
+        seq: {
+          title: "Seq",
+          type: "integer",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        attempts_count: {
+          title: "Attempts count",
+          type: "integer",
+        },
+        is_test: {
+          title: "Is test",
+          type: "boolean",
+        },
+        last_attempt: {
+          title: "Last attempt",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        body: {
+          title: "Body",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    CreateWarningOut: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          enum: ["webhook_url_unencrypted", "WEBHOOK_URL_QUERY_SECRET"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        params: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+    },
+    EndpointWarningOut: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          enum: ["webhook_url_unencrypted"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    SubscriptionOut: {
+      required: ["event_type", "filters"],
+      type: "object",
+      properties: {
+        event_type: {
+          title: "Event type",
+          type: "string",
+          minLength: 1,
+        },
+        filters: {
+          title: "Filters",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    EventOut: {
+      required: [
+        "id",
+        "type",
+        "api_version",
+        "timestamp",
+        "workspace_id",
+        "subject",
+        "data",
+        "delivery_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        api_version: {
+          title: "Api version",
+          type: "string",
+          minLength: 1,
+        },
+        timestamp: {
+          title: "Timestamp",
+          type: "string",
+          format: "date-time",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        subject: {
+          title: "Subject",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        data: {
+          title: "Data",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        delivery_count: {
+          title: "Delivery count",
+          type: "integer",
+        },
+      },
+    },
+    EventTypeOut: {
+      required: ["type", "group", "description", "filters", "schema"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        group: {
+          title: "Group",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          minLength: 1,
+        },
+        filters: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        schema: {
+          title: "Schema",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    UrlPolicyOut: {
+      required: ["http_allowed", "private_addresses_blocked"],
+      type: "object",
+      properties: {
+        http_allowed: {
+          title: "Http allowed",
+          type: "boolean",
+        },
+        private_addresses_blocked: {
+          title: "Private addresses blocked",
+          type: "boolean",
         },
       },
     },
@@ -216253,6 +220537,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    StoredToolBinding: {
+      required: ["tools"],
+      type: "object",
+      properties: {
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/StoredToolBindingEntry",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
     StoredToolEndpoint: {
       required: ["url"],
       type: "object",
@@ -216448,6 +220745,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minimum: 0,
         },
       },
+    },
+    ActivityActorOut: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     WhyBalanceDimension: {
       required: ["name", "with_dist", "without_dist", "smd"],
@@ -217414,6 +221728,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    StoredToolBindingEntry: {
+      required: ["name", "binding", "path", "line"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        binding: {
+          title: "Binding",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
     },
     AgentPromptOptimiserComponentEvalResult: {
       type: "object",

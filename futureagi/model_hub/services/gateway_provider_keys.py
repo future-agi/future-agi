@@ -5,8 +5,8 @@ Keys saved in AI Gateway > Providers live in ``AgentccProviderCredential``
 historically read only ``model_hub.ApiKey``, causing providers connected in AI
 Gateway to appear unavailable despite the shared-keys guarantee.
 
-This module exposes read-only lookup and discovery helpers so ``LiteLLMModelManager``,
-evaluator provider-key resolution, and model-hub availability views transparently honor active AI Gateway BYOK
+This module exposes read-only lookup and discovery helpers so ``LiteLLMModelManager``
+and model-hub availability views transparently honor active AI Gateway BYOK
 credentials as a fallback when no ``ApiKey`` row exists, while preserving all
 organization/workspace tenancy boundaries and credential-masking invariants.
 """
@@ -19,7 +19,12 @@ import re
 from typing import Any
 
 import structlog
+from django.db.models import Q
 
+from model_hub.utils.model_endpoints import (
+    assert_model_config_endpoints_allowed,
+    refuse_platform_values,
+)
 from tfc.middleware.workspace_context import get_current_workspace
 
 logger = structlog.get_logger(__name__)
@@ -61,26 +66,6 @@ for _mh_prov, _gw_provs in _MODEL_HUB_TO_GATEWAY_PROVIDERS.items():
             *_GATEWAY_TO_MODEL_HUB_PROVIDERS.get(_gw, ()),
             _mh_prov,
         )
-
-_PLATFORM_SECRET_ENV_VARS: tuple[str, ...] = (
-    "OPENAI_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "OPENROUTER_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-    "XAI_API_KEY",
-    "DEEPSEEK_API_KEY",
-    "MISTRAL_API_KEY",
-    "GROQ_API_KEY",
-    "COHERE_API_KEY",
-    "PERPLEXITYAI_API_KEY",
-    "TOGETHERAI_API_KEY",
-    "FIREWORKS_AI_API_KEY",
-    "AZURE_API_KEY",
-    "AWS_SECRET_ACCESS_KEY",
-    "INTEGRATION_ENCRYPTION_KEY",
-    "SECRET_KEY",
-)
 
 _OPENROUTER_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._:@+-]+$")
 _DIRECT_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
@@ -157,20 +142,6 @@ def _canonical_gateway_name(provider_name: str | None) -> str:
     return cleaned
 
 
-def is_platform_secret_value(candidate: str | None) -> bool:
-    """Return True if ``candidate`` matches a platform secret env var value."""
-    if not isinstance(candidate, str):
-        return False
-    cleaned = candidate.strip()
-    if not cleaned:
-        return False
-    for var in _PLATFORM_SECRET_ENV_VARS:
-        val = os.getenv(var)
-        if val and val.strip() == cleaned:
-            return True
-    return False
-
-
 def _mask_secret_display(secret: str | None) -> str | None:
     if not isinstance(secret, str):
         return None
@@ -243,7 +214,7 @@ def _decrypt_gateway_credentials(cred) -> dict[str, Any] | None:
         from integrations.services.credentials import CredentialManager
 
         decrypted = CredentialManager().decrypt(bytes(raw))
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - credential decryption boundary degrades gracefully on corrupt ciphertext
         logger.warning(
             "gateway_provider_credential_decrypt_failed",
             credential_id=str(getattr(cred, "id", "")),
@@ -331,7 +302,10 @@ def _extract_model_hub_credential(
             cfg = {"api_key": api_key, "api_base": base_url}
             if isinstance(api_version, str) and api_version.strip():
                 cfg["api_version"] = api_version.strip()
+            refuse_platform_values(cfg)
+            assert_model_config_endpoints_allowed(cfg, allow_unresolvable=True)
             return None, cfg
+        refuse_platform_values(api_key)
         return api_key, None
 
     api_key = decrypted.get("api_key")
@@ -373,6 +347,41 @@ def lookup_gateway_provider_credential(
         if plain_key or config_json:
             return plain_key, config_json
     return None, None
+
+
+_PLATFORM_SECRET_ENV_VARS: tuple[str, ...] = (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "XAI_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "COHERE_API_KEY",
+    "PERPLEXITYAI_API_KEY",
+    "TOGETHERAI_API_KEY",
+    "FIREWORKS_AI_API_KEY",
+    "AZURE_API_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "INTEGRATION_ENCRYPTION_KEY",
+    "SECRET_KEY",
+)
+
+
+def is_platform_secret_value(candidate: str | None) -> bool:
+    """Return True if ``candidate`` matches a platform secret env var value."""
+    if not isinstance(candidate, str):
+        return False
+    cleaned = candidate.strip()
+    if not cleaned:
+        return False
+    for var in _PLATFORM_SECRET_ENV_VARS:
+        val = os.getenv(var)
+        if val and val.strip() == cleaned:
+            return True
+    return False
 
 
 def lookup_model_hub_provider_key(
@@ -590,16 +599,13 @@ def _active_model_hub_native_keys(
     if not organization_id:
         return []
     try:
-        from django.core.exceptions import ImproperlyConfigured
-        from django.db import DatabaseError
-
         from model_hub.models.api_key import ApiKey
 
         qs = ApiKey.objects.filter(organization_id=organization_id)
         if workspace_id:
-            qs = qs.filter(workspace_id__in=[workspace_id, None])
+            qs = qs.filter(Q(workspace_id=workspace_id) | Q(workspace_id__isnull=True))
         return list(qs.only("id", "provider", "config_json"))
-    except (DatabaseError, ImproperlyConfigured, ImportError, TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - optional catalog discovery boundary returns empty list on DB error
         return []
 
 
@@ -613,7 +619,7 @@ def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
             parsed = json.loads(raw_cfg)
             if isinstance(parsed, dict):
                 cfg = parsed
-        except (TypeError, ValueError):
+        except (ValueError, TypeError):
             cfg = None
     if not cfg:
         return [], False

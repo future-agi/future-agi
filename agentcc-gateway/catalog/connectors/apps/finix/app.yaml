@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "finix"
+version: "1.0.1"
+name: "Finix"
+description: "Embedded payment processor and PayFac infrastructure for software platforms and marketplaces."
+vendor:
+  name: "Finix"
+  domains:
+    - "finix.com"
+    - "live-payments-api.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "payfac"
+  - "fintech"
+tags:
+  - "finix"
+  - "embedded-payments"
+  - "settlements"
+  - "merchants"
+docsUrl: "https://finix.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://finix.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

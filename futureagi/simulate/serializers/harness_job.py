@@ -84,6 +84,17 @@ _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 _RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
 SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
 BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
+_FILE_PATH = re.compile(SUBFOLDER_PATTERN)
+MAX_PATH_LENGTH = 512
+
+
+def source_entry(value: object) -> str:
+    """The entry file a source names, a relative path, or blank when it is not one."""
+    entry = value.strip() if isinstance(value, str) else ""
+    if len(entry) > MAX_PATH_LENGTH or not _FILE_PATH.fullmatch(entry):
+        return ""
+    return entry
+
 
 # An agent's own chat reply deadline in the harness job's agent config, as `voice_call_timeout_seconds` is for voice.
 CHAT_CALL_TIMEOUT_KEY = "chat_call_timeout_seconds"
@@ -336,6 +347,13 @@ class HarnessSourceSerializer(serializers.Serializer):
         allow_null=True,
         allow_blank=True,
     )
+    entry = serializers.RegexField(
+        BLANK_OR_SUBFOLDER_PATTERN,
+        max_length=512,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
@@ -443,6 +461,19 @@ HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
 HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
 # Matches ALK ``ProviderImportSpec.public_capability`` (``fi/alk/harness/provider_import.py``).
 _PUBLIC_CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_HOSTED_AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+
+def is_valid_hosted_agent_model(value: object) -> bool:
+    """Accept curated hosted models and self-hosted gateway/BYOK model IDs."""
+    if not isinstance(value, str):
+        return False
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    return cleaned in HOSTED_AGENT_MODELS or bool(
+        _HOSTED_AGENT_MODEL_RE.fullmatch(cleaned)
+    )
 
 
 def names_agent_version(agent, metadata) -> bool:
@@ -803,9 +834,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                     "config": f"a hosted agent's config is exactly {', '.join(HOSTED_AGENT_CONFIG)}"
                 }
             )
-        if config["model"] not in HOSTED_AGENT_MODELS:
+        if not is_valid_hosted_agent_model(config["model"]):
             raise serializers.ValidationError(
-                {"config": f"model must be one of {', '.join(HOSTED_AGENT_MODELS)}"}
+                {"config": "model must be a valid non-empty model identifier"}
             )
         if len(config["instructions"]) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
             raise serializers.ValidationError(
@@ -908,6 +939,14 @@ CREDENTIAL_VALUE_MAX_CHARS = 65_536
 class HarnessJobCreateSerializer(serializers.Serializer):
     test_focus = serializers.CharField(required=False, max_length=4000)
     source_selection = HarnessDesignSourceSelectionSerializer(required=False)
+    hold_until_checked = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "When the connected agent version named in metadata.agent_version_id is"
+            " still being checked, store the build and start it once the check"
+            " passes, instead of refusing it with version_not_ready."
+        ),
+    )
     # Create refuses a job whose connector has no credentials; preflight reports them as
     # unmet requirements instead, so the readiness panel can tell the user what to add.
     reject_missing_credentials = True
@@ -1116,7 +1155,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             )
         provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
             "mode"
-        ) in ({"connect_only", "provider_import"} if release_context else {"connect_only"})
+        ) in (
+            {"connect_only", "provider_import"} if release_context else {"connect_only"}
+        )
         no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
         if source is None:
             if agent["connector"] not in no_source or not provider_target_mode:
@@ -1498,7 +1539,7 @@ class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
-        del fields["agent"], fields["source_selection"]
+        del fields["agent"], fields["source_selection"], fields["hold_until_checked"]
         return fields
 
     def validate(self, attrs):
@@ -1800,6 +1841,11 @@ class HarnessPreflightSerializer(HarnessJobCreateSerializer):
         write_only=True,
         help_text="Target-provider values to verify live; used for this check only.",
     )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        del fields["hold_until_checked"]
+        return fields
 
 
 class HarnessPreflightEvidenceSerializer(serializers.Serializer):

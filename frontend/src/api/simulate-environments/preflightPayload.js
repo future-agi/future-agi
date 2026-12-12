@@ -183,8 +183,8 @@ export function environmentNameFor(draft) {
   return "agent";
 }
 
-const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
-const SUBFOLDER_MAX_LENGTH = 512;
+export const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+export const SUBFOLDER_MAX_LENGTH = 512;
 
 export const normalizeSubfolder = (value) =>
   String(value || "").trim().replace(/^\.\/+/, "").replace(/\/+$/, "");

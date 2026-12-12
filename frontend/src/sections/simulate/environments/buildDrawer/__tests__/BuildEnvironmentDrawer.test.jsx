@@ -80,6 +80,7 @@ const mockStartInstall = vi.hoisted(() => vi.fn());
 vi.mock("src/api/integrations", () => ({
   integrationKeys: { all: ["integrations"] },
   useGitHubConnection: () => ({ data: null, isLoading: false }),
+  useGitHubInstallRequest: () => ({ data: null }),
   useSourceRepositories: () => ({ data: [] }),
   useSourceBranches: () => ({ data: [] }),
   useStartGitHubInstall: () => ({ mutate: mockStartInstall }),
@@ -502,9 +503,10 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(row("Vapi")).toBeInTheDocument();
     expect(row("Retell AI")).toBeInTheDocument();
     expect(screen.queryByRole("listitem", { name: "ElevenLabs" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: /Other ways 4/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Other ways 5/ }));
     expect(row("LiveKit project")).toBeInTheDocument();
     expect(row("Phone number")).toBeInTheDocument();
+    expect(row("Chat endpoint")).toBeInTheDocument();
     expect(row("Remote CUA endpoint")).toBeInTheDocument();
     expect(row("Website URL (URL-to-Gym)")).toBeInTheDocument();
     expect(
@@ -1041,7 +1043,9 @@ describe("BuildEnvironmentDrawer setup", () => {
     ).toBeEnabled();
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
     expect(screen.getByDisplayValue("kept name")).toBeInTheDocument();
-    expect(screen.getByText("acme/agent at main")).toBeInTheDocument();
+    expect(
+      screen.getByText("acme/agent at main · agent.py"),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("0 of 1 set", { exact: false }),
     ).toBeInTheDocument();
@@ -1086,7 +1090,9 @@ describe("BuildEnvironmentDrawer setup", () => {
     render({ way: "upload" });
     expect(screen.getByText("Upload a ZIP")).toBeInTheDocument();
     expect(screen.queryByText("Upload a folder or ZIP")).toBeNull();
-    expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
+    expect(
+      screen.getByText("data-analyst-agent.zip · agent.py"),
+    ).toBeInTheDocument();
   });
 
   it("starts a way afresh when it is picked from the list", () => {

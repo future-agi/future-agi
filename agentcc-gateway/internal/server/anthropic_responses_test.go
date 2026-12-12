@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -36,14 +35,7 @@ type openAIUpstream struct {
 	bodies map[string][]byte // the last request body per path
 	// failResponses answers /v1/responses with a 503, as an outage would.
 	failResponses bool
-	// responsesThinks holds a /v1/responses stream this long after
-	// response.created, as a model reasoning before its first output.
-	responsesThinks time.Duration
-	// responsesFailAfterThinking ends that stream with response.failed right
-	// after the thinking pause, before any output.
-	responsesFailAfterThinking bool
-	// failChatModel answers /v1/chat/completions for this model with a 502,
-	// so the gateway's failover or model fallback takes over.
+	// failChatModel answers /v1/chat/completions for this model with a 502.
 	failChatModel string
 }
 
@@ -68,8 +60,6 @@ func (u *openAIUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	u.bodies[r.URL.Path] = raw
 	failResponses := u.failResponses
-	thinks := u.responsesThinks
-	failAfterThinking := u.responsesFailAfterThinking
 	failChatModel := u.failChatModel
 	u.mu.Unlock()
 
@@ -87,7 +77,7 @@ func (u *openAIUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/chat/completions":
 		if failChatModel != "" && req.Model == failChatModel {
 			w.WriteHeader(http.StatusBadGateway)
-			io.WriteString(w, `{"error":{"message":"Bad gateway.","type":"server_error","param":null,"code":null}}`)
+			io.WriteString(w, `{"error":{"message":"synthetic chat failure","type":"server_error"}}`)
 			return
 		}
 		reasons := req.ReasoningEffort == nil || *req.ReasoningEffort != "none"
@@ -148,14 +138,6 @@ func (u *openAIUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			json.Unmarshal([]byte(data), &ev)
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
-			if ev.Type == "response.created" && thinks > 0 {
-				w.(http.Flusher).Flush()
-				time.Sleep(thinks)
-				if failAfterThinking {
-					fmt.Fprint(w, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_1\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"synthetic failure\"}}}\n\n")
-					return
-				}
-			}
 		}
 	default:
 		http.NotFound(w, r)
@@ -276,11 +258,9 @@ type bridgeServerOptions struct {
 	// plain registers the provider as it is, an OpenAI-format upstream that
 	// is not the official API, so the Responses route stays off.
 	plain     bool
+	alsoAs    []string
 	configure func(*config.Config)
 	plugins   []pipeline.Plugin
-	// alsoAs registers more providers on the same upstream under these ids,
-	// so failover has another provider to move to.
-	alsoAs []string
 }
 
 // bridgeProviderConfig points an OpenAI provider at the fake upstream. Only the
@@ -331,11 +311,11 @@ func newResponsesBridgeServerWith(t *testing.T, opts bridgeServerOptions) (*Serv
 	}
 	registry.RegisterProvider("openai", provider, bridgeModels)
 	for _, id := range opts.alsoAs {
-		other, err := openaiprov.New(id, bridgeProviderConfig(ts, opts.plain))
+		extra, err := openaiprov.New(id, bridgeProviderConfig(ts, opts.plain))
 		if err != nil {
 			t.Fatalf("creating provider %s: %v", id, err)
 		}
-		registry.RegisterProvider(id, other, nil)
+		registry.RegisterProvider(id, extra, bridgeModels)
 	}
 
 	srv := New(cfg, "", registry, pipeline.NewEngine(opts.plugins...), nil, nil, nil, nil, testModelDBPtr(), nil, nil)

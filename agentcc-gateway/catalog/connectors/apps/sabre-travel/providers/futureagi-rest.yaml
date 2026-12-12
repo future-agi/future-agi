@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sabre-travel"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sabre-travel/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Sabre API key"
+      help: "API credential from your Sabre developer settings."
+      helpUrl: "https://developer.sabre.com/docs/rest_apis"
+  verify:
+    tool: "list_sabre_pnrs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.sabre.com/docs/rest_apis"
+    format: "openapi-3"
+    sha256: "7f9109b40a8c561df7c707fc00d47d44bc447f37bb516744ce39a55a468e2d02"
+    licence: "Vendor API specification at sabre.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.sabre.com/docs/rest_apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton, Typography } from "@mui/material";
 import _ from "lodash";
 import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -26,7 +27,6 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "src/components/show";
 import { rerunResultToast } from "../rerunResult";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const getDefaultValue = () => {
   return {
@@ -314,12 +314,10 @@ const Retrieval = ({ initialData, onFormSubmit }) => {
     select: (data) => data?.data?.result?.metadata,
   });
 
-  const covered = useDrawerCovered(Boolean(openRetrieval));
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={Boolean(openRetrieval)}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       variant="temporary"
       PaperProps={{
@@ -330,8 +328,6 @@ const Retrieval = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -353,7 +349,7 @@ const Retrieval = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: ramp
+version: 1.0.0
+name: Ramp
+description: "Transactions, cards, bills and approvals in a Ramp account."
+vendor:
+  name: Ramp
+  domains: [ramp.com]
+eeCategory: data
+group: other
+categories: [data, finance]
+tags: [spend, finance]
+docsUrl: https://agents.ramp.com/docs/guides/connecting
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://agents.ramp.com/docs/guides/connecting
+    fetchedAt: 2026-11-19

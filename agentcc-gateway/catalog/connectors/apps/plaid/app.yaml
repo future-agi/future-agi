@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "plaid"
+version: "1.0.0"
+name: "Plaid"
+description: "Create Link tokens, read connected bank accounts, live balances, and incremental transactions."
+vendor:
+  name: "Plaid"
+  domains:
+    - "plaid.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "finance"
+  - "banking"
+tags:
+  - "banking"
+  - "finance"
+docsUrl: "https://plaid.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://plaid.com/docs/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://plaid.com/docs/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

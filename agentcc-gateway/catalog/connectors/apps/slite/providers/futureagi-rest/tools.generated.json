@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.slite.com",
+    "sha256": "6ff9a74c26821e2a7f657e648707da2d7a36bc8616fa9f1c84d73a462b8c0260"
+  },
+  "tools": [
+    {
+      "name": "list_slite_notes",
+      "title": "List Slite slite notes",
+      "description": "Retrieve a paginated list of slite notes from Slite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slite notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slite_note",
+      "title": "Get Slite slite note",
+      "description": "Fetch full details for one Slite slite note by slite_note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/notes/{slite_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slite_note_id": {
+            "type": "string",
+            "description": "Slite slite note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "slite_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slite_note",
+      "title": "Create Slite slite note",
+      "description": "Create a new slite note record in Slite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Note title"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Note markdown body"
+          },
+          "parent_note_id": {
+            "type": "string",
+            "description": "Parent note or channel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "title",
+          "markdown"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_slite_note",
+      "title": "Update Slite slite note",
+      "description": "Update fields on an existing Slite slite note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/notes/{slite_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slite_note_id": {
+            "type": "string",
+            "description": "Slite slite note identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Note title"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Note markdown body"
+          },
+          "parent_note_id": {
+            "type": "string",
+            "description": "Parent note or channel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "slite_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_slite_note",
+      "title": "Delete Slite slite note",
+      "description": "Permanently delete a slite note from Slite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/notes/{slite_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slite_note_id": {
+            "type": "string",
+            "description": "Slite slite note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "slite_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slite_channels",
+      "title": "List Slite slite channels",
+      "description": "Retrieve a paginated list of slite channels from Slite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slite channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slite_channel",
+      "title": "Get Slite slite channel",
+      "description": "Fetch full details for one Slite slite channel by slite_channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels/{slite_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slite_channel_id": {
+            "type": "string",
+            "description": "Slite slite channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "slite_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slite_channel",
+      "title": "Create Slite slite channel",
+      "description": "Create a new slite channel record in Slite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Knowledge channel name"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Private channel flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_slite_channel",
+      "title": "Update Slite slite channel",
+      "description": "Update fields on an existing Slite slite channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/channels/{slite_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slite_channel_id": {
+            "type": "string",
+            "description": "Slite slite channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Knowledge channel name"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Private channel flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "slite_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_note_verifications",
+      "title": "List Slite note verifications",
+      "description": "Retrieve a paginated list of note verifications from Slite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/notes/{note_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Note ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum note verifications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_note_verification",
+      "title": "Get Slite note verification",
+      "description": "Fetch full details for one Slite note verification by note_verification_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/notes/{note_id}/verify/{note_verification_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Note ID"
+          },
+          "note_verification_id": {
+            "type": "string",
+            "description": "Slite note verification identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "note_id",
+          "note_verification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_note_verification",
+      "title": "Create Slite note verification",
+      "description": "Create a new note verification record in Slite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/notes/{note_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Note ID"
+          },
+          "until": {
+            "type": "string",
+            "description": "Verification expiry ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_note_verification",
+      "title": "Update Slite note verification",
+      "description": "Update fields on an existing Slite note verification.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/notes/{note_id}/verify/{note_verification_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Note ID"
+          },
+          "note_verification_id": {
+            "type": "string",
+            "description": "Slite note verification identifier"
+          },
+          "until": {
+            "type": "string",
+            "description": "Verification expiry ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "note_id",
+          "note_verification_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slite_users",
+      "title": "List Slite slite users",
+      "description": "Retrieve a paginated list of slite users from Slite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slite users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slite_user",
+      "title": "Get Slite slite user",
+      "description": "Fetch full details for one Slite slite user by slite_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{slite_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slite_user_id": {
+            "type": "string",
+            "description": "Slite slite user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "slite_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_slite_users",
+      "title": "Search Slite slite users",
+      "description": "Search and filter Slite slite users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for slite users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ask_slite_knowledge",
+      "title": "Ask Slite AI knowledge base",
+      "description": "Answer a team question grounded in verified Slite company docs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ask"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "Natural language question"
+          },
+          "parent_note_id": {
+            "type": "string",
+            "description": "Optional channel scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "question"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_slite_note",
+      "title": "Archive Slite note",
+      "description": "Archive an outdated knowledge note while preserving history.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/notes/{note_id}/archive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Note ID"
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Archive state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slite.com",
+        "required": [
+          "note_id",
+          "archived"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

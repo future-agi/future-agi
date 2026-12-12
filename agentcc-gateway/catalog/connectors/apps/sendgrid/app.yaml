@@ -1,0 +1,26 @@
+schema: "connector-manifest/v1#app"
+id: sendgrid
+version: 1.0.0
+name: SendGrid
+description: "Read email delivery and engagement statistics and list categories for a SendGrid global account."
+vendor:
+  name: Twilio SendGrid
+  domains: [sendgrid.com]
+  githubOrgs: [twilio]
+eeCategory: communication
+group: other
+categories: [communication, email]
+tags: [email, statistics]
+docsUrl: https://www.twilio.com/docs/sendgrid/api-reference
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.twilio.com/docs/sendgrid/api-reference/how-to-use-the-sendgrid-v3-api/authentication
+    fetchedAt: 2026-11-17
+  - fact: vendor.githubOrgs
+    url: https://www.twilio.com/docs/sendgrid
+    fetchedAt: 2026-11-17
+  - fact: description
+    url: https://www.twilio.com/docs/sendgrid/ui/analytics-and-reporting/stats-overview
+    fetchedAt: 2026-11-17

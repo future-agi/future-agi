@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.sentinel-hub.com/api/latest/",
+    "sha256": "644fc28b64966c6ed50dc9c65b3dc73e859b8cb324e26896a93a98ab7c197156"
+  },
+  "tools": [
+    {
+      "name": "list_stac_collections",
+      "title": "List Sentinel Hub stac collections",
+      "description": "Retrieve a paginated list of stac collections from Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/catalog/1.0.0/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stac collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stac_collection",
+      "title": "Get Sentinel Hub stac collection",
+      "description": "Fetch full details for one Sentinel Hub stac collection by collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/catalog/1.0.0/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Sentinel Hub stac collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stac_collections",
+      "title": "Search Sentinel Hub stac collections",
+      "description": "Search and filter Sentinel Hub stac collections by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/catalog/1.0.0/collections/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for stac collections"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_batch_requests",
+      "title": "List Sentinel Hub batch requests",
+      "description": "Retrieve a paginated list of batch requests from Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/batch/process"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum batch requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_batch_request",
+      "title": "Get Sentinel Hub batch request",
+      "description": "Fetch full details for one Sentinel Hub batch request by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/batch/process/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Sentinel Hub batch request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_batch_request",
+      "title": "Create Sentinel Hub batch request",
+      "description": "Create a new batch request record in Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/batch/process"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Large-area GeoTIFF processing job"
+          },
+          "process_request": {
+            "type": "object",
+            "description": "Evalscript and bounds spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "description",
+          "process_request"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_batch_request",
+      "title": "Update Sentinel Hub batch request",
+      "description": "Update fields on an existing Sentinel Hub batch request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/batch/process/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Sentinel Hub batch request identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Large-area GeoTIFF processing job"
+          },
+          "process_request": {
+            "type": "object",
+            "description": "Evalscript and bounds spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_batch_request",
+      "title": "Delete Sentinel Hub batch request",
+      "description": "Permanently delete a batch request from Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/batch/process/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Sentinel Hub batch request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_byoc_collections",
+      "title": "List Sentinel Hub byoc collections",
+      "description": "Retrieve a paginated list of byoc collections from Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/byoc/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum byoc collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_byoc_collection",
+      "title": "Get Sentinel Hub byoc collection",
+      "description": "Fetch full details for one Sentinel Hub byoc collection by collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/byoc/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Sentinel Hub byoc collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_byoc_collection",
+      "title": "Create Sentinel Hub byoc collection",
+      "description": "Create a new byoc collection record in Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/byoc/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Bring-Your-Own COG collection name"
+          },
+          "s3_bucket": {
+            "type": "string",
+            "description": "Cloud-Optimized GeoTIFF bucket"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "name",
+          "s3_bucket"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_byoc_collection",
+      "title": "Update Sentinel Hub byoc collection",
+      "description": "Update fields on an existing Sentinel Hub byoc collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/byoc/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Sentinel Hub byoc collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bring-Your-Own COG collection name"
+          },
+          "s3_bucket": {
+            "type": "string",
+            "description": "Cloud-Optimized GeoTIFF bucket"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_byoc_collection",
+      "title": "Delete Sentinel Hub byoc collection",
+      "description": "Permanently delete a byoc collection from Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/byoc/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Sentinel Hub byoc collection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sh_subscriptions",
+      "title": "List Sentinel Hub sh subscriptions",
+      "description": "Retrieve a paginated list of sh subscriptions from Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dataimport/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sh subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sh_subscription",
+      "title": "Get Sentinel Hub sh subscription",
+      "description": "Fetch full details for one Sentinel Hub sh subscription by sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dataimport/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Sentinel Hub sh subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sh_subscription",
+      "title": "Create Sentinel Hub sh subscription",
+      "description": "Create a new sh subscription record in Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dataimport/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Commercial imagery feed subscription"
+          },
+          "input": {
+            "type": "object",
+            "description": "AOI bounds and provider"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "name",
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sh_subscription",
+      "title": "Delete Sentinel Hub sh subscription",
+      "description": "Permanently delete a sh subscription from Sentinel Hub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/dataimport/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Sentinel Hub sh subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_evalscript_process",
+      "title": "Execute Sentinel Hub Evalscript",
+      "description": "Render multi-band NDVI, false-color, or SAR backscatter imagery on the fly.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/process"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "object",
+            "description": "AOI geometry, date range, and Sentinel collection"
+          },
+          "evalscript": {
+            "type": "string",
+            "description": "JavaScript band calculation script"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "input",
+          "evalscript"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_field_statistics",
+      "title": "Compute Sentinel Statistical API",
+      "description": "Calculate time-series vegetation NDVI percentiles across farm or forest polygons.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/statistics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "object",
+            "description": "Polygon geometry and satellite data filter"
+          },
+          "aggregation": {
+            "type": "object",
+            "description": "Time interval and evalscript"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://services.sentinel-hub.com",
+        "required": [
+          "input",
+          "aggregation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
