@@ -1169,12 +1169,17 @@ func mapGeminiFinishReasonWithToolCalls(reason string, hasToolCalls bool) string
 	return mapGeminiFinishReason(reason)
 }
 
-func parseGeminiError(status int, body []byte) *models.APIError {
+// parseGeminiError maps a Gemini error answer to an APIError. secrets (the
+// provider's own key) are removed verbatim from every upstream text it keeps,
+// before the credential patterns run: a key in a shape the patterns do not
+// know would otherwise reach the caller, and a pattern that redacts part of a
+// key first would leave the rest of it unmatched.
+func parseGeminiError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp geminiErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		// An answer with no RPC status is coded by its HTTP status:
 		// "provider_" alone names nothing.
-		code := "provider_" + privacy.RedactCredentials(errResp.Error.Status, common.ProviderRedacted)
+		code := "provider_" + privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Error.Status, secrets...), common.ProviderRedacted)
 		if errResp.Error.Status == "" {
 			code = fmt.Sprintf("provider_%d", status)
 		}
@@ -1182,17 +1187,14 @@ func parseGeminiError(status int, body []byte) *models.APIError {
 			Status:         mapGeminiStatus(errResp.Error.Status),
 			Type:           mapGeminiErrorType(errResp.Error.Status),
 			Code:           code,
-			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			Message:        privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Error.Message, secrets...), common.ProviderRedacted),
 			ProviderStatus: status,
 		}
 	}
 
 	// Redact before the cut: a cut inside a URL or token can leave part of a
-	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	// credential that no longer reads as one. The exact key goes first.
+	msg := common.ErrorExcerpt([]byte(privacy.RedactCredentials(models.RemoveNamedSecrets(string(body), secrets...), common.ProviderRedacted)), common.DefaultErrorExcerptLength, secrets...)
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("gemini error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	return e
