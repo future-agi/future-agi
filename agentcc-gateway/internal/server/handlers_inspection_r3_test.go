@@ -12,9 +12,9 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
-	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"

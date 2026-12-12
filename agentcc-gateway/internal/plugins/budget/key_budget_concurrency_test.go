@@ -19,8 +19,8 @@ func TestOME1801_KeyBudgetEnforcedByKeyID(t *testing.T) {
 		DefaultPeriod: "daily",
 		Keys: map[string]*tenant.BudgetLevelConfig{
 			keyID: {
-				Limit:     0.00006,
-				Period:    "daily",
+				Limit:  0.00006,
+				Period: "daily",
 				Action: tenant.BudgetActionBlock,
 			},
 		},
@@ -64,8 +64,8 @@ func TestOME1801_KeyBudgetEnforcedByKeyPrefix(t *testing.T) {
 		DefaultPeriod: "daily",
 		Keys: map[string]*tenant.BudgetLevelConfig{
 			prefix: {
-				Limit:     0.00003,
-				Period:    "daily",
+				Limit:  0.00003,
+				Period: "daily",
 				Action: tenant.BudgetActionBlock,
 			},
 		},
@@ -107,8 +107,8 @@ func TestOME1801_HardBudgetBoundedUnderConcurrentBurst(t *testing.T) {
 				DefaultPeriod: "daily",
 				Keys: map[string]*tenant.BudgetLevelConfig{
 					keyID: {
-						Limit:     0.00006,
-						Period:    "daily",
+						Limit:  0.00006,
+						Period: "daily",
 						Action: tenant.BudgetActionBlock,
 					},
 				},
@@ -187,8 +187,8 @@ func TestOME1801_FinalizerReleasesHoldOnAbortedRequest(t *testing.T) {
 		DefaultPeriod: "daily",
 		Keys: map[string]*tenant.BudgetLevelConfig{
 			keyID: {
-				Limit:     0.00006,
-				Period:    "daily",
+				Limit:  0.00006,
+				Period: "daily",
 				Action: tenant.BudgetActionBlock,
 			},
 		},
@@ -298,8 +298,8 @@ func TestOME1801_CrossReplicaRedisHoldBlocksConcurrentOvershoot(t *testing.T) {
 			DefaultPeriod: "daily",
 			Keys: map[string]*tenant.BudgetLevelConfig{
 				keyID: {
-					Limit:     0.00005,
-					Period:    "daily",
+					Limit:  0.00005,
+					Period: "daily",
 					Action: tenant.BudgetActionBlock,
 				},
 			},

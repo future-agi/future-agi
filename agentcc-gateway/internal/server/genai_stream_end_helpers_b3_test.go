@@ -104,7 +104,7 @@ func TestB3GenAIStreamEndError(t *testing.T) {
 func TestB3GenAIUpstreamStreamError(t *testing.T) {
 	for raw, want := range map[string]string{
 		"data: {\"error\":{\"code\":500,\"message\":\"backend exploded\",\"status\":\"INTERNAL\"}}\n\n": "backend exploded",
-		"data: {\"error\":{\"code\":500}}\n\n":                                                          "upstream reported an error in the stream",
+		"data: {\"error\":{\"code\":500}}\n\n": "upstream reported an error in the stream",
 	} {
 		got := genaiUpstreamStreamError([]byte(raw))
 		if got == nil || got.Status != http.StatusBadGateway || got.Message != want {

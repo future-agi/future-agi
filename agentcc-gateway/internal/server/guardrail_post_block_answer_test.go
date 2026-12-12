@@ -457,7 +457,7 @@ type errorBody struct {
 // not the answer.
 func assertBlockAnswered(t *testing.T, code int, body, check string) {
 	t.Helper()
-	if strings.Contains(body, "DROP " + "TABLE") {
+	if strings.Contains(body, "DROP "+"TABLE") {
 		t.Errorf("the blocked answer was served: status %d, body %s", code, body)
 	}
 	if code != http.StatusForbidden {
@@ -533,7 +533,7 @@ func streamErrorAt(events []string) (errorBody, int) {
 
 func leakPosition(events []string) int {
 	for i, data := range events {
-		if strings.Contains(data, "DROP " + "TABLE") {
+		if strings.Contains(data, "DROP "+"TABLE") {
 			return i
 		}
 	}
@@ -689,7 +689,7 @@ func TestPostBlock_PassingAnswerUnchanged(t *testing.T) {
 		t.Run(streamLabel(stream), func(t *testing.T) {
 			g := newPostBlockGateway(t, postBlockSetup{capture: true})
 			code, body := g.chat(t, stream)
-			if code != http.StatusOK || !strings.Contains(body, "DROP " + "TABLE") {
+			if code != http.StatusOK || !strings.Contains(body, "DROP "+"TABLE") {
 				t.Fatalf("status %d, body %s; want 200 with the answer", code, body)
 			}
 			if _, at := streamErrorAt(sseEvents(body)); at >= 0 {

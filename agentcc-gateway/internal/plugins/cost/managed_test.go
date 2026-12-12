@@ -13,7 +13,7 @@ import (
 // for the same model, filed "<provider>/<model>" as the catalog files it.
 func managedDB() *modeldb.ModelDB {
 	return modeldb.New(map[string]*modeldb.ModelInfo{
-		"claude-sonnet-5.5": {Mode: modeldb.ModeChat, Pricing: modeldb.PricingInfo{InputPerToken: 3e-6, OutputPerToken: 15e-6}},
+		"claude-sonnet-5.5":                      {Mode: modeldb.ModeChat, Pricing: modeldb.PricingInfo{InputPerToken: 3e-6, OutputPerToken: 15e-6}},
 		"openrouter/anthropic/claude-sonnet-5.5": {Mode: modeldb.ModeChat, Pricing: modeldb.PricingInfo{InputPerToken: 2e-6, OutputPerToken: 10e-6}},
 	}, nil)
 }

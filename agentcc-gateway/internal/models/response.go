@@ -546,8 +546,8 @@ type EnrichedModelObject struct {
 
 // ModelPricingAPI is the API representation of model pricing (per million tokens).
 type ModelPricingAPI struct {
-	InputPerMTokens       float64 `json:"input_per_m_tokens"`
-	OutputPerMTokens      float64 `json:"output_per_m_tokens"`
+	InputPerMTokens       float64  `json:"input_per_m_tokens"`
+	OutputPerMTokens      float64  `json:"output_per_m_tokens"`
 	CachedInputPerMTokens *float64 `json:"cached_input_per_m_tokens,omitempty"`
 }
 

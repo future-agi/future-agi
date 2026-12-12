@@ -14,9 +14,9 @@ import (
 // TestOME1440_ManagedConnectorsCatalogProbeCallAndSettlement exercises BOTH
 // provider classes (REST: brave-search, openweather, sec-edgar, serper; and
 // vendor-MCP: tavily) against the real shipped embedded catalog:
-//   1. probeConstants + VerifyTool admit every managed REST ref (no absent-record refusal).
-//   2. Successful managed tool call debits exact ManagedToolPriceTable price.
-//   3. Failed managed tool call refunds cleanly (zero net debit).
+//  1. probeConstants + VerifyTool admit every managed REST ref (no absent-record refusal).
+//  2. Successful managed tool call debits exact ManagedToolPriceTable price.
+//  3. Failed managed tool call refunds cleanly (zero net debit).
 func TestOME1440_ManagedConnectorsCatalogProbeCallAndSettlement(t *testing.T) {
 	cat, err := connectors.Embedded()
 	if err != nil {

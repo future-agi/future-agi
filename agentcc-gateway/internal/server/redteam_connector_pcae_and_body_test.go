@@ -213,9 +213,9 @@ type tcpRSTFlushingWriter struct {
 	failOnWrite int
 }
 
-func (w *tcpRSTFlushingWriter) Header() http.Header         { return w.header }
-func (w *tcpRSTFlushingWriter) WriteHeader(int)             {}
-func (w *tcpRSTFlushingWriter) Flush()                      {}
+func (w *tcpRSTFlushingWriter) Header() http.Header { return w.header }
+func (w *tcpRSTFlushingWriter) WriteHeader(int)     {}
+func (w *tcpRSTFlushingWriter) Flush()              {}
 func (w *tcpRSTFlushingWriter) Write(p []byte) (int, error) {
 	w.writes++
 	if w.writes >= w.failOnWrite {
@@ -233,8 +233,10 @@ func (p *rstStreamProvider) ID() string { return "rst-prov" }
 func (p *rstStreamProvider) ChatCompletion(context.Context, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	return nil, errors.New("unused")
 }
-func (p *rstStreamProvider) ListModels(context.Context) ([]models.ModelObject, error) { return nil, nil }
-func (p *rstStreamProvider) Close() error                                             { return nil }
+func (p *rstStreamProvider) ListModels(context.Context) ([]models.ModelObject, error) {
+	return nil, nil
+}
+func (p *rstStreamProvider) Close() error { return nil }
 func (p *rstStreamProvider) StreamChatCompletion(ctx context.Context, _ *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
 	chunks := make(chan models.StreamChunk, 4)
 	errs := make(chan error, 1)

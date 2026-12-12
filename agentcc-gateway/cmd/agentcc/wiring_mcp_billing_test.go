@@ -168,9 +168,9 @@ func TestRedTeamF6_KeyLimitsAtomicConcurrentHoldAndSettlementIdempotency(t *test
 	cfg.MCP.Enabled = true
 	keyStore := auth.NewKeyStore(cfg.Auth)
 	apiKey, _ := keyStore.Create("scoped-f6", "user-1", nil, nil, map[string]string{
-		"org_id":                 "org-f6-atomic",
-		ks.MetaBudgetLimitUSD:    "0.01", // 10,000 micros total
-		ks.MetaBudgetPeriod:      ks.PeriodDaily,
+		"org_id":              "org-f6-atomic",
+		ks.MetaBudgetLimitUSD: "0.01", // 10,000 micros total
+		ks.MetaBudgetPeriod:   ks.PeriodDaily,
 	})
 	keySpend := ks.NewSpend(nil)
 	holder := &mcpKeyLimitsHolder{

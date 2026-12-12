@@ -183,16 +183,18 @@ const (
 // CallBilling is the call's money state. A customer-connected server is
 // byok with billed 0.
 type CallBilling struct {
-	Mode           string // byok | managed
-	CredentialType string // byok | managed | none
-	ReserveMicros  int64
-	UpstreamMicros int64
-	BilledMicros   int64
-	MarkupMicros   int64
-	MarkupBps      int
-	CostSource     string // none | tool_price | upstream_reported
-	UsageEstimated bool
-	Settled        bool
+	Mode              string // byok | managed
+	CredentialType    string // byok | managed | none
+	ReserveMicros     int64
+	UpstreamMicros    int64
+	BilledMicros      int64
+	MarkupMicros      int64
+	MarkupBps         int
+	CostSource        string // none | tool_price | upstream_reported
+	Units             int64  // billable call units (defaults to 1 when <= 0)
+	UsageEstimated    bool
+	Settled           bool
+	SettlementPending bool
 }
 
 // Billing modes.

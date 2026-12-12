@@ -137,3 +137,55 @@ func TestLogStorageModeOffShipsZeroBodiesAndKeepsRequestMeteringMetadata(t *test
 		t.Fatalf("expected raw_050 entry to carry request body; got %s", rawEntry.RequestBody)
 	}
 }
+
+// OME-1480 / OME-1805: Defense-in-depth inside LogFlusher.EnqueueRequest:
+// even when called directly with IncludeBodies=true, rc.Privacy.LogStorageDisabled()
+// strips bodies/headers/errors/guardrail quotes before buffering.
+func TestFlusherHonorsLogStorageDisabledDefenseInDepth(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		payload logFlushPayload
+		rawBody string
+	)
+	wh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		rawBody = string(b)
+		_ = json.Unmarshal(b, &payload)
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer wh.Close()
+
+	flusher := NewLogFlusher(wh.URL, "", 50*time.Millisecond, 10)
+	rc := newRC()
+	rc.RequestID = "req-direct-flusher-zdr"
+	rc.Privacy = models.Privacy{
+		ContentMode:           models.ContentModeFull,
+		GatewayLogStorageMode: models.LogStorageModeOff,
+	}
+	rec := TraceRecord{
+		RequestID:      rc.RequestID,
+		Timestamp:      time.Now().UTC(),
+		Model:          "gpt-6.2-sol",
+		Provider:       "openai",
+		StatusCode:     200,
+		ErrorMessage:   "secret-flusher-error",
+		RequestBody:    &models.ChatCompletionRequest{Model: "gpt-6.2-sol", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"secret-flusher-prompt"`)}}},
+		RequestHeaders: http.Header{"X-Secret": []string{"secret-flusher-header"}},
+		Metadata:       map[string]string{guardrailWarningsMetadata: "secret-guardrail-warn"},
+	}
+	flusher.EnqueueRequest(rec, rc, LogEntryOptions{IncludeBodies: true, ContentMode: models.ContentModeFull})
+	flusher.Close(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, secret := range []string{"secret-flusher-error", "secret-flusher-prompt", "secret-flusher-header", "secret-guardrail-warn"} {
+		if strings.Contains(rawBody, secret) {
+			t.Fatalf("flusher leaked %q when LogStorageDisabled=true: %s", secret, rawBody)
+		}
+	}
+	if len(payload.Logs) != 1 || payload.Logs[0].ContentMode != string(models.ContentModeNone) || payload.Logs[0].Metadata["gateway_log_storage_mode"] != "off" {
+		t.Fatalf("unexpected flusher payload: %+v", payload.Logs)
+	}
+}

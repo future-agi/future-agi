@@ -224,8 +224,8 @@ func TestCostOptimizedUsesPrice(t *testing.T) {
 			t.Fatalf("closed circuits: served by %q, want b", got)
 		}
 		cb := reg.Get(BreakerKey("b", "m", ""))
-		cb.RecordFailure( 0, status500())
-		cb.RecordFailure( 0, status500())
+		cb.RecordFailure(0, status500())
+		cb.RecordFailure(0, status500())
 		if cb.State() != StateOpen {
 			t.Fatalf("b|m circuit = %v after 2 failures, want open", cb.State())
 		}
@@ -348,7 +348,7 @@ func TestOrgCircuitBreakerIsolated(t *testing.T) {
 
 	key := BreakerKey("p1", "m", "")
 	for i := 0; i < 2; i++ {
-		orgA.Get(key).RecordFailure( 0, status500())
+		orgA.Get(key).RecordFailure(0, status500())
 	}
 	if orgA.Get(key).State() != StateOpen {
 		t.Fatalf("org A %s = %v after 2 failures at threshold 2, want open", key, orgA.Get(key).State())
@@ -374,7 +374,7 @@ func TestOrgCircuitBreakerIsolated(t *testing.T) {
 
 	// A per-model circuit never flips provider-wide health.
 	for i := 0; i < 5; i++ {
-		global.Get(key).RecordFailure( 0, status500())
+		global.Get(key).RecordFailure(0, status500())
 	}
 	if global.Get(key).State() != StateOpen {
 		t.Fatal("global p1|m did not open after 5 failures")
@@ -390,7 +390,7 @@ func TestManagedModelCircuitIsolated(t *testing.T) {
 	reg := NewCircuitBreakerRegistry(config.CircuitBreakerConfig{Enabled: true, FailureThreshold: 5, Cooldown: time.Minute}, nil)
 	failing := reg.Get(BreakerKey("openrouter", "mock/fail-500", ""))
 	for i := 0; i < 25; i++ {
-		failing.RecordFailure( 0, status500())
+		failing.RecordFailure(0, status500())
 	}
 	if failing.State() != StateOpen || func() bool { _, ok := failing.Allow(); return ok }() {
 		t.Fatalf("mock/fail-500 circuit = %v after 25 failures, want open and refusing", failing.State())
@@ -420,7 +420,7 @@ func TestManagedModelCircuitIsolated(t *testing.T) {
 		t.Fatalf("provider view with one of two models open = %q healthy=%v, want half-open, healthy", h.CircuitState, h.Healthy)
 	}
 	for i := 0; i < 5; i++ {
-		other.RecordFailure( 0, status500())
+		other.RecordFailure(0, status500())
 	}
 	if h := hm.GetHealth("openrouter"); h.CircuitState != "open" || h.Healthy {
 		t.Fatalf("provider view with every model open = %q healthy=%v, want open, unhealthy", h.CircuitState, h.Healthy)
@@ -569,7 +569,7 @@ func TestBreakerKeyPerModelAndEndpoint(t *testing.T) {
 	if reg.Get(BreakerKey("openrouter", "m1", "")) != a {
 		t.Fatal("the same key returned a different breaker")
 	}
-	e1.RecordFailure( 0, errors.New("network down"))
+	e1.RecordFailure(0, errors.New("network down"))
 	if e1.State() != StateOpen || e2.State() != StateClosed || a.State() != StateClosed {
 		t.Fatalf("after one endpoint failed: e1=%v e2=%v model=%v, want only e1 open", e1.State(), e2.State(), a.State())
 	}
@@ -591,7 +591,7 @@ func TestSkipOpenCircuits(t *testing.T) {
 	r := strategyRouter(t, SkipOpenCircuits(rr, reg), map[string][]config.RoutingTargetConfig{
 		"m": {{Provider: "a"}, {Provider: "b"}, {Provider: "c"}},
 	})
-	reg.Get(BreakerKey("a", "m", "")).RecordFailure( 0, status500())
+	reg.Get(BreakerKey("a", "m", "")).RecordFailure(0, status500())
 	for i := 0; i < 6; i++ {
 		res, err := r.Select("m")
 		if err != nil || res.Target.ProviderID == "a" {
@@ -607,8 +607,8 @@ func TestSkipOpenCircuits(t *testing.T) {
 		}
 	}
 
-	reg.Get(BreakerKey("b", "m", "")).RecordFailure( 0, status500())
-	reg.Get("c").RecordFailure( 0, status500()) // a caller recording by provider id refuses all of c
+	reg.Get(BreakerKey("b", "m", "")).RecordFailure(0, status500())
+	reg.Get("c").RecordFailure(0, status500()) // a caller recording by provider id refuses all of c
 	calls := 0
 	res, err := fo.Execute(context.Background(), "m", func(context.Context, string, string) error { calls++; return nil })
 	var apiErr *models.APIError
@@ -619,7 +619,7 @@ func TestSkipOpenCircuits(t *testing.T) {
 	t.Run("an open circuit past its cooldown is offered for its probe", func(t *testing.T) {
 		short := NewCircuitBreakerRegistry(config.CircuitBreakerConfig{Enabled: true, FailureThreshold: 1, Cooldown: time.Millisecond}, nil)
 		cb := short.Get(BreakerKey("a", "m", ""))
-		cb.RecordFailure( 0, status500())
+		cb.RecordFailure(0, status500())
 		time.Sleep(5 * time.Millisecond)
 		if short.Refuses("a", "m") || cb.State() != StateOpen {
 			t.Fatalf("past its cooldown: Refuses = %v, state %v; want not refusing, still open until Allow", short.Refuses("a", "m"), cb.State())

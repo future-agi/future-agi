@@ -5,21 +5,22 @@
 //   - Standard Split Conformal Prediction (Vovk et al.): given n exchangeable
 //     calibration non-conformity scores s_1..s_n and target miscoverage risk
 //     alpha in (0, 1), the finite-sample quantile
-//         q_hat = s_{(ceil((n+1)*(1-alpha)))}
+//     q_hat = s_{(ceil((n+1)*(1-alpha)))}
 //     guarantees P(S_test > q_hat) <= alpha distribution-free.
 //   - Conformal Risk Control (Angelopoulos et al.): given n exchangeable
 //     calibration turns (score_i, qualityDrop_i), choosing the maximal threshold
 //     q_hat such that
-//         (sum_i 1[score_i < q_hat && qualityDrop_i] + 1) / (n + 1) <= alpha
+//     (sum_i 1[score_i < q_hat && qualityDrop_i] + 1) / (n + 1) <= alpha
 //     guarantees finite-sample E[1[routed_fast && quality_drop]] <= alpha
 //     without parametric assumptions.
 //
 // KV-Aware Joint Routing:
-//   Even when a turn's non-conformity score is below q_hat, DecideTurnRoute
-//   routes to the fast tier ONLY if
-//       (frontierTurnCost - fastTurnCost) > kvRehydrationPenalty
-//   preserving warm frontier KV-cache affinity whenever switching tiers would
-//   destroy more prefix-cache value than the fast tier saves.
+//
+//	Even when a turn's non-conformity score is below q_hat, DecideTurnRoute
+//	routes to the fast tier ONLY if
+//	    (frontierTurnCost - fastTurnCost) > kvRehydrationPenalty
+//	preserving warm frontier KV-cache affinity whenever switching tiers would
+//	destroy more prefix-cache value than the fast tier saves.
 package conformal
 
 import (

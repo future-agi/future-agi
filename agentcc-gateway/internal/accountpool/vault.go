@@ -848,6 +848,12 @@ func cloneAccount(a *Account) *Account {
 	if a.Models != nil {
 		cp.Models = append([]string(nil), a.Models...)
 	}
+	if a.UserModels != nil {
+		cp.UserModels = append([]string(nil), a.UserModels...)
+	}
+	if a.DiscoveredModels != nil {
+		cp.DiscoveredModels = append([]string(nil), a.DiscoveredModels...)
+	}
 	if a.OAuthScopes != nil {
 		cp.OAuthScopes = append([]string(nil), a.OAuthScopes...)
 	}

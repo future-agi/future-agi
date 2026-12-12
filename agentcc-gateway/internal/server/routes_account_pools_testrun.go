@@ -23,17 +23,17 @@ import (
 // Bounds of a Connected Account health-probe test run. The route is strictly a
 // fixed tiny server-side health probe (never an arbitrary completion proxy).
 const (
-	poolTestMaxBodyBytes        = 4 << 10 // 4 KiB
-	poolTestMaxPromptChars      = 64
-	poolTestDefaultMaxToken     = 16
-	poolTestMaxTokensCap        = 16
-	poolTestDeadline            = 15 * time.Second
-	poolTestProbeSystem         = "Health probe. Reply with ok."
-	poolTestProbePrompt         = "Reply with ok."
-	poolTestRateWindow          = time.Minute
-	poolTestUserLimitPerWindow  = 10
-	poolTestOrgLimitPerWindow   = 30
-	poolTestLimiterMaxBuckets   = 4096
+	poolTestMaxBodyBytes       = 4 << 10 // 4 KiB
+	poolTestMaxPromptChars     = 64
+	poolTestDefaultMaxToken    = 16
+	poolTestMaxTokensCap       = 16
+	poolTestDeadline           = 15 * time.Second
+	poolTestProbeSystem        = "Health probe. Reply with ok."
+	poolTestProbePrompt        = "Reply with ok."
+	poolTestRateWindow         = time.Minute
+	poolTestUserLimitPerWindow = 10
+	poolTestOrgLimitPerWindow  = 30
+	poolTestLimiterMaxBuckets  = 4096
 )
 
 // poolTestRateLimiter enforces bounded sliding-window per-user and per-org rate

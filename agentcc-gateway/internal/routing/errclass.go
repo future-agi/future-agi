@@ -276,15 +276,15 @@ const (
 // modelPolicyForbiddenCodes are upstream 403 codes/types that indicate a
 // model-level or policy-level refusal rather than a bad API key.
 var modelPolicyForbiddenCodes = map[string]bool{
-	"model_not_allowed":                     true,
-	"model_banned":                          true,
-	"model_access_denied":                   true,
-	"model_not_permitted":                   true,
-	"model_disabled":                        true,
-	"unsupported_country_region_territory":  true,
-	"moderation_blocked":                    true,
-	"policy_violation":                      true,
-	"data_policy":                           true,
+	"model_not_allowed":                    true,
+	"model_banned":                         true,
+	"model_access_denied":                  true,
+	"model_not_permitted":                  true,
+	"model_disabled":                       true,
+	"unsupported_country_region_territory": true,
+	"moderation_blocked":                   true,
+	"policy_violation":                     true,
+	"data_policy":                          true,
 }
 
 // modelPolicyForbiddenPhrases are upstream 403 message substrings that indicate
@@ -329,6 +329,34 @@ var authCredentialPhrases = []string{
 	"api key is revoked",
 	"api key has been revoked",
 	"api key expired",
+}
+
+// IsModelOrPolicyRefusal reports whether err is a model-level or content/policy
+// refusal (e.g. a banned/unpermitted model HTTP 403 or content filter refusal)
+// that must be excluded from upstream provider health failure counts.
+func IsModelOrPolicyRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return false
+	}
+	if apiErr.Code == "provider_model_not_permitted" {
+		return true
+	}
+	status := apiErr.ProviderStatus
+	if status == 0 {
+		status = apiErr.UpstreamStatus
+	}
+	if status == 0 {
+		status = apiErr.Status
+	}
+	if status == http.StatusForbidden && IsModelPolicyForbidden(apiErr) {
+		return true
+	}
+	class, _ := ClassifyError(apiErr, status)
+	return class == models.ErrClassPolicy || class == models.ErrClassContentFilter
 }
 
 // IsModelPolicyForbidden reports whether an upstream HTTP 403 error describes

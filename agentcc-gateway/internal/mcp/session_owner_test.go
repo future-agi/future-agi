@@ -81,7 +81,7 @@ func TestSessionManagerGetIgnoresAnotherOwner(t *testing.T) {
 		{Kind: PrincipalKey, KeyID: "id-b", OrgID: "org-b"},
 		{Kind: PrincipalKey, KeyID: "id-a2", OrgID: "org-a"}, // same org, another key
 		{Kind: PrincipalKey, KeyID: "id-a", OrgID: "org-b"},  // same key id, another org
-		{},                                                    // no principal at all
+		{}, // no principal at all
 	} {
 		if got := resumeManager(t, sm, s.ID, other); got != nil {
 			t.Fatalf("resume by %+v returned %+v's session", other, owner)

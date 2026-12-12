@@ -478,14 +478,14 @@ func (o *decisionChargeObserver) last(t *testing.T) decisionChargeSeen {
 // plugins in its pipeline, in priority order, over Redis under prefix.
 type decisionChargeGateway struct {
 	*decisionGateway
-	client  *redisstate.Client
-	prefix  string
-	ledger  *creditsplugin.OrgLedger
-	runs    *redisstate.AgentBudgetStore
+	client   *redisstate.Client
+	prefix   string
+	ledger   *creditsplugin.OrgLedger
+	runs     *redisstate.AgentBudgetStore
 	seen     *decisionChargeObserver
 	grPlugin *guardrails.GuardrailPlugin
 	keyIDs   []string
-	managed func() float64
+	managed  func() float64
 }
 
 func newDecisionChargeGateway(t *testing.T, client *redisstate.Client, prefix string) *decisionChargeGateway {

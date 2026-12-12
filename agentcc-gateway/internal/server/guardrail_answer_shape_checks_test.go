@@ -95,7 +95,7 @@ func TestShapeCheckDoesNotApplyToARefusal(t *testing.T) {
 			g := newPostBlockGateway(t, postBlockSetup{staticRule: "input-validation", capture: true,
 				checks: map[string]guardrails.Guardrail{"input-validation": shapeRule()}})
 			code, body := g.chat(t, stream)
-			if strings.Contains(body, "DROP " + "TABLE") {
+			if strings.Contains(body, "DROP "+"TABLE") {
 				t.Fatalf("the shape check let a long answer through: %d %s", code, body)
 			}
 		})

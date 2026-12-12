@@ -50,7 +50,7 @@ type spec struct {
 	// server; "" for a server reached through Deps.ClientFactory.
 	builtin string
 	// builtinIDs are the ids tried in Deps.Builtins, in order.
-	builtinIDs []string
+	builtinIDs    []string
 	managed       bool
 	managedVendor bool
 	perUser       bool

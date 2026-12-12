@@ -54,17 +54,17 @@ const (
 )
 
 var (
-	ErrUnauthenticated      = errors.New("authentication required")
-	ErrForbidden            = errors.New("forbidden: insufficient permissions for account")
-	ErrNotFound             = errors.New("account not found")
-	ErrInvalidInput         = errors.New("invalid input")
-	ErrNoEligibleAccount    = errors.New("no eligible pooled account available")
-	ErrVaultTampered        = errors.New("encrypted credential authentication failed")
-	ErrUnsupportedProvider    = errors.New("unsupported oauth provider")
-	ErrInvalidOAuthState      = errors.New("invalid or expired oauth state")
-	ErrOAuthExchangeFailed    = errors.New("oauth token exchange failed")
-	ErrVaultMasterKeyRequired = errors.New("GATEWAY_POOL_MASTER_KEY is required in production mode")
-	ErrVaultMasterKeyWeak     = errors.New("GATEWAY_POOL_MASTER_KEY must be at least 32 high-entropy bytes in production mode")
+	ErrUnauthenticated          = errors.New("authentication required")
+	ErrForbidden                = errors.New("forbidden: insufficient permissions for account")
+	ErrNotFound                 = errors.New("account not found")
+	ErrInvalidInput             = errors.New("invalid input")
+	ErrNoEligibleAccount        = errors.New("no eligible pooled account available")
+	ErrVaultTampered            = errors.New("encrypted credential authentication failed")
+	ErrUnsupportedProvider      = errors.New("unsupported oauth provider")
+	ErrInvalidOAuthState        = errors.New("invalid or expired oauth state")
+	ErrOAuthExchangeFailed      = errors.New("oauth token exchange failed")
+	ErrVaultMasterKeyRequired   = errors.New("GATEWAY_POOL_MASTER_KEY is required in production mode")
+	ErrVaultMasterKeyWeak       = errors.New("GATEWAY_POOL_MASTER_KEY must be at least 32 high-entropy bytes in production mode")
 	ErrQuotaExceeded            = errors.New("account pool limit exceeded")
 	ErrBodyTooLarge             = errors.New("request body exceeds maximum allowed size")
 	ErrOAuthClientNotConfigured = errors.New("oauth client_id is not configured for this provider")
@@ -114,30 +114,32 @@ func (m CredentialMaterial) ActiveSecret() string {
 // Account is the persisted representation of a pooled provider account.
 // Secret material is stored ONLY in Ciphertext (AES-256-GCM with AAD).
 type Account struct {
-	ID             string     `json:"id"`
-	WorkspaceID    string     `json:"workspace_id"`
-	OwnerUserID    string     `json:"owner_user_id"`
-	Provider       string     `json:"provider"`
-	Label          string     `json:"label"`
-	AuthType       AuthType   `json:"auth_type"`
-	Scope          Scope      `json:"scope"`
-	Models         []string   `json:"models"`
-	Priority       int        `json:"priority"`
-	Weight         int        `json:"weight"`
-	DailyTokenCap  int64      `json:"daily_token_cap,omitempty"`
-	MonthlyUSDCap  float64    `json:"monthly_usd_cap,omitempty"`
-	Strategy       Strategy   `json:"strategy"`
-	Paused         bool       `json:"paused"`
-	KeyFingerprint string     `json:"key_fingerprint"`
-	BaseURL          string     `json:"base_url,omitempty"`
-	OAuthProvider    string     `json:"oauth_provider,omitempty"`
-	OAuthScopes      []string   `json:"oauth_scopes,omitempty"`
-	TokenExpiresAt   *time.Time `json:"token_expires_at,omitempty"`
+	ID                  string     `json:"id"`
+	WorkspaceID         string     `json:"workspace_id"`
+	OwnerUserID         string     `json:"owner_user_id"`
+	Provider            string     `json:"provider"`
+	Label               string     `json:"label"`
+	AuthType            AuthType   `json:"auth_type"`
+	Scope               Scope      `json:"scope"`
+	Models              []string   `json:"models"`
+	UserModels          []string   `json:"user_models,omitempty"`
+	DiscoveredModels    []string   `json:"discovered_models,omitempty"`
+	Priority            int        `json:"priority"`
+	Weight              int        `json:"weight"`
+	DailyTokenCap       int64      `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap       float64    `json:"monthly_usd_cap,omitempty"`
+	Strategy            Strategy   `json:"strategy"`
+	Paused              bool       `json:"paused"`
+	KeyFingerprint      string     `json:"key_fingerprint"`
+	BaseURL             string     `json:"base_url,omitempty"`
+	OAuthProvider       string     `json:"oauth_provider,omitempty"`
+	OAuthScopes         []string   `json:"oauth_scopes,omitempty"`
+	TokenExpiresAt      *time.Time `json:"token_expires_at,omitempty"`
 	ChatGPTAccountID    string     `json:"chatgpt_account_id,omitempty"`
 	PlanType            string     `json:"plan_type,omitempty"`
 	Email               string     `json:"email,omitempty"`
 	ExplicitModels      bool       `json:"explicit_models,omitempty"`
-	ModelsVerified      bool       `json:"models_verified,omitempty"`
+	ModelsVerified      bool       `json:"models_verified"`
 	LastModelsSyncAt    *time.Time `json:"last_models_sync_at,omitempty"`
 	LastModelsSyncError string     `json:"last_models_sync_error,omitempty"`
 	Ciphertext          string     `json:"ciphertext"`
@@ -250,31 +252,33 @@ type ModelsRefreshResult struct {
 
 // AccountView is the safe, public API representation of an Account (zero secrets).
 type AccountView struct {
-	ID             string        `json:"id"`
-	WorkspaceID    string        `json:"workspace_id"`
-	OwnerUserID    string        `json:"owner_user_id"`
-	Provider       string        `json:"provider"`
-	Label          string        `json:"label"`
-	AuthType       AuthType      `json:"auth_type"`
-	Scope          Scope         `json:"scope"`
-	Models         []string      `json:"models"`
-	Priority       int           `json:"priority"`
-	Weight         int           `json:"weight"`
-	DailyTokenCap  int64         `json:"daily_token_cap,omitempty"`
-	MonthlyUSDCap  float64       `json:"monthly_usd_cap,omitempty"`
-	Strategy       Strategy      `json:"strategy"`
-	Paused         bool          `json:"paused"`
-	Status         AccountStatus `json:"status"`
-	KeyFingerprint string        `json:"key_fingerprint"`
-	BaseURL          string        `json:"base_url,omitempty"`
-	OAuthProvider    string        `json:"oauth_provider,omitempty"`
-	OAuthScopes      []string      `json:"oauth_scopes,omitempty"`
-	TokenExpiresAt   *time.Time    `json:"token_expires_at,omitempty"`
+	ID                  string        `json:"id"`
+	WorkspaceID         string        `json:"workspace_id"`
+	OwnerUserID         string        `json:"owner_user_id"`
+	Provider            string        `json:"provider"`
+	Label               string        `json:"label"`
+	AuthType            AuthType      `json:"auth_type"`
+	Scope               Scope         `json:"scope"`
+	Models              []string      `json:"models"`
+	UserModels          []string      `json:"user_models,omitempty"`
+	DiscoveredModels    []string      `json:"discovered_models,omitempty"`
+	Priority            int           `json:"priority"`
+	Weight              int           `json:"weight"`
+	DailyTokenCap       int64         `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap       float64       `json:"monthly_usd_cap,omitempty"`
+	Strategy            Strategy      `json:"strategy"`
+	Paused              bool          `json:"paused"`
+	Status              AccountStatus `json:"status"`
+	KeyFingerprint      string        `json:"key_fingerprint"`
+	BaseURL             string        `json:"base_url,omitempty"`
+	OAuthProvider       string        `json:"oauth_provider,omitempty"`
+	OAuthScopes         []string      `json:"oauth_scopes,omitempty"`
+	TokenExpiresAt      *time.Time    `json:"token_expires_at,omitempty"`
 	ChatGPTAccountID    string        `json:"chatgpt_account_id,omitempty"`
 	PlanType            string        `json:"plan_type,omitempty"`
 	Email               string        `json:"email,omitempty"`
 	ExplicitModels      bool          `json:"explicit_models,omitempty"`
-	ModelsVerified      bool          `json:"models_verified,omitempty"`
+	ModelsVerified      bool          `json:"models_verified"`
 	LastModelsSyncAt    *time.Time    `json:"last_models_sync_at,omitempty"`
 	LastModelsSyncError string        `json:"last_models_sync_error,omitempty"`
 	Quota               QuotaSnapshot `json:"quota"`
@@ -296,25 +300,25 @@ type PoolModelSummary struct {
 
 // PoolHealthSummary summarizes aggregate pool status for a caller.
 type PoolHealthSummary struct {
-	WorkspaceID              string     `json:"workspace_id"`
-	TotalAccounts            int        `json:"total_accounts"`
-	ActiveAccounts           int        `json:"active_accounts"`
-	CoolingAccounts          int        `json:"cooling_accounts"`
-	PausedAccounts           int        `json:"paused_accounts"`
-	CappedAccounts           int        `json:"capped_accounts"`
-	PersonalCount            int        `json:"personal_count"`
-	WorkspaceCount           int        `json:"workspace_pool_count"`
-	HeadroomPct              float64    `json:"headroom_pct"`
-	TotalFailovers           int64      `json:"total_failovers"`
-	TotalSelections          int64      `json:"total_selections"`
-	DefaultStrategy          Strategy   `json:"default_strategy"`
-	ManagedPromptCaching     bool       `json:"managed_prompt_caching"`
-	SoftBalanceCapPct        float64    `json:"soft_balance_cap_pct"`
-	TotalCacheReadTokens     int64      `json:"total_cache_read_tokens"`
-	TotalCacheWriteTokens    int64      `json:"total_cache_write_tokens"`
-	TotalPromptTokens        int64      `json:"total_prompt_tokens"`
-	CacheHitRatePct          float64    `json:"cache_hit_rate_pct"`
-	EstimatedCacheSavingsUSD float64    `json:"estimated_cache_savings_usd"`
+	WorkspaceID                string     `json:"workspace_id"`
+	TotalAccounts              int        `json:"total_accounts"`
+	ActiveAccounts             int        `json:"active_accounts"`
+	CoolingAccounts            int        `json:"cooling_accounts"`
+	PausedAccounts             int        `json:"paused_accounts"`
+	CappedAccounts             int        `json:"capped_accounts"`
+	PersonalCount              int        `json:"personal_count"`
+	WorkspaceCount             int        `json:"workspace_pool_count"`
+	HeadroomPct                float64    `json:"headroom_pct"`
+	TotalFailovers             int64      `json:"total_failovers"`
+	TotalSelections            int64      `json:"total_selections"`
+	DefaultStrategy            Strategy   `json:"default_strategy"`
+	ManagedPromptCaching       bool       `json:"managed_prompt_caching"`
+	SoftBalanceCapPct          float64    `json:"soft_balance_cap_pct"`
+	TotalCacheReadTokens       int64      `json:"total_cache_read_tokens"`
+	TotalCacheWriteTokens      int64      `json:"total_cache_write_tokens"`
+	TotalPromptTokens          int64      `json:"total_prompt_tokens"`
+	CacheHitRatePct            float64    `json:"cache_hit_rate_pct"`
+	EstimatedCacheSavingsUSD   float64    `json:"estimated_cache_savings_usd"`
 	TotalStickySessions        int        `json:"total_sticky_sessions"`
 	ModelsAvailable            int        `json:"models_available"`
 	LastModelsRefreshAt        *time.Time `json:"last_models_refresh_at,omitempty"`

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -46,8 +47,9 @@ return {'ok', raw}
 // OAuth client app configs, and TTL-scoped single-use pending OAuth states in
 // Redis so state survives restarts and is shared across all gateway replicas.
 type RedisStore struct {
-	rdb    redis.UniversalClient
-	prefix string
+	rdb            redis.UniversalClient
+	prefix         string
+	legacyMigrated atomic.Bool
 }
 
 var (
@@ -76,31 +78,143 @@ func (s *RedisStore) IsDurable() bool {
 	return s != nil && s.rdb != nil
 }
 
-func (s *RedisStore) accountsHashKey() string          { return s.prefix + "accounts" }
-func (s *RedisStore) policiesHashKey() string          { return s.prefix + "policies" }
+func (s *RedisStore) accountsHashKey() string             { return s.prefix + "accounts" }
+func (s *RedisStore) wsAccountsHashKey(ws string) string  { return s.prefix + "accounts:ws:" + ws }
+func (s *RedisStore) accountsIndexHashKey() string        { return s.prefix + "accounts_idx" }
+func (s *RedisStore) unverifiedSetKey() string            { return s.prefix + "accounts_unverified" }
+func (s *RedisStore) policiesHashKey() string             { return s.prefix + "policies" }
 func (s *RedisStore) oauthConfigHashKey(ws string) string { return s.prefix + "oauth_cfg:" + ws }
-func (s *RedisStore) pendingKey(state string) string   { return s.prefix + "pending:" + state }
-func (s *RedisStore) pendingIndexKey() string          { return s.prefix + "pending_idx" }
+func (s *RedisStore) pendingKey(state string) string      { return s.prefix + "pending:" + state }
+func (s *RedisStore) pendingIndexKey() string             { return s.prefix + "pending_idx" }
 
 func (s *RedisStore) ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), redisOpTimeout)
 }
 
-// Count returns the number of stored accounts for workspaceID (or global when empty).
+// migrateLegacyAccountsOnce lazily moves any pre-existing accounts stored in
+// the legacy global hash (<prefix>accounts) into per-workspace hashes
+// (<prefix>accounts:ws:<workspace_id>) and the account-id index so existing
+// deployments upgrade seamlessly while eliminating cross-tenant HGETALL reads.
+func (s *RedisStore) migrateLegacyAccountsOnce() {
+	if s.legacyMigrated.Load() {
+		return
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	n, err := s.rdb.HLen(ctx, s.accountsHashKey()).Result()
+	if err != nil {
+		return
+	}
+	if n == 0 {
+		s.legacyMigrated.Store(true)
+		return
+	}
+	vals, err := s.rdb.HGetAll(ctx, s.accountsHashKey()).Result()
+	if err != nil {
+		return
+	}
+	_, err = s.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		for id, raw := range vals {
+			var a Account
+			if uErr := json.Unmarshal([]byte(raw), &a); uErr != nil || a.ID == "" {
+				continue
+			}
+			p.HSet(ctx, s.wsAccountsHashKey(a.WorkspaceID), a.ID, raw)
+			p.HSet(ctx, s.accountsIndexHashKey(), a.ID, a.WorkspaceID)
+			if a.ModelsVerified {
+				p.SRem(ctx, s.unverifiedSetKey(), a.ID)
+			} else {
+				p.SAdd(ctx, s.unverifiedSetKey(), a.ID)
+			}
+			p.HDel(ctx, s.accountsHashKey(), id)
+		}
+		return nil
+	})
+	if err == nil {
+		s.legacyMigrated.Store(true)
+	}
+}
+
+// Count returns the number of stored accounts for workspaceID (or global when empty) in O(1).
 func (s *RedisStore) Count(workspaceID string) int {
-	return len(s.List(workspaceID))
+	s.migrateLegacyAccountsOnce()
+	ctx, cancel := s.ctx()
+	defer cancel()
+	if workspaceID != "" {
+		n, err := s.rdb.HLen(ctx, s.wsAccountsHashKey(workspaceID)).Result()
+		if err != nil {
+			return 0
+		}
+		return int(n)
+	}
+	n, err := s.rdb.HLen(ctx, s.accountsIndexHashKey()).Result()
+	if err != nil {
+		return 0
+	}
+	return int(n)
+}
+
+// CountUnverified returns the number of unverified accounts for workspaceID (or global when empty).
+func (s *RedisStore) CountUnverified(workspaceID string) int {
+	s.migrateLegacyAccountsOnce()
+	if workspaceID != "" {
+		accts := s.List(workspaceID)
+		n := 0
+		for _, a := range accts {
+			if a != nil && !a.ModelsVerified {
+				n++
+			}
+		}
+		return n
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	n, err := s.rdb.SCard(ctx, s.unverifiedSetKey()).Result()
+	if err != nil {
+		return 0
+	}
+	return int(n)
 }
 
 // List returns all accounts belonging to workspaceID (or all accounts when workspaceID == "").
+// Per-workspace calls read ONLY that workspace's Redis hash (zero cross-tenant reads).
 func (s *RedisStore) List(workspaceID string) []*Account {
+	s.migrateLegacyAccountsOnce()
 	ctx, cancel := s.ctx()
 	defer cancel()
-	vals, err := s.rdb.HGetAll(ctx, s.accountsHashKey()).Result()
-	if err != nil {
-		return nil
+
+	var rawEntries []string
+	if workspaceID != "" {
+		vals, err := s.rdb.HGetAll(ctx, s.wsAccountsHashKey(workspaceID)).Result()
+		if err != nil || len(vals) == 0 {
+			return nil
+		}
+		rawEntries = make([]string, 0, len(vals))
+		for _, raw := range vals {
+			rawEntries = append(rawEntries, raw)
+		}
+	} else {
+		idx, err := s.rdb.HGetAll(ctx, s.accountsIndexHashKey()).Result()
+		if err != nil || len(idx) == 0 {
+			return nil
+		}
+		workspaces := make(map[string]struct{})
+		for _, ws := range idx {
+			workspaces[ws] = struct{}{}
+		}
+		for ws := range workspaces {
+			vals, err := s.rdb.HGetAll(ctx, s.wsAccountsHashKey(ws)).Result()
+			if err != nil {
+				continue
+			}
+			for _, raw := range vals {
+				rawEntries = append(rawEntries, raw)
+			}
+		}
 	}
-	out := make([]*Account, 0, len(vals))
-	for _, raw := range vals {
+
+	out := make([]*Account, 0, len(rawEntries))
+	for _, raw := range rawEntries {
 		var a Account
 		if err := json.Unmarshal([]byte(raw), &a); err != nil || a.ID == "" {
 			continue
@@ -124,8 +238,20 @@ func (s *RedisStore) Get(id string) (*Account, bool) {
 	if id == "" {
 		return nil, false
 	}
+	s.migrateLegacyAccountsOnce()
 	ctx, cancel := s.ctx()
 	defer cancel()
+	ws, err := s.rdb.HGet(ctx, s.accountsIndexHashKey(), id).Result()
+	if err == nil {
+		raw, gErr := s.rdb.HGet(ctx, s.wsAccountsHashKey(ws), id).Result()
+		if gErr == nil {
+			var a Account
+			if uErr := json.Unmarshal([]byte(raw), &a); uErr == nil && a.ID != "" {
+				return cloneAccount(&a), true
+			}
+		}
+	}
+	// Fallback to legacy hash if not yet migrated.
 	raw, err := s.rdb.HGet(ctx, s.accountsHashKey(), id).Result()
 	if err != nil {
 		return nil, false
@@ -137,7 +263,7 @@ func (s *RedisStore) Get(id string) (*Account, bool) {
 	return cloneAccount(&a), true
 }
 
-// Put inserts or replaces an account in Redis.
+// Put inserts or replaces an account in its per-workspace Redis hash.
 func (s *RedisStore) Put(acct *Account) error {
 	if acct == nil || acct.ID == "" {
 		return ErrInvalidInput
@@ -148,20 +274,41 @@ func (s *RedisStore) Put(acct *Account) error {
 	}
 	ctx, cancel := s.ctx()
 	defer cancel()
-	if err := s.rdb.HSet(ctx, s.accountsHashKey(), acct.ID, raw).Err(); err != nil {
+	_, err = s.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		p.HSet(ctx, s.wsAccountsHashKey(acct.WorkspaceID), acct.ID, raw)
+		p.HSet(ctx, s.accountsIndexHashKey(), acct.ID, acct.WorkspaceID)
+		if acct.ModelsVerified {
+			p.SRem(ctx, s.unverifiedSetKey(), acct.ID)
+		} else {
+			p.SAdd(ctx, s.unverifiedSetKey(), acct.ID)
+		}
+		p.HDel(ctx, s.accountsHashKey(), acct.ID)
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("storing account in redis: %w", err)
 	}
 	return nil
 }
 
-// Update reads, mutates, and persists an account using optimistic WATCH/MULTI/EXEC retry.
+// Update reads, mutates, and persists an account using optimistic WATCH/MULTI/EXEC retry
+// scoped strictly to the account's per-workspace Redis hash.
 func (s *RedisStore) Update(id string, fn func(*Account) error) (*Account, error) {
 	if id == "" || fn == nil {
 		return nil, ErrInvalidInput
 	}
+	s.migrateLegacyAccountsOnce()
 	ctx, cancel := s.ctx()
 	defer cancel()
-	hashKey := s.accountsHashKey()
+
+	ws, err := s.rdb.HGet(ctx, s.accountsIndexHashKey(), id).Result()
+	if errors.Is(err, redis.Nil) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	hashKey := s.wsAccountsHashKey(ws)
 
 	for attempt := 0; attempt < 5; attempt++ {
 		var updated *Account
@@ -187,6 +334,11 @@ func (s *RedisStore) Update(id string, fn func(*Account) error) (*Account, error
 			}
 			_, err = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
 				p.HSet(ctx, hashKey, id, encoded)
+				if cp.ModelsVerified {
+					p.SRem(ctx, s.unverifiedSetKey(), id)
+				} else {
+					p.SAdd(ctx, s.unverifiedSetKey(), id)
+				}
 				return nil
 			})
 			if err != nil {
@@ -217,13 +369,32 @@ func (s *RedisStore) DeleteDurable(id string) (bool, error) {
 	if id == "" {
 		return false, nil
 	}
+	s.migrateLegacyAccountsOnce()
 	ctx, cancel := s.ctx()
 	defer cancel()
-	n, err := s.rdb.HDel(ctx, s.accountsHashKey(), id).Result()
+	ws, idxErr := s.rdb.HGet(ctx, s.accountsIndexHashKey(), id).Result()
+	var wsDelCmd *redis.IntCmd
+	var legacyDelCmd *redis.IntCmd
+	_, err := s.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		if idxErr == nil {
+			wsDelCmd = p.HDel(ctx, s.wsAccountsHashKey(ws), id)
+		}
+		p.HDel(ctx, s.accountsIndexHashKey(), id)
+		p.SRem(ctx, s.unverifiedSetKey(), id)
+		legacyDelCmd = p.HDel(ctx, s.accountsHashKey(), id)
+		return nil
+	})
 	if err != nil {
 		return false, fmt.Errorf("deleting account from redis: %w", err)
 	}
-	return n > 0, nil
+	var deleted int64
+	if wsDelCmd != nil {
+		deleted += wsDelCmd.Val()
+	}
+	if legacyDelCmd != nil {
+		deleted += legacyDelCmd.Val()
+	}
+	return deleted > 0, nil
 }
 
 // GetPolicy loads a workspace PoolPolicy from Redis.

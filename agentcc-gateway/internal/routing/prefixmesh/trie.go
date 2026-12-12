@@ -253,7 +253,7 @@ func prevPow2(v int) int {
 		return 1
 	}
 	p := 1
-	for (p << 1) <= v && p < 1024 {
+	for (p<<1) <= v && p < 1024 {
 		p <<= 1
 	}
 	return p

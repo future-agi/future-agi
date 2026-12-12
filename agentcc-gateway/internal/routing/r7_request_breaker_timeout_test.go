@@ -27,7 +27,7 @@ func TestR7CircuitBreakerCountsProviderTimeoutsWhateverTheList(t *testing.T) {
 	// A threshold-1 breaker with the custom list opens on one provider
 	// timeout.
 	cb := NewCircuitBreaker("p", config.CircuitBreakerConfig{Enabled: true, FailureThreshold: 1, OnStatusCodes: []int{500, 502, 503}}, nil)
-	cb.RecordFailure( 0, r7ProviderTimeouts["gateway timeout (the adapters' timeout)"])
+	cb.RecordFailure(0, r7ProviderTimeouts["gateway timeout (the adapters' timeout)"])
 	if cb.State() != StateOpen {
 		t.Errorf("breaker [500 502 503] after a provider timeout: state %v, want open", cb.State())
 	}

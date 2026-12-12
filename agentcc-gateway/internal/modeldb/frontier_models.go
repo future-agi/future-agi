@@ -593,6 +593,18 @@ var frontierModelSpecs = []FrontierModelSpec{
 		},
 	},
 	{
+		ID: "qwen4-35b-a3b", Provider: "dashscope",
+		Aliases:           []string{"qwen/qwen4-35b-a3b"},
+		FallbackProviders: []string{"openrouter"},
+		MaxInputTokens:    1000000, MaxOutputTokens: 65536,
+		InputPerMTok: 0.06, OutputPerMTok: 0.36, CachedInputPerM: 0.003,
+		SourceURL: "https://www.alibabacloud.com/help/en/model-studio/models",
+		Capabilities: CapabilityFlags{
+			FunctionCalling: true, ParallelToolCalls: true, Vision: true,
+			Streaming: true, ResponseSchema: true, SystemMessages: true, PromptCaching: true, Reasoning: true,
+		},
+	},
+	{
 		ID: "glm-5.4", Provider: "zai",
 		Aliases:           []string{"z-ai/glm-5.4"},
 		FallbackProviders: []string{"openrouter"},

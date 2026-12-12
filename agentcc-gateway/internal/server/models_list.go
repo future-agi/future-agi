@@ -198,7 +198,7 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 			}
 		}
 	}
-	if auto := routing.AutoModelNames[0]; !seen[auto] {
+	if auto := routing.AutoModelNames[0]; !seen[auto] && (key == nil || key.CanAccessModel(auto)) {
 		seen[auto] = true
 		out = append(out, models.EnrichedModelObject{ID: auto, Object: "model", OwnedBy: "agentcc", Mode: "chat"})
 	}
@@ -449,8 +449,9 @@ func (h *Handlers) extraModelObjects(r *http.Request, listed []models.EnrichedMo
 		seen[m.ID] = true
 	}
 	var out []models.EnrichedModelObject
-	if !seen[routing.AutoModelNames[0]] {
-		out = append(out, models.EnrichedModelObject{ID: routing.AutoModelNames[0], Object: "model", OwnedBy: "agentcc", Mode: "chat"})
+	key := h.lookupHeaderKey(r)
+	if auto := routing.AutoModelNames[0]; !seen[auto] && (key == nil || key.CanAccessModel(auto)) {
+		out = append(out, models.EnrichedModelObject{ID: auto, Object: "model", OwnedBy: "agentcc", Mode: "chat"})
 	}
 	if h.catalog == nil || !h.keyHasManagedModels(r) {
 		return out

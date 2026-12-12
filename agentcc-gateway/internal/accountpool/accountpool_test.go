@@ -585,9 +585,9 @@ func TestCacheStickyBalancedAffinitySoftCapAnd429Migration(t *testing.T) {
 
 	// 1. First turn binds sticky affinity to an account; repeat turns hit the SAME account
 	first, err := mgr.Select(context.Background(), caller, SelectRequest{
-		Model:        "claude-sonnet-4-5",
-		SystemPrompt: "You are a helpful coding assistant.",
-		Tools:        []string{"read_file", "edit_file"},
+		Model:           "claude-sonnet-4-5",
+		SystemPrompt:    "You are a helpful coding assistant.",
+		Tools:           []string{"read_file", "edit_file"},
 		OpeningMessages: []string{"Inspect router.go"},
 	})
 	if err != nil {

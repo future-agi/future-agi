@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -84,11 +85,100 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 	return nil
 }
 
+type pendingMCPSettlement struct {
+	orgID  string
+	holdID string
+	void   bool
+	rec    billing.Settlement
+}
+
 type mcpOrgCreditsHolder struct {
 	ledger     *creditsplugin.OrgLedger
 	holdTTL    time.Duration
 	grantOnly  bool
 	retryAfter int
+
+	pendingMu     sync.Mutex
+	pending       []pendingMCPSettlement
+	retryActive   bool
+	retryInterval time.Duration
+}
+
+func (h *mcpOrgCreditsHolder) enqueuePending(item pendingMCPSettlement) {
+	h.pendingMu.Lock()
+	h.pending = append(h.pending, item)
+	startLoop := !h.retryActive
+	if startLoop {
+		h.retryActive = true
+	}
+	interval := h.retryInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+	h.pendingMu.Unlock()
+	if startLoop {
+		go h.retryLoop(interval)
+	}
+}
+
+func (h *mcpOrgCreditsHolder) retryLoop(interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for range ticker.C {
+		ctx, cancel := context.WithTimeout(context.Background(), mcpCreditSettleTimeout)
+		remaining := h.FlushPending(ctx)
+		cancel()
+		if remaining == 0 {
+			h.pendingMu.Lock()
+			if len(h.pending) == 0 {
+				h.retryActive = false
+				h.pendingMu.Unlock()
+				return
+			}
+			h.pendingMu.Unlock()
+		}
+	}
+}
+
+// PendingCount returns how many MCP settlements are queued awaiting ledger recovery.
+func (h *mcpOrgCreditsHolder) PendingCount() int {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	return len(h.pending)
+}
+
+// FlushPending attempts to durably commit every queued settlement/void to the
+// ledger and returns the number of items still pending.
+func (h *mcpOrgCreditsHolder) FlushPending(ctx context.Context) int {
+	h.pendingMu.Lock()
+	if len(h.pending) == 0 {
+		h.pendingMu.Unlock()
+		return 0
+	}
+	batch := append([]pendingMCPSettlement(nil), h.pending...)
+	h.pending = nil
+	h.pendingMu.Unlock()
+
+	var failed []pendingMCPSettlement
+	for _, item := range batch {
+		var err error
+		if item.void {
+			_, err = h.ledger.Void(ctx, item.orgID, item.holdID, item.rec)
+		} else {
+			_, err = h.ledger.Settle(ctx, item.orgID, item.holdID, item.rec)
+		}
+		if err != nil {
+			failed = append(failed, item)
+		}
+	}
+	if len(failed) > 0 {
+		h.pendingMu.Lock()
+		h.pending = append(failed, h.pending...)
+		remaining := len(h.pending)
+		h.pendingMu.Unlock()
+		return remaining
+	}
+	return h.PendingCount()
 }
 
 func (h *mcpOrgCreditsHolder) Hold(cc *mcp.CallContext, micros int64) (mcp.BudgetHold, *mcp.Denial) {
@@ -123,7 +213,12 @@ func (h *mcpOrgCreditsHolder) Hold(cc *mcp.CallContext, micros int64) (mcp.Budge
 
 	switch res.Status {
 	case billing.ReserveOK:
+		units := cc.Billing.Units
+		if units <= 0 {
+			units = 1
+		}
 		return &mcpOrgCreditHold{
+			holder:         h,
 			ledger:         h.ledger,
 			orgID:          orgID,
 			holdID:         holdID,
@@ -132,6 +227,7 @@ func (h *mcpOrgCreditsHolder) Hold(cc *mcp.CallContext, micros int64) (mcp.Budge
 			serverID:       cc.Upstream.ServerID,
 			toolName:       cc.Tool.UpstreamName,
 			managed:        cc.Upstream.Managed,
+			units:          units,
 			holdMicros:     micros,
 			upstreamMicros: cc.Billing.UpstreamMicros,
 			markupMicros:   cc.Billing.MarkupMicros,
@@ -202,6 +298,7 @@ func (h *mcpOrgCreditsHolder) Hold(cc *mcp.CallContext, micros int64) (mcp.Budge
 
 type mcpOrgCreditHold struct {
 	once           sync.Once
+	holder         *mcpOrgCreditsHolder
 	ledger         *creditsplugin.OrgLedger
 	orgID          string
 	holdID         string
@@ -210,10 +307,12 @@ type mcpOrgCreditHold struct {
 	serverID       string
 	toolName       string
 	managed        bool
+	units          int64
 	holdMicros     int64
 	upstreamMicros int64
 	markupMicros   int64
 	markupBps      int
+	settleErr      error
 }
 
 func mcpExecutionMeterDimension(managed bool) string {
@@ -224,6 +323,10 @@ func mcpExecutionMeterDimension(managed bool) string {
 }
 
 func (h *mcpOrgCreditHold) Settle(billedMicros int64) {
+	_ = h.SettleErr(billedMicros)
+}
+
+func (h *mcpOrgCreditHold) SettleErr(billedMicros int64) error {
 	h.once.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), mcpCreditSettleTimeout)
 		defer cancel()
@@ -233,6 +336,19 @@ func (h *mcpOrgCreditHold) Settle(billedMicros int64) {
 			billedMicros = 0
 			upstream = 0
 			markup = 0
+		} else if h.holdMicros > 0 && billedMicros != h.holdMicros {
+			// Recompute proportional upstream/markup if final units changed after reserve.
+			if h.markupBps > 0 {
+				upstream = (billedMicros * 10000) / int64(10000+h.markupBps)
+				markup = billedMicros - upstream
+			} else {
+				upstream = billedMicros
+				markup = 0
+			}
+		}
+		qty := h.units
+		if qty <= 0 {
+			qty = 1
 		}
 		rec := billing.Settlement{
 			Kind:           billing.KindSpend,
@@ -250,12 +366,20 @@ func (h *mcpOrgCreditHold) Settle(billedMicros int64) {
 			CostSource:     "price_table",
 			Product:        "tool",
 			Dimension:      mcpExecutionMeterDimension(h.managed),
-			Quantity:       "1",
+			Quantity:       fmt.Sprintf("%d", qty),
 			Unit:           "call",
 			TsMs:           time.Now().UnixMilli(),
 		}
 		if _, err := h.ledger.Settle(ctx, h.orgID, h.holdID, rec); err != nil {
-			slog.Error("mcp: failed to settle credit hold",
+			h.settleErr = err
+			if h.holder != nil {
+				h.holder.enqueuePending(pendingMCPSettlement{
+					orgID:  h.orgID,
+					holdID: h.holdID,
+					rec:    rec,
+				})
+			}
+			slog.Error("mcp: failed to settle credit hold; queued for durable retry",
 				"org_id", h.orgID,
 				"hold_id", h.holdID,
 				"request_id", h.requestID,
@@ -268,6 +392,7 @@ func (h *mcpOrgCreditHold) Settle(billedMicros int64) {
 			)
 		}
 	})
+	return h.settleErr
 }
 
 func (h *mcpOrgCreditHold) Void() {

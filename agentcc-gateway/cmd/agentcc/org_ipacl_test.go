@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 )
 
 // An org's own ip_acl applies whether or not the global ip_acl is enabled.
@@ -116,9 +116,12 @@ admin:
 
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		if resp, err := http.Get(url + "/healthz"); err == nil {
+		if resp, err := http.Get(url + "/readyz"); err == nil {
+			b, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			break
+			if resp.StatusCode == http.StatusOK || !strings.Contains(string(b), "connector_catalog_loading") {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("gateway did not start")
@@ -352,9 +355,12 @@ control_plane:
 	g.url = fmt.Sprintf("http://127.0.0.1:%d", port)
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		if resp, err := http.Get(g.url + "/healthz"); err == nil {
+		if resp, err := http.Get(g.url + "/readyz"); err == nil {
+			b, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			break
+			if resp.StatusCode == http.StatusOK || !strings.Contains(string(b), "connector_catalog_loading") {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("gateway did not start")

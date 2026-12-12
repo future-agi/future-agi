@@ -199,7 +199,7 @@ func TestPostBlock_EverySurfaceAnswersTheGuardrailError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newPostBlockGateway(t, tc.setup)
 			code, body := g.do(t, tc.path, tc.body)
-			if strings.Contains(body, "DROP " + "TABLE") {
+			if strings.Contains(body, "DROP "+"TABLE") {
 				t.Errorf("the blocked answer was served: status %d, body %s", code, body)
 			}
 			if code != http.StatusForbidden {
@@ -230,7 +230,7 @@ func TestPostBlock_EverySurfaceServesAPassingAnswer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newPostBlockGateway(t, postBlockSetup{})
 			code, body := g.do(t, tc.path, tc.body)
-			if code != http.StatusOK || !strings.Contains(body, "DROP " + "TABLE") {
+			if code != http.StatusOK || !strings.Contains(body, "DROP "+"TABLE") {
 				t.Fatalf("status %d, body %s; want 200 with the answer", code, body)
 			}
 			e := g.entry(t)
@@ -257,7 +257,7 @@ func TestPostBlock_AsyncJobFailsWithTheGuardrailError(t *testing.T) {
 		t.Fatalf("no job id: %v; body %s", err, resp)
 	}
 	job := waitAsyncJob(t, g.srv, postBlockOpsKey, accepted.JobID)
-	if strings.Contains(fmt.Sprint(job), "DROP " + "TABLE") {
+	if strings.Contains(fmt.Sprint(job), "DROP "+"TABLE") {
 		t.Errorf("the job holds the blocked answer: %v", job)
 	}
 	if job["status"] != "failed" {
@@ -328,7 +328,7 @@ func TestPostBlock_BatchItemFailsWithTheGuardrailError(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if strings.Contains(fmt.Sprint(batch), "DROP " + "TABLE") {
+	if strings.Contains(fmt.Sprint(batch), "DROP "+"TABLE") {
 		t.Errorf("the batch holds the blocked answer: %v", batch)
 	}
 	results, _ := batch["results"].([]any)
@@ -407,7 +407,7 @@ func TestPostBlockStream_EverySurfaceEndsWithTheGuardrailError(t *testing.T) {
 			frames := sseFrames(body)
 			leak, errAt, errors := -1, -1, 0
 			for i, f := range frames {
-				if leak < 0 && strings.Contains(f.data, "DROP " + "TABLE") {
+				if leak < 0 && strings.Contains(f.data, "DROP "+"TABLE") {
 					leak = i
 				}
 				if isStreamError(f) {
@@ -458,7 +458,7 @@ func TestPostBlockStream_EverySurfaceStreamsAPassingAnswer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newPostBlockGateway(t, postBlockSetup{capture: true})
 			code, body := g.do(t, tc.path, tc.body)
-			if code != http.StatusOK || !strings.Contains(body, "DROP " + "TABLE") {
+			if code != http.StatusOK || !strings.Contains(body, "DROP "+"TABLE") {
 				t.Fatalf("status %d, body %s; want 200 with the answer", code, body)
 			}
 			for _, f := range sseFrames(body) {

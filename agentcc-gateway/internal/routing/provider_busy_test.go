@@ -49,12 +49,12 @@ func TestProviderBusyRouting(t *testing.T) {
 
 	cb := NewCircuitBreaker("entry", config.CircuitBreakerConfig{Enabled: true, FailureThreshold: 1, OnStatusCodes: []int{503}}, nil)
 	for i := 0; i < 3; i++ {
-		cb.RecordFailure( 0, busy)
+		cb.RecordFailure(0, busy)
 	}
 	if cb.State() != StateClosed {
 		t.Fatalf("busy refusals opened the circuit (%v)", cb.State())
 	}
-	cb.RecordFailure( 0, models.ErrServiceUnavailable("down"))
+	cb.RecordFailure(0, models.ErrServiceUnavailable("down"))
 	if cb.State() != StateOpen {
 		t.Fatal("a real 503 no longer opens the circuit")
 	}

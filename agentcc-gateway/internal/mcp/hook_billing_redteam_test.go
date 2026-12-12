@@ -146,14 +146,14 @@ func TestRedTeamF6_ManagedPoolServerTriggersBillingGateFailClosed(t *testing.T) 
 		}
 		ctx := context.WithValue(context.Background(), tenantPoolKey{}, TenantPool(pool))
 		cc := &CallContext{
-			ctx:       ctx,
-			req:       httptest.NewRequest(http.MethodPost, "/mcp", nil),
-			RequestID: "req-f6",
+			ctx:        ctx,
+			req:        httptest.NewRequest(http.MethodPost, "/mcp", nil),
+			RequestID:  "req-f6",
 			ToolCallID: "tc-f6",
-			Method:    "tools/call",
-			Principal: Principal{Kind: PrincipalKey, OrgID: "org-f6", KeyID: "key-1"},
-			OrgConfig: orgCfg,
-			Tool:      ToolRef{ExposedName: serverID + "__" + toolName},
+			Method:     "tools/call",
+			Principal:  Principal{Kind: PrincipalKey, OrgID: "org-f6", KeyID: "key-1"},
+			OrgConfig:  orgCfg,
+			Tool:       ToolRef{ExposedName: serverID + "__" + toolName},
 		}
 		// Bind through real bindTool (step 6), NOT hand-setting Managed: true!
 		bindTool(cc, &RegisteredTool{

@@ -224,7 +224,7 @@ func TestManagedEligibilityAutoDoesNotPopulateBreakers(t *testing.T) {
 			// Existing breaker state must still be visible to the model judge.
 			cb := reg.Get(routing.BreakerKey("openrouter", "vendor/allowed", ""))
 			for i := 0; i < 10; i++ {
-				cb.RecordFailure( 0, fmt.Errorf("test provider failure"))
+				cb.RecordFailure(0, fmt.Errorf("test provider failure"))
 			}
 			before = count()
 			doc := managedEligibilityQuery(t, view, "org-m", []string{model}, nil)

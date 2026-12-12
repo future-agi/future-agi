@@ -16,11 +16,11 @@ import (
 
 // scheduledSubmitRequest is the API request body for submitting a scheduled job.
 type scheduledSubmitRequest struct {
-	ScheduledAt string                          `json:"scheduled_at"` // RFC3339
-	Delay       string                          `json:"delay"`        // Go duration string
-	Request     json.RawMessage                 `json:"request"`
-	WebhookURL  string                          `json:"webhook_url"`
-	Metadata    map[string]string               `json:"metadata"`
+	ScheduledAt string            `json:"scheduled_at"` // RFC3339
+	Delay       string            `json:"delay"`        // Go duration string
+	Request     json.RawMessage   `json:"request"`
+	WebhookURL  string            `json:"webhook_url"`
+	Metadata    map[string]string `json:"metadata"`
 }
 
 // admitScheduledCaller checks the same credentials and IP rules as the async

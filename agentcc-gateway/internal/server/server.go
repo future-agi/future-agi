@@ -87,23 +87,24 @@ type Server struct {
 	videoInitErr     error
 	shadowFlusher    *routing.ShadowFlusher
 	realtimeTracker  *realtime.SessionTracker
+	earlyHTTP        *EarlyHTTPListener
 	ready            atomic.Bool
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
 	// key list from the control plane, when one syncs keys (readyHandler).
-	hosted              bool
-	hostedRedisReady    func(context.Context) error
-	redisConfigured     bool
-	waitForKeyList      bool
-	managed             ManagedSettings
-	mcp                   *mcp.Server // nil when MCP is disabled (routes_mcp.go)
-	startupCtx            context.Context
-	pcaeGate              *pcae.Gate
-	pcaeClassifier        func(serverID, method, path string) pcae.EffectClass
-	pcaeStateRootResolver func(r *http.Request, tenantID, serverID string) (string, error)
-	connectorTriggers     *connectortriggers.Service
-	triggerControlPlane ConnectorTriggerControlPlane
-	triggerBudget       triggerIngressBudget
-	keyScopes           *keyScopeState // scoped keys (key_scope.go)
+	hosted                 bool
+	hostedRedisReady       func(context.Context) error
+	redisConfigured        bool
+	waitForKeyList         bool
+	managed                ManagedSettings
+	mcp                    *mcp.Server // nil when MCP is disabled (routes_mcp.go)
+	startupCtx             context.Context
+	pcaeGate               *pcae.Gate
+	pcaeClassifier         func(serverID, method, path string) pcae.EffectClass
+	pcaeStateRootResolver  func(r *http.Request, tenantID, serverID string) (string, error)
+	connectorTriggers      *connectortriggers.Service
+	triggerControlPlane    ConnectorTriggerControlPlane
+	triggerBudget          triggerIngressBudget
+	keyScopes              *keyScopeState // scoped keys (key_scope.go)
 	accountPoolMgr         *accountpool.Manager
 	accountPoolHandler     *accountpool.HTTPHandler
 	accountPoolInitErr     error
@@ -1035,8 +1036,13 @@ func (s *Server) Start() (err error) {
 	// New may already have connected MCP children. On a failed Start the
 	// caller can exit immediately, without ever entering Shutdown.
 	defer func() {
-		if err != nil && s.mcp != nil {
-			s.mcp.Close()
+		if err != nil {
+			if s.earlyHTTP != nil {
+				_ = s.earlyHTTP.Close()
+			}
+			if s.mcp != nil {
+				s.mcp.Close()
+			}
 		}
 	}()
 	if s.internalInitErr != nil {
@@ -1224,7 +1230,11 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"status":"not_ready"}`))
 	case s.accountPoolInitErr != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"not_ready","reason":"account_pool_vault_unavailable"}`))
+		json.NewEncoder(w).Encode(map[string]any{
+			"status": "not_ready",
+			"reason": "account_pool_vault_unavailable",
+			"detail": s.accountPoolInitErr.Error(),
+		})
 	case s.hosted && !s.hostedDependenciesReady(r.Context()):
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready","reason":"hosted_dependencies"}`))

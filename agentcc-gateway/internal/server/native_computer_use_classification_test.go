@@ -132,7 +132,7 @@ func TestCUAC26R2NativeHandlerUnqualifiedRefusal(t *testing.T) {
 						if code != http.StatusServiceUnavailable || calls.count() != 0 || spy.calls != 0 {
 							t.Errorf("unqualified CUA reached compatibility: status=%d upstream=%d pipeline=%d", code, calls.count(), spy.calls)
 						}
-						if !strings.Contains(response, "computer use is unavailable for this route") || strings.Contains(response, "synthetic-c26-r2-request") || strings.Contains(response, "DROP " + "TABLE") {
+						if !strings.Contains(response, "computer use is unavailable for this route") || strings.Contains(response, "synthetic-c26-r2-request") || strings.Contains(response, "DROP "+"TABLE") {
 							t.Error("refusal omitted its stable reason or exposed request/upstream content")
 						}
 					})
@@ -143,7 +143,7 @@ func TestCUAC26R2NativeHandlerUnqualifiedRefusal(t *testing.T) {
 					before := calls.count()
 					body := route.withTools(route.ordinaryTools)
 					code, response := g.do(t, route.path, body)
-					if code != http.StatusOK || calls.count() != before+1 || !spy.ordinary || !strings.Contains(response, "DROP " + "TABLE") {
+					if code != http.StatusOK || calls.count() != before+1 || !spy.ordinary || !strings.Contains(response, "DROP "+"TABLE") {
 						t.Fatalf("ordinary native request changed: status=%d upstream=%d", code, calls.count()-before)
 					}
 					calls.mu.Lock()

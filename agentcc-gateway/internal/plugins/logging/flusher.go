@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -327,12 +328,52 @@ func (f *LogFlusher) Enqueue(rec TraceRecord) {
 	f.enqueue(rec, nil)
 }
 
+// LogStorageDisabled reports whether the record or request context opted into
+// Gateway Log Storage OFF (ZDR passthrough).
+func LogStorageDisabled(rec TraceRecord, rc *models.RequestContext) bool {
+	if rc != nil && rc.Privacy.LogStorageDisabled() {
+		return true
+	}
+	if rec.Metadata != nil && strings.EqualFold(strings.TrimSpace(rec.Metadata["gateway_log_storage_mode"]), models.LogStorageModeOff) {
+		return true
+	}
+	return false
+}
+
 // EnqueueRequest buffers the record of the request rc, with rc's v2 state
 // (attempts, agent, billing, routing evidence, content mode, usage details),
 // so its entry is a full log-entry-v2. It copies what it
 // needs from rc before it returns, reading only, so a post-plugin may call it
 // in the parallel window.
 func (f *LogFlusher) EnqueueRequest(rec TraceRecord, rc *models.RequestContext, opts LogEntryOptions) {
+	if LogStorageDisabled(rec, rc) {
+		// Defense-in-depth inside the flusher: strip bodies, headers, error text,
+		// and guardrail quotes before buffering, while preserving minimal body-free
+		// accounting metadata with gateway_log_storage_mode=off.
+		opts.IncludeBodies = false
+		opts.ContentMode = models.ContentModeNone
+		rec.RequestBody, rec.ResponseBody = nil, nil
+		rec.RequestBodyJSON, rec.ResponseBodyJSON = nil, nil
+		rec.RequestHeaders = nil
+		rec.ErrorMessage = ""
+		if len(rec.GuardrailResults) > 0 {
+			gr := make([]models.GuardrailResult, len(rec.GuardrailResults))
+			copy(gr, rec.GuardrailResults)
+			for i := range gr {
+				gr[i].Message = ""
+			}
+			rec.GuardrailResults = gr
+		}
+		meta := make(map[string]string, len(rec.Metadata)+1)
+		for k, v := range rec.Metadata {
+			if k == guardrailWarningsMetadata {
+				continue
+			}
+			meta[k] = v
+		}
+		meta["gateway_log_storage_mode"] = models.LogStorageModeOff
+		rec.Metadata = meta
+	}
 	st := &requestState{v2: rc.SnapshotV2(), opts: opts}
 	if usage := answerUsage(rc); usage != nil {
 		u := *usage

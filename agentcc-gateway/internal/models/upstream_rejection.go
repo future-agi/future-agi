@@ -35,9 +35,9 @@ func UpstreamRejection(upstreamStatus int) *APIError {
 	}
 	errType, message := upstreamRejectionText(status)
 	return &APIError{
-		Status:            status,
-		Type:              errType,
-		Code:              fmt.Sprintf("provider_%d", status),
+		Status:                status,
+		Type:                  errType,
+		Code:                  fmt.Sprintf("provider_%d", status),
 		Message:               message,
 		UpstreamStatus:        upstreamStatus,
 		UpstreamStatusVisible: upstreamStatus > 0,

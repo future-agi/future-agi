@@ -39,12 +39,31 @@ type attemptCost struct {
 // billed micros, never re-rounded, and the request's "cost" metadata is
 // exactly that amount for a managed request (the BYOK upstream sum for a BYOK
 // one), so what the client is shown is what settles.
+func isZeroCostCacheHit(rc *models.RequestContext) bool {
+	if !rc.Flags.CacheHit {
+		return false
+	}
+	if rc.Metadata["billing_mode"] == models.BillingModeManaged {
+		return true
+	}
+	// OME-1525: BYOK exact/conditional cache hits made no upstream call and cost $0.
+	status := rc.Metadata["cache_status"]
+	return status == "" || status == "hit_exact" || status == "hit_conditional"
+}
+
 func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {
 	rc.Billing.InclusiveOutcomes = nil
 	rc.Billing.Charge = models.ChargeEvidence{}
-	if rc.Flags.CacheHit && rc.Metadata["billing_mode"] == models.BillingModeManaged {
+	if isZeroCostCacheHit(rc) {
 		rc.Billing.Charge = models.ChargeEvidence{Finalized: true, Known: true}
+		rc.Billing.UpstreamMicros = 0
+		rc.Billing.BilledMicros = 0
+		rc.Billing.MarkupMicros = 0
+		rc.Billing.LandedMicros = 0
 		rc.Metadata["cost_source"] = string(models.CostSourceCacheHit)
+		if rc.Metadata["billing_mode"] != models.BillingModeManaged {
+			rc.Metadata["cost"] = "0.000000"
+		}
 		rc.Billing.CostSource = logCostSource(models.CostSourceCacheHit, nil, -1)
 		return
 	}

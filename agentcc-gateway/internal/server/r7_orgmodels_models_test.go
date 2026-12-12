@@ -142,8 +142,11 @@ func TestR7ModelsListOrgScoped(t *testing.T) {
 		if got := r7omListed(t, srv, r7omNoOpenAIKey); strings.Join(got, " ") != "auto" {
 			t.Fatalf("key limited to anthropic lists %v; want only auto", got)
 		}
-		if got := r7omListed(t, srv, r7omOneModelKey); strings.Join(got, " ") != "auto m-chat" {
-			t.Fatalf("key limited to m-chat lists %v; want auto and m-chat", got)
+		if got := r7omListed(t, srv, r7omOneModelKey); strings.Join(got, " ") != "m-chat" {
+			t.Fatalf("key limited to m-chat lists %v; want only m-chat (auto hidden when disallowed)", got)
+		}
+		if w := r7omGet(srv, "/v1/models/auto", r7omOneModelKey); w.Code != http.StatusNotFound {
+			t.Fatalf("GET auto with a key limited to m-chat -> %d, want 404", w.Code)
 		}
 		if w := r7omGet(srv, "/v1/models/m-embed", r7omOneModelKey); w.Code != http.StatusNotFound {
 			t.Fatalf("GET m-embed with a key limited to m-chat -> %d", w.Code)

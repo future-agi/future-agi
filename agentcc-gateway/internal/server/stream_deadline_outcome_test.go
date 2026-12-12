@@ -94,7 +94,7 @@ func TestChatAccountsUsageQueuedBeforeTerminalError(t *testing.T) {
 	w := &reconciliationWriter{ResponseRecorder: httptest.NewRecorder(), first: func() {
 		// Queue revisions and then the terminal error while the first write holds the handler.
 		for n := 1; n <= cap(chunks); n++ {
-			chunks <- models.StreamChunk{ProvisionalUsage: &models.Usage{PromptTokens: 10+n, PromptTokensDetails: models.CachedTokensDetails(n)}}
+			chunks <- models.StreamChunk{ProvisionalUsage: &models.Usage{PromptTokens: 10 + n, PromptTokensDetails: models.CachedTokensDetails(n)}}
 		}
 		errs <- models.ErrTooManyRequests("stream rate limit")
 		close(errs)

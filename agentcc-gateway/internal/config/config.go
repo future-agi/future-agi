@@ -373,7 +373,7 @@ type SecurityConfig struct {
 
 	// AdminListenAddr moves the admin routes to their own host:port; empty
 	// keeps them on the main listener.
-	AdminListenAddr      string   `yaml:"admin_listen_addr" json:"admin_listen_addr"`
+	AdminListenAddr      string     `yaml:"admin_listen_addr" json:"admin_listen_addr"`
 	TrustedHosts         []string   `yaml:"trusted_hosts" json:"trusted_hosts"`
 	ScrubResponseHeaders bool       `yaml:"scrub_response_headers" json:"scrub_response_headers"`
 	RequestShield        bool       `yaml:"request_shield" json:"request_shield"`
@@ -383,13 +383,13 @@ type SecurityConfig struct {
 // PCAEConfig configures Proof-Carrying Agent Execution (PCAE v1) fail-closed
 // verification on irreversible connector-proxy calls.
 type PCAEConfig struct {
-	Enabled             bool              `yaml:"enabled" json:"enabled"`
-	FailClosedOnUnknown *bool             `yaml:"fail_closed_on_unknown" json:"fail_closed_on_unknown"`
-	RequireStateRoot    bool              `yaml:"require_state_root" json:"require_state_root"`
-	RequiredInvariants  []string          `yaml:"required_invariants" json:"required_invariants"`
-	MaxTTL              time.Duration     `yaml:"max_ttl" json:"max_ttl"`
-	MaxClockSkew        time.Duration     `yaml:"max_clock_skew" json:"max_clock_skew"`
-	Keys                []PCAEKeyConfig   `yaml:"keys" json:"keys"`
+	Enabled             bool            `yaml:"enabled" json:"enabled"`
+	FailClosedOnUnknown *bool           `yaml:"fail_closed_on_unknown" json:"fail_closed_on_unknown"`
+	RequireStateRoot    bool            `yaml:"require_state_root" json:"require_state_root"`
+	RequiredInvariants  []string        `yaml:"required_invariants" json:"required_invariants"`
+	MaxTTL              time.Duration   `yaml:"max_ttl" json:"max_ttl"`
+	MaxClockSkew        time.Duration   `yaml:"max_clock_skew" json:"max_clock_skew"`
+	Keys                []PCAEKeyConfig `yaml:"keys" json:"keys"`
 }
 
 // PCAEKeyConfig configures a single PCAE signing verification key pinned to its algorithm.
@@ -811,6 +811,10 @@ type PrivacyConfig struct {
 	// the org, the key nor the request says: "full", "metadata" or "none".
 	// It is the least restrictive source.
 	DefaultContentMode string `yaml:"default_content_mode" json:"default_content_mode"`
+	// GatewayLogStorageMode sets the default gateway log storage mode
+	// ("off", "raw_050", "observe_100"). When "off", bodies/headers/errors are
+	// never persisted or emitted.
+	GatewayLogStorageMode string `yaml:"gateway_log_storage_mode" json:"gateway_log_storage_mode,omitempty"`
 }
 
 // RedactPatternConfig defines a named regex pattern for redaction.
@@ -1031,8 +1035,8 @@ type ServerConfig struct {
 type ProviderConfig struct {
 	AllowAmbientGoogleAuth bool   `yaml:"-" json:"-"`
 	BaseURL                string `yaml:"base_url" json:"base_url"`
-	APIKey    string `yaml:"api_key" json:"-"`
-	APIFormat string `yaml:"api_format" json:"api_format"`
+	APIKey                 string `yaml:"api_key" json:"-"`
+	APIFormat              string `yaml:"api_format" json:"api_format"`
 
 	// APIPathPrefix is the version segment placed between base_url and each
 	// endpoint — "/v1" unless the provider says otherwise. Set it to "" for an

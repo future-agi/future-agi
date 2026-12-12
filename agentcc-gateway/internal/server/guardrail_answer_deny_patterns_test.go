@@ -48,7 +48,7 @@ func TestDenyPatternsReadARefusal(t *testing.T) {
 			s.upstream = nil
 			g := newPostBlockGateway(t, s)
 			code, body := g.chat(t, stream)
-			if strings.Contains(body, "DROP " + "TABLE") || !strings.Contains(body, "matched deny pattern") ||
+			if strings.Contains(body, "DROP "+"TABLE") || !strings.Contains(body, "matched deny pattern") ||
 				!strings.Contains(body, "exceeds max length") {
 				t.Errorf("want the content refused by both rules: %d %s", code, body)
 			}

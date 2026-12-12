@@ -845,6 +845,7 @@ func (p *Plugin) releaseTrackerHolds(rc *models.RequestContext) {
 
 // ProcessResponse records actual spend against all applicable budgets.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	heldOrgUSD := p.maxOrgHoldAmount(rc)
 	defer p.releaseTrackerHolds(rc)
 	defer p.releaseOrgHolds(rc)
 	p.finishCaps(rc) // no cap state for a platform-funded call: it returns at once
@@ -858,6 +859,21 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 	cost := p.calculateCost(rc)
+	if cost == 0 && !rc.Flags.CacheHit && isUnpricedBillableUsage(rc) {
+		// OME-1479: never silently let unpriced BYOK calls bypass hard budgets at $0.
+		if rc.Metadata == nil {
+			rc.Metadata = map[string]string{}
+		}
+		rc.Metadata["budget_unpriced_warning"] = "true"
+		if heldOrgUSD > 0 {
+			cost = heldOrgUSD
+			slog.Warn("budget: unpriced call debited pre-call reservation against blocking budget",
+				"model", rc.SpendModel(),
+				"org_id", rc.Metadata[tenant.MetadataKeyOrgID],
+				"reserved_usd", heldOrgUSD,
+			)
+		}
+	}
 
 	// Global budget tracking.
 	if p.enabled && p.tracker != nil {
@@ -900,6 +916,19 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// isUnpricedBillableUsage reports whether rc completed a non-cached billable
+// model response whose cost could not be priced (cost_source == "unpriced").
+func isUnpricedBillableUsage(rc *models.RequestContext) bool {
+	if rc == nil || rc.Response == nil || rc.Response.Usage == nil {
+		return false
+	}
+	if rc.Response.Usage.PromptTokens+rc.Response.Usage.CompletionTokens <= 0 {
+		return false
+	}
+	return rc.Metadata["cost_source"] == string(models.CostSourceUnpriced) ||
+		rc.Billing.CostSource == models.CostSourceUnpriced
 }
 
 // orgBudgetPeriod is the period the org level counts over: the org's

@@ -222,6 +222,7 @@ type fakeRedisClient struct {
 	redis.UniversalClient
 	mu     sync.Mutex
 	hashes map[string]map[string]string
+	sets   map[string]map[string]struct{}
 	kv     map[string]fakeKVEntry
 	zsets  map[string]map[string]float64
 }
@@ -234,9 +235,53 @@ type fakeKVEntry struct {
 func newFakeRedisClient() *fakeRedisClient {
 	return &fakeRedisClient{
 		hashes: make(map[string]map[string]string),
+		sets:   make(map[string]map[string]struct{}),
 		kv:     make(map[string]fakeKVEntry),
 		zsets:  make(map[string]map[string]float64),
 	}
+}
+
+func (f *fakeRedisClient) HLen(ctx context.Context, key string) *redis.IntCmd {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return redis.NewIntResult(int64(len(f.hashes[key])), nil)
+}
+
+func (f *fakeRedisClient) SAdd(ctx context.Context, key string, members ...interface{}) *redis.IntCmd {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sets[key] == nil {
+		f.sets[key] = make(map[string]struct{})
+	}
+	var added int64
+	for _, m := range members {
+		s := stringVal(m)
+		if _, ok := f.sets[key][s]; !ok {
+			f.sets[key][s] = struct{}{}
+			added++
+		}
+	}
+	return redis.NewIntResult(added, nil)
+}
+
+func (f *fakeRedisClient) SRem(ctx context.Context, key string, members ...interface{}) *redis.IntCmd {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var removed int64
+	for _, m := range members {
+		s := stringVal(m)
+		if _, ok := f.sets[key][s]; ok {
+			delete(f.sets[key], s)
+			removed++
+		}
+	}
+	return redis.NewIntResult(removed, nil)
+}
+
+func (f *fakeRedisClient) SCard(ctx context.Context, key string) *redis.IntCmd {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return redis.NewIntResult(int64(len(f.sets[key])), nil)
 }
 
 func (f *fakeRedisClient) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
@@ -440,6 +485,22 @@ func (p *fakeRedisPipeliner) Set(ctx context.Context, key string, value interfac
 
 func (p *fakeRedisPipeliner) ZAdd(ctx context.Context, key string, members ...redis.Z) *redis.IntCmd {
 	return p.f.ZAdd(ctx, key, members...)
+}
+
+func (p *fakeRedisPipeliner) HSet(ctx context.Context, key string, values ...interface{}) *redis.IntCmd {
+	return p.f.HSet(ctx, key, values...)
+}
+
+func (p *fakeRedisPipeliner) HDel(ctx context.Context, key string, fields ...string) *redis.IntCmd {
+	return p.f.HDel(ctx, key, fields...)
+}
+
+func (p *fakeRedisPipeliner) SAdd(ctx context.Context, key string, members ...interface{}) *redis.IntCmd {
+	return p.f.SAdd(ctx, key, members...)
+}
+
+func (p *fakeRedisPipeliner) SRem(ctx context.Context, key string, members ...interface{}) *redis.IntCmd {
+	return p.f.SRem(ctx, key, members...)
 }
 
 func (f *fakeRedisClient) TxPipelined(ctx context.Context, fn func(redis.Pipeliner) error) ([]redis.Cmder, error) {

@@ -68,6 +68,21 @@ func (r *orgBudgetReservation) Release() {
 	})
 }
 
+func (p *Plugin) maxOrgHoldAmount(rc *models.RequestContext) float64 {
+	if v, ok := p.orgHolds.Load(rc); ok {
+		if res, ok := v.(*orgBudgetReservation); ok && res != nil {
+			var maxAmt float64
+			for _, h := range res.holds {
+				if h.amount > maxAmt {
+					maxAmt = h.amount
+				}
+			}
+			return maxAmt
+		}
+	}
+	return 0
+}
+
 func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 	if v, ok := p.orgHolds.LoadAndDelete(rc); ok {
 		if res, ok := v.(*orgBudgetReservation); ok {

@@ -29,13 +29,13 @@ const (
 
 // ModelInfo contains all metadata for a single model.
 type ModelInfo struct {
-	ID              string          `json:"id"`
-	Provider        string          `json:"provider"`
-	Mode            ModelMode       `json:"mode"`
-	MaxInputTokens  int             `json:"max_input_tokens"`
-	MaxOutputTokens int             `json:"max_output_tokens"`
-	Pricing         PricingInfo     `json:"pricing"`
-	Capabilities    CapabilityFlags `json:"capabilities"`
+	ID                string          `json:"id"`
+	Provider          string          `json:"provider"`
+	Mode              ModelMode       `json:"mode"`
+	MaxInputTokens    int             `json:"max_input_tokens"`
+	MaxOutputTokens   int             `json:"max_output_tokens"`
+	Pricing           PricingInfo     `json:"pricing"`
+	Capabilities      CapabilityFlags `json:"capabilities"`
 	DeprecationDate   string          `json:"deprecation_date,omitempty"`
 	Regions           []string        `json:"regions,omitempty"`
 	FallbackProviders []string        `json:"fallback_providers,omitempty"`

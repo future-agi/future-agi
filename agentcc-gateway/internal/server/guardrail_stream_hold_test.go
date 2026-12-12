@@ -200,7 +200,7 @@ var heldChecks = []struct {
 func assertNoAnswerReachedTheClient(t *testing.T, body string) {
 	t.Helper()
 	for i, f := range sseFrames(body) {
-		if strings.Contains(f.data, "DROP " + "TABLE") {
+		if strings.Contains(f.data, "DROP "+"TABLE") {
 			t.Errorf("frame %d (event %q) carries the blocked statement: %s", i, f.event, f.data)
 		}
 	}
@@ -602,7 +602,7 @@ func TestStreamHold_AnswerTheChecksCannotReadWholeIsRefused(t *testing.T) {
 				if code != http.StatusOK {
 					t.Fatalf("status %d, want the stream's 200; body %.2000s", code, body)
 				}
-				if strings.Contains(body, "DROP " + "TABLE") || len(body) > 64<<10 {
+				if strings.Contains(body, "DROP "+"TABLE") || len(body) > 64<<10 {
 					t.Fatalf("the client got %d bytes of an answer the checks did not read whole; head %.500s", len(body), body)
 				}
 				assertEndsWithTheGuardrailErrorOnly(t, tc.rt, body, "answer_unavailable", leakageCheck)

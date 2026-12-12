@@ -42,13 +42,13 @@ import (
 // whose per-model budget is spent); Z is a model it may use.
 
 const (
-	o1057X       = "o1057-model-x"
-	o1057Y       = "o1057-model-y"
-	o1057Z       = "o1057-model-z"
-	o1057PX      = "o1057-px"
-	o1057PY      = "o1057-py"
-	o1057PZ      = "o1057-pz"
-	o1057PX2     = "o1057-px2" // a second provider of X on X's host: gateway failover
+	o1057X         = "o1057-model-x"
+	o1057Y         = "o1057-model-y"
+	o1057Z         = "o1057-model-z"
+	o1057PX        = "o1057-px"
+	o1057PY        = "o1057-py"
+	o1057PZ        = "o1057-pz"
+	o1057PX2       = "o1057-px2" // a second provider of X on X's host: gateway failover
 	cfO1057Org     = "org-o1057"
 	cfO1057CostUSD = 0.005 // 1,000 input and 1,000 output tokens at $2/M and $3/M.
 )

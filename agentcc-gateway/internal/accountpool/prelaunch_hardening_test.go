@@ -43,9 +43,9 @@ func TestFileStoreUpdateDoesNotResurrectDeletedAccount(t *testing.T) {
 }
 
 // TestOAuthRefreshLatestReReadsStoreAndDetachesContext verifies P1 #2:
-// 1) A second caller that enters EnsureFreshTokenLatest after fresh tokens were persisted
-//    does NOT re-send the already-rotated refresh token to the upstream token endpoint.
-// 2) A cancelled caller context does NOT abort persisting rotated refresh tokens.
+//  1. A second caller that enters EnsureFreshTokenLatest after fresh tokens were persisted
+//     does NOT re-send the already-rotated refresh token to the upstream token endpoint.
+//  2. A cancelled caller context does NOT abort persisting rotated refresh tokens.
 func TestOAuthRefreshLatestReReadsStoreAndDetachesContext(t *testing.T) {
 	allowInsecureLoopbackForTest.Store(true)
 	t.Cleanup(func() { allowInsecureLoopbackForTest.Store(false) })

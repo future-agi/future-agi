@@ -72,9 +72,12 @@ func startReadinessGateway(t *testing.T, cfg string) *readinessGateway {
 	})
 	g.url = fmt.Sprintf("http://127.0.0.1:%d", port)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if resp, err := http.Get(g.url + "/healthz"); err == nil {
+		if resp, err := http.Get(g.url + "/readyz"); err == nil {
+			b, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			return g
+			if resp.StatusCode == http.StatusOK || !strings.Contains(string(b), "connector_catalog_loading") {
+				return g
+			}
 		}
 		select {
 		case <-exited:

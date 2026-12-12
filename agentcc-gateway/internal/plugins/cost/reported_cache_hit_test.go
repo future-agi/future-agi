@@ -28,8 +28,12 @@ func TestReportedCost_NotReadOnCacheHits(t *testing.T) {
 
 				reportedPlugin(reportedTestDB(nil), nil, nil, "openrouter").ProcessResponse(context.Background(), rc)
 
-				if got, want := rc.Metadata["cost"], catalogueCost(1000, 100); got != want {
-					t.Errorf("cost = %q, want the catalogue price %q", got, want)
+				wantCost := catalogueCost(1000, 100)
+				if status == "hit_exact" || status == "hit_conditional" {
+					wantCost = "0.000000"
+				}
+				if got := rc.Metadata["cost"]; got != wantCost {
+					t.Errorf("cost = %q, want %q", got, wantCost)
 				}
 				if got := rc.Metadata["cost_source"]; got == CostSourceProviderReported {
 					t.Errorf("cost_source = %q on a cache hit", got)

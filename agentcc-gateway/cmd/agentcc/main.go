@@ -408,6 +408,15 @@ func main() {
 	costPlugin.SetManagedMarkup(cfg.Managed.MarkupPercent)
 	plugins = append(plugins, costPlugin)
 
+	// OME-1643: Open the HTTP listener before runWiring loads the connector
+	// catalog so clients receive 503 + Retry-After instead of connection resets
+	// while the catalog initializes.
+	earlyHTTP, err := server.StartEarlyHTTPListener(cfg)
+	if err != nil {
+		slog.Error("failed to open early HTTP listener", "error", err)
+		os.Exit(1)
+	}
+
 	// Per-concern wiring (wiring_<concern>.go), in wiringOrder. Each init may
 	// add the pipeline plugins it owns and register work for once the server
 	// is built.
@@ -423,6 +432,7 @@ func main() {
 	}
 	wiring.seedInjected(modelDBGetter)
 	if err := runWiring(wiring, wiringOrder); err != nil {
+		_ = earlyHTTP.Close()
 		slog.Error("failed to wire the gateway", "error", err)
 		os.Exit(1)
 	}
@@ -538,6 +548,7 @@ func main() {
 	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient)
+	srv.SetEarlyHTTPListener(earlyHTTP)
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,
 		// /-/health and the metrics, and the operator's re-seed (OME-1159).
@@ -595,6 +606,7 @@ func main() {
 	// The wiring that needs the running server, in wiringOrder.
 	wiring.engine, wiring.server, wiring.handlers, wiring.ctx = engine, srv, srv.Handlers(), syncCtxBg
 	if err := wiring.startServerWiring(); err != nil {
+		_ = earlyHTTP.Close()
 		slog.Error("failed to wire the gateway", "error", err)
 		os.Exit(1)
 	}

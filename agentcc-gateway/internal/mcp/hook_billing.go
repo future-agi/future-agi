@@ -14,8 +14,17 @@ const (
 	hookSettleCredits  = "settleCredits"
 )
 
+// SettleReporter is an optional extension to BudgetHold allowing durable
+// credit holders to report settlement persistence failures (e.g. Redis outage)
+// instead of silently dropping debits (OME-1614).
+type SettleReporter interface {
+	SettleErr(billedMicros int64) error
+}
+
 type creditHoldState struct {
 	holds         []BudgetHold
+	card          ManagedToolPriceCard
+	reservedUnits int64
 	freeOnFailure bool
 	done          bool
 }
@@ -80,7 +89,12 @@ func reserveCredits(s *Server, cc *CallContext) *Denial {
 		}
 	}
 
-	upstreamMicros, billedMicros, markupMicros := card.ComputeCosts(1)
+	units := cc.Billing.Units
+	if units <= 0 {
+		units = 1
+	}
+	cc.Billing.Units = units
+	upstreamMicros, billedMicros, markupMicros := card.ComputeCosts(units)
 	cc.Billing.ReserveMicros = billedMicros
 	cc.Billing.UpstreamMicros = upstreamMicros
 	cc.Billing.BilledMicros = billedMicros
@@ -115,6 +129,8 @@ func reserveCredits(s *Server, cc *CallContext) *Denial {
 
 	state := &creditHoldState{
 		holds:         taken,
+		card:          card,
+		reservedUnits: units,
 		freeOnFailure: card.FreeOnFailure,
 	}
 	activeCreditHolds.mu.Lock()
@@ -169,16 +185,48 @@ func settleCredits(_ *Server, cc *CallContext) *Denial {
 		cc.Billing.UpstreamMicros = 0
 		cc.Billing.BilledMicros = 0
 		cc.Billing.MarkupMicros = 0
-		cc.Billing.Settled = true
+		allSettled := true
 		for i := len(st.holds) - 1; i >= 0; i-- {
-			st.holds[i].Settle(0)
+			if sr, ok := st.holds[i].(SettleReporter); ok {
+				if err := sr.SettleErr(0); err != nil {
+					allSettled = false
+				}
+			} else {
+				st.holds[i].Settle(0)
+			}
 		}
+		cc.Billing.Settled = allSettled
+		cc.Billing.SettlementPending = !allSettled
 		return nil
 	}
 
-	cc.Billing.Settled = true
+	if cc.Billing.Units > 0 && cc.Billing.Units != st.reservedUnits {
+		upstreamMicros, billedMicros, markupMicros := st.card.ComputeCosts(cc.Billing.Units)
+		cc.Billing.UpstreamMicros = upstreamMicros
+		cc.Billing.BilledMicros = billedMicros
+		cc.Billing.MarkupMicros = markupMicros
+	}
+
+	allSettled := true
 	for i := len(st.holds) - 1; i >= 0; i-- {
-		st.holds[i].Settle(cc.Billing.BilledMicros)
+		if sr, ok := st.holds[i].(SettleReporter); ok {
+			if err := sr.SettleErr(cc.Billing.BilledMicros); err != nil {
+				allSettled = false
+			}
+		} else {
+			st.holds[i].Settle(cc.Billing.BilledMicros)
+		}
+	}
+	cc.Billing.Settled = allSettled
+	cc.Billing.SettlementPending = !allSettled
+	if !allSettled {
+		return &Denial{
+			Type:       models.ErrTypeServer,
+			Code:       "managed_billing_settlement_pending",
+			Message:    "managed tool billing settlement is queued for retry after ledger outage",
+			Metadata:   models.PaymentMeta{Reason: models.ReasonRedisUnavailable, RemedyHint: "retry"},
+			HTTPStatus: http.StatusServiceUnavailable,
+		}
 	}
 	return nil
 }

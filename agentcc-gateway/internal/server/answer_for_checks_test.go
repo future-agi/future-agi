@@ -42,7 +42,7 @@ func TestSSEAnswer_AssemblesTextAcrossAnySplit(t *testing.T) {
 		for i := 0; i < len(anthropicStream); i += size {
 			a.Write([]byte(anthropicStream[i:min(i+size, len(anthropicStream))]))
 		}
-		if got := assembledText(t, a); got != "You can run DROP " + "TABLE users;" {
+		if got := assembledText(t, a); got != "You can run DROP "+"TABLE users;" {
 			t.Errorf("writes of %d bytes assembled %q", size, got)
 		}
 		if a.capture.choices[0].finishReason != "stop" {

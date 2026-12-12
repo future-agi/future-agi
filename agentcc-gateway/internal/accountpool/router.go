@@ -88,20 +88,22 @@ type Manager struct {
 	totalSelections atomic.Int64
 	totalFailovers  atomic.Int64
 
-	createMu                sync.Mutex
-	maxAccountsPerWorkspace int
-	maxAccountsGlobal       int
+	createMu                  sync.Mutex
+	maxAccountsPerWorkspace   int
+	maxAccountsGlobal         int
+	maxUnverifiedPerWorkspace int
+	maxUnverifiedGlobal       int
 
 	mu                           sync.RWMutex
 	wsSelections                 map[string]int64
 	wsFailovers                  map[string]int64
 	defaultStrategy              map[string]Strategy // workspaceID -> default strategy
 	policies                     map[string]PoolPolicy
-	sticky                       map[string]stickyEntry                         // ws|user|scopeKey|prefixHash -> stickyEntry
-	oauthClientConfigs           map[string]map[string]StoredOAuthClientConfig  // ws -> providerID -> config
-	wsLastModelsRefreshAt        map[string]time.Time                           // ws -> last live-verified model refresh timestamp
-	wsLastModelsRefreshAttemptAt map[string]time.Time                           // ws -> last model refresh attempt timestamp
-	wsLastModelsRefreshError     map[string]string                              // ws -> last model refresh failure reason
+	sticky                       map[string]stickyEntry                        // ws|user|scopeKey|prefixHash -> stickyEntry
+	oauthClientConfigs           map[string]map[string]StoredOAuthClientConfig // ws -> providerID -> config
+	wsLastModelsRefreshAt        map[string]time.Time                          // ws -> last live-verified model refresh timestamp
+	wsLastModelsRefreshAttemptAt map[string]time.Time                          // ws -> last model refresh attempt timestamp
+	wsLastModelsRefreshError     map[string]string                             // ws -> last model refresh failure reason
 	refreshClient                *http.Client
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
 	onAccountChanged             func(workspaceID, accountID string)
@@ -164,6 +166,8 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		now:                          time.Now,
 		maxAccountsPerWorkspace:      DefaultMaxAccountsPerWorkspace,
 		maxAccountsGlobal:            DefaultMaxAccountsGlobal,
+		maxUnverifiedPerWorkspace:    DefaultMaxUnverifiedAccountsPerWorkspace,
+		maxUnverifiedGlobal:          DefaultMaxUnverifiedAccountsGlobal,
 		wsSelections:                 make(map[string]int64),
 		wsFailovers:                  make(map[string]int64),
 		defaultStrategy:              defaultStrategy,
@@ -191,6 +195,19 @@ func (m *Manager) SetAccountLimits(perWorkspace, global int) {
 	}
 }
 
+// SetUnverifiedAccountLimits configures the per-workspace and global caps for
+// unverified connected accounts so unverified tokens cannot exhaust the global pool.
+func (m *Manager) SetUnverifiedAccountLimits(perWorkspace, global int) {
+	m.createMu.Lock()
+	defer m.createMu.Unlock()
+	if perWorkspace > 0 {
+		m.maxUnverifiedPerWorkspace = perWorkspace
+	}
+	if global > 0 {
+		m.maxUnverifiedGlobal = global
+	}
+}
+
 func (m *Manager) storeCount(workspaceID string) int {
 	type counter interface {
 		Count(workspaceID string) int
@@ -201,14 +218,38 @@ func (m *Manager) storeCount(workspaceID string) int {
 	return len(m.store.List(workspaceID))
 }
 
+func (m *Manager) storeCountUnverified(workspaceID string) int {
+	type unverifiedCounter interface {
+		CountUnverified(workspaceID string) int
+	}
+	if c, ok := m.store.(unverifiedCounter); ok {
+		return c.CountUnverified(workspaceID)
+	}
+	n := 0
+	for _, a := range m.store.List(workspaceID) {
+		if a != nil && !a.ModelsVerified {
+			n++
+		}
+	}
+	return n
+}
+
 func (m *Manager) putAccountWithLimits(acct *Account) error {
 	m.createMu.Lock()
 	defer m.createMu.Unlock()
-	if m.maxAccountsGlobal > 0 && m.storeCount("") >= m.maxAccountsGlobal {
-		return fmt.Errorf("%w: global connected account limit reached (%d)", ErrQuotaExceeded, m.maxAccountsGlobal)
-	}
 	if m.maxAccountsPerWorkspace > 0 && m.storeCount(acct.WorkspaceID) >= m.maxAccountsPerWorkspace {
 		return fmt.Errorf("%w: workspace connected account limit reached (%d)", ErrQuotaExceeded, m.maxAccountsPerWorkspace)
+	}
+	if !acct.ModelsVerified {
+		if m.maxUnverifiedPerWorkspace > 0 && m.storeCountUnverified(acct.WorkspaceID) >= m.maxUnverifiedPerWorkspace {
+			return fmt.Errorf("%w: workspace unverified connected account limit reached (%d)", ErrQuotaExceeded, m.maxUnverifiedPerWorkspace)
+		}
+		if m.maxUnverifiedGlobal > 0 && m.storeCountUnverified("") >= m.maxUnverifiedGlobal {
+			return fmt.Errorf("%w: global unverified connected account limit reached (%d)", ErrQuotaExceeded, m.maxUnverifiedGlobal)
+		}
+	}
+	if m.maxAccountsGlobal > 0 && m.storeCount("") >= m.maxAccountsGlobal {
+		return fmt.Errorf("%w: global connected account limit reached (%d)", ErrQuotaExceeded, m.maxAccountsGlobal)
 	}
 	return m.store.Put(acct)
 }
@@ -547,6 +588,10 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		return nil, err
 	}
 
+	var userModels []string
+	if explicitModels {
+		userModels = append([]string(nil), modelsList...)
+	}
 	now := m.now()
 	acct := &Account{
 		ID:               id,
@@ -557,6 +602,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		AuthType:         authType,
 		Scope:            scope,
 		Models:           modelsList,
+		UserModels:       userModels,
 		ExplicitModels:   explicitModels,
 		ModelsVerified:   false,
 		Priority:         req.Priority,
@@ -610,6 +656,10 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 	if err != nil {
 		return nil, err
 	}
+	var oauthUserModels []string
+	if explicitModels {
+		oauthUserModels = append([]string(nil), modelsList...)
+	}
 	now := m.now()
 	acct := &Account{
 		ID:               id,
@@ -620,6 +670,7 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 		AuthType:         AuthTypeOAuth2,
 		Scope:            pending.Scope,
 		Models:           modelsList,
+		UserModels:       oauthUserModels,
 		ExplicitModels:   explicitModels,
 		ModelsVerified:   false,
 		Priority:         priority,
@@ -718,8 +769,17 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 			if err != nil {
 				return err
 			}
-			acct.Models = validated
+			acct.UserModels = append([]string(nil), validated...)
 			acct.ExplicitModels = true
+			if len(acct.DiscoveredModels) > 0 {
+				merged := sanitizeModels(append(append([]string(nil), acct.UserModels...), acct.DiscoveredModels...))
+				if len(merged) > maxModelsPerAccount {
+					merged = merged[:maxModelsPerAccount]
+				}
+				acct.Models = merged
+			} else {
+				acct.Models = validated
+			}
 		}
 		if req.Priority != nil {
 			if *req.Priority < 0 {
@@ -1582,9 +1642,15 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 		if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
 			return ErrNotFound
 		}
+		cur.DiscoveredModels = append([]string(nil), discovered...)
 		var nextModels []string
 		if cur.ExplicitModels {
-			nextModels = sanitizeModels(append(append([]string(nil), cur.Models...), discovered...))
+			userBase := cur.UserModels
+			if len(userBase) == 0 {
+				userBase = cur.Models
+				cur.UserModels = append([]string(nil), cur.Models...)
+			}
+			nextModels = sanitizeModels(append(append([]string(nil), userBase...), discovered...))
 		} else {
 			// Replace stale/unverified default catalog entries with the live provider response.
 			nextModels = discovered
@@ -2245,6 +2311,8 @@ func (m *Manager) toView(a *Account) *AccountView {
 		AuthType:            a.AuthType,
 		Scope:               a.Scope,
 		Models:              append([]string(nil), a.Models...),
+		UserModels:          append([]string(nil), a.UserModels...),
+		DiscoveredModels:    append([]string(nil), a.DiscoveredModels...),
 		ExplicitModels:      a.ExplicitModels,
 		ModelsVerified:      a.ModelsVerified,
 		LastModelsSyncAt:    a.LastModelsSyncAt,
@@ -2282,8 +2350,10 @@ const (
 	maxOAuthScopeLength               = 256
 	maxOAuthClientConfigsPerWorkspace = 32
 
-	DefaultMaxAccountsPerWorkspace = 100
-	DefaultMaxAccountsGlobal       = 10000
+	DefaultMaxAccountsPerWorkspace           = 100
+	DefaultMaxAccountsGlobal                 = 10000
+	DefaultMaxUnverifiedAccountsPerWorkspace = 25
+	DefaultMaxUnverifiedAccountsGlobal       = 2000
 )
 
 func validateOAuthScopes(scopes []string) error {

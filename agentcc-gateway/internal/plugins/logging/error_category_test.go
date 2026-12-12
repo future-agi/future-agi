@@ -59,6 +59,10 @@ func TestErrorCategoryInRequestLogFormats(t *testing.T) {
 		{"success", nil, ""},
 		{"invalid_request", &models.APIError{Status: http.StatusBadRequest, Type: models.ErrTypeInvalidRequest, Code: "invalid_request"}, ""},
 		{"unrelated_429", gatewayRefusal("quota_exceeded"), ""},
+		// OME-1804: model/policy refusals must NOT be categorized as provider outages.
+		{"model_banned_403", &models.APIError{Status: http.StatusForbidden, ProviderStatus: http.StatusForbidden, Type: models.ErrTypeUpstream, Code: "provider_403", Message: "Model openai/banned is banned for this region"}, ""},
+		{"provider_model_not_permitted", &models.APIError{Status: http.StatusForbidden, ProviderStatus: http.StatusForbidden, Type: models.ErrTypeUpstream, Code: "provider_model_not_permitted", Message: "model not permitted"}, ""},
+		{"content_policy_400", &models.APIError{Status: http.StatusBadRequest, ProviderStatus: http.StatusBadRequest, Type: models.ErrTypeInvalidRequest, Code: "content_policy_violation", Message: "blocked by safety filter"}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

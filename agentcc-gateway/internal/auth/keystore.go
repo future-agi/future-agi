@@ -795,6 +795,7 @@ type SyncedKey struct {
 	Models    []string
 	Providers []string
 	Metadata  map[string]string
+	CreatedAt *time.Time
 	ExpiresAt *time.Time
 }
 
@@ -821,6 +822,16 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 	if k.KeyPrefix != nil {
 		key.KeyPrefix = *k.KeyPrefix
 	}
+	if k.CreatedAt != nil && strings.TrimSpace(*k.CreatedAt) != "" {
+		t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*k.CreatedAt))
+		if err != nil {
+			t, err = time.Parse(time.RFC3339, strings.TrimSpace(*k.CreatedAt))
+			if err != nil {
+				return SyncedKey{}, fmt.Errorf("created_at: %w", err)
+			}
+		}
+		key.CreatedAt = &t
+	}
 	if k.ExpiresAt != nil {
 		t, err := time.Parse(time.RFC3339, *k.ExpiresAt)
 		if err != nil {
@@ -842,6 +853,11 @@ func isSHA256Hex(s string) bool {
 // syncedKeyToAPIKey is the single construction site for both sync paths, so a
 // field can't be wired into one and missed in the other.
 func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
+	now := time.Now()
+	createdAt := now
+	if sk.CreatedAt != nil && !sk.CreatedAt.IsZero() {
+		createdAt = *sk.CreatedAt
+	}
 	return &APIKey{
 		ID:               id,
 		KeyHash:          sk.KeyHash,
@@ -855,8 +871,8 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 		AllowedProviders: sk.Providers,
 		Metadata:         withoutNotPlatformSetMetadata(sk.Metadata),
 		ExpiresAt:        sk.ExpiresAt,
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
+		CreatedAt:        createdAt,
+		UpdatedAt:        now,
 	}
 }
 
@@ -978,12 +994,17 @@ func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states .
 	}
 
 	// Remove all previously synced keys (not from config), except keys made
-	// here that the set may predate, remembering which of them were revoked.
+	// here that the set may predate, remembering which of them were revoked
+	// and their original CreatedAt so re-syncs never reset creation time.
 	// Revoke ends a key's grace window, so a kept key is never a revoked one.
 	revoked := make(map[string]bool)
+	prevCreatedAt := make(map[string]time.Time)
 	for hash, key := range ks.byHash {
 		if key.Source != "sync" {
 			continue
+		}
+		if !key.CreatedAt.IsZero() {
+			prevCreatedAt[hash] = key.CreatedAt
 		}
 		if !key.mintedAt.IsZero() && !listedHash[hash] && !listedID[key.ID] {
 			age := fetchedAt.Sub(key.mintedAt)
@@ -1028,6 +1049,9 @@ func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states .
 		}
 
 		key := syncedKeyToAPIKey(sk, id)
+		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
+			key.CreatedAt = prevCreatedAt[sk.KeyHash]
+		}
 		if revoked[sk.KeyHash] || ks.blockedHashes[sk.KeyHash] {
 			key.Status = "revoked"
 		}

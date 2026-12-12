@@ -1291,6 +1291,7 @@ type SyncedKey struct {
 	Models    []string          `json:"models,omitempty"`
 	Providers []string          `json:"providers,omitempty"`
 	Metadata  map[string]string `json:"metadata,omitempty"`
+	CreatedAt *string           `json:"created_at,omitempty"`
 	ExpiresAt *string           `json:"expires_at,omitempty"`
 }
 

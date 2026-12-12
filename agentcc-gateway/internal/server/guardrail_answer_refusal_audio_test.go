@@ -129,7 +129,7 @@ func TestOutputChecksReadRefusalAndTranscript(t *testing.T) {
 					}
 					return
 				}
-				if strings.Contains(body, "DROP " + "TABLE") || strings.Contains(body, "SGVsbG8=") {
+				if strings.Contains(body, "DROP "+"TABLE") || strings.Contains(body, "SGVsbG8=") {
 					t.Errorf("the refused answer was served: status %d, body %s", code, body)
 				}
 				if stream {

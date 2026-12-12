@@ -170,8 +170,9 @@ func (hm *HealthMonitor) RecordSuccess(providerID string) {
 }
 
 // RecordError records a failed request for a provider.
+// Model/policy refusals are not upstream provider outages and are excluded.
 func (hm *HealthMonitor) RecordError(providerID string, err error) {
-	if hm == nil {
+	if hm == nil || IsModelOrPolicyRefusal(err) {
 		return
 	}
 	s := hm.getOrCreate(providerID)

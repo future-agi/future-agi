@@ -231,7 +231,7 @@ func TestFleet100AgentMultiRepoBenchmark(t *testing.T) {
 			defer wg.Done()
 			baseOffset := agentIdx * lookupsPerAgent
 			for i := 0; i < lookupsPerAgent; i++ {
-				turnIdx := (i % turnsPerAgent)*numAgents + agentIdx
+				turnIdx := (i%turnsPerAgent)*numAgents + agentIdx
 				req := schedule[turnIdx]
 				start := time.Now()
 				res := liveMesh.SelectWarmReplica(req.tenantID, req.blocks, nil)

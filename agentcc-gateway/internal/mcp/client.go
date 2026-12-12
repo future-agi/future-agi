@@ -384,9 +384,19 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]inte
 		}, nil
 	}
 
+	selected, err := contentpolicy.SelectResult(resp.Result, contentpolicy.ByteLimit(c.CallSettings().MaxResultBytes, 0))
+	if err != nil {
+		return nil, contentTransportError(err)
+	}
 	var result ToolCallResult
 	if err := json.Unmarshal(resp.Result, &result); err != nil {
 		return nil, fmt.Errorf("decode tools/call result: %w", err)
+	}
+	result.Content = nil
+	if rawContent, ok := selected["content"]; ok {
+		if err := json.Unmarshal(rawContent, &result.Content); err != nil {
+			return nil, fmt.Errorf("decode tools/call content: %w", err)
+		}
 	}
 	return &result, nil
 }
@@ -405,9 +415,19 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*ReadResourceRes
 	if resp.Error != nil {
 		return nil, fmt.Errorf("resources/read: %s", resp.Error.Message)
 	}
+	selected, err := contentpolicy.SelectResult(resp.Result, contentpolicy.ByteLimit(c.CallSettings().MaxResultBytes, 0))
+	if err != nil {
+		return nil, contentTransportError(err)
+	}
 	var result ReadResourceResult
 	if err := json.Unmarshal(resp.Result, &result); err != nil {
 		return nil, fmt.Errorf("decode resources/read: %w", err)
+	}
+	result.Contents = nil
+	if rawContents, ok := selected["contents"]; ok {
+		if err := json.Unmarshal(rawContents, &result.Contents); err != nil {
+			return nil, fmt.Errorf("decode resources/read contents: %w", err)
+		}
 	}
 	return &result, nil
 }
@@ -426,9 +446,19 @@ func (c *Client) GetPrompt(ctx context.Context, name string, arguments map[strin
 	if resp.Error != nil {
 		return nil, fmt.Errorf("prompts/get: %s", resp.Error.Message)
 	}
+	selected, err := contentpolicy.SelectResult(resp.Result, contentpolicy.ByteLimit(c.CallSettings().MaxResultBytes, 0))
+	if err != nil {
+		return nil, contentTransportError(err)
+	}
 	var result GetPromptResult
 	if err := json.Unmarshal(resp.Result, &result); err != nil {
 		return nil, fmt.Errorf("decode prompts/get: %w", err)
+	}
+	result.Messages = nil
+	if rawMessages, ok := selected["messages"]; ok {
+		if err := json.Unmarshal(rawMessages, &result.Messages); err != nil {
+			return nil, fmt.Errorf("decode prompts/get messages: %w", err)
+		}
 	}
 	return &result, nil
 }
@@ -925,7 +955,7 @@ func (c *Client) send(ctx context.Context, t Transport, msg *Message, opts sendO
 	}
 	if err == nil && resp != nil {
 		if len(resp.Result) > 0 {
-			if err := contentpolicy.Result(resp.Result, opts.maxBytes); err != nil {
+			if _, err := contentpolicy.SelectResult(resp.Result, opts.maxBytes); err != nil {
 				return nil, contentTransportError(err)
 			}
 		}

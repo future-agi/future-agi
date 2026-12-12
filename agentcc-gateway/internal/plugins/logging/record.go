@@ -15,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/payloads"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 // Whose words a request log's error message is (the log entry's
@@ -54,6 +55,12 @@ func errorSource(rc *models.RequestContext, lastErr error) string {
 // refusal code. Unlike errorSource, the category does not describe who wrote
 // the error message.
 func errorCategory(apiErr *models.APIError, source string) string {
+	// OME-1804: model-level and policy/content refusals (e.g. OpenRouter HTTP 403
+	// "Model ... is banned") are not provider outages and must be excluded from
+	// upstream provider health failure counts.
+	if routing.IsModelOrPolicyRefusal(apiErr) {
+		return ""
+	}
 	if source == errorSourceProvider || apiErr.UpstreamStatus > 0 || apiErr.ProviderStatus > 0 {
 		return "provider"
 	}

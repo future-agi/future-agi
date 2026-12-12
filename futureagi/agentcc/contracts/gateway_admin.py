@@ -1313,6 +1313,7 @@ class SyncedKey(GatewayAdminContractModel):
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
+    created_at: str | None = Field(None, validation_alias=AliasChoices('created_at', 'createdAt'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
 
 

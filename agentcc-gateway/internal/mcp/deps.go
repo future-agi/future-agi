@@ -57,20 +57,20 @@ type Deps struct {
 	CredentialResolver       CredentialResolver                  // [config credential]
 	SharedCredentials        SharedCredentials                   // [none: a shared OAuth server does not connect]
 	ManagedVendorCredentials ManagedVendorCredentials            // [none: platform-managed vendor key servers fail closed]
-	Translator         Translator                          // [decline elicitation]
-	DecorateUpstream   func(cc *CallContext, msg *Message) // [identity]
-	Tracer             Tracer                              // [none]
-	Validator          Validator                           // [today's basic check]
-	Clock              func() time.Time                    // [time.Now]
+	Translator               Translator                          // [decline elicitation]
+	DecorateUpstream         func(cc *CallContext, msg *Message) // [identity]
+	Tracer                   Tracer                              // [none]
+	Validator                Validator                           // [today's basic check]
+	Clock                    func() time.Time                    // [time.Now]
 
 	// Added when the MCP extensions were merged in.
-	RunGuard          RunGuard          // [none]
-	TokenExchanger    TokenExchanger    // [none]
-	ToolPolicy        ToolPolicy        // [allow]
-	FlowControl       FlowControl       // [none]
-	ResultShaper      ResultShaper      // [identity]
-	ToolStats         ToolStatsObserver // [discard]
-	Builtins          *BuiltinRegistry  // [empty]
+	RunGuard          RunGuard               // [none]
+	TokenExchanger    TokenExchanger         // [none]
+	ToolPolicy        ToolPolicy             // [allow]
+	FlowControl       FlowControl            // [none]
+	ResultShaper      ResultShaper           // [identity]
+	ToolStats         ToolStatsObserver      // [discard]
+	Builtins          *BuiltinRegistry       // [empty]
 	VendorCredentials VendorCredentials      // [none] (the credential resolver's vendor_end_user)
 	Memory            Memory                 // [none]
 	Terms             TermsSource            // [none]
@@ -295,39 +295,39 @@ func (s *Server) Deps() *Deps {
 // defaultDeps are the safe defaults: behaviour exactly as before the chain.
 func (s *Server) defaultDeps() *Deps {
 	return &Deps{
-		Events:             models.DiscardEvents,
-		Dialer:             &net.Dialer{},
-		ClientFactory:      DefaultClientFactory,
-		SpendGuard:         noHolds{},
-		KeyLimits:          noHolds{},
-		BearerVerifier:     rejectJWTs{},
-		SessionStore:       newMemorySessionStore(),
-		ManagedServers:     noManagedServers{},
-		Credits:            refuseManaged{},
-		RunBudget:          noHolds{},
-		ToolBudget:         noHolds{},
-		RateLimiter:        noRateLimit{},
-		Pins:               noPins{},
-		Scanner:            guardScanner{s: s},
-		Approvals:          noApprovals{},
+		Events:                   models.DiscardEvents,
+		Dialer:                   &net.Dialer{},
+		ClientFactory:            DefaultClientFactory,
+		SpendGuard:               noHolds{},
+		KeyLimits:                noHolds{},
+		BearerVerifier:           rejectJWTs{},
+		SessionStore:             newMemorySessionStore(),
+		ManagedServers:           noManagedServers{},
+		Credits:                  refuseManaged{},
+		RunBudget:                noHolds{},
+		ToolBudget:               noHolds{},
+		RateLimiter:              noRateLimit{},
+		Pins:                     noPins{},
+		Scanner:                  guardScanner{s: s},
+		Approvals:                noApprovals{},
 		CredentialResolver:       configCredential{},
 		SharedCredentials:        noSharedCredentials{},
 		ManagedVendorCredentials: noManagedVendorCredentials{},
-		Translator:         declineElicitation{},
-		DecorateUpstream:   func(*CallContext, *Message) {},
-		Tracer:             noTracer{},
-		Validator:          basicValidator{},
-		Clock:              time.Now,
-		RunGuard:           noRunGuard{},
-		TokenExchanger:     noTokenExchange{},
-		ToolPolicy:         allowAllTools{},
-		FlowControl:        noFlowControl{},
-		ResultShaper:       identityShaper{},
-		ToolStats:          discardToolStats{},
-		Builtins:           NewBuiltinRegistry(),
-		VendorCredentials:  noVendorCredentials{},
-		Memory:             noMemoryScope{},
-		Terms:              noTerms{},
+		Translator:               declineElicitation{},
+		DecorateUpstream:         func(*CallContext, *Message) {},
+		Tracer:                   noTracer{},
+		Validator:                basicValidator{},
+		Clock:                    time.Now,
+		RunGuard:                 noRunGuard{},
+		TokenExchanger:           noTokenExchange{},
+		ToolPolicy:               allowAllTools{},
+		FlowControl:              noFlowControl{},
+		ResultShaper:             identityShaper{},
+		ToolStats:                discardToolStats{},
+		Builtins:                 NewBuiltinRegistry(),
+		VendorCredentials:        noVendorCredentials{},
+		Memory:                   noMemoryScope{},
+		Terms:                    noTerms{},
 	}
 }
 

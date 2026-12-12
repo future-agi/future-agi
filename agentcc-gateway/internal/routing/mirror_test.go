@@ -42,8 +42,8 @@ func (b *lockedBuffer) String() string {
 
 func TestMirrorRedactsProviderErrorsInLogsAndShadowStore(t *testing.T) {
 	const (
-		rawURLSecret   = "https://user:mirrorpass123@proxy.example.com/v1?api_key=sk-mirror-query-secret-9876543210"
-		rawTokenURL    = "https://api.example.com/v1/chat?access_token=tok-mirror-bearer-secret-abcdef1234567890"
+		rawURLSecret = "https://user:mirrorpass123@proxy.example.com/v1?api_key=sk-mirror-query-secret-9876543210"
+		rawTokenURL  = "https://api.example.com/v1/chat?access_token=tok-mirror-bearer-secret-abcdef1234567890"
 	)
 
 	var logBuf lockedBuffer

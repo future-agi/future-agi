@@ -70,11 +70,22 @@ func (s *Server) serveListeners() error {
 		}
 	}
 	if (s.cfg == nil || s.cfg.Server.HTTPOn()) && s.httpServer != nil {
-		ln, err := net.Listen("tcp", s.httpServer.Addr)
-		if err != nil {
-			return fmt.Errorf("server: listening on %s: %w", s.httpServer.Addr, err)
+		if s.earlyHTTP != nil {
+			s.earlyHTTP.Attach(s.httpServer.Handler)
+			s.httpServer = s.earlyHTTP.srv
+			lns = append(lns, gatewayListener{
+				"http",
+				s.earlyHTTP.ln,
+				func(net.Listener) error { return <-s.earlyHTTP.done },
+				s.earlyHTTP.srv.Close,
+			})
+		} else {
+			ln, err := net.Listen("tcp", s.httpServer.Addr)
+			if err != nil {
+				return fmt.Errorf("server: listening on %s: %w", s.httpServer.Addr, err)
+			}
+			lns = append(lns, gatewayListener{"http", ln, s.httpServer.Serve, s.httpServer.Close})
 		}
-		lns = append(lns, gatewayListener{"http", ln, s.httpServer.Serve, s.httpServer.Close})
 	}
 	if s.httpsServer != nil {
 		ln, err := net.Listen("tcp", s.httpsServer.Addr)
