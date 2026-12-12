@@ -10,6 +10,7 @@ import {
   pollWhileChecking,
   toRun,
   toVersion,
+  toVersionValues,
   useAgentDetail,
   useAgentEnvironments,
   useAgentRuns,
@@ -547,5 +548,29 @@ describe("pollWhileChecking", () => {
       ),
     ).toBe(false);
     expect(pollWhileChecking({ state: {} })).toBe(false);
+  });
+});
+
+describe("toVersionValues", () => {
+  it("reads the groups a version needs one of and the ones it lacks", () => {
+    const values = toVersionValues({
+      names: [{ name: "OPENAI_API_KEY", required: false }],
+      missing_required_names: [],
+      required_choices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+      missing_required_choices: [["A_KEY", "B_KEY"]],
+      made_by_environment: [],
+    });
+
+    expect(values.requiredChoices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect(values.missingRequiredChoices).toEqual([["A_KEY", "B_KEY"]]);
+  });
+
+  it("reads no groups from an older backend", () => {
+    const values = toVersionValues({ names: [], missing_required_names: [] });
+
+    expect(values.requiredChoices).toEqual([]);
+    expect(values.missingRequiredChoices).toEqual([]);
   });
 });

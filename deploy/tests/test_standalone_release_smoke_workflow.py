@@ -74,7 +74,10 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
 
         run_step = job["steps"][1]["run"]
         self.assertIn("cp .env.example .env", run_step)
-        self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
+        self.assertIn(
+            "env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d",
+            run_step,
+        )
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
         self.assertIn("deadline=", run_step)
@@ -84,7 +87,9 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         self.assertIn("docker compose down -v", teardown["run"])
 
     @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
-    def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(self) -> None:
+    def test_standalone_ci_has_nightly_and_release_branch_default_compose_smoke(
+        self,
+    ) -> None:
         wf = _load_workflow("standalone-ci.yml")
         triggers = wf[True]
         self.assertIn("release/**", triggers["push"]["branches"])
@@ -99,7 +104,10 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         self.assertEqual(job["env"]["FUTURE_AGI_TELEMETRY_URL"], "http://127.0.0.1:9")
         run_step = job["steps"][1]["run"]
         self.assertIn("cp .env.example .env", run_step)
-        self.assertIn("env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d", run_step)
+        self.assertIn(
+            "env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d",
+            run_step,
+        )
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
 
@@ -107,7 +115,7 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         statuses = iter([503, 200])
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:  # noqa: N802
+            def do_GET(self) -> None:
                 try:
                     code = next(statuses)
                 except StopIteration:
@@ -149,6 +157,7 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
                 ["bash", "-c", _poll_script(url, timeout_seconds=5)],
                 env=env,
                 capture_output=True,
+                check=False,
                 text=True,
                 timeout=15,
             )
@@ -159,6 +168,7 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
                 ["bash", "-c", _poll_script(url, timeout_seconds=1)],
                 env=env,
                 capture_output=True,
+                check=False,
                 text=True,
                 timeout=15,
             )
