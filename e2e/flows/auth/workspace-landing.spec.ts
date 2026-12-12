@@ -57,13 +57,13 @@ interface CaseReceipt {
 // The existing fixture's two attachments also use its digest-only mode.
 test.use({ scopeEvidence: 'digest', trace: 'off', screenshot: 'off', video: 'off' });
 
-test.describe('AUTH-E2E-018 / J02.L1', () => {
+test.describe('AUTH-E2E-022 / J02.L1', () => {
 // Sessions share the fixed socket, never overlap; retain independent test failures.
 test.describe.configure({ mode: 'default' });
-test('AUTH-E2E-018: workspace landing stays within the current organization and authorized workspaces', {
+test('AUTH-E2E-022: workspace landing stays within the current organization and authorized workspaces', {
   tag: ['@flow', '@workspace-landing'],
   annotation: flowAnnotation({
-    id: 'AUTH-E2E-018', area: 'auth',
+    id: 'AUTH-E2E-022', area: 'auth',
     userGoal: 'Sign in as a multi-workspace SAML member, self-serve owner or invited member and land only in the workspace selected by the current organization access policy',
     steps: [
       'mint two synthetic tenants and seed each deterministic landing case with the existing landing fixture',
@@ -396,7 +396,7 @@ test('AUTH-E2E-018: workspace landing stays within the current organization and 
 // J02-ADOPT-01(b): four independent test identities, not an environment selector.
 for (const scenario of ['invite-link', 'invite-deadline-expired-pending', 'invite-cancelled', 'invite-missing-authority'] as const) {
   // The single @flow catalog entry above owns these subtests, not four new flows.
-  test(`AUTH-E2E-018: ${scenario}`, { tag: ['@workspace-landing'] },
+  test(`AUTH-E2E-022: ${scenario}`, { tag: ['@workspace-landing'] },
     async ({ browser, browserName, scopeActors: scopes, scopeProbe: probe }, testInfo) => {
       test.setTimeout(120_000 + (scenario === 'invite-link' ? 2 : 1) * CASE_BUDGET);
       const rows = await runInvitationCell(scenario, { browser, browserName, scopes, probe, testInfo });

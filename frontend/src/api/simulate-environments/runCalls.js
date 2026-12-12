@@ -194,6 +194,8 @@ export function mapCallRow(row, evalColumns = []) {
     idealOutcome: row?.ideal_outcome ?? null,
     conversationBranch: row?.conversation_branch ?? null,
     persona: row?.persona || row?.customer_name || null,
+    personaAttribution:
+      row?.persona_attribution ?? row?.call_metadata?.persona_attribution ?? null,
     personaDetails: row?.persona_details ?? {
       name: row?.persona || row?.customer_name || null,
       voice: null,

@@ -706,9 +706,10 @@ point there), the CSRF origins, the UI's API URL and
 the URLs are public, `ALLOWED_HOSTS` becomes the API host (plus localhost,
 the in-cluster names and the pod's own IP, which load balancers that
 health-check pods directly send as the Host: an AWS ALB with
-`target-type: ip`, GKE) and `CORS_ALLOWED_ORIGINS` the UI's origin; set
-`config.allowedHosts` or `config.corsAllowedOrigins` to `"*"` for the old
-allow-all behaviour.
+`target-type: ip`, GKE) and `CORS_ALLOWED_ORIGINS` the UI's origin; list any additional
+hostnames in `config.allowedHosts` or browser origins in
+`config.corsAllowedOrigins` explicitly (wildcard `"*"` is refused when a public
+URL, Ingress, or Gateway API route is configured).
 
 ### Gateway API (recommended)
 
@@ -1181,13 +1182,13 @@ From an install made with a git checkout of this chart:
   in-cluster names of the backend and the pod's IP (`$(POD_IP)`, from a new
   `POD_IP` variable, for load balancers that health-check pods by IP). A
   request with any other Host gets `400 Bad Request`: add the other names
-  your clients or proxies use to `config.allowedHosts`, or set it to `"*"`
-  for the old behaviour.
+  your clients or proxies use to `config.allowedHosts` (wildcard `"*"` is
+  refused when a public URL is configured).
 - **`CORS_ALLOWED_ORIGINS` is derived.** With `config.corsAllowedOrigins`
   empty and a public UI URL, only the UI's origin (plus
   `config.extraCsrfOrigins`) may call the API with credentials, not every
-  origin: list other browser origins in `config.corsAllowedOrigins`, or set
-  it to `"*"`.
+  origin: list other browser origins explicitly in `config.corsAllowedOrigins`
+  (wildcard `"*"` is refused when a public URL is configured).
 - The bundled PostgreSQL and Redis restart once, onto images pinned by
   digest (`postgres:16.15-trixie`, `redis:7.4.11-alpine`); their data stays.
   MinIO keeps the same pinned image, but an `objectStorage.bundled.image.tag`

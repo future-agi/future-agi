@@ -152,11 +152,13 @@ def old_server(monkeypatch):
         if url == OLD_SERVER_URL and state.status != 200:
             return httpx.Response(state.status)
         if url == OLD_SERVER_URL:
+            # An answer carries the id of the request it answers.
+            body = json.loads(request.content or b"{}")
             return httpx.Response(
                 200,
                 json={
                     "jsonrpc": "2.0",
-                    "id": 1,
+                    "id": body.get("id"),
                     "result": {"tools": [{"name": SERVER_TOOL}]},
                 },
             )

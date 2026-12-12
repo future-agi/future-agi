@@ -73,6 +73,119 @@ _PUBLIC_BASE_URL_INVALID_MESSAGE = (
     "The configured Simulate callback URL must use HTTPS with a valid hostname. "
     "Ask your workspace administrator to update the deployment configuration."
 )
+_SANDBOX_SDK_MISSING_MESSAGE = (
+    "Hosted Simulate environments require the optional sandbox runtime package "
+    "to be installed on this server. Ask your workspace administrator to install "
+    "the sandbox extra or rebuild with sandbox support."
+)
+_SANDBOX_NOT_CONFIGURED_MESSAGE = (
+    "Hosted Simulate environments require a configured sandbox provider "
+    "(Daytona or E2B) and runtime template. Ask your workspace administrator "
+    "to configure the sandbox provider in deployment settings."
+)
+_SIMULATOR_MODEL_UNCONFIGURED_MESSAGE = (
+    "Hosted Simulate environments require a configured simulator model provider. "
+    "Ask your workspace administrator to configure simulator model credentials "
+    "or an AI Gateway model."
+)
+
+
+def hosted_runner_preflight_blockers() -> list[dict[str, object]]:
+    """Return structured runner prerequisite blockers for hosted Simulate runs
+    and environment builds, using product copy with no raw env var names."""
+    import importlib.util
+
+    blockers: list[dict[str, object]] = []
+    try:
+        _public_base_url(None)
+    except HostedHarnessError as exc:
+        if exc.code in ("public_base_url_missing", "public_base_url_invalid"):
+            blockers.append(
+                {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+                }
+            )
+
+    provider = (
+        str(getattr(settings, "HOSTED_SANDBOX_PROVIDER", "daytona") or "daytona")
+        .strip()
+        .lower()
+    )
+    if provider == "e2b":
+        sdk_installed = importlib.util.find_spec("e2b") is not None
+        configured = bool(
+            str(getattr(settings, "E2B_API_KEY", "") or "").strip()
+            and str(getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or "").strip()
+        )
+    elif provider == "daytona":
+        sdk_installed = importlib.util.find_spec("daytona") is not None
+        configured = bool(
+            str(getattr(settings, "DAYTONA_API_KEY", "") or "").strip()
+            and (
+                str(getattr(settings, "ALK_DAYTONA_SNAPSHOT", "") or "").strip()
+                or str(getattr(settings, "ALK_DAYTONA_DOCKERFILE", "") or "").strip()
+            )
+        )
+    else:
+        sdk_installed = True
+        configured = False
+
+    if not sdk_installed:
+        blockers.append(
+            {
+                "code": "sandbox_sdk_missing",
+                "message": _SANDBOX_SDK_MISSING_MESSAGE,
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            }
+        )
+    elif not configured:
+        blockers.append(
+            {
+                "code": "sandbox_provider_not_configured",
+                "message": _SANDBOX_NOT_CONFIGURED_MESSAGE,
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            }
+        )
+
+    if not _simulator_model_configured():
+        blockers.append(
+            {
+                "code": "simulator_model_not_configured",
+                "message": _SIMULATOR_MODEL_UNCONFIGURED_MESSAGE,
+                "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
+            }
+        )
+
+    return blockers
+
+
+def _simulator_model_configured() -> bool:
+    """Return True when either the platform AI Gateway or direct simulator LLM
+    credentials are configured in settings or the process environment."""
+    import os
+
+    def _val(name: str) -> str:
+        return str(os.environ.get(name) or getattr(settings, name, "") or "").strip()
+
+    gateway_url = _val("ALK_HOSTED_AGENTCC_BASE_URL") or _val("AGENTCC_BASE_URL")
+    gateway_key = _val("AGENTCC_HARNESS_API_KEY") or _val("AGENTCC_INTERNAL_API_KEY")
+    if gateway_url and gateway_key:
+        return True
+
+    direct_keys = (
+        "SIMULATOR_LLM_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "VERTEX_PROJECT",
+        "GOOGLE_CLOUD_PROJECT",
+        "AZURE_OPENAI_API_KEY",
+    )
+    return any(_val(name) for name in direct_keys)
 
 
 def _trusted_self_hosted_https_fallback() -> str:
