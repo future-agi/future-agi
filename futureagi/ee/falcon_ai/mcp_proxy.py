@@ -14,6 +14,13 @@ from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
 
 logger = structlog.get_logger(__name__)
 
+TOKEN_REFRESH_TIMEOUT = "The connector's token refresh timed out."
+
+
+class TokenRefreshTimeout(Exception):
+    """Building the auth headers, which may refresh an OAuth token, did not
+    finish within the total deadline."""
+
 
 class AttemptRefused(Exception):
     """A pre-send check refused an outbound attempt; its text is the answer."""
@@ -28,6 +35,7 @@ class MCPConnectorProxy:
     """
 
     TIMEOUT = 30.0  # seconds per call
+    TOKEN_REFRESH_DEADLINE = 20.0  # seconds, total, for building auth headers
     _request_id = 0
     # Cache: (connector_id, connector_url, credential_hash)
     #     -> (session_id, endpoint_url)
@@ -436,7 +444,7 @@ class MCPConnectorProxy:
         """
         loaded_target = (connector.server_url, connector.transport)
         try:
-            headers = self._build_headers(connector)
+            headers = await self._build_headers_async(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -464,6 +472,9 @@ class MCPConnectorProxy:
             # A token refresh lost to another change: nothing was sent and
             # nothing is saved, the stored state included.
             return {"success": False, "error": CONNECTOR_CHANGED}
+        except TokenRefreshTimeout:
+            logger.warning("mcp_token_refresh_timeout", connector=connector.name)
+            return {"success": False, "error": TOKEN_REFRESH_TIMEOUT}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             from channels.db import database_sync_to_async
@@ -511,7 +522,7 @@ class MCPConnectorProxy:
         and fallbacks included; ``AttemptRefused`` ends the call unsent.
         """
         try:
-            headers = self._build_headers(connector)
+            headers = await self._build_headers_async(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -558,6 +569,19 @@ class MCPConnectorProxy:
                     await asyncio.sleep(1)
         except ConnectorChanged:
             return self._connector_changed_tool_result(connector, tool_name)
+        except TokenRefreshTimeout:
+            logger.warning(
+                "mcp_token_refresh_timeout",
+                connector=connector.name,
+                tool=tool_name,
+            )
+            return {
+                "content": (
+                    f"Error calling {connector.name}.{tool_name}: "
+                    f"{TOKEN_REFRESH_TIMEOUT}"
+                ),
+                "is_error": True,
+            }
         except AttemptRefused as refused:
             return {"content": str(refused), "is_error": True}
         except Exception as e:
@@ -679,6 +703,27 @@ class MCPConnectorProxy:
             ),
             "is_error": True,
         }
+
+    async def _build_headers_async(self, connector):
+        """``_build_headers`` off the event loop, under one total deadline.
+
+        The work runs in its own thread, so a hanging token endpoint stalls
+        no other turn. At the deadline the caller stops waiting, but the
+        thread may still finish the refresh later; it writes only through a
+        conditional save, so it never overwrites a newer change.
+        Raises ``TokenRefreshTimeout`` at the deadline.
+        """
+        from channels.db import database_sync_to_async
+
+        try:
+            return await asyncio.wait_for(
+                database_sync_to_async(self._build_headers, thread_sensitive=False)(
+                    connector
+                ),
+                timeout=self.TOKEN_REFRESH_DEADLINE,
+            )
+        except TimeoutError as e:
+            raise TokenRefreshTimeout(TOKEN_REFRESH_TIMEOUT) from e
 
     def _build_headers(self, connector):
         """Build auth headers for the MCP server.
