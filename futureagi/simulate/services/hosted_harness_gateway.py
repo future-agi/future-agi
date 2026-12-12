@@ -2526,6 +2526,7 @@ class FailureCause(StrEnum):
     CHAT_TARGET_FAILED = "chat_target_failed"
     CHAT_INGRESS_UNSUPPORTED = "chat_ingress_unsupported"
     VOICE_TRANSPORT_UNSUPPORTED = "voice_transport_unsupported"
+    TOOL_NOT_BOUND = "tool_not_bound"
 
 
 # Why a candidate failed real-runtime validation, as the harness names it. The only failure
