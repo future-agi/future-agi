@@ -8,11 +8,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Iterable
 
+import aiohttp
 import structlog
 from livekit.api import (  # type: ignore[attr-defined]
     CreateAgentDispatchRequest,
@@ -73,12 +73,56 @@ async def _call_organization_id(call_id: str) -> str:
     return str(org_id)
 
 
+class _CallTokenLiveKitAPI(LiveKitAPI):
+    """A LiveKit client for requests that may carry a call token. It follows
+    no redirect, so a token is never sent on to another address; with
+    ``private_only``, for a plaintext URL, its connections also resolve
+    through ``PrivateAddressResolver``. It owns its session and closes it."""
+
+    def __init__(
+        self, *, url: str, api_key: str, api_secret: str, private_only: bool
+    ) -> None:
+        from simulate.services.voice_call_tokens import (
+            PrivateAddressResolver,
+            refuse_redirects,
+        )
+
+        connector = (
+            aiohttp.TCPConnector(resolver=PrivateAddressResolver())
+            if private_only
+            else aiohttp.TCPConnector()
+        )
+        session = aiohttp.ClientSession(
+            # The client's own default when it creates its session.
+            timeout=aiohttp.ClientTimeout(total=60),
+            connector=connector,
+            trace_configs=[refuse_redirects()],
+        )
+        super().__init__(
+            url=url, api_key=api_key, api_secret=api_secret, session=session
+        )
+        self._owned_session = session
+
+    async def aclose(self) -> None:
+        try:
+            await super().aclose()
+        finally:
+            await self._owned_session.close()
+
+
 async def _dispatch_call_token(
-    call_id: str, voice_settings: dict[str, Any] | None, workflow_id: str
+    call_id: str,
+    voice_settings: dict[str, Any] | None,
+    workflow_id: str,
+    livekit_url: str,
 ) -> dict[str, str]:
     """The agent worker's credential for this dispatch of the call, as the
-    dispatch metadata entry; empty while per-call tokens are off."""
+    dispatch metadata entry; empty while per-call tokens are off.
+
+    Raises ``InsecureDispatchUrlError`` rather than send the credential in
+    clear text to a public address."""
     from simulate.services.voice_call_tokens import (
+        assert_dispatch_url_safe,
         call_token_ttl,
         call_tokens_enabled,
         mint_call_token,
@@ -86,6 +130,8 @@ async def _dispatch_call_token(
 
     if not call_tokens_enabled():
         return {}
+    # Resolution blocks, so it runs off the event loop.
+    await asyncio.to_thread(assert_dispatch_url_safe, livekit_url)
     org_id = await _call_organization_id(call_id)
     token = mint_call_token(
         call_id, org_id, call_token_ttl(voice_settings), workflow_id=workflow_id
@@ -133,7 +179,24 @@ class LivekitService(VoiceServiceBlueprint):
         return True
 
     def _create_api(self) -> LiveKitAPI:
-        """Create a fresh LiveKitAPI client."""
+        """Create a fresh LiveKitAPI client.
+
+        While per-call tokens are on, the client follows no redirect, and for
+        a plaintext URL it connects only to private or loopback addresses,
+        checked on the addresses it actually connects to.
+        """
+        from simulate.services.voice_call_tokens import (
+            call_tokens_enabled,
+            is_plaintext_url,
+        )
+
+        if call_tokens_enabled():
+            return _CallTokenLiveKitAPI(
+                url=self.config.http_url,
+                api_key=self.config.api_key,
+                api_secret=self.config.api_secret,
+                private_only=is_plaintext_url(self.config.http_url),
+            )
         return LiveKitAPI(
             url=self.config.http_url,
             api_key=self.config.api_key,
@@ -211,7 +274,7 @@ class LivekitService(VoiceServiceBlueprint):
             #    tokens are on, goes in the dispatch metadata, which only the
             #    dispatched agent gets.
             call_token = await _dispatch_call_token(
-                input.call_id, input.voice_settings, workflow_id
+                input.call_id, input.voice_settings, workflow_id, self.config.url
             )
             metadata = json.dumps(
                 {
@@ -363,7 +426,10 @@ class LivekitService(VoiceServiceBlueprint):
 
             # 4. Dispatch agent with full config (same as inbound)
             call_token = await _dispatch_call_token(
-                input.call_execution_id, input.voice_settings, workflow_id
+                input.call_execution_id,
+                input.voice_settings,
+                workflow_id,
+                self.config.url,
             )
             dispatch_metadata = json.dumps(
                 {
@@ -797,12 +863,12 @@ class LivekitService(VoiceServiceBlueprint):
         """
         from livekit.protocol.egress import EgressStatus
 
-        from simulate.models.test_execution import CallExecution
         from ee.voice.services.livekit.recording import (
             delete_egress_recording,
             poll_egress_completion,
             stream_egress_to_s3,
         )
+        from simulate.models.test_execution import CallExecution
 
         result = RecordingUrls()
         call_id_str = str(call_execution_id)
@@ -977,8 +1043,8 @@ class LivekitService(VoiceServiceBlueprint):
         pricing rates.  LLM rates come from litellm; STT/TTS/storage rates
         are configured in ``simulate.services.livekit.pricing.RATES``.
         """
-        from simulate.models.test_execution import CallExecution
         from ee.voice.services.livekit.pricing import calculate_call_costs
+        from simulate.models.test_execution import CallExecution
 
         call = await CallExecution.objects.aget(id=call_execution_id)
         provider_data = (

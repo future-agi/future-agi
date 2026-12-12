@@ -5,7 +5,8 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+import os
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -187,12 +188,15 @@ def _sandbox(
     job_document: Mapping[str, Any],
     labels,
     files: Mapping[str, bytes] | None = None,
+    on_created: Callable[[Any], None] | None = None,
 ):
     """A sandbox with the source and job document in place, deleted on the way out."""
     provider = _provider()
     spec, env, material, timeout = _launch_spec(provider, labels)
     sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
     try:
+        if on_created is not None:
+            on_created(sandbox)
         sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
         sandbox.fs.upload_file(
             json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
@@ -252,10 +256,11 @@ def run_reading(
     labels: dict[str, str],
     collect: Callable[[SandboxRun], Any],
     files: Mapping[str, bytes] | None = None,
+    on_created: Callable[[Any], None] | None = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
     before the sandbox goes away."""
-    with _sandbox(source_archive, job_document, labels, files) as (
+    with _sandbox(source_archive, job_document, labels, files, on_created) as (
         sandbox,
         env,
         timeout,
@@ -609,19 +614,69 @@ def read_version(
     )
 
 
+def _scrub_reading_value(value: Any, secrets: Iterable[str]) -> Any:
+    """Recursively redact any leaked sandbox/platform secret strings from collected reading documents."""
+    tokens = [s for s in secrets if isinstance(s, str) and len(s) >= 6]
+    if not tokens:
+        return value
+    if isinstance(value, str):
+        scrubbed = value
+        for token in tokens:
+            if token in scrubbed:
+                scrubbed = scrubbed.replace(token, "[REDACTED]")
+        return scrubbed
+    if isinstance(value, list):
+        return [_scrub_reading_value(item, tokens) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_reading_value(item, tokens) for item in value)
+    if isinstance(value, dict):
+        return {k: _scrub_reading_value(v, tokens) for k, v in value.items()}
+    return value
+
+
+def _all_reading_secrets(run: SandboxRun) -> tuple[str, ...]:
+    vals = list(run.secret_values or ())
+    for env_key in (
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_HARNESS_API_KEY",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+    ):
+        v = str(os.environ.get(env_key) or "").strip()
+        if v and v not in vals:
+            vals.append(v)
+    return tuple(vals)
+
+
 def _collected(
     run: SandboxRun,
 ) -> tuple[dict | None, dict | None, dict | None, dict | None]:
+    secrets = _all_reading_secrets(run)
     try:
         reading = collect_reading(run.sandbox)
     except ReadingResultInvalid as error:
         failure = _crashed(run) if run.exit_code else _invalid(error)
-        return failure, None, None, _spend(run.sandbox)
+        return _scrub_reading_value(failure, secrets), None, None, _spend(run.sandbox)
     if reading.failure is not None:
-        return reading.failure, None, None, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(reading.failure, secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
     if run.exit_code:
-        return _crashed(run), None, None, _spend(run.sandbox)
-    return None, reading.agent, reading.contract, _spend(run.sandbox)
+        return (
+            _scrub_reading_value(_crashed(run), secrets),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
+    return (
+        None,
+        _scrub_reading_value(reading.agent, secrets),
+        _scrub_reading_value(reading.contract, secrets),
+        _spend(run.sandbox),
+    )
 
 
 def hosted_reading_agent(
@@ -1089,9 +1144,11 @@ def scan_source(scan_id: UUID | str) -> None:
     scan = AgentScan.no_workspace_objects.select_related("organization").get(id=scan_id)
     if scan.status not in (AgentScan.Status.PENDING, AgentScan.Status.RUNNING):
         return
-    AgentScan.no_workspace_objects.filter(id=scan.id).update(
-        status=AgentScan.Status.RUNNING, started_at=timezone.now()
-    )
+    if not AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(status=AgentScan.Status.RUNNING, started_at=timezone.now()):
+        return
     try:
         require_harness_authoring(str(scan.organization_id))
         source = dict(scan.source or {})
@@ -1113,6 +1170,32 @@ def scan_source(scan_id: UUID | str) -> None:
         source["commit_sha"] = commit
         AgentScan.no_workspace_objects.filter(id=scan.id).update(source=source)
     scan.source = source
+
+    if getattr(settings, "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", False):
+        from simulate.services.harness_source_inspection import (
+            blocker_error_message,
+            inspect_source,
+        )
+
+        inspection = inspect_source(source_archive, subfolder=source.get("subfolder"))
+        blocker = inspection.first_blocker
+        if blocker is not None:
+            blocker_exc = HostedHarnessError(
+                blocker.reason_code or "source_folder_unusable",
+                blocker_error_message(blocker),
+                status_code=422,
+                details={
+                    "attribution": blocker.attribution,
+                    "reason_code": blocker.reason_code,
+                    "evidence": [
+                        {"path": path, "line": line} for path, line in blocker.evidence
+                    ],
+                },
+            )
+            _finish_scan(
+                scan, AgentScan.Status.FAILED, failure=_platform_failure(blocker_exc)
+            )
+            return
 
     captured_diagnostics: list[dict[str, Any] | None] = [None]
 
@@ -1137,14 +1220,28 @@ def scan_source(scan_id: UUID | str) -> None:
             return _crashed(run), None, _spend(run.sandbox)
         return None, found.scan, _spend(run.sandbox)
 
+    def keep_sandbox_id(sandbox) -> None:
+        kept = AgentScan.no_workspace_objects.filter(
+            id=scan.id, status=AgentScan.Status.RUNNING
+        ).update(source={**source, SCAN_SANDBOX_KEY: str(sandbox.id)})
+        if not kept:
+            raise ScanStopped(str(scan.id))
+
     job_document = scan_job_document(scan)
-    failure, report, spend = run_reading(
-        source_archive,
-        job_document,
-        args=SCAN_ARGS,
-        labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
-        collect=collect,
-    )
+    try:
+        failure, report, spend = run_reading(
+            source_archive,
+            job_document,
+            args=SCAN_ARGS,
+            labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
+            collect=collect,
+            on_created=keep_sandbox_id,
+        )
+    except Exception:
+        if _scan_stopped(scan.id):
+            logger.info("agent_scan_stopped_while_reading", scan_id=str(scan.id))
+            return
+        raise
     diagnostics_meta = captured_diagnostics[0]
     if spend:
         try:
@@ -1181,6 +1278,64 @@ def scan_source(scan_id: UUID | str) -> None:
 
 SCAN_UNAVAILABLE = "scan_unavailable"
 SCAN_TIMED_OUT = "scan_timed_out"
+SCAN_STOPPED = "scan_stopped"
+SCAN_SANDBOX_KEY = "sandbox_id"
+
+
+class ScanStopped(Exception):
+    """The scan was stopped while its sandbox was starting."""
+
+
+def _scan_stopped(scan_id: UUID | str) -> bool:
+    return not AgentScan.no_workspace_objects.filter(
+        id=scan_id, status=AgentScan.Status.RUNNING
+    ).exists()
+
+
+def stop_scan(scan: AgentScan) -> bool:
+    """Stop a scan still looking, and delete its sandbox if one is up. A finished
+    scan is left alone. Returns whether this call stopped it."""
+    now = timezone.now()
+    stopped = AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
+        status=AgentScan.Status.FAILED,
+        failure={
+            "domain": "environment",
+            "stage": "reading",
+            "code": SCAN_STOPPED,
+            "message": "This scan was stopped.",
+            "retryable": True,
+            "details": {},
+        },
+        finished_at=now,
+        updated_at=now,
+    )
+    if not stopped:
+        return False
+    source = (
+        AgentScan.no_workspace_objects.filter(id=scan.id)
+        .values_list("source", flat=True)
+        .first()
+        or {}
+    )
+    sandbox_id = str(source.get(SCAN_SANDBOX_KEY) or "")
+    logger.info("agent_scan_stopped", scan_id=str(scan.id), sandbox=sandbox_id or None)
+    if sandbox_id:
+        try:
+            provider = _provider()
+            provider.delete(
+                provider.get(sandbox_id, request_timeout=30), timeout=30, wait=False
+            )
+        except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+            logger.warning(
+                "agent_scan_sandbox_not_deleted",
+                scan_id=str(scan.id),
+                sandbox=sandbox_id,
+                exc_info=True,
+            )
+    return True
 
 
 def fail_scan(
@@ -1248,13 +1403,18 @@ def _platform_failure(exc: HostedHarnessError) -> dict[str, Any]:
 
 
 def _finish_scan(scan: AgentScan, status: str, *, report=None, failure=None) -> None:
-    AgentScan.no_workspace_objects.filter(id=scan.id).update(
+    finished = AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
         status=status,
         report=report,
         failure=failure,
         finished_at=timezone.now(),
         updated_at=timezone.now(),
     )
+    if not finished:
+        return
     logger.info(
         "agent_scan_finished",
         scan_id=str(scan.id),

@@ -8,7 +8,7 @@ import structlog
 from django.conf import settings
 from jinja2.sandbox import SandboxedEnvironment
 
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
@@ -144,6 +144,8 @@ class CustomPromptEvaluator(LLM):
             model_name=model,
             provider=self.provider,
             api_key=api_key,
+            org_id=kwargs.get("organization_id") or kwargs.get("org_id"),
+            workspace_id=kwargs.get("workspace_id"),
         )
 
     @property
@@ -668,7 +670,7 @@ class CustomPromptEvaluator(LLM):
                     check_internet=self.check_internet,
                     detected_media_types=detected_media_types,
                 )
-                if not chat_completion_response:
+                if is_blank(chat_completion_response):
                     raise EmptyCompletionError()
                 self.token_usage.update(turing_client.token_usage)
                 self.cost.update(turing_client.cost)

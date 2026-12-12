@@ -3,8 +3,8 @@ from logging.config import dictConfig
 
 from celery import Celery
 from celery.signals import worker_process_init
-from django_structlog.celery.steps import DjangoStructLogInitStep
 from django.conf import settings as django_settings
+from django_structlog.celery.steps import DjangoStructLogInitStep
 from kombu import Exchange, Queue
 
 from tfc.logging import init_sentry
@@ -138,6 +138,13 @@ celery_app.conf.beat_schedule = {
     #     "task": "ee.usage.views.usage.check_customers_for_monthly_credit_refill",
     #     "schedule": 120,
     # },
+    # ==========================================================================
+    # SCOPED CREDITS - Self-hosted Celery Beat fallback (also scheduled in Temporal)
+    # ==========================================================================
+    "refill_monthly_scoped_credits": {
+        "task": "ee.usage.tasks.scoped_credits.refill_monthly_scoped_credits_task",
+        "schedule": 3600,
+    },
     # ==========================================================================
     # SDK SCHEDULES - Migrated to Temporal (on-demand execution)
     # ==========================================================================

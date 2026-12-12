@@ -2,10 +2,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { useAddSuggestedEvaluation } from "src/api/simulate-environments/environments";
 import PlanFactRows from "../PlanFactRows";
 
 vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
   default: vi.fn(),
+}));
+vi.mock("src/api/simulate-environments/environments", () => ({
+  useAddSuggestedEvaluation: vi.fn(),
 }));
 // The Evaluations tab's picker: here only whether it opened, and its close.
 vi.mock("../../evals/AddEvaluationDrawer", () => {
@@ -22,10 +26,39 @@ vi.mock("../../evals/AddEvaluationDrawer", () => {
 const ENV = { id: "env-1", surface: "chat" };
 const EVALS = [{ name: "conversation_coherence" }];
 type Access = ReturnType<typeof useSimulationAccess>;
+const mutateAsync = vi.fn();
 
 describe("PlanFactRows", () => {
   beforeEach(() => {
     vi.mocked(useSimulationAccess).mockReturnValue({ canEdit: true } as Access);
+    mutateAsync.mockReset().mockResolvedValue({});
+    vi.mocked(useAddSuggestedEvaluation).mockReturnValue({
+      mutateAsync,
+      isPending: false,
+    } as unknown as ReturnType<typeof useAddSuggestedEvaluation>);
+  });
+
+  it("adds a suggested evaluation to the environment in one click", async () => {
+    const user = userEvent.setup();
+    render(
+      <PlanFactRows
+        env={ENV}
+        evaluations={[]}
+        suggestedEvaluations={[
+          { name: "task_completion", required: true, pass_threshold: 0.8 },
+        ]}
+      />,
+    );
+    expect(screen.queryByText("None added")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Add task_completion" }),
+    );
+    expect(mutateAsync).toHaveBeenCalledWith({
+      id: "env-1",
+      name: "task_completion",
+      required: true,
+      passThreshold: 0.8,
+    });
   });
 
   it("opens the Evaluations tab's picker from the plan and closes back to it", async () => {
@@ -38,12 +71,19 @@ describe("PlanFactRows", () => {
     expect(screen.getByText("conversation_coherence")).toBeInTheDocument();
   });
 
-  it("offers no Add to someone who can't edit the environment", () => {
+  it("offers no Add or suggestions to someone who can't edit the environment", () => {
     vi.mocked(useSimulationAccess).mockReturnValue({
       canEdit: false,
     } as Access);
-    render(<PlanFactRows env={ENV} evaluations={[]} />);
+    render(
+      <PlanFactRows
+        env={ENV}
+        evaluations={[]}
+        suggestedEvaluations={[{ name: "task_completion" }]}
+      />,
+    );
     expect(screen.getByText("None added")).toBeInTheDocument();
+    expect(screen.queryByText("task_completion")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add evaluation" })).toBeNull();
   });
 
@@ -66,5 +106,31 @@ describe("PlanFactRows", () => {
     expect(screen.getByText("Refunds desk + 2 workers")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View workers" }));
     expect(onViewWorkers).toHaveBeenCalled();
+  });
+
+  it("renders the Random seed field with plain-language helper text and tooltip, allowing empty", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<PlanFactRows seed={{ seed: "", onChange }} />);
+
+    const input = screen.getByRole("textbox", { name: "Random seed" });
+    expect(input).toBeVisible();
+    expect(input).toHaveValue("");
+    expect(
+      screen.getByText(
+        "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
+      ),
+    ).toBeVisible();
+    const infoButton = screen.getByRole("button", {
+      name: "About the random seed",
+    });
+    expect(infoButton).toBeInTheDocument();
+    await user.hover(infoButton);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Runs with seed 42 start every scenario from the same world data, so results can be compared fairly. Replies from the agent and the simulated user can still differ.",
+    );
+
+    await user.type(input, "42");
+    expect(onChange).toHaveBeenCalled();
   });
 });

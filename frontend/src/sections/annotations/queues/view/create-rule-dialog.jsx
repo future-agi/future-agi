@@ -1,3 +1,4 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 /* eslint-disable react/prop-types */
 /* eslint-disable react-refresh/only-export-components */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -7,7 +8,6 @@ import {
   Autocomplete,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -83,6 +83,12 @@ import {
   PROPERTY_CATALOG_LEGACY_STALE_TIME_MS,
   PROPERTY_CATALOG_SEARCH_PAGE_SIZE,
 } from "src/config/runtime_limits";
+
+import RuleDestinationFields, {
+  defaultDestination,
+  destinationPayload,
+  destinationReady,
+} from "./rule-destination-fields";
 
 const activeFilterButtonBg = (theme) => alpha(theme.palette.primary.main, 0.12);
 
@@ -871,6 +877,7 @@ export function RuleFilterSection({
 }
 
 export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
+  const [destination, setDestination] = useState(defaultDestination);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [sourceType, setSourceType] = useState("trace");
@@ -887,6 +894,7 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
 
   useEffect(() => {
     if (!open) {
+      setDestination(defaultDestination);
       setName("");
       setNameTouched(false);
       setSourceType("trace");
@@ -913,6 +921,10 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
       {
         queueId,
         name,
+        // Preserve the legacy create payload when using unchanged model defaults.
+        ...(destination.destination === "queue" && destination.sampling_rate === 100
+          ? {}
+          : destinationPayload(destination)),
         source_type: sourceType,
         trigger_frequency: triggerFrequency,
         conditions: buildConditionsForRule(sourceType, filters, scope, queue),
@@ -937,7 +949,7 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
   };
 
   const disabled =
-    isPending || !name.trim() || !isScopeReady(sourceType, scope, queue);
+    isPending || !name.trim() || !isScopeReady(sourceType, scope, queue) || !destinationReady(destination, sourceType);
   const showNameError = nameTouched && !name.trim();
   const disabledTooltipTitle = getRuleSubmitDisabledTooltipTitle(
     sourceType,
@@ -947,7 +959,7 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
   );
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -1039,6 +1051,8 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
             </TextField>
           </Stack>
 
+          <RuleDestinationFields value={destination} onChange={setDestination} sourceType={sourceType} />
+
           <RuleScopePicker
             sourceType={sourceType}
             scope={scope}
@@ -1087,6 +1101,6 @@ export default function CreateRuleDialog({ open, onClose, queueId, queue }) {
           </span>
         </Tooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }

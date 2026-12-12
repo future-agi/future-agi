@@ -16,6 +16,7 @@ ADAPTATION_APPROVAL_PREFIX = "Use this binding for "
 # The answers that workbench takes as yes (`_YES`); any other keeps the binding open.
 ADAPTATION_APPROVALS = frozenset({"yes", "y", "true", "approve", "approved", "ok"})
 STATUS_BUILDING = "building"
+STATUS_NEEDS_INPUT = "needs_input"
 STATUS_RUNNING = "running"
 STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"
@@ -34,6 +35,10 @@ ADAPTATION_STATES = (
 
 AGENT_TYPE_VOICE = "voice"
 AGENT_TYPE_CHAT = "chat"
+# A chat agent whose contract says it needs a browser from its environment.
+AGENT_TYPE_BROWSER = "browser"
+# An agent whose contract says it needs a desktop / computer-use environment.
+AGENT_TYPE_COMPUTER = "computer"
 
 RUN_KIND_ENVIRONMENT = "environment"
 RUN_KIND_SIMULATE = "simulate"
@@ -84,3 +89,9 @@ class BulkArchiveSkipCode(StrEnum):
 NON_BEHAVIOURAL_SCENARIO_FIELDS: frozenset[str] = frozenset(
     {"name", "sources", "must_pass"}
 )
+
+
+# The id a page makes to follow a fit while it runs (`harness-releases/fit/progress/{id}/`): a UUID
+# where the browser can make one, else another short random key.
+FIT_PROGRESS_ID_CHARS = r"[A-Za-z0-9_-]{1,64}"
+FIT_PROGRESS_ID_PATTERN = rf"^{FIT_PROGRESS_ID_CHARS}$"

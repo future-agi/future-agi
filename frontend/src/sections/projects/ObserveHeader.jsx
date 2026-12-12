@@ -19,7 +19,10 @@ import {
 } from "@mui/material";
 import { useNavigate, useParams, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import axios, { endpoints } from "src/utils/axios";
+import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 // palette import removed — no longer used
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { getStorage, setStorage } from "src/hooks/use-local-storage";
@@ -40,12 +43,40 @@ import {
   OBSERVE_PAGE_CHANGED_EVENT,
 } from "./observeEvents";
 
-const ObserveHeader = ({ text, refreshData, resetFilters }) => {
+const parseUrlFilterArray = (raw) => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+export const normalizeObserveExportFilters = (filters) =>
+  (Array.isArray(filters) ? filters : [])
+    .filter((item) => item && typeof item === "object")
+    .map(({ id: _id, registryId, _meta, col_type: _colType, ...rest }) => ({
+      ...rest,
+      ...(registryId && !rest.property_id ? { property_id: registryId } : {}),
+    }));
+
+const ObserveHeader = ({
+  text,
+  filterTrace,
+  filterSpan,
+  selectedTab,
+  filterSession,
+  refreshData,
+  resetFilters,
+}) => {
+  const { headerConfig, getViewConfig } = useObserveHeader() || {};
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
   const queryClient = useQueryClient();
   const [openShareUrl, setOpenShareUrl] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
   const [isAggregationRefreshing, setIsAggregationRefreshing] = useState(false);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
   const aggregationRefreshSourcesRef = useRef(new Set());
   const [autoRefresh, _setAutoRefresh] = useState(
     () => getStorage("autoRefresh") ?? false,
@@ -273,12 +304,129 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
     return DOC_LINKS.llmTracing;
   };
 
+  const handleBoundedCsvExport = useCallback(async () => {
+    if (!observeId || isExportingCsv) return;
+    const isSessionsExport = text === "Sessions";
+    const endpoint = isSessionsExport
+      ? endpoints.project.projectSessionListExport
+      : endpoints.project.getTraceForObserveExport;
+    if (!endpoint) return;
+
+    const searchParams = new URLSearchParams(
+      location.search || window.location.search,
+    );
+    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
+    const localFilters = isSessionsExport
+      ? (filterSession ?? headerConfig?.filterSession)
+      : activeTab === "span"
+        ? (filterSpan ?? headerConfig?.filterSpan)
+        : (filterTrace ?? headerConfig?.filterTrace);
+
+    let combinedFilters = Array.isArray(localFilters) ? [...localFilters] : [];
+    const viewConfig =
+      typeof getViewConfig === "function" ? getViewConfig() : null;
+    if (
+      combinedFilters.length === 0 &&
+      Array.isArray(viewConfig?.filters) &&
+      viewConfig.filters.length > 0
+    ) {
+      combinedFilters = [...viewConfig.filters];
+    }
+    if (
+      !isSessionsExport &&
+      Array.isArray(viewConfig?.extra_filters) &&
+      viewConfig.extra_filters.length > 0
+    ) {
+      combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
+    }
+    if (combinedFilters.length === 0) {
+      const urlKeys = isSessionsExport
+        ? ["sessionFilter", "filters"]
+        : activeTab === "span"
+          ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
+          : ["primaryTraceFilter", "filters"];
+      for (const key of urlKeys) {
+        const parsed = parseUrlFilterArray(searchParams.get(key));
+        if (parsed.length > 0) {
+          combinedFilters = parsed;
+          break;
+        }
+      }
+    }
+
+    const normalizedFilters = normalizeObserveExportFilters(combinedFilters);
+    const params = { project_id: observeId };
+    if (normalizedFilters.length > 0) {
+      params.filters = JSON.stringify(normalizedFilters);
+    }
+
+    setIsExportingCsv(true);
+    try {
+      const response = await axios.get(endpoint, {
+        params,
+        responseType: "text",
+      });
+      const csvText =
+        typeof response?.data === "string"
+          ? response.data
+          : String(response?.data ?? "");
+      const projectSlug =
+        String(currentProject?.label || projectDetail?.name || observeId)
+          .trim()
+          .replace(/[^a-zA-Z0-9._-]+/g, "_")
+          .replace(/^_+|_+$/g, "") || "project";
+      const fileSlug = isSessionsExport ? "sessions" : "traces";
+      const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", `${projectSlug}_${fileSlug}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      const isTruncated = /^#/m.test(csvText);
+      enqueueSnackbar(
+        isTruncated
+          ? "Exported bounded CSV (row limit reached; narrow filters for remaining rows)"
+          : "Exported CSV (bounded to current export row limit)",
+        { variant: isTruncated ? "info" : "success" },
+      );
+    } catch {
+      enqueueSnackbar("CSV export failed. Narrow filters or retry.", {
+        variant: "error",
+      });
+    } finally {
+      setIsExportingCsv(false);
+    }
+  }, [
+    currentProject?.label,
+    filterSession,
+    filterSpan,
+    filterTrace,
+    getViewConfig,
+    headerConfig?.filterSession,
+    headerConfig?.filterSpan,
+    headerConfig?.filterTrace,
+    headerConfig?.selectedTab,
+    isExportingCsv,
+    location.search,
+    observeId,
+    projectDetail?.name,
+    selectedTab,
+    text,
+  ]);
+
   return (
     <Box display="flex" flexDirection="column" width="100%">
       <Box
         display="flex"
         alignItems="center"
         justifyContent="space-between"
+        flexWrap="wrap"
+        rowGap={1}
+        columnGap={1.5}
         sx={{ minHeight: 38 }}
       >
         {/* ── Left: Back + Project dropdown + Tag icon ── */}
@@ -436,7 +584,8 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
         </Box>
 
         {/* ── Right: Last updated + Auto refresh + Action buttons ── */}
-        <Box display="flex" alignItems="center" gap={1}>
+        {/* Wraps under the left group on narrow screens instead of running off the edge. */}
+        <Box display="flex" alignItems="center" gap={1} ml="auto">
           {/* Last updated timestamp */}
           {lastUpdated && (
             <Box
@@ -596,12 +745,15 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
               </ObserveIconButton>
             </CustomTooltip>
 
-            {/* Exact Observe exports remain fail-closed until a bounded,
-                resumable export contract is available. */}
+            {/* Bounded workspace-scoped CSV export honoring active filters (terminal comment row discloses truncation). */}
             {(text === "LLM Tracing" || text === "Sessions") && (
               <CustomTooltip
                 show
-                title="Exact CSV export is temporarily unavailable"
+                title={
+                  isExportingCsv
+                    ? "Exporting CSV…"
+                    : "Export CSV (bounded page; respects active filters)"
+                }
                 arrow
                 size="small"
                 type="black"
@@ -609,13 +761,18 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
                 <span>
                   <ObserveIconButton
                     size="small"
-                    aria-label="Exact CSV export is temporarily unavailable"
-                    disabled
+                    aria-label="Export CSV (bounded)"
+                    disabled={isExportingCsv || !observeId}
+                    onClick={handleBoundedCsvExport}
                   >
-                    <Iconify
-                      icon="solar:download-minimalistic-linear"
-                      width={16}
-                    />
+                    {isExportingCsv ? (
+                      <CircularProgress size={14} />
+                    ) : (
+                      <Iconify
+                        icon="solar:download-minimalistic-linear"
+                        width={16}
+                      />
+                    )}
                   </ObserveIconButton>
                 </span>
               </CustomTooltip>
@@ -692,6 +849,10 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
 
 ObserveHeader.propTypes = {
   text: PropTypes.string,
+  filterTrace: PropTypes.array,
+  filterSpan: PropTypes.array,
+  selectedTab: PropTypes.string,
+  filterSession: PropTypes.array,
   refreshData: PropTypes.func,
   resetFilters: PropTypes.func,
 };

@@ -11,6 +11,7 @@ import {
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
   BUILD_STATUS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
 
@@ -106,6 +107,15 @@ const withoutTables = (tables, names) =>
 // per-scenario sub_goals become `subTasks` (the row's real-first source that
 // ScenarioDetail already prefers over the fixture), and use_case is copied
 // verbatim so Flows grouping matches `real_use_cases` by exact string.
+const normalizeScenarioPersona = (persona) => {
+  if (!persona) return null;
+  if (typeof persona === "string") {
+    const trimmed = persona.trim();
+    return trimmed ? { name: trimmed } : null;
+  }
+  return typeof persona === "object" ? persona : null;
+};
+
 export const toScenarioRow = (row) => ({
   id: row?.scenario_key || row?.scenario_id || row?.name,
   name: row?.name,
@@ -114,7 +124,8 @@ export const toScenarioRow = (row) => ({
   situation: row?.situation || row?.instruction,
   useCase: row?.use_case || "Generated test case",
   expected: visibleScenarioTest(row?.outcome || row?.tests || ""),
-  persona: row?.persona || null,
+  persona: normalizeScenarioPersona(row?.persona),
+  surfaceTask: row?.surface_task || null,
   status: row?.status,
   callExecutionId: row?.call_execution_id || null,
   subTasks: (Array.isArray(row?.sub_goals) ? row.sub_goals : []).map((sg) => ({
@@ -195,9 +206,12 @@ export function harnessDetailToEnvironment(detail) {
     status: overview.status
       ? envStatusFor(overview.stage, overview.status)
       : undefined,
-    buildStatus: overview.status
-      ? buildStatusFor(overview.status)
-      : BUILD_STATUS.BUILDING,
+    buildStatus:
+      overview.stage === AWAITING_USER_INPUT_STAGE
+        ? BUILD_STATUS.NEEDS_INPUT
+        : overview.status
+          ? buildStatusFor(overview.status)
+          : BUILD_STATUS.BUILDING,
     awaitingApproval: overview.stage === AWAITING_APPROVAL_STAGE,
     contractReady: Boolean(contract),
     tools: derivedWorld.tools,
@@ -246,6 +260,7 @@ export function harnessDetailToEnvironment(detail) {
     contractFromDraft: Boolean(contract?.from_draft),
     faultTargets: contract?.fault_targets,
     worldTables: world?.tables,
+    worldSurface: world?.surface || null,
     worldTotalRows: world?.total_rows,
     // `edit`, `list` or null (tab hidden).
     actorsTab: detail.actors_tab,
