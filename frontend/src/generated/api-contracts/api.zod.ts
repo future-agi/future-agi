@@ -9730,6 +9730,7 @@ export const ApiDeploymentInfoListResponse = zod.object({
       zod.null(),
     ]),
     account_exists: zod.union([zod.boolean(), zod.null()]).optional(),
+    public_signup_open: zod.union([zod.boolean(), zod.null()]).optional(),
   }),
 });
 
