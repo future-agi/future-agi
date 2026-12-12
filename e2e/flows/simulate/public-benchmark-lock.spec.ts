@@ -37,10 +37,14 @@ interface ImportDetail {
   name: string;
   release_id: string;
   parity_job_id: string | null;
+  parity_job_status?: string | null;
   lock_job_id: string | null;
+  job_failure?: { code: string; message?: string } | null;
   environment_id: string | null;
   locked_release: LockedRelease | null;
 }
+// HostedHarnessJob.State: the states a parity job ends in without a report.
+const PARITY_ENDED = ['failed', 'canceled'];
 
 // Only the sandbox command and its output files are simulated. Both worker jobs,
 // report and archive validation, release registration, and UI polling are live.
@@ -92,6 +96,15 @@ test(
       expect(response.status()).toBe(202);
       const dispatched = await response.json() as ImportDetail;
       expect(dispatched.parity_job_id).toBeTruthy();
+      // The parity job, read through the import: a job that ended without a report, or an import
+      // holding a job failure, never shows Matched, so stop at once and name its failure code.
+      await expect.poll(async () => {
+        const read = await actor.api.get<ImportDetail>(`${IMPORTS}${dispatched.id}/`);
+        if (PARITY_ENDED.includes(read.parity_job_status ?? '') || read.job_failure) {
+          throw new Error(`parity job ${read.parity_job_id} ${read.parity_job_status}: ${read.job_failure?.code ?? 'no failure code'}`);
+        }
+        return read.parity_job_status;
+      }, POLL.ASYNC_JOB).toBe('completed');
       await expect(dialog.getByText('Matched', { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(button('Lock release')).toBeEnabled({ timeout: UI_READY });
       return dispatched;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { POLL } from '../../lib/state-probe';
+import { POLL, type StateProbe } from '../../lib/state-probe';
 import { uploadBundle, uploadBundleAgent, inspectBundleUpload } from '../../lib/bundle-upload';
 
 // Daytona is the distributed stack's test-only provider (docker-compose.e2e.yml).
@@ -20,6 +20,17 @@ interface Journal { journal: { jobId: string | null; command: string }[] }
 const JOB_SQL = `SELECT payload->'metadata'->>'provided_bundle' AS provided_bundle, bundle_digest
   FROM simulate_hosted_harness_job WHERE id = $1 AND organization_id = $2 AND workspace_id = $3`;
 const UI_READY = 60_000;
+// HostedHarnessJob.State: the states a job ends in. An ended job sends no further sandbox command.
+const JOB_ENDED = ['completed', 'failed', 'canceled'];
+const JOB_STATE_SQL = `SELECT state, failure->>'code' AS code FROM simulate_hosted_harness_job WHERE id = $1`;
+
+/** Stops a journal wait at once when the job has ended before its sandbox command, naming its failure. */
+async function failIfEnded(probe: StateProbe, jobId: string): Promise<void> {
+  const [job] = await probe.pg<{ state: string; code: string | null }>(JOB_STATE_SQL, [jobId]);
+  if (job && JOB_ENDED.includes(job.state)) {
+    throw new Error(`job ${jobId} ${job.state} before its sandbox command: ${job.code ?? 'no failure code'}`);
+  }
+}
 
 // The mock does not execute ALK. These checks prove the real API/storage/gateway dispatch,
 // and use the real version writer as a UI fixture (as lib/environment-seed.ts does).
@@ -57,7 +68,9 @@ test('SIM-E2E-094: a locally built bundle is dispatched without authoring and it
       expect(response.ok()).toBe(true);
       const journal = await response.json() as Journal;
       commands = journal.journal.filter((one) => one.jobId === jobId).map((one) => one.command).join('\n');
-      return commands.includes('fi.alk.harness.hosted_entrypoint');
+      const dispatched = commands.includes('fi.alk.harness.hosted_entrypoint');
+      if (!dispatched) await failIfEnded(probe, jobId);
+      return dispatched;
     }, POLL.ASYNC_JOB).toBe(true);
     expect(commands.includes('--certify-only')).toBe(true);
     expect(commands.includes('bundle_author_v2')).toBe(false);
@@ -88,7 +101,7 @@ test('SIM-E2E-092: a forged runtime certificate is stripped and certification is
     backendChecks: ['persisted upload has no runtime-validation.json at any depth and retains the bundle digest',
       'the job-scoped journal includes certificate removal and certify-only before execution'],
   }),
-}, async ({ page, actor }, testInfo) => {
+}, async ({ page, actor, probe }, testInfo) => {
   test.setTimeout(180_000); // storage read (60 s), ASYNC_JOB, upload/headroom.
   const source = await uploadBundleAgent(page.request, actor);
   const bundle = await uploadBundle(page.request, actor, 'forged');
@@ -109,7 +122,9 @@ test('SIM-E2E-092: a forged runtime certificate is stripped and certification is
       expect(response.ok()).toBe(true);
       commands = ((await response.json()) as Journal).journal.filter((one) => one.jobId === jobId)
         .map((one) => one.command).join('\n');
-      return commands.includes('fi.alk.harness.hosted_entrypoint');
+      const dispatched = commands.includes('fi.alk.harness.hosted_entrypoint');
+      if (!dispatched) await failIfEnded(probe, jobId);
+      return dispatched;
     }, POLL.ASYNC_JOB).toBe(true);
     expect(commands.includes('--certify-only')).toBe(true);
     expect(commands.includes('rm -f /work/runtime-validation.json')).toBe(true);

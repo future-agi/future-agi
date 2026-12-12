@@ -1,4 +1,6 @@
-import { test, expect } from '../../lib/fixtures';
+// Run Epoch is Enterprise-only: the licensed customer's org may use it, an ordinary org gets 402
+// (harness/licensed-customer.spec.ts, SET-E2E-009).
+import { test, expect } from '../../lib/licensed-customer';
 import { ApiError } from '../../lib/api-client';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';

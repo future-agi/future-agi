@@ -47,11 +47,17 @@ function recordingOptions(testInfo: TestInfo, actors: TestActor[], idp: LocalSam
   };
 }
 
+// SAML SSO is Enterprise-only. The SAML organizations are licensed customers'
+// (lib/licensed-customer.ts, e2e/stack/backend/settings_e2e.py); an ordinary
+// organization's IdP upload is refused with 402 ENTITLEMENT_DENIED (SAML-E2E-001).
+const LICENSED_LABEL = 'licensed-';
+
 async function uploadIdp(
   request: APIRequestContext,
   actor: TestActor,
   metadata: string,
-): Promise<void> {
+  status = 200,
+): Promise<string> {
   const response = await request.post(`${E2E.apiUrl}/saml2_auth/idp-uploads/`, {
     headers: {
       Authorization: `Bearer ${actor.tokens.access}`,
@@ -66,7 +72,9 @@ async function uploadIdp(
       is_enabled: 'true',
     },
   });
-  expect(response.status(), await response.text()).toBe(200);
+  const body = await response.text();
+  expect(response.status(), body).toBe(status);
+  return body;
 }
 
 async function setupSamlActor(
@@ -74,7 +82,7 @@ async function setupSamlActor(
   label: string,
 ): Promise<{ actor: TestActor; idp: LocalSamlIdp; probe: StateProbe }> {
   const idp = await startLocalSamlIdp();
-  const actor = await provisionActor(request, label);
+  const actor = await provisionActor(request, `${LICENSED_LABEL}${label}`);
   await uploadIdp(request, actor, idp.metadata);
   const probe = new StateProbe({
     api: actor.api,
@@ -147,12 +155,16 @@ test.describe('SAML tenant isolation', () => {
     annotation: flowAnnotation({
       id: 'SAML-E2E-001', area: 'auth',
       userGoal: 'A member signs in through the tenant IdP and receives one scoped session',
-      steps: ['provision an organization member and its local IdP metadata', 'initiate from the browser', 'complete the cross-site signed response', 'render the authenticated dashboard'],
-      backendChecks: ['the AuthToken row has auth_origin=saml and the actor organization scope', 'the shared login attempt reaches consumed', 'redacted callback request receipts contain no secret values'],
+      steps: ['provision a licensed organization member and its local IdP metadata', 'upload the same metadata for an ordinary organization', 'initiate from the browser', 'complete the cross-site signed response', 'render the authenticated dashboard'],
+      backendChecks: ['an organization without the licence is refused the IdP upload with 402 ENTITLEMENT_DENIED for saml_sso', 'the AuthToken row has auth_origin=saml and the actor organization scope', 'the shared login attempt reaches consumed', 'redacted callback request receipts contain no secret values'],
     }),
   }, async ({ page, request }, testInfo) => {
     const { actor, idp, probe } = await setupSamlActor(request, 'saml-happy');
     await withSamlRecorders(recordingOptions(testInfo, [actor], idp, probe), async record => {
+      const ordinary = await provisionActor(request, 'saml-unlicensed');
+      expect(JSON.parse(await uploadIdp(request, ordinary, idp.metadata, 402))).toMatchObject({
+        code: 'ENTITLEMENT_DENIED', error: { detail: { feature: 'saml_sso' } },
+      });
       const recorder = record(page, 'SAML-E2E-001');
       const token = await completeBrowserLogin(page, idp, actor.email);
       expect(token).not.toBe('');

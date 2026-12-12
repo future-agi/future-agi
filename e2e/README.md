@@ -389,8 +389,10 @@ test(
   fixture it uses now.
 - **The licensed page sign-in `test`** (`lib/licensed-page-sign-in.ts`) — the page sign-in `test`
   with its worker `actor` replaced by a licensed customer, whose email starts with `e2e-licensed-`,
-  so the test image allows Instant eval, Insights and the Turing models for its organization
-  (`stack/backend/settings_e2e.py`). The browser still starts signed out and the flow calls
+  so the test image allows Instant eval, Insights, the Turing models, Error Feed, Epoch and SAML
+  SSO for its organization (`stack/backend/settings_e2e.py`); every other organization gets the
+  unlicensed answer. `lib/licensed-customer.ts` also gives `licensedScopeTest`, the
+  `lib/scope-actors.ts` test with licensed owners. The browser still starts signed out and the flow calls
   `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
   Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
   `harness/licensed-page-sign-in.spec.ts` pins it.

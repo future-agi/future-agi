@@ -1,9 +1,7 @@
 """Settings installed only into the E2E backend image."""
 
 import os
-from dataclasses import replace
 
-from tfc.capabilities.registry import FEATURE_REGISTRY
 from tfc.settings import settings as production_settings
 from tfc.settings.settings import *  # noqa: F403
 
@@ -44,26 +42,24 @@ if os.environ.get("E2E_SKILLS_FIXTURES") == "1":
         if os.environ.get(_name):
             globals()[_name] = os.environ[_name]
 
-# The managed mock stack has no EE license. This test-image-only registry
-# replacement keeps the product capability decision and image untouched.
-FEATURE_REGISTRY["error_feed"] = replace(
-    FEATURE_REGISTRY["error_feed"], oss_baseline=True
-)
-
-# The licensed customer (e2e/lib/licensed-customer.ts): Instant eval and
-# Insights stay Enterprise-only on this unlicensed stack, so OBS-E2E-053 and
-# OBS-E2E-058 still see their upgrade page, except for an organization one
-# of whose members signed up as e2e-licensed-…@futureagi.com. Only this
-# test image's self-hosted licence step changes; every caller (the
-# capabilities read, the views, the eval-task activity) still goes through
-# tfc.capabilities.service.check with its org id.
+# The licensed customer (e2e/lib/licensed-customer.ts): Instant eval,
+# Insights, Error Feed and Epoch stay Enterprise-only on this unlicensed
+# stack, so OBS-E2E-053, OBS-E2E-058 and SET-E2E-009 still see their upgrade
+# page, except for an organization one of whose members signed up as
+# e2e-licensed-…@futureagi.com. Only this test image's self-hosted licence
+# step changes; every caller (the capabilities read, the views, the
+# eval-task activity, the Error Feed alert and Epoch workers) still goes
+# through tfc.capabilities.service.check with its org id.
 from tfc.capabilities import service as _capability_service
 
 # Insights starts a report only when its default Turing models are allowed
 # (tfc/ee_gates.py insights_turing_denied), so a licence that includes
 # Insights includes turing_models too. EVAL-E2E-011 runs on an ordinary org
-# and still sees Turing models denied.
-E2E_LICENSED_FEATURES = frozenset({"instant_eval", "insights", "turing_models"})
+# and still sees Turing models denied. Error Feed and Epoch (fix_my_agent)
+# flows run on licensed orgs; an ordinary org is refused both.
+E2E_LICENSED_FEATURES = frozenset(
+    {"instant_eval", "insights", "turing_models", "error_feed", "fix_my_agent"}
+)
 E2E_LICENSED_EMAIL_PREFIX = "e2e-licensed-"
 _product_check_self_hosted_ee = _capability_service._check_self_hosted_ee
 
@@ -185,7 +181,76 @@ class E2ECloudBillingMiddleware:
             _e2e_cloud_billing_active.reset(token)
 
 
+# SAML SSO for the licensed customer (SAML-E2E-001..006). The product asks
+# whether the deployment holds a usable licence (saml2_auth.views
+# _saml_sso_entitled), which this unlicensed stack never does. In this image
+# that question becomes the licensed-customer one, per organization: IdP
+# management (SamlSSOLicenseRequired, every method) and the ACS step
+# (_require_saml_sso_entitlement with the IdP's org) refuse every other org
+# with the product's 402 ENTITLEMENT_DENIED. Sign-in start and completion
+# carry no org of their own; a login reaches completion only through an ACS
+# step its IdP's org passed, and only a licensed org can upload an IdP.
+# Installed on the first SAML request: saml2_auth.views needs the app registry.
+_e2e_saml_lock = _threading.Lock()
+_e2e_saml_installed = False
+
+
+def _ensure_e2e_saml_hooks() -> None:
+    global _e2e_saml_installed
+    if _e2e_saml_installed:
+        return
+    with _e2e_saml_lock:
+        if _e2e_saml_installed:
+            return
+        from accounts.utils import get_request_organization
+        from saml2_auth import views as _saml_views
+        from tfc.ee_gating import FeatureUnavailable
+
+        _product_entitled = _saml_views._saml_sso_entitled
+        _product_require = _saml_views._require_saml_sso_entitlement
+        _mixin = _saml_views.SamlSSOLicenseRequired
+
+        def _org_entitled(org_id) -> bool:
+            return _product_entitled() or bool(org_id and _e2e_licensed_org(org_id))
+
+        def _refuse():
+            raise FeatureUnavailable(
+                "saml_sso", detail="SAML SSO needs an Enterprise license."
+            )
+
+        def _require(org_id):
+            _product_require(org_id)
+            if org_id is not None and not _org_entitled(org_id):
+                _refuse()
+
+        def _initial(self, request, *args, **kwargs):
+            super(_mixin, self).initial(request, *args, **kwargs)
+            organization = get_request_organization(request)
+            if not _org_entitled(organization.id if organization else None):
+                _refuse()
+
+        def _sign_in_entitled() -> bool:
+            # The per-org decision is _initial's and _require's.
+            return True
+
+        _saml_views._saml_sso_entitled = _sign_in_entitled
+        _saml_views._require_saml_sso_entitlement = _require
+        _mixin.initial = _initial
+        _e2e_saml_installed = True
+
+
+class E2ESamlLicenceMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.path.startswith("/saml2_auth/"):
+            _ensure_e2e_saml_hooks()
+        return self.get_response(request)
+
+
 MIDDLEWARE = [
     "tfc.settings.e2e.E2ECloudBillingMiddleware",
+    "tfc.settings.e2e.E2ESamlLicenceMiddleware",
     *production_settings.MIDDLEWARE,
 ]
