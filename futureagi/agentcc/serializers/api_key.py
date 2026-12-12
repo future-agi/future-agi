@@ -11,9 +11,9 @@ from tfc.utils.api_serializers import StrictInputSerializer
 
 
 def _validate_key_metadata(value):
-    # The gateway reads these names as the key's identity and permissions
-    # (organization, key type, access groups, RBAC team and role, guardrail
-    # override), so only the platform sets them.
+    # The gateway reads these names as the key's identity, permissions,
+    # workspace, billing, scope and budget, so only the platform sets them, on
+    # create and on update alike.
     if reserved_key_metadata_names(value):
         raise serializers.ValidationError(RESERVED_KEY_METADATA_MESSAGE)
     return value

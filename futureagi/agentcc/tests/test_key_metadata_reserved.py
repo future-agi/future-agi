@@ -10,7 +10,9 @@ no reserved name to the gateway, whatever the caller or the stored row holds.
 
 import hashlib
 import hmac
+import re
 import uuid
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,6 +24,7 @@ from agentcc.services import auth_bridge
 from agentcc.services.gateway_client import GatewayClient, _stringify_metadata
 from agentcc.services.key_metadata import (
     RESERVED_KEY_METADATA_MESSAGE,
+    RESERVED_KEY_METADATA_NAMES,
     platform_key_metadata,
     platform_speech_marker,
     platform_speech_relay,
@@ -31,6 +34,44 @@ from agentcc.services.key_metadata import (
 # Stands in for the id of another organization, which only exists once the
 # test's database fixtures have run.
 OTHER_ORG_ID = object()
+
+_KEYSTORE = (
+    Path(__file__).resolve().parents[3] / "agentcc-gateway/internal/auth/keystore.go"
+)
+
+# The names the gateway takes from the platform alone: platformSetMetadataKeys
+# in agentcc-gateway/internal/auth/keystore.go.
+GATEWAY_PLATFORM_SET_NAMES = [
+    "org_id",
+    "workspace_id",
+    "user_id",
+    "allow_policy_override",
+    "scopes",
+    "budget_limit_usd",
+    "budget_period",
+    "billing",
+    "end_users",
+]
+
+# The gateway's other reserved names that stand in for the key's own fields or
+# a per-user connect flow; the gateway never takes them from the platform.
+GATEWAY_KEY_FIELD_NAMES = ["id", "name", "owner", "mcp_personal"]
+
+PLATFORM_ONLY_NAMES = GATEWAY_PLATFORM_SET_NAMES + GATEWAY_KEY_FIELD_NAMES
+
+
+def _gateway_platform_set_names():
+    """The names in the gateway's platformSetMetadataKeys literal, or None
+    when the gateway source is not next to this checkout."""
+    if not _KEYSTORE.is_file():
+        return None
+    block = re.search(
+        r"^var platformSetMetadataKeys = map\[string\]struct\{\}\{\n(.*?)^\}",
+        _KEYSTORE.read_text(),
+        re.MULTILINE | re.DOTALL,
+    )
+    assert block is not None, "platformSetMetadataKeys not found in keystore.go"
+    return set(re.findall(r'^\s*"([^"]+)":\s*\{\},', block.group(1), re.MULTILINE))
 
 
 @pytest.fixture
@@ -190,6 +231,92 @@ class TestUpdateKeyReservedMetadata:
         assert sent["env"] == "prod"
         key.refresh_from_db()
         assert key.metadata == {"env": "prod", "org_id": str(organization.id)}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestPlatformOnlyMetadataIsRefused:
+    """Every name the gateway takes from the platform alone, or reads as one of
+    the key's own fields, is refused from a caller on create and on update,
+    before the gateway is called, and a stored value is never sent on sync."""
+
+    def test_the_list_is_the_gateways(self):
+        gateway = _gateway_platform_set_names()
+        if gateway is not None:
+            assert gateway == set(GATEWAY_PLATFORM_SET_NAMES)
+        assert set(PLATFORM_ONLY_NAMES) <= RESERVED_KEY_METADATA_NAMES
+
+    @pytest.mark.parametrize("name", PLATFORM_ONLY_NAMES)
+    def test_create_is_refused(self, name, auth_client, organization, gateway_client):
+        response = auth_client.post(
+            "/agentcc/api-keys/",
+            {"name": "platform-only-key", "metadata": {name: "caller-value"}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        assert RESERVED_KEY_METADATA_MESSAGE in response.json()["result"]
+        gateway_client.create_key.assert_not_called()
+        stored = AgentccAPIKey.no_workspace_objects.filter(organization=organization)
+        assert not stored.exists()
+
+    @pytest.mark.parametrize("name", PLATFORM_ONLY_NAMES)
+    def test_update_is_refused(
+        self, name, auth_client, organization, workspace, gateway_client
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-key-platform-only",
+            key_prefix="pk-key-plo",
+            name="platform-only-key",
+            organization=organization,
+            workspace=workspace,
+            metadata={"env": "dev", "org_id": str(organization.id)},
+        )
+
+        response = auth_client.patch(
+            f"/agentcc/api-keys/{key.id}/",
+            {"metadata": {name: "caller-value", "env": "prod"}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        assert RESERVED_KEY_METADATA_MESSAGE in response.json()["result"]
+        gateway_client.update_key.assert_not_called()
+        key.refresh_from_db()
+        assert key.metadata == {"env": "dev", "org_id": str(organization.id)}
+
+    @pytest.mark.parametrize("name", PLATFORM_ONLY_NAMES)
+    def test_platform_metadata_never_carries_a_callers_value(self, name):
+        org_id = uuid.uuid4()
+        metadata = {name: "caller-value", "env": "prod"}
+
+        assert platform_key_metadata(metadata, org_id) == {
+            "env": "prod",
+            "org_id": str(org_id),
+        }
+
+    def test_a_stored_value_is_not_synced(self, organization, workspace, user):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-key-platform-only-sync",
+            key_prefix="pk-key-pls",
+            key_hash="f" * 64,
+            name="platform-only-sync-key",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            metadata={
+                **dict.fromkeys(PLATFORM_ONLY_NAMES, "caller-value"),
+                "env": "prod",
+            },
+        )
+
+        payload = auth_bridge.gateway_key_payload(key)
+
+        assert payload["metadata"] == {
+            "env": "prod",
+            "org_id": str(organization.id),
+            "user_id": str(user.pk),
+        }
 
 
 @pytest.mark.integration

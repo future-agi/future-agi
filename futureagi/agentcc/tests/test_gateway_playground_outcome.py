@@ -88,6 +88,36 @@ class TestPlaygroundOutcome:
         create_key.assert_called_once()
         assert create_key.call_args.kwargs["user_id"] == user.pk
 
+    def test_a_support_session_cannot_mint_a_playground_key(
+        self, user, organization, workspace, gateway_chat_post
+    ):
+        from accounts.services.sos_service import start_sos_session
+        from tfc.tests.sign_in import SignedInClient, sign_in
+
+        access = start_sos_session(user, source="test")["access"]
+        support = SignedInClient()
+        support.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+            HTTP_X_ORGANIZATION_ID=str(organization.id),
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        with patch(
+            "agentcc.views.gateway.AgentccGatewayViewSet._create_playground_api_key",
+            return_value=("playground-key", "sk-test-playground"),
+        ) as create_key:
+            refused = _post_prompt(support, "hello")
+
+            assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+            assert refused.json()["code"] == "support_session"
+            create_key.assert_not_called()
+            gateway_chat_post.assert_not_called()
+
+            own = _post_prompt(sign_in(user, workspace=workspace), "hello")
+
+            assert own.status_code == status.HTTP_200_OK, own.content
+            create_key.assert_called_once()
+
     def test_rejects_whitespace_without_chat(self, auth_client, gateway_chat_post):
         response = _post_prompt(auth_client, " \t\n")
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
