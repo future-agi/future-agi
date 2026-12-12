@@ -1,7 +1,16 @@
+from __future__ import annotations
+
 import io
 import uuid
+import zlib
+from contextlib import closing
+from tempfile import SpooledTemporaryFile
+from xml.etree.ElementTree import Element, ParseError
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, LargeZipFile, ZipFile, ZipInfo
 
 import structlog
+from defusedxml import DefusedXmlException
+from defusedxml.ElementTree import iterparse
 from django.db.models import Count, Max
 from drf_yasg import openapi
 from drf_yasg.utils import no_body, swagger_auto_schema
@@ -354,6 +363,303 @@ class MessageFeedbackView(APIView):
         return Response({"status": True, "result": {"feedback": message.feedback}})
 
 
+class _OfficeArchiveError(ValueError):
+    """Raised when an uploaded Office archive fails safety or resource bounds."""
+
+
+_CONTENT_TYPES = "[Content_Types].xml"
+_WORKSHEET_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+)
+_VML_TYPE = "application/vnd.openxmlformats-officedocument.vmldrawing"
+_BINARY_HEADERS = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",  # OLE compound file
+)
+
+
+def _validate_office_parts(
+    parts: list[ZipInfo], *, max_parts: int, max_expanded_bytes: int
+) -> None:
+    if len(parts) > max_parts:
+        raise _OfficeArchiveError("Office file contains too many archive entries")
+    seen_names: set[str] = set()
+    total_declared = 0
+    for part in parts:
+        if part.file_size < 0:
+            raise _OfficeArchiveError("Invalid Office file format")
+        total_declared += part.file_size
+        if total_declared > max_expanded_bytes:
+            raise _OfficeArchiveError("Office file exceeds the expanded size limit")
+        if part.is_dir():
+            continue
+        if part.filename in seen_names:
+            raise _OfficeArchiveError("Office file contains duplicate archive entries")
+        seen_names.add(part.filename)
+        if part.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+            raise _OfficeArchiveError("Unsupported Office archive compression")
+
+
+def _office_part_is_xml(stream, filename: str, content_type: str) -> bool:
+    # Part declarations take precedence over file suffixes. VML is Excel's
+    # legacy drawing format for comments and controls, not an XML document.
+    if content_type.endswith(("+xml", "/xml")):
+        return True
+    if filename.lower().endswith((".xml", ".rels")):
+        return True
+    if content_type == _VML_TYPE or content_type.startswith(
+        ("image/", "audio/", "video/")
+    ):
+        return False
+    if content_type and filename.lower().endswith(".bin"):
+        return False
+    # For unclassified parts only recognize familiar binary signatures.
+    return not stream.peek(8).startswith(_BINARY_HEADERS)
+
+
+def _validate_office_xml_part(
+    stream,
+    *,
+    remaining_elements: int,
+    max_xml_depth: int,
+    manifest: dict[str, str] | None = None,
+) -> int:
+    """Stream an XML part, collecting the package's type declarations once."""
+    stack: list[Element] = []
+    for event, element in iterparse(stream, ("start", "end"), forbid_dtd=True):
+        if event == "end":
+            stack.pop()
+            if stack:
+                stack[-1].remove(element)
+            element.clear()
+            continue
+        if len(stack) >= max_xml_depth:
+            raise _OfficeArchiveError("Office file XML nesting exceeds limit")
+        remaining_elements -= 1
+        if remaining_elements < 0:
+            raise _OfficeArchiveError("Office file exceeds XML element limit")
+        if manifest is not None and len(stack) == 1:
+            # Override keys are absolute part names. Default keys are extensions.
+            tag = element.tag.rsplit("}", 1)[-1]
+            if tag == "Override":
+                name = element.attrib["PartName"]
+                manifest[name] = element.attrib["ContentType"].lower()
+            elif tag == "Default":
+                extension = element.attrib["Extension"].lower()
+                manifest[extension] = element.attrib["ContentType"].lower()
+        stack.append(element)
+    return remaining_elements
+
+
+def _prepare_office_archive(
+    file_bytes: bytes,
+    *,
+    max_expanded_bytes: int,
+    max_parts: int,
+    max_xml_elements: int,
+    max_xml_depth: int,
+    max_worksheet_elements: int = 0,
+) -> SpooledTemporaryFile[bytes]:
+    """Validate an Office ZIP container and return a verified copy for parsing.
+
+    Checks archive entry count, declared and actual expanded bytes, compression
+    methods, duplicate entry names, and XML structure before any upload is
+    stored or passed to openpyxl / python-docx.
+    """
+    checked: SpooledTemporaryFile[bytes] = SpooledTemporaryFile(max_size=1024 * 1024)
+    try:
+        try:
+            with ZipFile(io.BytesIO(file_bytes)) as source:
+                parts = source.infolist()
+                _validate_office_parts(
+                    parts, max_parts=max_parts, max_expanded_bytes=max_expanded_bytes
+                )
+                remaining = max_expanded_bytes
+                with ZipFile(checked, "w") as target:
+                    for part in parts:
+                        if part.is_dir():
+                            continue
+                        with (
+                            source.open(part) as src,
+                            target.open(part.filename, "w") as dst,
+                        ):
+                            while chunk := src.read(64 * 1024):
+                                remaining -= len(chunk)
+                                if remaining < 0:
+                                    raise _OfficeArchiveError(
+                                        "Office file exceeds the expanded size limit"
+                                    )
+                                dst.write(chunk)
+        except _OfficeArchiveError:
+            raise
+        except (
+            BadZipFile,
+            LargeZipFile,
+            OSError,
+            RuntimeError,
+            ValueError,
+            EOFError,
+            LookupError,
+            zlib.error,
+        ) as exc:
+            raise _OfficeArchiveError("Invalid Office file format") from exc
+
+        checked.seek(0)
+        try:
+            manifest: dict[str, str] = {}
+            xml_left = max_xml_elements
+            worksheet_left = max_worksheet_elements
+            with ZipFile(checked) as archive:
+                # Office writers often append the manifest last.
+                parts = sorted(
+                    archive.infolist(), key=lambda p: p.filename != _CONTENT_TYPES
+                )
+                for part in parts:
+                    name = part.filename
+                    extension = name.rpartition(".")[2].lower()
+                    kind = manifest.get(f"/{name}", manifest.get(extension, ""))
+                    with archive.open(part) as stream:
+                        if not _office_part_is_xml(stream, name, kind):
+                            continue
+                        worksheet = (
+                            max_worksheet_elements > 0 and kind == _WORKSHEET_TYPE
+                        )
+                        remaining = worksheet_left if worksheet else xml_left
+                        left = _validate_office_xml_part(
+                            stream,
+                            remaining_elements=remaining,
+                            max_xml_depth=max_xml_depth,
+                            manifest=manifest if name == _CONTENT_TYPES else None,
+                        )
+                        if worksheet:
+                            worksheet_left = left
+                        else:
+                            xml_left = left
+        except _OfficeArchiveError:
+            raise
+        except (DefusedXmlException, ParseError, LookupError, ValueError) as exc:
+            raise _OfficeArchiveError("Invalid Office XML content") from exc
+
+        checked.seek(0)
+        return checked
+    except Exception:
+        checked.close()
+        raise
+
+
+def _extract_xlsx_text(
+    wb,
+    *,
+    max_chars: int,
+    max_rows_per_sheet: int,
+    max_total_rows: int,
+    max_sheets: int,
+) -> str:
+    """Extract CSV-formatted workbook text, stopping as soon as budgets fill."""
+    if max_chars <= 0:
+        return ""
+    chunks: list[str] = []
+    remaining = max_chars
+    total_rows = 0
+    has_sheet = False
+    visited: set[str] = set()
+
+    def append_text(piece: str) -> bool:
+        nonlocal remaining
+        if remaining <= 0:
+            return False
+        if len(piece) >= remaining:
+            chunks.append(piece[:remaining])
+            remaining = 0
+            return False
+        chunks.append(piece)
+        remaining -= len(piece)
+        return True
+
+    for sheet_index, sheet_name in enumerate(wb.sheetnames):
+        if remaining <= 0 or total_rows >= max_total_rows:
+            break
+        if sheet_index >= max_sheets:
+            break
+        ws = wb[sheet_name]
+        # ReadOnlyWorksheet can expose the same package part under two names.
+        part_path = getattr(ws, "_worksheet_path", None)
+        if part_path:
+            if part_path in visited:
+                continue
+            visited.add(part_path)
+        row_limit = min(max_rows_per_sheet, max_total_rows - total_rows)
+        first_row = True
+        for row in ws.iter_rows(max_row=row_limit, values_only=True):
+            total_rows += 1
+            row_parts: list[str] = []
+            row_len = 0
+            row_cap = remaining
+            for cell in row:
+                text = str(cell)[:row_cap] if cell is not None else ""
+                if row_parts:
+                    row_len += 1
+                row_parts.append(text)
+                row_len += len(text)
+                if row_len >= row_cap:
+                    break
+            line = ",".join(row_parts)
+            if first_row:
+                prefix = "\n\n" if has_sheet else ""
+                first_row = False
+                has_sheet = True
+                if not append_text(f"{prefix}## Sheet: {sheet_name}\n{line}"):
+                    break
+            else:
+                if not append_text(f"\n{line}"):
+                    break
+            if total_rows >= max_total_rows:
+                break
+        if remaining <= 0 or total_rows >= max_total_rows:
+            break
+
+    return "".join(chunks)
+
+
+def _extract_docx_text(
+    doc,
+    *,
+    max_chars: int,
+    max_paragraphs: int,
+) -> str:
+    """Extract non-empty DOCX paragraphs, stopping once budgets fill."""
+    if max_chars <= 0:
+        return ""
+    chunks: list[str] = []
+    remaining = max_chars
+    has_paragraph = False
+    for index, paragraph in enumerate(doc.paragraphs):
+        if remaining <= 0 or index >= max_paragraphs:
+            break
+        text = paragraph.text
+        if not text or not text.strip():
+            continue
+        if has_paragraph:
+            if remaining <= 1:
+                chunks.append("\n")
+                remaining = 0
+                break
+            piece = f"\n{text[: remaining - 1]}"
+        else:
+            piece = text[:remaining]
+        has_paragraph = True
+        if len(piece) >= remaining:
+            chunks.append(piece[:remaining])
+            remaining = 0
+            break
+        chunks.append(piece)
+        remaining -= len(piece)
+    return "".join(chunks)
+
+
 class FileUploadView(APIView):
     """Upload a file for use in Falcon AI conversations."""
 
@@ -361,6 +667,27 @@ class FileUploadView(APIView):
     parser_classes = [MultiPartParser]
 
     MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+    MAX_TEXT_CONTENT_CHARS = 50_000
+    # Worksheet rows are streamed. Retain the smaller budget for Word, which
+    # materializes the document, and a separate element limit for metadata.
+    MAX_OFFICE_EXPANDED_BYTES = 12 * MAX_FILE_SIZE
+    MAX_DOCX_EXPANDED_BYTES = 32 * 1024 * 1024
+    MAX_OFFICE_ARCHIVE_PARTS = 4096
+    MAX_OFFICE_XML_ELEMENTS = 500_000
+    MAX_OFFICE_XML_DEPTH = 128
+    # Roughly 2.5 million numeric cells (a cell and a value element each),
+    # shared across all worksheet parts of a 10 MiB upload.
+    MAX_XLSX_WORKSHEET_ELEMENTS = MAX_FILE_SIZE // 2
+    MAX_XLSX_ROWS_PER_SHEET = 200
+    MAX_XLSX_TOTAL_ROWS = 1_000
+    MAX_XLSX_SHEETS = 20
+    MAX_DOCX_PARAGRAPHS = 5_000
+    XLSX_CONTENT_TYPE = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    DOCX_CONTENT_TYPE = (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
     ALLOWED_TYPES = {
         "text/plain",
         "text/csv",
@@ -368,8 +695,8 @@ class FileUploadView(APIView):
         "text/markdown",
         "application/json",
         "application/pdf",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        XLSX_CONTENT_TYPE,
+        DOCX_CONTENT_TYPE,
         "image/png",
         "image/jpeg",
         "image/gif",
@@ -384,6 +711,7 @@ class FileUploadView(APIView):
         "text/markdown",
         "application/json",
     }
+    TEXT_EXTENSIONS = {".csv", ".txt", ".json", ".md", ".html"}
 
     @swagger_auto_schema(
         request_body=no_body,
@@ -423,8 +751,11 @@ class FileUploadView(APIView):
 
         object_key = f"falcon-ai/{org.id}/{uuid.uuid4()}/{file_name}"
         file_bytes = file.read()
+        if len(file_bytes) > self.MAX_FILE_SIZE:
+            return _gm.bad_request("File too large (max 10MB)")
 
         # Detect content type from extension if browser didn't set it.
+        ext = os.path.splitext(file_name)[1].lower()
         content_type = file.content_type or "application/octet-stream"
         if content_type == "application/octet-stream":
             ext_map = {
@@ -439,15 +770,9 @@ class FileUploadView(APIView):
                 ".jpeg": "image/jpeg",
                 ".gif": "image/gif",
                 ".webp": "image/webp",
-                ".xlsx": (
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                ),
-                ".docx": (
-                    "application/vnd.openxmlformats-officedocument"
-                    ".wordprocessingml.document"
-                ),
+                ".xlsx": self.XLSX_CONTENT_TYPE,
+                ".docx": self.DOCX_CONTENT_TYPE,
             }
-            ext = os.path.splitext(file_name)[1].lower()
             content_type = ext_map.get(ext, content_type)
 
         if content_type not in self.ALLOWED_TYPES:
@@ -462,131 +787,158 @@ class FileUploadView(APIView):
         ]
         safe_binary_types = (
             "application/pdf",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            self.XLSX_CONTENT_TYPE,
+            self.DOCX_CONTENT_TYPE,
         )
         file_head = file_bytes[:4]
         for sig in DANGEROUS_SIGNATURES:
             if file_head.startswith(sig) and content_type not in safe_binary_types:
                 return _gm.bad_request("File type not allowed")
 
-        from minio.error import MinioException
-        from urllib3.exceptions import HTTPError as StorageTransportError
+        is_text = content_type in self.TEXT_TYPES or ext in self.TEXT_EXTENSIONS
+        is_xlsx = False
+        is_pdf = False
+        is_docx = False
+        if not is_text:
+            if content_type == self.XLSX_CONTENT_TYPE or ext == ".xlsx":
+                is_xlsx = True
+            elif content_type == "application/pdf" or ext == ".pdf":
+                is_pdf = True
+            elif content_type == self.DOCX_CONTENT_TYPE or ext == ".docx":
+                is_docx = True
 
-        from tfc.utils import storage_client
-
-        # The app's shared storage client: STORAGE_BACKEND picks S3, GCS (HMAC
-        # keys) or a self-hosted MinIO, with the proxy-aware transport.
-        try:
-            client = storage_client.get_storage_client()
-        except ValueError as error:
-            return _storage_configuration_error(
-                "S3_ENDPOINT" if os.getenv("S3_ENDPOINT") else "S3_ENDPOINT_URL",
-                error,
-            )
-        # Build the URL before writing any object or row, so a bad MINIO_URL
-        # fails the upload first.
-        if storage_client.STORAGE_BACKEND == "minio":
-            # Self-hosted keeps Falcon's URL form: MINIO_URL, path prefix kept.
+        verified_office_archive: SpooledTemporaryFile[bytes] | None = None
+        if is_xlsx or is_docx:
+            expanded_limit = self.MAX_OFFICE_EXPANDED_BYTES
+            if is_docx:
+                expanded_limit = min(expanded_limit, self.MAX_DOCX_EXPANDED_BYTES)
             try:
-                storage_base_url = storage_client.public_base_url(MINIO_URL)
-            except ValueError as error:
-                return _storage_configuration_error("MINIO_URL", error)
-            storage_url = f"{storage_base_url}/{UPLOAD_BUCKET_NAME}/{object_key}"
-        else:
-            storage_url = storage_client.get_object_url(UPLOAD_BUCKET_NAME, object_key)
-
-        try:
-            storage_client.ensure_bucket(client, UPLOAD_BUCKET_NAME)
-            client.put_object(
-                UPLOAD_BUCKET_NAME,
-                object_key,
-                io.BytesIO(file_bytes),
-                len(file_bytes),
-                content_type=content_type,
-            )
-        except (MinioException, StorageTransportError) as error:
-            return _storage_unavailable(error)
-
-        # Extract text content for LLM context
-        text_content = ""
-        is_text = content_type in self.TEXT_TYPES or file_name.endswith(
-            (".csv", ".txt", ".json", ".md", ".html")
-        )
-        if is_text:
-            try:
-                text_content = file_bytes.decode("utf-8", errors="replace")[:50000]
-            except Exception:
-                pass
-
-        # Excel (.xlsx) extraction
-        elif content_type in (
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ) or file_name.endswith(".xlsx"):
-            try:
-                import openpyxl
-
-                wb = openpyxl.load_workbook(
-                    io.BytesIO(file_bytes), read_only=True, data_only=True
+                verified_office_archive = _prepare_office_archive(
+                    file_bytes,
+                    max_expanded_bytes=expanded_limit,
+                    max_parts=self.MAX_OFFICE_ARCHIVE_PARTS,
+                    max_xml_elements=self.MAX_OFFICE_XML_ELEMENTS,
+                    max_xml_depth=self.MAX_OFFICE_XML_DEPTH,
+                    max_worksheet_elements=(
+                        self.MAX_XLSX_WORKSHEET_ELEMENTS if is_xlsx else 0
+                    ),
                 )
-                sheets_text = []
-                for sheet_name in wb.sheetnames:
-                    ws = wb[sheet_name]
-                    rows = []
-                    for row in ws.iter_rows(
-                        max_row=200, values_only=True
-                    ):  # Limit to 200 rows
-                        rows.append(
-                            [str(cell) if cell is not None else "" for cell in row]
-                        )
-                    if rows:
-                        # First row as headers
-                        header = ",".join(rows[0])
-                        data_rows = [",".join(r) for r in rows[1:]]
-                        sheet_text = f"## Sheet: {sheet_name}\n{header}\n" + "\n".join(
-                            data_rows
-                        )
-                        sheets_text.append(sheet_text)
-                wb.close()
-                text_content = "\n\n".join(sheets_text)[:50000]
-            except ImportError:
-                text_content = "Excel parsing unavailable (openpyxl not installed)"
-            except Exception as e:
-                text_content = f"Failed to parse Excel: {str(e)}"
+            except _OfficeArchiveError as error:
+                return _gm.bad_request(str(error))
 
-        # PDF extraction
-        elif content_type == "application/pdf" or file_name.endswith(".pdf"):
+        try:
+            from minio.error import MinioException
+            from urllib3.exceptions import HTTPError as StorageTransportError
+
+            from tfc.utils import storage_client
+
+            # The app's shared storage client: STORAGE_BACKEND picks S3, GCS (HMAC
+            # keys) or a self-hosted MinIO, with the proxy-aware transport.
             try:
-                import pdfplumber
+                client = storage_client.get_storage_client()
+            except ValueError as error:
+                return _storage_configuration_error(
+                    "S3_ENDPOINT" if os.getenv("S3_ENDPOINT") else "S3_ENDPOINT_URL",
+                    error,
+                )
+            # Build the URL before writing any object or row, so a bad MINIO_URL
+            # fails the upload first.
+            if storage_client.STORAGE_BACKEND == "minio":
+                # Self-hosted keeps Falcon's URL form: MINIO_URL, path prefix kept.
+                try:
+                    storage_base_url = storage_client.public_base_url(MINIO_URL)
+                except ValueError as error:
+                    return _storage_configuration_error("MINIO_URL", error)
+                storage_url = f"{storage_base_url}/{UPLOAD_BUCKET_NAME}/{object_key}"
+            else:
+                storage_url = storage_client.get_object_url(
+                    UPLOAD_BUCKET_NAME, object_key
+                )
 
-                with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-                    pages_text = []
-                    for i, page in enumerate(pdf.pages[:50]):  # Limit to 50 pages
-                        page_text = page.extract_text()
-                        if page_text:
-                            pages_text.append(f"--- Page {i + 1} ---\n{page_text}")
-                    text_content = "\n\n".join(pages_text)[:50000]
-            except ImportError:
-                text_content = "PDF parsing unavailable (pdfplumber not installed)"
-            except Exception as e:
-                text_content = f"Failed to parse PDF: {str(e)}"
-
-        # DOCX extraction
-        elif (
-            content_type
-            == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            or file_name.endswith(".docx")
-        ):
             try:
-                import docx
+                storage_client.ensure_bucket(client, UPLOAD_BUCKET_NAME)
+                client.put_object(
+                    UPLOAD_BUCKET_NAME,
+                    object_key,
+                    io.BytesIO(file_bytes),
+                    len(file_bytes),
+                    content_type=content_type,
+                )
+            except (MinioException, StorageTransportError) as error:
+                return _storage_unavailable(error)
 
-                doc = docx.Document(io.BytesIO(file_bytes))
-                paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
-                text_content = "\n".join(paragraphs)[:50000]
-            except ImportError:
-                text_content = "DOCX parsing unavailable (python-docx not installed)"
-            except Exception as e:
-                text_content = f"Failed to parse DOCX: {str(e)}"
+            # Extract text content for LLM context
+            text_content = ""
+            if is_text:
+                try:
+                    decoded = file_bytes.decode("utf-8", errors="replace")
+                    text_content = decoded[: self.MAX_TEXT_CONTENT_CHARS]
+                except Exception:
+                    pass
+
+            # Excel (.xlsx) extraction
+            elif is_xlsx and verified_office_archive is not None:
+                try:
+                    import openpyxl
+
+                    with closing(
+                        openpyxl.load_workbook(
+                            verified_office_archive,
+                            read_only=True,
+                            data_only=True,
+                            keep_links=False,
+                        )
+                    ) as wb:
+                        text_content = _extract_xlsx_text(
+                            wb,
+                            max_chars=self.MAX_TEXT_CONTENT_CHARS,
+                            max_rows_per_sheet=self.MAX_XLSX_ROWS_PER_SHEET,
+                            max_total_rows=self.MAX_XLSX_TOTAL_ROWS,
+                            max_sheets=self.MAX_XLSX_SHEETS,
+                        )
+                except ImportError:
+                    text_content = "Excel parsing unavailable (openpyxl not installed)"
+                except Exception as e:
+                    text_content = f"Failed to parse Excel: {str(e)}"
+
+            # PDF extraction
+            elif is_pdf:
+                try:
+                    import pdfplumber
+
+                    with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
+                        pages_text = []
+                        for i, page in enumerate(pdf.pages[:50]):  # Limit to 50 pages
+                            page_text = page.extract_text()
+                            if page_text:
+                                pages_text.append(f"--- Page {i + 1} ---\n{page_text}")
+                        joined = "\n\n".join(pages_text)
+                        text_content = joined[: self.MAX_TEXT_CONTENT_CHARS]
+                except ImportError:
+                    text_content = "PDF parsing unavailable (pdfplumber not installed)"
+                except Exception as e:
+                    text_content = f"Failed to parse PDF: {str(e)}"
+
+            # DOCX extraction
+            elif is_docx and verified_office_archive is not None:
+                try:
+                    import docx
+
+                    doc = docx.Document(verified_office_archive)
+                    text_content = _extract_docx_text(
+                        doc,
+                        max_chars=self.MAX_TEXT_CONTENT_CHARS,
+                        max_paragraphs=self.MAX_DOCX_PARAGRAPHS,
+                    )
+                except ImportError:
+                    text_content = (
+                        "DOCX parsing unavailable (python-docx not installed)"
+                    )
+                except Exception as e:
+                    text_content = f"Failed to parse DOCX: {str(e)}"
+        finally:
+            if verified_office_archive is not None:
+                verified_office_archive.close()
 
         falcon_file = FalconFile.objects.create(
             organization=org,
