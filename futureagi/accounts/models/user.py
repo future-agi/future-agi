@@ -291,8 +291,36 @@ class User(AbstractBaseUser, PermissionsMixin):
                 locked.is_active = False
                 locked.deactivation_source = str(source)
                 locked.save(update_fields=["is_active", "deactivation_source"])
+                locked._disable_api_keys()
         self.refresh_from_db(fields=["is_active", "deactivation_source"])
         return locked is not None
+
+    def _disable_api_keys(self):
+        """Turn off the keys this user holds or minted, in every workspace.
+
+        A reactivated account comes back without them, so a key that leaked
+        while it was off stays dead. System keys are not tied to one user and
+        are left alone. Collectors drop the keys from their cache on commit.
+        """
+        from accounts.key_cache import publish_key_revocation
+
+        keys = list(
+            OrgApiKey._base_manager.select_for_update()
+            .filter(
+                models.Q(user=self) | models.Q(minted_by=self),
+                enabled=True,
+                deleted=False,
+            )
+            .order_by("pk")
+            .values_list("pk", "api_key", "secret_key")
+        )
+        if not keys:
+            return
+        OrgApiKey._base_manager.filter(pk__in=[pk for pk, _, _ in keys]).update(
+            enabled=False
+        )
+        for _, api_key, secret_key in keys:
+            transaction.on_commit(partial(publish_key_revocation, api_key, secret_key))
 
     def update_config(self, **changes) -> None:
         """Set these top-level ``config`` keys, merged into the stored row in
