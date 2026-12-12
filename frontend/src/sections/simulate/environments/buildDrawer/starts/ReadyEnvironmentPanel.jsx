@@ -676,11 +676,16 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         ? { loading: "Reading the agent's versions" }
         : !version
           ? { text: "This agent has no version to use yet" }
-          : fitQuery.error
-            ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-            : !fit
-              ? { loading: "Reading your agent's tools" }
-              : null;
+          : fitQuery.reading
+            ? {
+                loading:
+                  "Preparing agent. Reading its tools; you can come back later.",
+              }
+            : fitQuery.error
+              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
+              : !fit
+                ? { loading: "Reading your agent's tools" }
+                : null;
   const waiting =
     !fit ||
     !fitQuery.counted ||
@@ -779,7 +784,12 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               </Typography>
             )}
             {blocked?.loading && (
-              <ContentSkeleton rows={3} label={blocked.loading} />
+              <Stack spacing={1}>
+                <Typography sx={{ ...T12, color: "text.secondary" }}>
+                  {blocked.loading}
+                </Typography>
+                <ContentSkeleton rows={3} label={blocked.loading} />
+              </Stack>
             )}
             {blocked?.error && (
               <Alert
