@@ -1,23 +1,23 @@
-from urllib.parse import parse_qs, unquote
+from datetime import timedelta
+from urllib.parse import parse_qs, urlencode
 
 import structlog
 from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections, connection
+from django.db import close_old_connections
+from django.utils import timezone
 
-from accounts.authentication import (
-    INFRASTRUCTURE_ERRORS,
-    bearer_is_support_session,
-    decode_token,
+from accounts.models.auth_token import (
+    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    AuthToken,
+    AuthTokenOrigin,
+    AuthTokenType,
 )
-from sockets.exceptions import (
-    WebsocketSendAfterClose,
-    is_transport_disconnect,
-    live_update_send,
-)
+from accounts.saml_credential import validate_saml_credential
+from accounts.services.handoff_exchange import KIND_WS, HandoffRefused, redeem
+from tfc.middleware.ws_session_guard import SessionGuard
 
 logger = structlog.get_logger(__name__)
-
 User = get_user_model()
 
 # Close codes for a refused handshake. 4003 means the credential itself was
@@ -46,190 +46,110 @@ QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
 
 
 class JWTAuthMiddleware:
-    """Authenticate WebSocket connections before dispatching to a consumer."""
+    """Authenticate sockets with a one-time, session-bound ticket, never a bearer URL."""
 
     def __init__(self, inner):
         self.inner = inner
 
     async def close_connection(self, send, code, reason):
-        # A browser can only see our application-specific token rejection code
-        # after acceptance. An unavailable auth check must not open a socket;
-        # browsers surface that handshake failure as an ordinary network drop.
-        if code == INVALID_TOKEN_CLOSE_CODE:
-            await send({"type": "websocket.accept"})
-
-        await send(
-            {
-                "type": "websocket.close",
-                "code": code,
-                "reason": reason,
-            }
-        )
+        # Keep the existing protocol close code for clients handling auth errors.
+        await send({"type": "websocket.accept"})
+        await send({"type": "websocket.close", "code": code, "reason": reason})
 
     async def __call__(self, scope, receive, send):
-        """Run the socket, closing it cleanly if anything below raises.
-
-        An exception that leaves this application reaches the ASGI server,
-        which drops the TCP connection without a close: in the middle of the
-        handshake a proxy in front of it sees a partial response. That covers
-        the URL router (for example a ``root_path`` the path does not start
-        with), a consumer's channel-layer setup and polling, which run outside
-        its message handlers, and this middleware's own sends. Log the error
-        and close with 1011 instead; before acceptance that rejects the
-        handshake (HTTP 403).
-        """
-
-        accepted = False
-        closed = False
-
-        async def tracked_send(message):
-            nonlocal accepted, closed
-            try:
-                await send(message)
-            except (RuntimeError, OSError) as exc:
-                if (
-                    live_update_send.get()
-                    and message.get("type") == "websocket.send"
-                    and is_transport_disconnect(exc, accepted=accepted, closed=closed)
-                ):
-                    raise WebsocketSendAfterClose from exc
-                raise
-            if message.get("type") == "websocket.accept":
-                accepted = True
-            elif message.get("type") == "websocket.close":
-                closed = True
-
-        async def tracked_receive():
-            nonlocal closed
-            message = await receive()
-            if message.get("type") == "websocket.disconnect":
-                closed = True
-            return message
-
         try:
-            return await self._authenticate_and_route(
-                scope, tracked_receive, tracked_send
+            query = parse_qs(
+                scope.get("query_string", b"").decode("utf-8"),
+                keep_blank_values=True,
+                max_num_fields=16,
             )
-        except Exception as exc:
-            logger.exception(
-                "websocket_application_error",
-                error_type=type(exc).__name__,
-            )
-            if closed:
-                return None
-            try:
-                await send(
-                    {"type": "websocket.close", "code": UNEXPECTED_ERROR_CLOSE_CODE}
-                )
-            except Exception as close_exc:  # noqa: BLE001 - the client may be gone
-                logger.warning(
-                    "websocket_close_failed",
-                    error_type=type(close_exc).__name__,
-                )
-            return None
-
-    async def _authenticate_and_route(self, scope, receive, send):
-        protocols = scope.get("subprotocols", [])
-        remainder = scope["path"].removeprefix(scope.get("root_path", ""))
-        path = "/" + remainder.lstrip("/")
-        reply = send
-        if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
-            # Browsers require a selected protocol even to receive a 4003 close.
-            async def select_protocol(message):
-                if message["type"] == "websocket.accept":
-                    message = {**message, "subprotocol": AUTH_PROTOCOL}
-                await send(message)
-
-            reply = select_protocol
-            token = None
+            # Includes blank, duplicated and percent-encoded legacy bearer keys.
+            # No header/cookie fallback: a connect without exactly one ticket fails.
             if (
-                len(protocols) == 2
-                and protocols[0] == AUTH_PROTOCOL
-                and protocols[1].startswith("bearer.")
+                set(query) != {"ticket"}
+                or len(query["ticket"]) != 1
+                or not query["ticket"][0]
             ):
-                token = unquote(protocols[1].removeprefix("bearer."))
-        else:
-            # Older clients and routes not yet migrated use the original handshake.
-            # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
-            # the migrated paths; removing it is a separate, later change.
-            # A query string that is not UTF-8 must not raise here; its token
-            # cannot be valid and is refused like any other.
-            query = scope["query_string"].decode("utf-8", errors="replace")
-            token = parse_qs(query).get("token", [""])[0]
-            if token:
-                logger.info(QUERY_TOKEN_AUTH_EVENT, path=path)
-
-        if token:
-            auth_result = await self.get_user_from_token(token)
-            if auth_result is _AUTH_UNAVAILABLE:
-                await self.close_connection(
-                    reply,
-                    AUTH_UNAVAILABLE_CLOSE_CODE,
-                    "Authentication temporarily unavailable",
-                )
-                return
-            if auth_result is None:
-                await self.close_connection(
-                    reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
-                )
-                return
-        else:
-            await self.close_connection(
-                reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
-            )
+                raise ValueError("Invalid socket query.")
+        except (UnicodeError, ValueError):
+            await self.close_connection(send, 4003, "Invalid ticket provided")
             return
 
-        user, auth_scope, bearer = auth_result
-        # An error here closes the socket through the guard in ``__call__``.
-        support_session = await self.is_support_bearer(user, bearer)
+        result = await self.get_user_from_ticket(query["ticket"][0], scope.get("path"))
+        if result is None:
+            await self.close_connection(send, 4003, "Invalid ticket provided")
+            return
+        user, auth_scope, session_id, parameters = result
+        scope = dict(scope)
         scope["user"] = user
         scope["auth_scope"] = auth_scope
         scope["auth_token_id"] = getattr(auth_scope, "token_id", None)
-        # Whether the bearer is a session support started for the user.
-        scope["support_session"] = support_session
-        return await self.inner(scope, receive, reply)
+        # Consumers keep their existing workspace/test query contract, but these
+        # parameters came from the authenticated ticket POST, not the socket URL.
+        scope["query_string"] = urlencode(parameters).encode("utf-8")
+        return await SessionGuard(session_id, user.id).run(
+            self.inner, scope, receive, send
+        )
 
     @database_sync_to_async
-    def is_support_bearer(self, user, bearer):
+    def get_user_from_ticket(self, ticket, path):
         try:
             close_old_connections()
-            return bearer_is_support_session(user, bearer)
-        finally:
-            close_old_connections()
-
-    @database_sync_to_async
-    def get_user_from_token(self, token):
-        """Validate the token and return ``(user, auth_scope, token)``.
-
-        Returns ``None`` when the credential is refused and ``_AUTH_UNAVAILABLE``
-        when it could not be checked, for example while the database is down.
-        """
-        try:
-            close_old_connections()
-            with connection.cursor():
-                try:
-                    user, token, auth_scope = decode_token(token, transport="websocket")
-                    return user, auth_scope, token
-                except INFRASTRUCTURE_ERRORS as e:
-                    logger.error(
-                        "websocket_auth_unavailable",
-                        error_type=type(e).__name__,
-                    )
-                    return _AUTH_UNAVAILABLE
-                except Exception as e:
-                    logger.warning(
-                        "websocket_auth_failed",
-                        error_type=type(e).__name__,
-                    )
-                    return None
-
-        except Exception as e:
-            # Opening the database connection failed; the token was never checked.
-            logger.error(
-                "websocket_auth_error",
-                error_type=type(e).__name__,
+            payload = redeem(ticket, KIND_WS)
+            if payload["path"] != path:
+                raise HandoffRefused()
+            session_id, user_id = payload["session_id"], payload["user_id"]
+            # Authoritative rows, not a token-cache hit: a ticket cannot revive a
+            # revoked session or a deactivated user during its 60-second lifetime.
+            row = (
+                AuthToken.objects.filter(id=session_id)
+                .values(
+                    "id",
+                    "user_id",
+                    "auth_type",
+                    "is_active",
+                    "last_used_at",
+                    "auth_origin",
+                    "scoped_organization_id",
+                    "origin_idp_id",
+                    "origin_idp_generation",
+                )
+                .first()
             )
-            return _AUTH_UNAVAILABLE
+            now = timezone.now()
+            threshold = now - timedelta(minutes=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES)
+            if (
+                row is None
+                or str(row["user_id"]) != user_id
+                or row["auth_type"] != AuthTokenType.ACCESS.value
+                or not row["is_active"]
+                or row["last_used_at"] is None
+                or row["last_used_at"] < threshold
+            ):
+                raise HandoffRefused()
+            auth_scope = None
+            if row["auth_origin"] == AuthTokenOrigin.SAML:
+                auth_scope = validate_saml_credential(
+                    row, user_id, now=now, transport="websocket"
+                )
+            user = User.objects.select_related("organization").get(
+                id=user_id, is_active=True
+            )
+            if (
+                AuthToken.objects.filter(
+                    id=session_id,
+                    user_id=user_id,
+                    user__is_active=True,
+                    is_active=True,
+                    auth_type=AuthTokenType.ACCESS.value,
+                    last_used_at__gte=threshold,
+                ).update(last_used_at=now)
+                != 1
+            ):
+                raise HandoffRefused()
+            return user, auth_scope, session_id, payload["query"]
+        except Exception as exc:
+            logger.warning("websocket_auth_failed", error_type=type(exc).__name__)
+            return None
         finally:
-            # Always ensure connections are closed
             close_old_connections()
