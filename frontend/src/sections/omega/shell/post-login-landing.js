@@ -12,6 +12,7 @@
 import { paths } from "src/routes/paths";
 
 import { CONSOLE_BASE_PATH } from "../console/console-config";
+import { CONSOLE_ACCESS } from "./omega-access";
 import { PRODUCT_STATUS } from "./rollout";
 
 export const OMEGA_LANDING_PATH = paths.dashboard.omegaLanding;
@@ -22,12 +23,22 @@ export const defaultLandingPath = (isOSS) =>
   isOSS ? paths.dashboard.getstarted : paths.dashboard.falconAI;
 
 /**
+ * Where a Viewer (who cannot open Omega Console) lands after sign-in: Observe
+ * is readable by Viewers in both self-hosted and cloud deployments.
+ */
+export const viewerLandingPath = () => paths.dashboard.observe;
+
+/**
  * Where the landing route goes, or null while the answer is still loading.
  * @param {string} consoleStatus PRODUCT_STATUS of the Console for this workspace
  * @param {boolean} isOSS
+ * @param {{ consoleAccess?: string }} [options]
  */
-export function landingTarget(consoleStatus, isOSS) {
+export function landingTarget(consoleStatus, isOSS, options = {}) {
   if (consoleStatus === PRODUCT_STATUS.LOADING) return null;
+  if (options.consoleAccess === CONSOLE_ACCESS.VIEWER) {
+    return viewerLandingPath();
+  }
   return consoleStatus === PRODUCT_STATUS.ADMITTED
     ? CONSOLE_CHAT_PATH
     : defaultLandingPath(isOSS);

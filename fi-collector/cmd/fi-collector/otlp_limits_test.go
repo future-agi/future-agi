@@ -145,3 +145,34 @@ func TestApplyEnvOverridesShutdownDrainTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyEnvOverridesIngestBatchSize(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want int
+		warn bool
+	}{
+		{"", 0, false},
+		{"2000", 2000, false},
+		{"10000", 10000, false},
+		{"0", 0, true},
+		{"-100", 0, true},
+		{"big", 0, true},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			clearCollectorEnv(t)
+			t.Setenv("FI_INGEST_BATCH_SIZE", tc.env)
+			var logs bytes.Buffer
+			cfg := rootConfig{}
+			if err := applyEnvOverrides(slog.New(slog.NewTextHandler(&logs, nil)), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Server.BatchMaxRows != tc.want {
+				t.Errorf("BatchMaxRows = %d, want %d", cfg.Server.BatchMaxRows, tc.want)
+			}
+			if got := strings.Contains(logs.String(), "FI_INGEST_BATCH_SIZE"); got != tc.warn {
+				t.Errorf("warning logged = %v, want %v (%q)", got, tc.warn, logs.String())
+			}
+		})
+	}
+}

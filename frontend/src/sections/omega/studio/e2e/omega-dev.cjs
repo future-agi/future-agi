@@ -108,7 +108,12 @@ function startOmegaDev({ name, embedOrigins = [] }) {
 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new Error(`omega dev did not start in 90 s:\n${out}${err}`)),
+      () =>
+        reject(
+          new Error(
+            `omega dev did not start in 90 s (stdoutBytes=${out.length}, stderrBytes=${err.length}):\n${sanitizeDiagnostics(out)}\n${sanitizeDiagnostics(err)}`,
+          ),
+        ),
       90_000,
     );
     child.stdout.on("data", (chunk) => {
@@ -151,11 +156,19 @@ function startOmegaDev({ name, embedOrigins = [] }) {
       clearTimeout(timer);
       reject(
         new Error(
-          `omega dev exited ${exit.code ?? exit.signal} before listening:\n${err}`,
+          `omega dev exited ${exit.code ?? exit.signal} before listening:\n${sanitizeDiagnostics(err)}`,
         ),
       );
     });
   });
+}
+
+function sanitizeDiagnostics(text) {
+  return String(text || "")
+    .replace(/([#&?]t=)[^\s&#]+/gi, "$1[REDACTED]")
+    .replace(/([#&?]connect=)[^\s&#]+/gi, "$1[REDACTED]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, "$1[REDACTED]")
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, "[REDACTED_TOKEN]");
 }
 
 function killAllOmegaDev() {
@@ -175,4 +188,11 @@ async function deadPort() {
   });
 }
 
-module.exports = { startOmegaDev, killAllOmegaDev, deadPort, CLI, OMEGA_REPO };
+module.exports = {
+  startOmegaDev,
+  killAllOmegaDev,
+  deadPort,
+  sanitizeDiagnostics,
+  CLI,
+  OMEGA_REPO,
+};

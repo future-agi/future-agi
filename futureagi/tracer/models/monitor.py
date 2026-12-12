@@ -1,13 +1,128 @@
 import uuid
 
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
-from django.core.validators import MinValueValidator
+from django.core.validators import MinValueValidator, URLValidator
 from django.db import models
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from tfc.utils.base_model import BaseModel
 from tracer.models.project import Project
+
+ENCRYPTED_DELIVERY_PREFIX = "enc:v1:"
+
+
+def _delivery_fernet() -> MultiFernet | None:
+    keys: list[str] = []
+    for raw in (
+        getattr(settings, "INTEGRATION_ENCRYPTION_KEYS", "") or "",
+        getattr(settings, "INTEGRATION_ENCRYPTION_KEY", "") or "",
+        getattr(settings, "INTEGRATION_ENCRYPTION_PREVIOUS_KEYS", "") or "",
+    ):
+        for item in str(raw).split(","):
+            token = item.strip()
+            if token and token not in keys:
+                keys.append(token)
+    if not keys:
+        return None
+    return MultiFernet([Fernet(k.encode("utf-8")) for k in keys])
+
+
+def encrypt_delivery_value(value: str) -> str:
+    if not value or value.startswith(ENCRYPTED_DELIVERY_PREFIX):
+        return value
+    fernet = _delivery_fernet()
+    if fernet is None:
+        return value
+    token = fernet.encrypt(value.encode("utf-8")).decode("utf-8")
+    return f"{ENCRYPTED_DELIVERY_PREFIX}{token}"
+
+
+def backfill_encrypted_monitor_webhooks(using: str | None = None) -> int:
+    """Idempotently encrypt any plaintext monitor webhook URLs in place.
+
+    Preserves existing ``enc:v1:`` ciphertext byte-for-byte and skips empty or
+    NULL columns. Safe to invoke repeatedly during ``migrate`` or via the
+    ``encrypt_monitor_webhooks`` management command.
+    """
+    from django.db import DEFAULT_DB_ALIAS, connections
+
+    if _delivery_fernet() is None:
+        return 0
+
+    conn = connections[using or DEFAULT_DB_ALIAS]
+    table_name = UserAlertMonitor._meta.db_table
+    if table_name not in conn.introspection.table_names():
+        return 0
+
+    updated = 0
+    with conn.cursor() as cursor:
+        cursor.execute(
+            f"SELECT id, slack_webhook_url, webhook_url FROM {table_name} "
+            "WHERE slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL"
+        )
+        rows = cursor.fetchall()
+
+        for pk, raw_slack, raw_hook in rows:
+            set_clauses: list[str] = []
+            params: list[str | uuid.UUID] = []
+            for column, raw_value in (
+                ("slack_webhook_url", raw_slack),
+                ("webhook_url", raw_hook),
+            ):
+                if raw_value and not str(raw_value).startswith(
+                    ENCRYPTED_DELIVERY_PREFIX
+                ):
+                    encrypted = encrypt_delivery_value(str(raw_value))
+                    if encrypted != raw_value:
+                        set_clauses.append(f"{column} = %s")
+                        params.append(encrypted)
+            if set_clauses:
+                params.append(pk)
+                cursor.execute(
+                    f"UPDATE {table_name} SET {', '.join(set_clauses)} WHERE id = %s",
+                    params,
+                )
+                updated += 1
+
+    return updated
+
+
+def decrypt_delivery_value(value: str) -> str:
+    if not value or not value.startswith(ENCRYPTED_DELIVERY_PREFIX):
+        return value
+    fernet = _delivery_fernet()
+    if fernet is None:
+        return value
+    token = value[len(ENCRYPTED_DELIVERY_PREFIX) :]
+    try:
+        return fernet.decrypt(token.encode("utf-8")).decode("utf-8")
+    except InvalidToken:
+        return value
+
+
+class EncryptedDeliveryField(models.TextField):
+    """Stores monitor webhook URLs encrypted at rest with ``enc:v1:`` Fernet ciphertext."""
+
+    default_validators = [URLValidator()]
+
+    def get_prep_value(self, value):
+        prepared = super().get_prep_value(value)
+        if prepared is None or prepared == "":
+            return prepared
+        return encrypt_delivery_value(str(prepared))
+
+    def from_db_value(self, value, expression, connection):
+        if value is None or value == "":
+            return value
+        return decrypt_delivery_value(str(value))
+
+    def to_python(self, value):
+        if value is None or value == "":
+            return value
+        return decrypt_delivery_value(str(value))
 
 
 class ComparisonOperatorChoices(models.TextChoices):
@@ -143,9 +258,9 @@ class UserAlertMonitor(BaseModel):
 
     # Notification settings
     notification_emails: ArrayField = ArrayField(models.EmailField(), default=list)
-    slack_webhook_url = models.URLField(null=True, blank=True)
+    slack_webhook_url = EncryptedDeliveryField(null=True, blank=True)
     slack_notes = models.TextField(null=True, blank=True)
-    webhook_url = models.URLField(null=True, blank=True)
+    webhook_url = EncryptedDeliveryField(null=True, blank=True)
 
     # Monitor state and configuration
     is_mute = models.BooleanField(default=False)

@@ -43,6 +43,22 @@ resolve_standalone_worker_mode() {
   esac
 }
 
+# Resolve soft Go memory limits interpolated by supervisord.conf.
+# AGENTCC_GOMEMLIMIT defaults to 768MiB (256MiB starved GC during gateway startup).
+# FI_COLLECTOR_GOMEMLIMIT defaults to 512MiB and may be raised on larger hosts
+# together with FI_INGEST_BUDGET_MIB / FI_INSERT_CONCURRENCY for higher throughput.
+resolve_standalone_memory_limits() {
+  local name val
+  export AGENTCC_GOMEMLIMIT="${AGENTCC_GOMEMLIMIT:-768MiB}"
+  export FI_COLLECTOR_GOMEMLIMIT="${FI_COLLECTOR_GOMEMLIMIT:-512MiB}"
+  for name in AGENTCC_GOMEMLIMIT FI_COLLECTOR_GOMEMLIMIT; do
+    val="${!name}"
+    if [[ ! "$val" =~ ^[1-9][0-9]*(B|KiB|MiB|GiB|TiB)?$ ]]; then
+      fail "${name} must be a positive Go memory limit (e.g. 512MiB, 768MiB, 2GiB), got '${val}'"
+    fi
+  done
+}
+
 # Build a split-worker supervisord config from the stock template when opted in.
 # Only [program:api] is rewritten (leaving [program:sandbox]'s --workers 1 and
 # every other section intact) and [program:worker] is appended with autostart=true
@@ -78,6 +94,7 @@ write_split_worker_supervisor_conf() {
 
 [program:worker]
 command=/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker
+user=appuser
 directory=/app/backend
 priority=35
 autostart=true
@@ -105,9 +122,23 @@ if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
 
-# Eval code runs as the unprivileged `sandbox` user; keep stored state private.
+# Eval code runs as the unprivileged `sandbox` user (uid 18060); keep stored
+# state private. Service dirs belong to non-root `appuser` (uid 1000) while
+# object storage runs as its own unprivileged `objects` user: /data is 0710
+# root:objects (objects can traverse into /data/objects without listing /data,
+# and sandbox has no access at all).
 mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
-chmod 700 /data /data/temporal /data/objects /data/collector /data/telemetry
+chown -R appuser:appuser /data/temporal /data/collector /data/telemetry 2>/dev/null || true
+chmod 700 /data/temporal /data/collector /data/telemetry
+if id -u objects >/dev/null 2>&1; then
+  chown root:objects /data
+  chmod 710 /data
+  chown -R objects:objects /data/objects
+  chmod 700 /data/objects
+else
+  chown appuser:appuser /data /data/objects 2>/dev/null || true
+  chmod 700 /data /data/objects
+fi
 # api and collector start only after this boot's bootstrap succeeds.
 rm -f /data/.bootstrap-ok
 
@@ -125,12 +156,14 @@ chmod 0644 /run/futureagi/status.json
 # /tmp survives a container restart. Drop what code evals left there, so a
 # planted file cannot outlive the run that made it.
 find /tmp -mindepth 1 -user sandbox -delete 2>/dev/null || true
-# Root-only runtime files (Redis config) and nginx's temp directories.
-install -d -m 0700 /etc/futureagi/secrets
+# Service-group-only runtime secrets (readable by root and appuser, never sandbox)
+# and nginx's temp directories.
+install -d -m 0750 -o root -g appuser /etc/futureagi/secrets 2>/dev/null || install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
+resolve_standalone_memory_limits
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"
@@ -182,7 +215,7 @@ case "$REDIS_PASSWORD" in
     fail "REDIS_PASSWORD may only contain letters, digits and . _ ~ - (it is part of the Redis URLs)" ;;
 esac
 (
-  umask 077
+  umask 037
   cat > /etc/futureagi/secrets/redis.conf <<EOF
 bind 127.0.0.1
 port 6379
@@ -197,6 +230,8 @@ EOF
   else
     echo "[start] REDIS_PASSWORD is empty: Redis accepts clients without a password" >&2
   fi
+  chgrp appuser /etc/futureagi/secrets/redis.conf 2>/dev/null || true
+  chmod 0640 /etc/futureagi/secrets/redis.conf 2>/dev/null || true
 )
 # fi-collector builds without FI_AUTH_REDIS_PASSWORD cannot log in to Redis.
 # They run without it: API-key revocation then reaches the collector through

@@ -278,7 +278,11 @@ class _Placement:
 
 
 def selection_report(
-    pairing: Pairing, *, keys: list[str] | None, trials: int
+    pairing: Pairing,
+    *,
+    keys: list[str] | None,
+    trials: int,
+    audience: str = "customer",
 ) -> SelectionReport:
     """The pairing's readiness with the selected cases bucketed; ``keys`` ``None``
     selects the whole suite. No writes.
@@ -289,7 +293,9 @@ def selection_report(
     """
     bundle = pair_bundle(pairing)
     evidence = read_evidence(pairing, bundle)
-    report = readiness_report(pairing, bundle=bundle, evidence=evidence)
+    report = readiness_report(
+        pairing, bundle=bundle, evidence=evidence, audience=audience
+    )
     placement = _place_all(
         pairing,
         report["rows"],

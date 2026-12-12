@@ -10,11 +10,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
 import { Navigate } from "react-router-dom";
 
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import { LoadingScreen } from "src/components/loading-screen";
 import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import axios from "src/utils/axios";
-
-const EARLY_ACCESS_PATH = ["", "omega-rollout", "early-access", ""].join("/");
 
 import DeploymentPreviewNotice from "../deployments/components/DeploymentPreviewNotice";
 import { OmegaIcon } from "./icons";
@@ -134,7 +133,7 @@ export default function EarlyAccessPage() {
   const query = useEarlyAccess();
   const request = useMutation({
     mutationFn: (product) =>
-      axios.post(EARLY_ACCESS_PATH, { product }),
+      axios.post(uncontractedApiPath("/omega-rollout/early-access/"), { product }),
     onSuccess: (res) => {
       queryClient.setQueryData(EARLY_ACCESS_KEY, res);
       queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY });

@@ -20,7 +20,7 @@ const ATTESTATION =
   "eyJhbGciOiJSUzI1NiIsInR5cCI6Im9tZWdhLW1vZGVscytqd3QifQ.eyJzdWIiOiJ1In0.c2lnbmF0dXJl";
 const NEWER_ATTESTATION =
   "eyJhbGciOiJSUzI1NiIsInR5cCI6Im9tZWdhLW1vZGVscytqd3QifQ.eyJzdWIiOiJ2In0.bmV3ZXI";
-const TOKEN = ["fe1r", "c2VudGluZWwtY2Fub25pY2Fs", "c2VudGluZWwtbWFj"].join(".");
+const TOKEN = "test-run-auth-sentinel";
 const ROWS = [
   { model: "gpt-4o", name: "GPT-4o", provider: "openai", top: true },
   { model: "claude-sonnet-4-5", name: "Claude", provider: "anthropic" },
