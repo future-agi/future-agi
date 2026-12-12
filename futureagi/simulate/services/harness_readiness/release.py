@@ -1,23 +1,27 @@
 """An environment version's release checks, and the pairings certified on it.
 
-A release is Ready only once all five release checks have passed: it starts, it resets,
-the reference solution passes, a wrong answer fails and hidden checks don't leak. The
-first two are read from the version's own build certificate; the other three from the
-results a release step records on the version (``documents.release_checks``), pending
-until it has. A pairing still needs its own readiness check.
+A release is Ready only once all five release checks have passed (a reset that does not
+apply counts): it starts, it resets, the reference solution passes, a wrong answer fails
+and hidden checks don't leak. The first two are read from the version's own build
+certificate; the other three (including hidden checks, from the proofs' leak scan) are
+derived from the default-suite validation's proofs and recorded on the version
+(``documents.release_checks``), pending until recorded. A pairing still needs its own
+readiness check.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, get_args
 
 from django.core.cache import cache
 
 from simulate.models import HarnessAssembledBundle, HarnessEnvironmentVersion
 from simulate.services.harness_versioning.versions import control_ran
 
-Result = Literal["passed", "failed", "pending"]
+RecordedResult = Literal["passed", "failed", "pending"]
+Result = Literal["passed", "failed", "pending", "not_applicable"]
+ProofCheckName = Literal["reference_passes", "wrong_answer_fails", "hidden_checks_kept"]
 RELEASE_CHECKS = (
     "starts",
     "resets",
@@ -25,8 +29,8 @@ RELEASE_CHECKS = (
     "wrong_answer_fails",
     "hidden_checks_kept",
 )
-# Recorded on the version by the release step; any other key is ignored.
-_RECORDED = frozenset(RELEASE_CHECKS[2:])
+_PROOF_CHECK_NAMES: tuple[ProofCheckName, ...] = get_args(ProofCheckName)
+_UNSET = object()
 HISTORY_PAGE = 50
 # How long the harness version an organization's runs use now is remembered.
 _HARNESS_VERSION_TTL_SECONDS = 600
@@ -37,12 +41,13 @@ class ReleaseChecks(TypedDict):
     checks: dict[str, Result]
 
 
-def _result(value: Any) -> Result:
+def _result(value: Any) -> RecordedResult:
     return value if value in ("passed", "failed") else "pending"
 
 
 def release_checks(version: HarnessEnvironmentVersion) -> ReleaseChecks:
-    """The five release checks of ``version``; ``ready`` only when all five passed."""
+    """The five release checks of ``version``; ``ready`` once all five passed (a
+    not-applicable reset counts)."""
     return release_checks_for(version.documents or {})
 
 
@@ -65,6 +70,7 @@ def release_checks_for(documents: Mapping[str, Any]) -> ReleaseChecks:
     started = [checks.get("static"), checks.get("processes")]
     recorded = documents.get("release_checks")
     recorded = recorded if isinstance(recorded, Mapping) else {}
+    reset = checks.get("reset_equivalence")
     results: dict[str, Result] = {
         "starts": (
             "failed"
@@ -73,14 +79,14 @@ def release_checks_for(documents: Mapping[str, Any]) -> ReleaseChecks:
             if started == ["passed", "passed"]
             else "pending"
         ),
-        "resets": _result(checks.get("reset_equivalence")),
+        "resets": "not_applicable" if reset == "not_applicable" else _result(reset),
         **{name: _result(recorded.get(name)) for name in RELEASE_CHECKS[2:]},
     }
     status: Literal["ready", "checks_pending", "failed"] = (
         "failed"
         if "failed" in results.values()
         else "ready"
-        if set(results.values()) == {"passed"}
+        if set(results.values()) <= {"passed", "not_applicable"}
         else "checks_pending"
     )
     return {"status": status, "checks": results}
@@ -136,7 +142,7 @@ def certified_pairings(environment: Any, *, cursor: int | None) -> HistoryPage:
 
 def record_release_check(
     environment_version_id: Any,
-    name: Literal["reference_passes", "wrong_answer_fails", "hidden_checks_kept"],
+    name: ProofCheckName,
     result: Literal["passed", "failed"] | None,
     *,
     job_id: Any | None,
@@ -177,15 +183,16 @@ def record_release_check(
 
 def _proof_release_results(
     proofs: Mapping[str, Any], use_cases: Mapping[str, str]
-) -> tuple[Result, Result]:
-    """``reference_passes`` and ``wrong_answer_fails`` from one validation's proofs."""
+) -> tuple[RecordedResult, RecordedResult, RecordedResult]:
+    """``reference_passes``, ``wrong_answer_fails`` and ``hidden_checks_kept`` from one
+    validation's proofs."""
     entries = [proofs.get(key) for key in use_cases]
     format_two = [
         one for one in entries if isinstance(one, Mapping) and one.get("format") == 2
     ]
     complete = bool(entries) and len(format_two) == len(entries)
     if any(one.get("ready") and not one.get("solvable") for one in format_two):
-        reference: Result = "failed"
+        reference: RecordedResult = "failed"
     elif complete and all(
         one.get("solvable") and not one.get("assumed") for one in format_two
     ):
@@ -201,7 +208,7 @@ def _proof_release_results(
         ]
 
     if any(c.get("failed") is False for one in format_two for c in ran(one)):
-        wrong: Result = "failed"
+        wrong: RecordedResult = "failed"
     else:
         deterministic = [one for one in format_two if not one.get("judged_only")]
         every_control = complete and all(
@@ -216,24 +223,49 @@ def _proof_release_results(
             }
             covered = covered and {"change", "no_change"} <= outcomes
         wrong = "passed" if every_control and covered else "pending"
-    return reference, wrong
+
+    if any(
+        isinstance(one.get("leaks"), list) and one.get("leaks") for one in format_two
+    ):
+        hidden: RecordedResult = "failed"
+    # A stub written when a case could not be proved carries no leak scan; only a
+    # solvable proof ran it.
+    elif complete and all(
+        isinstance(one.get("leaks"), list) and one.get("solvable") for one in format_two
+    ):
+        hidden = "passed"
+    else:
+        hidden = "pending"
+    return reference, wrong, hidden
 
 
-def record_proof_release_checks(environment_version: HarnessEnvironmentVersion) -> None:
-    """Recompute ``reference_passes`` and ``wrong_answer_fails`` on the version, from its
-    validation on the environment's default suite, else its newest one."""
+def record_proof_release_checks(
+    environment_version: HarnessEnvironmentVersion,
+    *,
+    default_suite_id: Any = _UNSET,
+) -> None:
+    """Recompute ``reference_passes``, ``wrong_answer_fails`` and ``hidden_checks_kept``
+    on the version, from its validation on the environment's default suite; the newest
+    one only when the environment has none."""
     from simulate.models import HarnessSuiteMember, HarnessSuiteValidation
 
     validations = HarnessSuiteValidation.no_workspace_objects.filter(
         environment_version_id=environment_version.id
     )
-    default_suite = getattr(environment_version.job, "suite_version_id", None)
+    default_suite = (
+        getattr(environment_version.job, "suite_version_id", None)
+        if default_suite_id is _UNSET
+        else default_suite_id
+    )
     latest = (
         validations.filter(suite_version_id=default_suite).first()
         if default_suite
-        else None
-    ) or validations.order_by("-proved_at").first()
+        else validations.order_by("-proved_at").first()
+    )
     if latest is None or not isinstance(latest.proofs, Mapping):
+        if default_suite:
+            for name in _PROOF_CHECK_NAMES:
+                record_release_check(environment_version.id, name, None, job_id=None)
         return
     use_cases = {
         key: str((content or {}).get("use_case") or "")
@@ -241,10 +273,11 @@ def record_proof_release_checks(environment_version: HarnessEnvironmentVersion) 
             suite_version_id=latest.suite_version_id
         ).values_list("scenario_key", "content")
     }
-    reference, wrong = _proof_release_results(latest.proofs, use_cases)
-    results: dict[Literal["reference_passes", "wrong_answer_fails"], Result] = {
+    reference, wrong, hidden = _proof_release_results(latest.proofs, use_cases)
+    results: dict[ProofCheckName, RecordedResult] = {
         "reference_passes": reference,
         "wrong_answer_fails": wrong,
+        "hidden_checks_kept": hidden,
     }
     for name, result in results.items():
         record_release_check(
