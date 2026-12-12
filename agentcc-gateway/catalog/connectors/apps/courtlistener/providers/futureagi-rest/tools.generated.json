@@ -1,0 +1,579 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.courtlistener.com/help/api/rest/",
+    "sha256": "40d915749234eda6431e607209306ba342dbfe24f25cea16712824213b0eb73a"
+  },
+  "tools": [
+    {
+      "name": "list_court_dockets",
+      "title": "List CourtListener court dockets",
+      "description": "Retrieve a paginated list of court dockets from CourtListener.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/dockets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum court dockets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_court_docket",
+      "title": "Get CourtListener court docket",
+      "description": "Fetch full details for one CourtListener court docket by docket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/dockets/{docket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "docket_id": {
+            "type": "string",
+            "description": "CourtListener court docket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "docket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_court_dockets",
+      "title": "Search CourtListener court dockets",
+      "description": "Search and filter CourtListener court dockets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/dockets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for court dockets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_case_opinions",
+      "title": "List CourtListener case opinions",
+      "description": "Retrieve a paginated list of case opinions from CourtListener.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum case opinions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_case_opinion",
+      "title": "Get CourtListener case opinion",
+      "description": "Fetch full details for one CourtListener case opinion by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "CourtListener case opinion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_case_opinions",
+      "title": "Search CourtListener case opinions",
+      "description": "Search and filter CourtListener case opinions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/clusters/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for case opinions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_docket_alerts",
+      "title": "List CourtListener docket alerts",
+      "description": "Retrieve a paginated list of docket alerts from CourtListener.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/docket-alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum docket alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_docket_alert",
+      "title": "Get CourtListener docket alert",
+      "description": "Fetch full details for one CourtListener docket alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/docket-alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "CourtListener docket alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_docket_alert",
+      "title": "Create CourtListener docket alert",
+      "description": "Create a new docket alert record in CourtListener.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v4/docket-alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "docket": {
+            "type": "integer",
+            "description": "Monitored CourtListener docket ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "docket"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_docket_alert",
+      "title": "Delete CourtListener docket alert",
+      "description": "Permanently delete a docket alert from CourtListener.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v4/docket-alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "CourtListener docket alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_search_alerts",
+      "title": "List CourtListener search alerts",
+      "description": "Retrieve a paginated list of search alerts from CourtListener.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum search alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_search_alert",
+      "title": "Get CourtListener search alert",
+      "description": "Fetch full details for one CourtListener search alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "CourtListener search alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_search_alert",
+      "title": "Create CourtListener search alert",
+      "description": "Create a new search alert record in CourtListener.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v4/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Litigation watchlist alert name"
+          },
+          "query": {
+            "type": "string",
+            "description": "CourtListener search syntax"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "name",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_search_alert",
+      "title": "Update CourtListener search alert",
+      "description": "Update fields on an existing CourtListener search alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v4/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "CourtListener search alert identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Litigation watchlist alert name"
+          },
+          "query": {
+            "type": "string",
+            "description": "CourtListener search syntax"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_search_alert",
+      "title": "Delete CourtListener search alert",
+      "description": "Permanently delete a search alert from CourtListener.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v4/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "CourtListener search alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_legal_citations",
+      "title": "Verify citations via Eyecite",
+      "description": "Parse and resolve legal case citations in a brief against real court opinions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v4/citation-lookup/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Legal text or brief excerpt to verify"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_recap_entries",
+      "title": "List PACER/RECAP docket entries",
+      "description": "Retrieve chronological motions, complaints, and PDF filings on a federal docket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v4/docket-entries/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "docket": {
+            "type": "integer",
+            "description": "CourtListener docket ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.courtlistener.com",
+        "required": [
+          "docket"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

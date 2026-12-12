@@ -1,0 +1,648 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.namely.com",
+    "sha256": "34deb39e2e0d08e9b351673933dd004befe4251d26e062ee8e356da448ac808d"
+  },
+  "tools": [
+    {
+      "name": "list_namely_profiles",
+      "title": "List Namely namely profiles",
+      "description": "Retrieve a paginated list of namely profiles from Namely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum namely profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_namely_profile",
+      "title": "Get Namely namely profile",
+      "description": "Fetch full details for one Namely namely profile by namely_profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/profiles/{namely_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namely_profile_id": {
+            "type": "string",
+            "description": "Namely namely profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "namely_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_namely_profile",
+      "title": "Create Namely namely profile",
+      "description": "Create a new namely profile record in Namely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "user_status": {
+            "type": "string",
+            "description": "active or pending"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email",
+          "user_status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_namely_profile",
+      "title": "Update Namely namely profile",
+      "description": "Update fields on an existing Namely namely profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/profiles/{namely_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namely_profile_id": {
+            "type": "string",
+            "description": "Namely namely profile identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "user_status": {
+            "type": "string",
+            "description": "active or pending"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "namely_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_namely_profile",
+      "title": "Delete Namely namely profile",
+      "description": "Permanently delete a namely profile from Namely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/profiles/{namely_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namely_profile_id": {
+            "type": "string",
+            "description": "Namely namely profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "namely_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_namely_groups",
+      "title": "List Namely namely groups",
+      "description": "Retrieve a paginated list of namely groups from Namely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum namely groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_namely_group",
+      "title": "Get Namely namely group",
+      "description": "Fetch full details for one Namely namely group by namely_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/groups/{namely_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namely_group_id": {
+            "type": "string",
+            "description": "Namely namely group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "namely_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_namely_group",
+      "title": "Create Namely namely group",
+      "description": "Create a new namely group record in Namely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Department or team name"
+          },
+          "group_type_id": {
+            "type": "string",
+            "description": "Group type UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "title",
+          "group_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_namely_group",
+      "title": "Update Namely namely group",
+      "description": "Update fields on an existing Namely namely group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/groups/{namely_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namely_group_id": {
+            "type": "string",
+            "description": "Namely namely group identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Department or team name"
+          },
+          "group_type_id": {
+            "type": "string",
+            "description": "Group type UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "namely_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_job_titles_namely",
+      "title": "List Namely job titles namely",
+      "description": "Retrieve a paginated list of job titles namely from Namely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/job_titles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum job titles namely per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_job_title_namely",
+      "title": "Get Namely job title namely",
+      "description": "Fetch full details for one Namely job title namely by job_title_namely_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/job_titles/{job_title_namely_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_title_namely_id": {
+            "type": "string",
+            "description": "Namely job title namely identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "job_title_namely_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_job_title_namely",
+      "title": "Create Namely job title namely",
+      "description": "Create a new job title namely record in Namely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/job_titles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Job tier UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "title",
+          "parent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_job_title_namely",
+      "title": "Update Namely job title namely",
+      "description": "Update fields on an existing Namely job title namely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/job_titles/{job_title_namely_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_title_namely_id": {
+            "type": "string",
+            "description": "Namely job title namely identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Job tier UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "job_title_namely_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_company_events",
+      "title": "List Namely company events",
+      "description": "Retrieve a paginated list of company events from Namely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum company events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_event",
+      "title": "Get Namely company event",
+      "description": "Fetch full details for one Namely company event by company_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/events/{company_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_event_id": {
+            "type": "string",
+            "description": "Namely company event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "company_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_company_event",
+      "title": "Create Namely company event",
+      "description": "Create a new company event record in Namely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Company feed announcement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_namely_reports",
+      "title": "Fetch Namely custom HR report",
+      "description": "Execute a saved Namely reporting view for headcount or turnover.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Report UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_namely_countries",
+      "title": "List Namely supported countries",
+      "description": "Retrieve valid country and subdivision codes for profile addresses.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/countries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.namely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

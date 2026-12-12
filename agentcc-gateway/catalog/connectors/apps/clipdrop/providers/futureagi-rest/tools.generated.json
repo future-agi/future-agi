@@ -1,0 +1,543 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://clipdrop.co/apis/docs",
+    "sha256": "3183f53cf879d8951b22967711d0e52f36203e3be1b310d7808476b2e060293d"
+  },
+  "tools": [
+    {
+      "name": "list_cleanup_tasks",
+      "title": "List Clipdrop cleanup tasks",
+      "description": "Retrieve a paginated list of cleanup tasks from Clipdrop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cleanup/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cleanup tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cleanup_task",
+      "title": "Get Clipdrop cleanup task",
+      "description": "Fetch full details for one Clipdrop cleanup task by cleanup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cleanup/v1/{cleanup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cleanup_id": {
+            "type": "string",
+            "description": "Clipdrop cleanup task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "cleanup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cleanup_task",
+      "title": "Create Clipdrop cleanup task",
+      "description": "Create a new cleanup task record in Clipdrop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cleanup/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Photo URL to clean up"
+          },
+          "mask_url": {
+            "type": "string",
+            "description": "Blemish mask image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "image_url",
+          "mask_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uncrop_tasks",
+      "title": "List Clipdrop uncrop tasks",
+      "description": "Retrieve a paginated list of uncrop tasks from Clipdrop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/uncrop/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uncrop tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uncrop_task",
+      "title": "Get Clipdrop uncrop task",
+      "description": "Fetch full details for one Clipdrop uncrop task by uncrop_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/uncrop/v1/{uncrop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uncrop_id": {
+            "type": "string",
+            "description": "Clipdrop uncrop task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "uncrop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uncrop_task",
+      "title": "Create Clipdrop uncrop task",
+      "description": "Create a new uncrop task record in Clipdrop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/uncrop/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Cropped photo URL"
+          },
+          "extend_left": {
+            "type": "integer",
+            "description": "Pixels to expand left"
+          },
+          "extend_right": {
+            "type": "integer",
+            "description": "Pixels to expand right"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_text_removals",
+      "title": "List Clipdrop text removals",
+      "description": "Retrieve a paginated list of text removals from Clipdrop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/remove-text/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum text removals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_text_removal",
+      "title": "Get Clipdrop text removal",
+      "description": "Fetch full details for one Clipdrop text removal by removal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/remove-text/v1/{removal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "removal_id": {
+            "type": "string",
+            "description": "Clipdrop text removal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "removal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_text_removal",
+      "title": "Create Clipdrop text removal",
+      "description": "Create a new text removal record in Clipdrop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/remove-text/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Image containing watermark or overlay text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_super_resolutions",
+      "title": "List Clipdrop super resolutions",
+      "description": "Retrieve a paginated list of super resolutions from Clipdrop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/image-upscaling/v1/upscale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum super resolutions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_super_resolution",
+      "title": "Get Clipdrop super resolution",
+      "description": "Fetch full details for one Clipdrop super resolution by sr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/image-upscaling/v1/upscale/{sr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr_id": {
+            "type": "string",
+            "description": "Clipdrop super resolution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "sr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_super_resolution",
+      "title": "Create Clipdrop super resolution",
+      "description": "Create a new super resolution record in Clipdrop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/image-upscaling/v1/upscale"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Low-res photo URL"
+          },
+          "target_width": {
+            "type": "integer",
+            "description": "Desired output width"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "image_url",
+          "target_width"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_super_resolution",
+      "title": "Delete Clipdrop super resolution",
+      "description": "Permanently delete a super resolution from Clipdrop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/image-upscaling/v1/upscale/{sr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr_id": {
+            "type": "string",
+            "description": "Clipdrop super resolution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "sr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reimagine_variant",
+      "title": "Create Clipdrop visual variant",
+      "description": "Generate a fresh compositional variation of an existing marketing photo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/reimagine/v1/reimagine"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Input visual HTTPS URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_clipdrop_credits",
+      "title": "Check Clipdrop remaining credits",
+      "description": "Return remaining Clipdrop API credits for the current billing cycle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/credits/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_clipdrop_artifact",
+      "title": "Delete Clipdrop temp artifact",
+      "description": "Remove a cached output image from Clipdrop temporary storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/artifacts/v1/{artifact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "description": "Artifact ID to remove"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clipdrop-api.co",
+        "required": [
+          "artifact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

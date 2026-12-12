@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "factset"
+version: "1.0.0"
+name: "FactSet Open:FactSet"
+description: "Institutional data and analytics API for estimates, fundamentals, and fixed income."
+vendor:
+  name: "FactSet"
+  domains:
+    - "factset.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "capital-markets"
+  - "institutional-data"
+  - "research"
+tags:
+  - "factset"
+  - "estimates"
+  - "fixed-income"
+  - "portfolio"
+docsUrl: "https://developer.factset.com/api-catalog"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.factset.com/api-catalog"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

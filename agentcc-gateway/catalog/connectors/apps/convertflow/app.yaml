@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "convertflow"
+version: "1.0.0"
+name: "ConvertFlow"
+description: "No-code funnel, quiz, and personalized website CTA builder syncing leads with marketing tools."
+vendor:
+  name: "ConvertFlow"
+  domains:
+    - "convertflow.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "conversion-optimization"
+  - "funnels"
+  - "quizzes"
+tags:
+  - "quizzes"
+  - "popups"
+  - "funnels"
+  - "ecommerce-cro"
+docsUrl: "https://developers.convertflow.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.convertflow.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

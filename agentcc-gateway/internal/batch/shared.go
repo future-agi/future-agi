@@ -2,870 +2,684 @@ package batch
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"strconv"
+	"sort"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// ErrNotFound is the answer for a batch that does not exist and for another
+// org's batch alike, so neither reveals the other.
+var ErrNotFound = errors.New("batch not found")
+
+// ErrStateUnavailable means the shared batch state could not be read or
+// written: a submission it refuses ran nothing, and a batch it hides is not
+// known to be gone.
+var ErrStateUnavailable = errors.New("batch state unavailable")
+
+// OwnerLost is the error code of a batch whose owner stopped holding its
+// lease before the batch's outcome was stored. The batch reads as failed,
+// stays failed, and no replica runs the items it had not started.
+const OwnerLost = "owner_lost"
+
+// SharedStore keeps batches where every replica of a cluster reads them (the
+// gateway's Redis, redisstate.BatchStore). A batch has a record (identity,
+// state and counts, never a credential), one result per item that ran, the
+// lease of the replica that runs it, and a cancel request. Every write keeps
+// the batch for ttl after it.
+type SharedStore interface {
+	// Create writes a new batch's record, its owner's lease (for lease) and
+	// its listing entries (its org's and every org's), in one transaction.
+	Create(ctx context.Context, id, orgID, owner string, record []byte, lease, ttl time.Duration) error
+	// Save writes w while w.Owner holds the batch's lease; a final write also
+	// ends the lease and any cancel request. Once the lease is gone, the
+	// outcome every replica already reads stands: a processing record is
+	// written as w.Lost, an ended one only when its status is w.Status, and
+	// a batch that has expired is not written at all. kept is false when the
+	// stored status is not w.Status.
+	Save(ctx context.Context, w Write) (kept bool, err error)
+	// Renew extends owner's lease on the batch: held is false once the lease
+	// is gone. cancel reports a cancel request from any replica.
+	Renew(ctx context.Context, id, orgID, owner string, lease, ttl time.Duration) (held, cancel bool, err error)
+	// Load reads one batch with its results; found is false when there is
+	// none.
+	Load(ctx context.Context, id string) (stored StoredBatch, found bool, err error)
+	// RequestCancel asks the batch's owner to cancel it.
+	RequestCancel(ctx context.Context, id string, ttl time.Duration) error
+	// List reads every batch of orgID, without results.
+	List(ctx context.Context, orgID string) ([]StoredBatch, error)
+	// ListAll reads every org's batches, without results.
+	ListAll(ctx context.Context) ([]StoredBatch, error)
+}
+
+// Write is one write of a batch to a SharedStore by the replica that runs it.
+type Write struct {
+	ID, OrgID, Owner string
+	// Status is Record's status. Lost is Record as failed with OwnerLost,
+	// what a processing batch becomes once its owner's lease is gone.
+	Status       string
+	Record, Lost []byte
+	// Results are item results by index.
+	Results map[int][]byte
+	// Final ends the owner's lease and any cancel request.
+	Final bool
+	TTL   time.Duration
+}
+
+// StoredBatch is one batch as a SharedStore holds it.
+type StoredBatch struct {
+	Record []byte
+	// Results are the item results by index (Load only).
+	Results map[int][]byte
+	// LeaseHeld reports that the owner still holds its lease.
+	LeaseHeld bool
+}
 
 const (
-	defaultLeaseTTL    = 30 * time.Second
-	defaultHeartbeat   = 2 * time.Second
-	defaultReapEvery   = 10 * time.Second
-	defaultBatchMaxAge = 24 * time.Hour
-
-	// interruptedMessage is the result of an item that was sent upstream by a
-	// replica that then stopped. The item is never sent again: a second call
-	// would be a second paid request.
-	interruptedMessage = "interrupted: the replica running this item stopped; it was not retried"
-
-	// lostRequestsMessage is the result of an item of a batch whose request
-	// bodies are gone from the store (for example evicted) before it finished.
-	lostRequestsMessage = "the batch's request bodies are no longer stored; this item was not run"
-
-	// expiredMessage is the result of an item not started before the batch's
-	// maximum age. The batch's keys expire at that age, so the batch is ended
-	// with a readable result instead of vanishing.
-	expiredMessage = "expired: the batch reached its maximum age before this item was started; it was not run"
-
-	// timeoutMessage is the result of an item that was running when the batch
-	// reached its maximum age. The item had been sent, so its outcome is unknown;
-	// it is never sent again.
-	timeoutMessage = "timeout: the batch reached its maximum age while this item was running; its outcome is unknown and it was not retried"
-
-	// defaultItemCeiling is the longest one item is expected to run: provider
-	// timeouts of up to five minutes, plus a retry or a failover attempt. No new
-	// item is started within this long (plus the reserve) of the maximum age.
-	defaultItemCeiling = 10 * time.Minute
-	// defaultFinishReserve is kept free before the maximum age for an item's
-	// result and the batch's finish to be written while its keys still exist.
-	defaultFinishReserve = time.Minute
-	// defaultDeadlineGrace is how long an item that ignores its context gets,
-	// after the deadline, to return before a timeout result is written for it.
-	defaultDeadlineGrace = 2 * time.Second
-
-	// acceptWindow is how long after creation an unaccepted batch is left to its
-	// submit, whose retried store steps end well within it. After it a read ends
-	// the batch as not accepted. Safety does not rest on it: the confirm and the
-	// discard are each one atomic step, and whichever is applied first wins.
-	acceptWindow = time.Minute
+	defaultOwnerLease = 10 * time.Second
+	defaultLeaseRenew = time.Second
+	// sharedStoreTimeout bounds one read or write of the shared store.
+	sharedStoreTimeout = 2 * time.Second
 )
 
-// itemLimits are the two times that keep a batch from being deleted unfinished.
-// No new item starts after cutoff; every item is answered by deadline, with its
-// result or a timeout result, so Finish runs before the keys expire.
-type itemLimits struct {
-	cutoff, deadline time.Time
-	unlimited        bool
-}
-
-func (p *Processor) limitsFor(createdAt time.Time) itemLimits {
-	if createdAt.IsZero() {
-		return itemLimits{unlimited: true} // creation time unknown: no limits
-	}
-	ceiling, reserve := p.itemCeiling, p.finishReserve
-	if ceiling <= 0 {
-		ceiling = defaultItemCeiling
-	}
-	if reserve <= 0 {
-		reserve = defaultFinishReserve
-	}
-	// A very short maximum age (tests) keeps proportionate margins.
-	if limit := p.maxAge / 10; ceiling > limit {
-		ceiling = limit
-	}
-	if limit := p.maxAge / 20; reserve > limit {
-		reserve = limit
-	}
-	end := createdAt.Add(p.maxAge)
-	return itemLimits{cutoff: end.Add(-(ceiling + reserve)), deadline: end.Add(-reserve)}
-}
-
-// ErrOwnerRequired is returned when a new submission has no resolved owner.
-// The gateway must supply either the explicit owner or the credential identity.
-var ErrOwnerRequired = errors.New("batch owner is required")
-
-// NewSharedProcessor creates a processor whose batches live in store, so every
-// replica sees them. Exactly one replica executes a batch (the lease holder); if
-// it stops, another replica resumes the batch without re-sending any item that
-// was already sent.
-func NewSharedProcessor(handler BatchHandler, store SharedStore) *Processor {
-	return newSharedProcessor(handler, store, defaultLeaseTTL, defaultHeartbeat, defaultReapEvery)
-}
-
-// newSharedProcessor lets tests shorten the lease, heartbeat and reaper timings.
-func newSharedProcessor(handler BatchHandler, store SharedStore, leaseTTL, heartbeat, reapEvery time.Duration) *Processor {
-	p := &Processor{
-		handler:   handler,
-		retention: defaultBatchRetention,
-		stopCh:    make(chan struct{}),
-		drained:   make(chan struct{}),
-		shared:    store,
-		replicaID: "replica-" + strings.TrimPrefix(generateBatchID(), "batch-"),
-		leaseTTL:  leaseTTL,
-		heartbeat: heartbeat,
-		reapEvery: reapEvery,
-		maxAge:    defaultBatchMaxAge,
-	}
-	go p.cleanupLoop()
-	go p.reapLoop()
-	return p
-}
-
-// Drain stops shared execution and waits for in-flight items to store their
-// results and for their leases to be handed back, up to the context deadline.
-// It does not affect a replica-local processor.
-func (p *Processor) Drain(ctx context.Context) error {
-	if p.shared == nil {
-		return nil
-	}
-	p.Stop()
-	select {
-	case <-p.drained:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// beginWork admits a submit or reap pass. It remains counted until any
-// executor it launches has itself been added to work.
-func (p *Processor) beginWork() bool {
-	p.admissionMu.Lock()
-	defer p.admissionMu.Unlock()
-	select {
-	case <-p.stopCh:
-		return false
-	default:
-		p.work.Add(1)
-		return true
-	}
-}
-
-// SubmitCtx creates a batch for owner and starts it. In memory mode it is Submit.
-//
-// In shared mode the batch is written to the store in one atomic step, as
-// unaccepted: no replica can claim it and the reaper skips it. Only after it is
-// registered for the reaper and then confirmed is it claimable and run. When
-// the write or the registration fails the batch may still have been written
-// (the reply can be lost after Redis applied it): it is discarded, best effort,
-// and because it was never confirmed it is never run even when that cleanup
-// cannot reach the store; it expires with its keys. The caller then gets the
-// store error and no batch id, and may resubmit. A submit with an idempotency
-// key gets that plain error only when the discard was applied; otherwise the id
-// may name an earlier submit's accepted batch, and it is answered from that
-// batch or as an *UnknownOutcomeError (see unconfirmedSubmitFailed).
-//
-// A failed confirmation is different: its outcome is unknown. The confirm may
-// have been applied with its reply lost, and the accepted batch may then already
-// be claimed and running (or finished) on any replica. The discard decides, in
-// one step with the check: it ends the batch only if it was never accepted (and
-// has no lease, no started item and has not ended), and a later confirm then
-// refuses it. Only that outcome lets the caller resubmit. Any other outcome
-// (refused, not found, or the discard itself failed) is an *UnknownOutcomeError
-// carrying the batch id: the caller must read the batch before ever submitting
-// again.
-func (p *Processor) SubmitCtx(ctx context.Context, owner string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
-	return p.SubmitWithKey(ctx, owner, "", requests, maxConc)
-}
-
-// SubmitWithKey is SubmitCtx with an optional idempotency key. With a key the
-// batch id is derived from owner and key, and the store creates that id at most
-// once, in one step with the check (see SharedStore.Create): a resubmit with the
-// same key, on any replica, returns the batch already submitted (or its
-// *UnknownOutcomeError) and runs nothing new. The one exception is a batch that
-// ended without ever being accepted (a 503 or a "not_accepted" read): it never
-// ran, so the resubmit replaces and runs it. The same key with other requests
-// is ErrIdempotencyKeyReused; a key whose batch is no longer stored, within the
-// batch's maximum age, is ErrIdempotencyKeyExpired. In memory mode the key holds
-// while this replica keeps the batch.
-func (p *Processor) SubmitWithKey(ctx context.Context, owner, key string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
-	if owner == "" {
-		return nil, ErrOwnerRequired
-	}
-	if p.shared == nil {
-		return p.submit(owner, key, requests, maxConc)
-	}
-	if !p.beginWork() {
-		if key != "" {
-			// Nothing was written by this submit, but the key's id may name a
-			// batch an earlier submit under the key had accepted, running on
-			// another replica: not a "try again", but the id to read.
-			return nil, &UnknownOutcomeError{ID: keyedBatchID(owner, key)}
+// WithSharedStore keeps every batch in store, so any replica of a cluster
+// gets, lists and cancels a batch another one runs; the replica that took a
+// batch runs all of it. owner names this replica in the batches it runs (a
+// random id when empty).
+func WithSharedStore(store SharedStore, owner string) Option {
+	return func(p *Processor) {
+		if owner == "" {
+			owner = randomOwner()
 		}
-		return nil, errors.New("batch processor is stopping")
+		p.shared, p.owner = store, owner
 	}
-	defer p.work.Done()
-	id, hash := generateBatchID(), ""
-	if key != "" {
-		var err error
-		if hash, err = requestHash(requests, maxConc); err != nil {
+}
+
+// WithOwnerLease sets how long a batch owner's lease lasts and how often the
+// owner renews it and reads cancel requests: by default 10 s and 1 s. renew
+// must be at most a third of lease, or the defaults stay. A cancel sent to
+// another replica waits up to three renewals for the owner's answer.
+func WithOwnerLease(lease, renew time.Duration) Option {
+	return func(p *Processor) {
+		if renew > 0 && lease >= 3*renew {
+			p.lease, p.renewEvery = lease, renew
+		}
+	}
+}
+
+// Shared reports whether the processor keeps its batches in a shared store.
+func (p *Processor) Shared() bool { return p != nil && (p.shared != nil || p.replicated != nil) }
+
+func randomOwner() string {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand.Read failed: " + err.Error())
+	}
+	return "replica-" + hex.EncodeToString(b)
+}
+
+// ownerClock is the time a batch owner's lease loop runs on.
+type ownerClock interface {
+	Now() time.Time
+	NewTicker(every time.Duration) (ticks <-chan time.Time, stop func())
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) NewTicker(every time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(every)
+	return t.C, t.Stop
+}
+
+// sharedRecord is what a shared store keeps of a batch besides its results:
+// identity, state and counts, never a credential.
+type sharedRecord struct {
+	ID          string     `json:"batch_id"`
+	Status      string     `json:"status"`
+	ErrorCode   string     `json:"error_code,omitempty"`
+	OrgID       string     `json:"org_id"`
+	KeyID       string     `json:"key_id,omitempty"`
+	Total       int        `json:"total"`
+	MaxConc     int        `json:"max_concurrency"`
+	CreatedAt   time.Time  `json:"created_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Counts      Counts     `json:"counts"`
+	Owner       string     `json:"owner"`
+}
+
+// decodeRecord reads a stored record; one without an id or with a negative
+// total cannot be read.
+func decodeRecord(raw []byte) (sharedRecord, error) {
+	var rec sharedRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return rec, fmt.Errorf("%w: the stored record does not decode: %w", ErrStateUnavailable, err)
+	}
+	if rec.ID == "" || rec.Total < 0 {
+		return rec, fmt.Errorf("%w: the stored record has no id or a negative total", ErrStateUnavailable)
+	}
+	return rec, nil
+}
+
+// observed is the state every replica reads for a stored batch: a
+// processing batch whose owner no longer holds its lease has failed
+// (OwnerLost). A cancel request alone changes nothing: a batch reads
+// cancelled once its owner has stopped it and stored that.
+func (rec *sharedRecord) observed(leaseHeld bool) (status, code string) {
+	if rec.Status == "processing" && !leaseHeld {
+		return "failed", OwnerLost
+	}
+	return rec.Status, rec.ErrorCode
+}
+
+// write is b's record for the shared store, as Status and as Lost.
+func (b *Batch) write(owner string, ttl time.Duration) (Write, error) {
+	b.mu.Lock()
+	rec := sharedRecord{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, Owner: owner}
+	b.mu.Unlock()
+	rec.Counts = Counts{Completed: int(b.completed.Load()), Failed: int(b.failed.Load()), Cancelled: int(b.cancelled.Load())}
+	w := Write{ID: b.ID, OrgID: b.OrgID, Owner: owner, Status: rec.Status, TTL: ttl}
+	var err error
+	if w.Record, err = json.Marshal(rec); err != nil {
+		return Write{}, err
+	}
+	rec.Status, rec.ErrorCode = "failed", OwnerLost
+	if w.Lost, err = json.Marshal(rec); err != nil {
+		return Write{}, err
+	}
+	return w, nil
+}
+
+// encodeResults is every result b holds, encoded for the shared store.
+func (b *Batch) encodeResults() (map[int][]byte, error) {
+	results := b.GetResults()
+	out := make(map[int][]byte, len(results))
+	for i, r := range results {
+		if r == nil {
+			continue
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
 			return nil, err
 		}
-		id = keyedBatchID(owner, key)
+		out[i] = raw
 	}
-	if maxConc <= 0 {
-		maxConc = 10
-	}
-	if maxConc > len(requests) {
-		maxConc = len(requests)
-	}
-	m := Meta{ID: id, Owner: owner, Status: "processing", Total: len(requests), MaxConc: maxConc, CreatedAt: time.Now(), RequestHash: hash}
-	if err := p.shared.Create(ctx, m, requests, p.maxAge); err != nil {
-		if key != "" && (errors.Is(err, ErrBatchExists) || errors.Is(err, ErrBatchIDUsed)) {
-			// Submitted before under this key: never create or run a second one.
-			return p.existingKeyedBatch(ctx, owner, id, hash, err)
-		}
-		return p.unconfirmedSubmitFailed(ctx, owner, key, hash, m.ID, err)
-	}
-	if err := p.register(m.ID); err != nil {
-		return p.unconfirmedSubmitFailed(ctx, owner, key, hash, m.ID, err)
-	}
-	// Until this succeeds no replica can claim the batch, so a failure anywhere
-	// above (even one whose write was applied and whose reply was lost, with the
-	// cleanup unable to reach the store) leaves a batch that is never run. The
-	// confirm is idempotent, so it is retried like the registration.
-	if err := p.confirm(m.ID); err != nil {
-		if p.discard(m.ID) {
-			// Ended while never accepted: it never runs, so a resubmit is safe.
-			return nil, err
-		}
-		// The confirm may have been applied, and the batch may run or have run.
-		// Never tell the caller to resubmit: hand back the id to read first.
-		return nil, &UnknownOutcomeError{ID: m.ID}
-	}
-	// This replica runs the batch it accepted. If it cannot take the lease now,
-	// the reaper on some replica will.
-	if lease, err := p.shared.Claim(ctx, m.ID, p.replicaID, p.leaseTTL); err == nil {
-		p.work.Go(func() { p.runShared(lease) })
-	} else {
-		slog.Warn("batch: could not claim a new batch; the reaper will", "batch_id", m.ID, "error", err)
-	}
-	return p.snapshot(&m, nil), nil
+	return out, nil
 }
 
-// existingKeyedBatch answers a keyed submit whose id the store refused to create:
-// the batch submitted before under the key. Nothing is created, confirmed or
-// run here. An accepted batch is returned as it is now; one that is not (yet)
-// accepted is an *UnknownOutcomeError with its id, as for the first submit,
-// so the caller reads it first.
-func (p *Processor) existingKeyedBatch(ctx context.Context, owner, id, hash string, createErr error) (*Batch, error) {
-	m, err := p.shared.Meta(ctx, id)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		if errors.Is(createErr, ErrBatchIDUsed) {
-			return nil, ErrIdempotencyKeyExpired
-		}
-		// Gone between the create and this read: it may have run.
-		return nil, &UnknownOutcomeError{ID: id}
-	case err != nil:
-		return nil, &UnknownOutcomeError{ID: id}
+// settled reports that every replica reads b's status as this replica holds
+// it: b is processing, or its status is the one last stored. b.mu is held.
+func (b *Batch) settled() bool {
+	return b.Status == "processing" || b.Status == b.storedStatus
+}
+
+// settledView is a copy of b, taken in the same locked read that finds b
+// settled; ok is false when it is not. The copy never changes, so an answer
+// built from it holds no outcome the shared store has not taken, even when
+// b's run ends while the answer is written.
+func (b *Batch) settledView() (view *Batch, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.settled() {
+		return nil, false
 	}
-	if m.Owner != owner || m.RequestHash != hash {
-		return nil, ErrIdempotencyKeyReused
-	}
-	if !m.Accepted {
-		return nil, &UnknownOutcomeError{ID: id}
-	}
-	results, err := p.shared.Results(ctx, id)
+	view = &Batch{ID: b.ID, Status: b.Status, ErrorCode: b.ErrorCode, OrgID: b.OrgID, KeyID: b.KeyID, Total: b.Total, Results: append([]*Result(nil), b.Results...), MaxConc: b.MaxConc, CreatedAt: b.CreatedAt, CompletedAt: b.CompletedAt, cancel: func() {}}
+	view.completed.Store(b.completed.Load())
+	view.failed.Store(b.failed.Load())
+	view.cancelled.Store(b.cancelled.Load())
+	return view, true
+}
+
+// settledRow is b's listing row if keep accepts its org and b is settled,
+// both checked in the same locked read as the row's fields.
+func (b *Batch) settledRow(keep func(orgID string) bool) (ListRow, bool) {
+	return b.rowIf(func() bool { return keep(b.OrgID) && b.settled() })
+}
+
+// stored records that the shared store took b with status.
+func (b *Batch) stored(status string) {
+	b.mu.Lock()
+	b.storedStatus = status
+	b.mu.Unlock()
+}
+
+// lose ends b as failed (OwnerLost), whatever this replica had decided, once
+// its lease is gone and the store keeps it so; its workers stop.
+func (b *Batch) lose() {
+	b.mu.Lock()
+	b.Status, b.ErrorCode, b.storedStatus = "failed", OwnerLost, "failed"
+	b.mu.Unlock()
+	b.cancel()
+}
+
+// sharedView reads a stored batch, if it is orgID's, from the org check on:
+// another org's batch is ErrNotFound before anything else of it is read.
+// The view is a copy whose state is derived on read (observed) and never
+// written back.
+func sharedView(stored StoredBatch, orgID string) (*Batch, error) {
+	rec, err := decodeRecord(stored.Record)
 	if err != nil {
-		return nil, &UnknownOutcomeError{ID: id}
-	}
-	return p.snapshot(m, results), nil
-}
-
-// unconfirmedSubmitFailed answers a submit whose create or registration failed,
-// so this submit never confirmed the batch. The batch is discarded, best
-// effort. Without a key the id is new to this submit: its batch can never be
-// claimed, so the caller gets the plain store error and may resubmit.
-//
-// With a key the id may already name a batch submitted before under the same
-// key (a store error says nothing about whether the id was taken), and that
-// batch may be accepted, running or finished on any replica. So
-// the plain error, which tells the caller to resubmit, is returned only when
-// the discard was applied: the batch under the id then ended without ever being
-// accepted and never runs. Otherwise the key's batch is read and answered as a
-// resubmit would be: the accepted batch itself, ErrIdempotencyKeyReused, or an
-// *UnknownOutcomeError with the id when it cannot be read or is not accepted.
-func (p *Processor) unconfirmedSubmitFailed(ctx context.Context, owner, key, hash, id string, err error) (*Batch, error) {
-	if p.discard(id) || key == "" {
 		return nil, err
 	}
-	return p.existingKeyedBatch(ctx, owner, id, hash, err)
+	if rec.OrgID != orgID {
+		return nil, ErrNotFound
+	}
+	b := &Batch{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, MaxConc: rec.MaxConc, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt, Results: make([]*Result, rec.Total), cancel: func() {}}
+	b.Status, b.ErrorCode = rec.observed(stored.LeaseHeld)
+	for i := range b.Results {
+		b.Results[i] = &Result{Index: i, Status: "pending"}
+		raw, ok := stored.Results[i]
+		if !ok {
+			continue
+		}
+		var r Result
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return nil, fmt.Errorf("%w: a stored result does not decode: %w", ErrStateUnavailable, err)
+		}
+		r.Index = i
+		b.Results[i] = &r
+	}
+	b.completed.Store(int32(rec.Counts.Completed))
+	b.failed.Store(int32(rec.Counts.Failed))
+	b.cancelled.Store(int32(rec.Counts.Cancelled))
+	return b, nil
 }
 
-// discard ends an unacknowledged batch that was never accepted, and removes it
-// from the reaper's list. Use a fresh context for this best-effort cleanup.
-// It reports true only when the store confirmed that it ended a never-accepted
-// batch now, so the batch never runs. It reports false when the batch was
-// accepted, has a lease or a started item, or has ended (it may have run), when
-// it is not found, and when the store could not be reached. The ended batch is
-// kept for the retention period, so a caller given its id can read it.
-func (p *Processor) discard(id string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := p.shared.Discard(ctx, id, time.Now(), p.retention); err != nil {
-		slog.Warn("batch: an unacknowledged batch was not discarded", "batch_id", id, "error", err)
+// listRowOf is a stored batch's listing row, if keep accepts its org, read
+// from its record alone: a listing never builds item results.
+func listRowOf(stored StoredBatch, keep func(orgID string) bool) (ListRow, bool, error) {
+	rec, err := decodeRecord(stored.Record)
+	if err != nil || !keep(rec.OrgID) {
+		return ListRow{}, false, err
+	}
+	row := ListRow{ID: rec.ID, OrgID: rec.OrgID, KeyID: rec.KeyID, Total: rec.Total, Counts: rec.Counts, CreatedAt: rec.CreatedAt, CompletedAt: rec.CompletedAt}
+	row.Status, row.ErrorCode = rec.observed(stored.LeaseHeld)
+	return row, true, nil
+}
+
+// issuedBatchID reports whether id has the shape of an id this gateway
+// issues: "batch-" and twelve lowercase hex digits. With a shared store an id
+// names Redis keys, so an id of any other shape is not found without a
+// lookup: a path cannot name another key of the store's.
+func issuedBatchID(id string) bool {
+	digits, ok := strings.CutPrefix(id, "batch-")
+	if !ok || (len(digits) != 12 && len(digits) != 32) {
 		return false
+	}
+	for _, c := range digits {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
 	}
 	return true
 }
 
-// UnknownOutcomeError is returned by SubmitCtx when it cannot tell whether the
-// batch was accepted: it may run. It carries only the batch id, which the caller
-// reads to learn the outcome. The text is fixed.
-type UnknownOutcomeError struct{ ID string }
-
-func (e *UnknownOutcomeError) Error() string {
-	return "batch submission outcome unknown: read the batch before submitting again"
-}
-
-// register adds a created batch to the reaper's list, retrying briefly.
-func (p *Processor) register(id string) error {
-	return p.retryStore(func(ctx context.Context) error { return p.shared.Register(ctx, id, p.maxAge) })
-}
-
-// confirm accepts the batch so it can be claimed, retrying briefly.
-func (p *Processor) confirm(id string) error {
-	return p.retryStore(func(ctx context.Context) error { return p.shared.Confirm(ctx, id) })
-}
-
-func (p *Processor) retryStore(op func(ctx context.Context) error) error {
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 50 * time.Millisecond)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		err = op(ctx)
-		cancel()
-		if err == nil {
-			return nil
+// GetFor is GetForOrg that tells a batch that does not exist (ErrNotFound,
+// also for another org's batch and for an id this gateway never issues) from
+// shared state it could not read (ErrStateUnavailable). With a shared store,
+// a batch this replica runs is answered from a copy of it taken while every
+// replica reads it so (settledView); otherwise, and for another replica's
+// batch, from the shared store.
+func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
+	if p.replicated != nil {
+		b, err := p.Lookup(context.Background(), orgID, batchID)
+		if err == nil || !errors.Is(err, ErrNotFound) || p.shared == nil {
+			return b, err
 		}
 	}
-	return err
+	if p.shared != nil && !issuedBatchID(batchID) {
+		return nil, ErrNotFound
+	}
+	if b, ok := p.Get(batchID); ok {
+		if b.OrgID != orgID {
+			return nil, ErrNotFound
+		}
+		if p.shared == nil {
+			return b, nil
+		}
+		if view, ok := b.settledView(); ok {
+			return view, nil
+		}
+	} else if p.shared == nil {
+		return nil, ErrNotFound
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+	defer cancel()
+	stored, found, err := p.shared.Load(ctx, batchID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	if !found {
+		return nil, ErrNotFound
+	}
+	return sharedView(stored, orgID)
 }
 
-// lookupLocal preserves the pre-ownership rule for legacy in-memory batches:
-// any administrator admitted by the network rules could access them by ID.
-// Shared storage did not exist then, so a missing Redis owner still fails closed.
-func (p *Processor) lookupLocal(owner, id string) (*Batch, error) {
-	b, ok := p.Get(id)
-	if !ok || (b.Owner != "" && b.Owner != owner) {
+// CancelFor is CancelForOrg with GetFor's errors. A batch this replica runs
+// stops here. A batch another replica runs gets a cancel request in the
+// shared store, which its owner reads at its next lease renewal; the answer
+// is the batch once its owner has stopped it, or still processing when the
+// owner has not answered within three renewals. Another org's batch is not
+// found, and keeps running with no request left.
+func (p *Processor) CancelFor(batchID, orgID string) (*Batch, error) {
+	if p.replicated != nil {
+		b, err := p.CancelByID(context.Background(), orgID, batchID)
+		if err == nil || !errors.Is(err, ErrNotFound) || p.shared == nil {
+			return b, err
+		}
+	}
+	if p.shared != nil && !issuedBatchID(batchID) {
+		return nil, ErrNotFound
+	}
+	if b, ok := p.Get(batchID); ok {
+		if b.OrgID != orgID {
+			return nil, ErrNotFound
+		}
+		p.stop(b, "cancelled", "")
+		return p.GetFor(batchID, orgID)
+	}
+	b, err := p.GetFor(batchID, orgID)
+	if err != nil || b.GetStatus() != "processing" {
+		return b, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+	err = p.shared.RequestCancel(ctx, batchID, p.retention)
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	return p.awaitOwner(b, orgID)
+}
+
+// awaitOwner reads b, which another replica runs and was asked to cancel,
+// until it is no longer processing or three lease renewals have passed, and
+// returns it as last read.
+func (p *Processor) awaitOwner(b *Batch, orgID string) (*Batch, error) {
+	deadline := time.NewTimer(3 * p.renewEvery)
+	defer deadline.Stop()
+	poll := time.NewTicker(max(p.renewEvery/4, time.Millisecond))
+	defer poll.Stop()
+	for {
+		select {
+		case <-deadline.C:
+			return b, nil
+		case <-poll.C:
+		}
+		read, err := p.GetFor(b.ID, orgID)
+		if err != nil {
+			return nil, err
+		}
+		if b = read; b.GetStatus() != "processing" {
+			return b, nil
+		}
+	}
+}
+
+// ListFor is OrgInventory with GetFor's errors: with a shared store, the
+// org's batches on every replica, sorted by id.
+func (p *Processor) ListFor(orgID string) ([]ListRow, error) {
+	if orgID == "" {
+		return []ListRow{}, nil
+	}
+	return p.listShared(func(org string) bool { return org == orgID }, func(ctx context.Context) ([]StoredBatch, error) {
+		return p.shared.List(ctx, orgID)
+	})
+}
+
+// GetForKey returns a batch only when it belongs to both orgID and keyID.
+// Batches belonging to another org or another key return ErrNotFound.
+func (p *Processor) GetForKey(batchID, orgID, keyID string) (*Batch, error) {
+	if keyID == "" {
+		return nil, ErrNotFound
+	}
+	b, err := p.GetFor(batchID, orgID)
+	if err != nil {
+		return nil, err
+	}
+	if b.KeyID != keyID {
 		return nil, ErrNotFound
 	}
 	return b, nil
 }
 
-// Lookup returns ErrNotFound for an unknown batch or a caller outside its owner
-// scope. Other errors mean the store could not be read. A batch that was never
-// accepted reads as "not_accepted" (see lookupUnaccepted).
-func (p *Processor) Lookup(ctx context.Context, owner, id string) (*Batch, error) {
-	if owner == "" {
+// CancelForKey cancels a batch only when it belongs to both orgID and keyID.
+// Ownership is verified before stopping a local batch or posting a shared
+// cancel request, so another key's batch keeps running untouched.
+func (p *Processor) CancelForKey(batchID, orgID, keyID string) (*Batch, error) {
+	if keyID == "" {
 		return nil, ErrNotFound
 	}
-	if p.shared == nil {
-		return p.lookupLocal(owner, id)
-	}
-	m, err := p.shared.Meta(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if m.Owner == "" || m.Owner != owner {
+	if p.shared != nil && !issuedBatchID(batchID) {
 		return nil, ErrNotFound
 	}
-	if !m.Accepted {
-		return p.lookupUnaccepted(ctx, m)
-	}
-	results, err := p.shared.Results(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return p.snapshot(m, results), nil
-}
-
-// lookupUnaccepted reads a batch that was not accepted: its submit failed, or
-// answered outcome_unknown with this id. While its submit may still be
-// accepting it, it reads as it is ("processing", no results). After that it is
-// ended by the same atomic discard the submit uses, so no late confirm can
-// accept it, and it reads as "not_accepted": it never ran and never will, and
-// may be submitted again. If the confirm was applied first, the discard is
-// refused and the batch reads as usual (it runs once). A store failure is
-// returned, so the read answers 503 and not a status.
-func (p *Processor) lookupUnaccepted(ctx context.Context, m *Meta) (*Batch, error) {
-	if m.CompletedAt == nil {
-		if m.CreatedAt.IsZero() || time.Since(m.CreatedAt) < acceptWindow {
-			return p.snapshot(m, nil), nil // its submit may still be accepting it
-		}
-		err := p.shared.Discard(ctx, m.ID, time.Now(), p.retention)
-		if err != nil && !errors.Is(err, ErrNotDiscarded) {
-			return nil, err
-		}
-		if m, err = p.shared.Meta(ctx, m.ID); err != nil {
-			return nil, err
-		}
-		if m.Accepted || m.CompletedAt == nil {
-			results, err := p.shared.Results(ctx, m.ID)
-			if err != nil {
-				return nil, err
-			}
-			return p.snapshot(m, results), nil
-		}
-	}
-	// Ended without ever being accepted: discarded, so it never runs.
-	m.Status = "not_accepted"
-	return p.snapshot(m, nil), nil
-}
-
-// CancelByID cancels owner's batch from any replica and returns its state. A
-// batch that belongs to another owner is ErrNotFound and is left untouched.
-func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, error) {
-	if owner == "" {
-		return nil, ErrNotFound
-	}
-	if p.shared == nil {
-		if _, err := p.lookupLocal(owner, id); err != nil {
-			return nil, err
-		}
-		b, ok := p.Cancel(id)
-		if !ok {
+	if b, ok := p.Get(batchID); ok {
+		if b.OrgID != orgID || b.KeyID != keyID {
 			return nil, ErrNotFound
 		}
-		return b, nil
+		p.stop(b, "cancelled", "")
+		return p.GetForKey(batchID, orgID, keyID)
 	}
-	current, err := p.shared.Meta(ctx, id)
+	b, err := p.GetForKey(batchID, orgID, keyID)
+	if err != nil || b.GetStatus() != "processing" {
+		return b, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+	err = p.shared.RequestCancel(ctx, batchID, p.retention)
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	return p.awaitOwner(b, orgID)
+}
+
+// ListForKey returns metadata rows for batches submitted by keyID within orgID
+// (including orgID == "" for standalone non-org keys), sorted by batch id.
+func (p *Processor) ListForKey(orgID, keyID string) ([]ListRow, error) {
+	if keyID == "" {
+		return []ListRow{}, nil
+	}
+	rows, err := p.listShared(func(org string) bool { return org == orgID }, func(ctx context.Context) ([]StoredBatch, error) {
+		if orgID == "" {
+			return p.shared.ListAll(ctx)
+		}
+		return p.shared.List(ctx, orgID)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if current.Owner == "" || current.Owner != owner {
-		return nil, ErrNotFound
+	filtered := make([]ListRow, 0, len(rows))
+	for _, row := range rows {
+		if row.KeyID == keyID {
+			filtered = append(filtered, row)
+		}
 	}
-	m, err := p.shared.Cancel(ctx, id)
+	return filtered, nil
+}
+
+// ClusterInventory is Inventory with GetFor's errors: with a shared store,
+// every org's batches on every replica, sorted by id.
+func (p *Processor) ClusterInventory() ([]ListRow, error) {
+	return p.listShared(func(string) bool { return true }, func(ctx context.Context) ([]StoredBatch, error) {
+		return p.shared.ListAll(ctx)
+	})
+}
+
+// listShared lists the batches of the orgs keep accepts: this replica's
+// alone without a shared store, else those read lists from the store, each
+// as every replica reads it. A batch this replica runs is read from memory
+// while it is settled (settledRow).
+func (p *Processor) listShared(keep func(orgID string) bool, read func(context.Context) ([]StoredBatch, error)) ([]ListRow, error) {
+	if p.shared == nil {
+		return p.listRows(keep), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+	defer cancel()
+	stored, err := read(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
 	}
-	// The executing replica also stops at once instead of at its next heartbeat.
-	// (Another replica's executor is stopped by the store: it cannot mark an item
-	// as started once the batch is cancelled.)
-	if cancel, ok := p.local.Load(id); ok {
-		cancel.(context.CancelFunc)()
-	}
-	return p.snapshot(m, nil), nil
-}
-
-// snapshot builds a read-only Batch from shared state. Counters follow the
-// replica-local ones: completed counts successes, failed counts errors, and
-// cancelled counts cancelled items so completed + failed + cancelled <= total.
-func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
-	b := &Batch{
-		ID:          m.ID,
-		Owner:       m.Owner,
-		Status:      m.Status,
-		Total:       m.Total,
-		MaxConc:     m.MaxConc,
-		CreatedAt:   m.CreatedAt,
-		CompletedAt: m.CompletedAt,
-		Results:     make([]*Result, m.Total),
-	}
-	var completed, failed, cancelled int32
-	for i := range b.Results {
-		r, ok := results[i]
-		if !ok {
-			b.Results[i] = &Result{Index: i, Status: "pending"}
-			continue
+	byID := make(map[string]ListRow, len(stored))
+	for _, s := range stored {
+		row, ok, err := listRowOf(s, keep)
+		if err != nil {
+			return nil, err
 		}
-		b.Results[i] = r
-		switch r.Status {
-		case "success":
-			completed++
-		case "error":
-			failed++
-		case "cancelled":
-			cancelled++
+		if ok {
+			byID[row.ID] = row
 		}
 	}
-	if b.Status == "completed" && m.Total > 0 && int(failed) == m.Total {
-		b.Status = "failed"
+	p.batches.Range(func(_, value any) bool {
+		if row, ok := value.(*Batch).settledRow(keep); ok {
+			byID[row.ID] = row
+		}
+		return true
+	})
+	rows := make([]ListRow, 0, len(byID))
+	for _, row := range byID {
+		rows = append(rows, row)
 	}
-	b.completed.Store(completed)
-	b.failed.Store(failed)
-	b.cancelled.Store(cancelled)
-	return b
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	return rows, nil
 }
 
-func (p *Processor) reapLoop() {
-	ticker := time.NewTicker(p.reapEvery)
-	defer ticker.Stop()
+// createShared writes b's record and this replica's lease on it, before any
+// of its items runs.
+func (p *Processor) createShared(b *Batch) error {
+	w, err := b.write(p.owner, p.retention)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+	defer cancel()
+	if err := p.shared.Create(ctx, b.ID, b.OrgID, p.owner, w.Record, p.lease, p.retention); err != nil {
+		return fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	b.stored(w.Status)
+	return nil
+}
+
+// publish writes b's record and results to the shared store, one write at a
+// time per batch, and nothing once its final write has been stored; a final
+// write takes every result and ends this replica's lease. When the store
+// keeps another outcome because the lease is gone, b takes it: failed
+// (OwnerLost).
+func (p *Processor) publish(b *Batch, results map[int][]byte, final bool) error {
+	b.publishMu.Lock()
+	defer b.publishMu.Unlock()
+	if b.finalStored {
+		return nil
+	}
+	w, err := b.write(p.owner, p.retention)
+	if err != nil {
+		return err
+	}
+	w.Results, w.Final = results, final
+	if final {
+		if w.Results, err = b.encodeResults(); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+	defer cancel()
+	kept, err := p.shared.Save(ctx, w)
+	if err != nil {
+		return err
+	}
+	if kept {
+		b.stored(w.Status)
+	} else {
+		b.lose()
+	}
+	b.finalStored = final
+	return nil
+}
+
+// publishProgress writes b's record after a change, with result when an
+// item ran. A write that fails is logged: the final write carries
+// everything.
+func (p *Processor) publishProgress(b *Batch, result *Result) {
+	if b.finished == nil {
+		return
+	}
+	var results map[int][]byte
+	if result != nil {
+		raw, err := json.Marshal(result)
+		if err != nil {
+			slog.Warn("batch item result not encoded for the shared store", "batch_id", b.ID, "index", result.Index, "error", err)
+			return
+		}
+		results = map[int][]byte{result.Index: raw}
+	}
+	if err := p.publish(b, results, false); err != nil {
+		slog.Warn("batch progress not stored", "batch_id", b.ID, "error", err)
+	}
+}
+
+// storeFinal writes b's final record and ends this replica's lease on it;
+// false when the store did not take it.
+func (p *Processor) storeFinal(b *Batch) bool {
+	if err := p.publish(b, nil, true); err != nil {
+		slog.Warn("batch final state not stored", "batch_id", b.ID, "error", err)
+		return false
+	}
+	return true
+}
+
+// ownBatch holds this replica's lease on b while b runs, from leased (when
+// Create sent it), and writes b's final record once b has finished, trying
+// again at each renewal until the store takes it. Each renewal also reads
+// cancel requests from other replicas. The owner stops b (failed,
+// OwnerLost) when the lease is gone, and when it has not renewed it for all
+// but two renewals of the lease, so b stops starting items before any
+// replica can read it as lost. When the processor stops, b ends the same way
+// at once.
+func (p *Processor) ownBatch(b *Batch, leased time.Time) {
+	ticks, stopTicks := p.clock.NewTicker(p.renewEvery)
+	defer stopTicks()
+	renewed, finished := leased, b.finished
 	for {
 		select {
-		case <-ticker.C:
-			p.reapOnce(context.Background())
 		case <-p.stopCh:
+			p.stop(b, "failed", OwnerLost)
+			p.storeFinal(b)
 			return
-		}
-	}
-}
-
-// reapOnce resumes every unfinished, registered batch that has no live executor.
-func (p *Processor) reapOnce(ctx context.Context) {
-	if !p.beginWork() {
-		return
-	}
-	defer p.work.Done()
-	ids, err := p.shared.Unleased(ctx)
-	if err != nil {
-		slog.Warn("batch: could not list unclaimed batches", "error", err)
-		return
-	}
-	for _, id := range ids {
-		select {
-		case <-p.stopCh:
-			return
-		default:
-		}
-		if _, mine := p.local.Load(id); mine {
-			continue
-		}
-		lease, err := p.shared.Claim(ctx, id, p.replicaID, p.leaseTTL)
-		if err != nil {
-			continue // held by another replica, finished, or the store is down
-		}
-		p.work.Go(func() { p.runShared(lease) })
-	}
-}
-
-// runShared executes the batch the lease is for, until it is finished, cancelled,
-// halted (shutdown or a store failure) or the lease is lost. Items with a result
-// are skipped; items already started without a result get an "interrupted" error
-// and are not sent again; the rest run.
-//
-// Two ways to stop, kept apart. Cancelling (ctx) is for a user cancel and a lost
-// lease: it aborts the calls in flight. Halting only stops new items from being
-// started: the calls already in flight (already paid for) finish and write their
-// results while the lease is still held, and the batch is then handed back.
-func (p *Processor) runShared(l Lease) {
-	bg := context.Background()
-	ctx, cancel := context.WithCancel(bg)
-	defer cancel()
-	p.local.Store(l.ID, context.CancelFunc(cancel))
-	defer p.local.Delete(l.ID)
-
-	requests, err := p.shared.Requests(bg, l.ID)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			p.settleWithoutRequests(l)
-			return
-		}
-		slog.Warn("batch: could not read the batch; it will be retried", "batch_id", l.ID, "error", err)
-		_ = p.shared.Release(bg, l)
-		return
-	}
-	results, err := p.shared.Results(bg, l.ID)
-	if err != nil {
-		slog.Warn("batch: could not read results; the batch will be retried", "batch_id", l.ID, "error", err)
-		_ = p.shared.Release(bg, l)
-		return
-	}
-	started, err := p.shared.Started(bg, l.ID)
-	if err != nil {
-		slog.Warn("batch: could not read started items; the batch will be retried", "batch_id", l.ID, "error", err)
-		_ = p.shared.Release(bg, l)
-		return
-	}
-	m, err := p.shared.Meta(bg, l.ID)
-	if err != nil {
-		slog.Warn("batch: could not read the batch state; it will be retried", "batch_id", l.ID, "error", err)
-		_ = p.shared.Release(bg, l)
-		return
-	}
-	if m.CompletedAt != nil {
-		_ = p.shared.Release(bg, l)
-		return
-	}
-	if m.CancelRequested {
-		cancel()
-	}
-
-	var lost, halted atomic.Bool
-	halt := func() { halted.Store(true) }
-
-	// Heartbeat: keep the lease and the batch's keys alive, and stop the calls in
-	// flight when the batch is cancelled on another replica.
-	stopHB := make(chan struct{})
-	hbDone := make(chan struct{})
-	go func() {
-		defer close(hbDone)
-		interval := p.heartbeat
-		if interval <= 0 {
-			interval = defaultHeartbeat
-		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		shutdown := p.stopCh
-		for {
-			select {
-			case <-stopHB:
+		case <-finished:
+			finished = nil
+			if p.storeFinal(b) {
 				return
-			case <-shutdown:
-				halt()        // shutdown: start nothing new, let what is in flight finish
-				shutdown = nil // a closed channel is always ready; act once
-			case <-ticker.C:
-				if err := p.shared.Renew(bg, l, p.leaseTTL, p.maxAge); errors.Is(err, ErrLeaseLost) {
-					lost.Store(true)
-					cancel()
-					return
-				}
-				if cur, err := p.shared.Meta(bg, l.ID); err == nil && cur.CancelRequested {
-					cancel()
+			}
+		case <-ticks:
+			if finished == nil && p.storeFinal(b) {
+				return
+			}
+			if p.clock.Now().Sub(renewed) >= p.lease-2*p.renewEvery {
+				p.stop(b, "failed", OwnerLost)
+			}
+			sent := p.clock.Now()
+			held, cancelRequested, err := p.renew(b)
+			switch {
+			case err != nil:
+				slog.Warn("batch lease not renewed", "batch_id", b.ID, "error", err)
+			case !held:
+				p.stop(b, "failed", OwnerLost)
+			default:
+				renewed = sent
+				if cancelRequested {
+					p.stop(b, "cancelled", "")
 				}
 			}
 		}
-	}()
-
-	limits := p.limitsFor(m.CreatedAt)
-	sem := make(chan struct{}, maxInt(1, minInt(len(requests), p.concurrency(l.ID))))
-	var wg sync.WaitGroup
-	for i, req := range requests {
-		if _, done := results[i]; done {
-			continue
-		}
-		if started[i] {
-			p.writeResult(l, i, &Result{Index: i, Status: "error", Error: interruptedMessage}, &lost, halt)
-			continue
-		}
-		wg.Add(1)
-		go func(idx int, r *models.ChatCompletionRequest) {
-			defer wg.Done()
-			p.runItem(ctx, cancel, l, idx, r, sem, limits, &lost, &halted, halt)
-		}(i, req)
-	}
-	wg.Wait()
-	close(stopHB)
-	<-hbDone
-
-	if lost.Load() {
-		return // the replica that took over finishes the batch
-	}
-	if halted.Load() {
-		_ = p.shared.Release(bg, l) // let another replica resume it
-		return
-	}
-	if err := p.shared.Finish(bg, l, time.Now(), p.retention); err != nil && !errors.Is(err, ErrLeaseLost) && !errors.Is(err, ErrNotFound) {
-		slog.Warn("batch: could not finish the batch; it will be finished by the next replica that claims it", "batch_id", l.ID, "error", err)
 	}
 }
 
-// settleWithoutRequests finishes a batch whose request bodies are gone while it
-// was unfinished: the items without a result get an error result, and the batch
-// ends. Without this it would be claimed again on every reap, forever.
-func (p *Processor) settleWithoutRequests(l Lease) {
-	bg := context.Background()
-	m, err := p.shared.Meta(bg, l.ID)
-	if err != nil || m.CompletedAt != nil {
-		_ = p.shared.Release(bg, l) // gone, finished, or unreadable now: nothing to settle
-		return
-	}
-	results, err := p.shared.Results(bg, l.ID)
-	if err != nil {
-		_ = p.shared.Release(bg, l)
-		return
-	}
-	for i := 0; i < m.Total; i++ {
-		if _, done := results[i]; done {
-			continue
-		}
-		if err := p.shared.SetResult(bg, l, i, &Result{Index: i, Status: "error", Error: lostRequestsMessage}, p.maxAge); err != nil {
-			_ = p.shared.Release(bg, l)
-			return
-		}
-	}
-	slog.Warn("batch: the request bodies of an unfinished batch are gone; ending it", "batch_id", l.ID)
-	if err := p.shared.Finish(bg, l, time.Now(), p.retention); err != nil && !errors.Is(err, ErrLeaseLost) && !errors.Is(err, ErrNotFound) {
-		_ = p.shared.Release(bg, l)
-	}
-}
-
-// concurrency returns the batch's MaxConc, defaulting when it cannot be read.
-func (p *Processor) concurrency(id string) int {
-	if m, err := p.shared.Meta(context.Background(), id); err == nil && m.MaxConc > 0 {
-		return m.MaxConc
-	}
-	return 10
-}
-
-func (p *Processor) runItem(ctx context.Context, cancel context.CancelFunc, l Lease, idx int, r *models.ChatCompletionRequest, sem chan struct{}, limits itemLimits, lost, halted *atomic.Bool, halt func()) {
-	bg := context.Background()
-	select {
-	case sem <- struct{}{}:
-		defer func() { <-sem }()
-	case <-ctx.Done():
-		p.writeCancelled(l, idx, lost, halt)
-		return
-	}
-	select {
-	case <-p.stopCh:
-		halt() // a slot freed during shutdown; leave it for the next executor
-		return
-	default:
-	}
-	if lost.Load() || halted.Load() {
-		return // not started: the next executor runs it
-	}
-	if ctx.Err() != nil {
-		p.writeCancelled(l, idx, lost, halt)
-		return
-	}
-	if !limits.unlimited && !time.Now().Before(limits.cutoff) {
-		// Too close to the maximum age to start it: answer it, so the batch can
-		// finish while its results are still stored.
-		p.writeResult(l, idx, &Result{Index: idx, Status: "error", Error: expiredMessage}, lost, halt)
-		return
-	}
-
-	// Record the item as started before sending it, so no replica ever sends it
-	// again: this atomic claim on (batch id, item index) is what keeps an item to
-	// one upstream call and one charge. The store refuses once the batch is
-	// cancelled, on any replica, so a cancel stops new sends at once and not at
-	// the next heartbeat.
-	ok, err := p.shared.MarkStarted(bg, l, idx, p.maxAge)
-	switch {
-	case errors.Is(err, ErrCancelled):
-		cancel()
-		p.writeCancelled(l, idx, lost, halt)
-		return
-	case errors.Is(err, ErrLeaseLost):
-		lost.Store(true)
-		cancel()
-		return
-	case err != nil:
-		// Nothing was sent for this item. Start nothing new; the items already in
-		// flight finish and write their results, and the batch is handed back.
-		slog.Warn("batch: could not record an item as started; handing the batch back after the running items finish", "batch_id", l.ID, "error", err)
-		halt()
-		return
-	}
-	if !ok {
-		return
-	}
-
-	// The call carries the item's stable request id (ItemRequestID), so its usage
-	// record is the same on every replica.
-	resp, metadata, err, timedOut := p.callWithinDeadline(withItem(ctx, l.ID, idx), r, limits)
-	result := &Result{Index: idx}
-	if timedOut {
-		result.Status = "error"
-		result.Error = timeoutMessage
-	} else if err != nil {
-		result.Status = "error"
-		result.Error = err.Error()
-	} else {
-		result.Status = "success"
-		result.Response = resp
-		if resp != nil && resp.Usage != nil {
-			result.InputTokens = resp.Usage.PromptTokens
-			result.OutputTokens = resp.Usage.CompletionTokens
-		}
-		if costStr, ok := metadata["cost"]; ok {
-			if cost, err := strconv.ParseFloat(costStr, 64); err == nil {
-				result.Cost = cost
-			}
-		}
-	}
-	if lost.Load() {
-		return // another replica holds the batch now; it reports this item interrupted
-	}
-	// Written even when halted: the lease is still held and the write is fenced.
-	p.writeResult(l, idx, result, lost, halt)
-}
-
-// callWithinDeadline runs the item's call with a context that ends at the
-// batch's deadline, so an item that is still running when the batch must end
-// writes a timeout result instead of leaving the batch to be deleted. A handler
-// that ignores its context gets a short grace, then is answered for: its late
-// return is dropped (the item was sent once and is never sent again).
-func (p *Processor) callWithinDeadline(ctx context.Context, r *models.ChatCompletionRequest, limits itemLimits) (*models.ChatCompletionResponse, map[string]string, error, bool) {
-	if limits.unlimited {
-		resp, md, err := p.handler(ctx, r)
-		return resp, md, err, false
-	}
-	itemCtx, cancelItem := context.WithDeadline(ctx, limits.deadline)
-	defer cancelItem()
-	type outcome struct {
-		resp *models.ChatCompletionResponse
-		md   map[string]string
-		err  error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		resp, md, err := p.handler(itemCtx, r)
-		done <- outcome{resp, md, err}
-	}()
-	pastDeadline := func() bool { return !time.Now().Before(limits.deadline) }
-	timer := time.NewTimer(time.Until(limits.deadline))
-	defer timer.Stop()
-	select {
-	case o := <-done:
-		if o.err != nil && pastDeadline() {
-			return nil, nil, o.err, true // aborted by the deadline
-		}
-		return o.resp, o.md, o.err, false
-	case <-timer.C:
-	}
-	grace := p.deadlineGrace
-	if grace <= 0 {
-		grace = defaultDeadlineGrace
-	}
-	select {
-	case o := <-done:
-		if o.err != nil {
-			return nil, nil, o.err, true
-		}
-		return o.resp, o.md, nil, false // finished in time, just at the deadline
-	case <-time.After(grace):
-		return nil, nil, nil, true
-	}
-}
-
-func (p *Processor) writeCancelled(l Lease, idx int, lost *atomic.Bool, halt func()) {
-	if lost.Load() {
-		return
-	}
-	p.writeResult(l, idx, &Result{Index: idx, Status: "cancelled"}, lost, halt)
-}
-
-// writeResult stores a result, retrying briefly. When it still cannot be stored
-// no new item is started, and the next executor reports the item interrupted.
-func (p *Processor) writeResult(l Lease, idx int, r *Result, lost *atomic.Bool, halt func()) {
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		if err = p.shared.SetResult(context.Background(), l, idx, r, p.maxAge); err == nil {
-			return
-		}
-		if errors.Is(err, ErrLeaseLost) {
-			lost.Store(true)
-			return
-		}
-		time.Sleep(time.Duration(attempt+1) * 100 * time.Millisecond)
-	}
-	slog.Warn("batch: could not store an item result; handing the batch back after the running items finish", "batch_id", l.ID, "error", err)
-	halt()
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
+func (p *Processor) renew(b *Batch) (held, cancelRequested bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), p.renewEvery)
+	defer cancel()
+	return p.shared.Renew(ctx, b.ID, b.OrgID, p.owner, p.lease, p.retention)
 }

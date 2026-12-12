@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "vespa-cloud"
+version: "1.0.0"
+name: "Vespa Cloud"
+description: "Large-scale hybrid lexical, tensor, and vector search and ML ranking engine."
+vendor:
+  name: "Vespa.ai"
+  domains:
+    - "vespa.ai"
+    - "vespa-cloud.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "hybrid-search"
+  - "vector-search"
+  - "ranking"
+tags:
+  - "vespa"
+  - "yql"
+  - "tensors"
+  - "hybrid-search"
+docsUrl: "https://docs.vespa.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.vespa.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

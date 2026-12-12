@@ -2239,7 +2239,8 @@ class ManageTeamView(APIView):
                         )
 
         response = {}
-        response["org_name"] = organization.display_name
+        response["org_name"] = organization.display_name or organization.name
+        response["is_new"] = bool(organization.is_new)
         if workspace:
             response["workspace_name"] = workspace.name
         response["results"] = user_data
@@ -2282,7 +2283,6 @@ class ManageTeamView(APIView):
             if org_display_name:
                 organization.name = org_display_name
                 organization.display_name = org_display_name
-                organization.name = org_display_name
                 # Subscription tracking requires ee — skip the lookup and report
                 # the org as unmanaged when absent.
                 if OrganizationSubscription is not None:

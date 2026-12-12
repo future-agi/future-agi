@@ -304,6 +304,10 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/\$99\/mo/i)).toBeNull();
     expect(screen.queryByText(/\$100 one-time/i)).toBeNull();
+    expect(
+      screen.getByText(/Active sandbox compute \+ model credits/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/pass through at cost/i)).toBeNull();
 
     // Tab 2: AI Gateway & MCP
     fireEvent.click(screen.getByTestId("rate-tab-gateway"));

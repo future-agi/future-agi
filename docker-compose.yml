@@ -206,6 +206,7 @@ services:
       # Billing usage events (collector and Django): only Future AGI Cloud
       # drains the usage:events stream; here it would only fill Redis.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
+      AUTO_START_BILLING_CONSUMER: ${AUTO_START_BILLING_CONSUMER:-true}
       # Blank restricts no organization, so "-" and not ":-". The date is the
       # settings.py default.
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: ${RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF-2026-10-28T00:00:00Z}

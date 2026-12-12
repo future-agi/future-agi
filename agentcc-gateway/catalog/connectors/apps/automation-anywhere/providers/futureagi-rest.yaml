@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "automation-anywhere"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/automation-anywhere/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Authorization"
+      secret: true
+      label: "Automation Anywhere API key"
+      help: "API credential from your Automation Anywhere developer settings."
+      helpUrl: "https://docs.automationanywhere.com"
+  verify:
+    tool: "list_aa_bots"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.automationanywhere.com"
+    format: "openapi-3"
+    sha256: "8f47b30edbb8027bdeeffbd7a5049b280d95bd1b6cbe681b7a7a7ea8df2468cc"
+    licence: "Vendor API specification at automationanywhere.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.automationanywhere.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

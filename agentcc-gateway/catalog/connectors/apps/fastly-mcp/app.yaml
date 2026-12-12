@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fastly-mcp"
+version: "1.0.0"
+name: "Fastly Edge Cloud MCP"
+description: "Remote MCP server for Fastly CDN service configs, instant cache purges, and edge stats."
+vendor:
+  name: "Fastly"
+  domains:
+    - "fastly.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cdn"
+  - "edge-compute"
+  - "mcp"
+tags:
+  - "fastly"
+  - "vcl"
+  - "compute"
+  - "mcp"
+docsUrl: "https://www.fastly.com/documentation/reference/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.fastly.com/documentation/reference/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

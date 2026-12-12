@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "plaid"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/plaid/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "PLAID-SECRET"
+      secret: true
+      label: "Plaid API credential"
+      help: "Credential from your Plaid developer dashboard."
+      helpUrl: "https://plaid.com/docs/api/"
+  verify:
+    tool: "get_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://plaid.com/docs/api/"
+    format: "openapi-3"
+    sha256: "694313811d0a46216c9c1806250b64d998e1cf49911f60e95351b9e9af746d1f"
+    licence: "Vendor API specification at plaid.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://plaid.com/docs/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

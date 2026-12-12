@@ -22,7 +22,8 @@ from simulate.selectors.agent_fix_outside import (
 )
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
-    archive_files,
+    ArchiveTree,
+    archive_tree,
     candidate_patch,
     pack_tree,
     patch_files,
@@ -46,8 +47,8 @@ class OutsideChanges(NamedTuple):
     deleted: frozenset[str]
 
 
-def _changed_tree(base: dict[str, bytes], changes: OutsideChanges) -> dict[str, bytes]:
-    """The run's tree with ``changes`` made, read back through archive_files, so a path,
+def _changed_tree(base: dict[str, bytes], changes: OutsideChanges) -> ArchiveTree:
+    """The run's tree with ``changes`` made, read back through archive_tree, so a path,
     a size or a file count it refuses in a submitted tree is refused here too. A deleted
     path must be a file of the run's tree, so there are never more than it has files."""
     if unknown := sorted(changes.deleted - base.keys()):
@@ -59,7 +60,7 @@ def _changed_tree(base: dict[str, bytes], changes: OutsideChanges) -> dict[str, 
         )
     merged = {path: data for path, data in base.items() if path not in changes.deleted}
     merged.update({path: text.encode() for path, text in changes.files.items()})
-    return archive_files(pack_tree(merged))
+    return archive_tree(pack_tree(merged))
 
 
 def submit_outside_attempt(
@@ -99,15 +100,15 @@ def submit_outside_attempt(
             " it again.",
             status_code=409,
         )
-    if isinstance(change, OutsideChanges):
-        base_body = run_source_archive(source_run)
-        base = archive_files(base_body)
-        files = _changed_tree(base, change)
-    else:
-        # Read first, so a tree over the limit is refused before the base is fetched.
-        files = archive_files(change)
-        base_body = run_source_archive(source_run)
-        base = archive_files(base_body)
+    # Read first, so a tree over the limit is refused before the base is fetched.
+    upload = change if isinstance(change, OutsideChanges) else archive_tree(change)
+    base_body = run_source_archive(source_run)
+    pinned = archive_tree(base_body)
+    base = pinned.files
+    if isinstance(upload, OutsideChanges):
+        upload = _changed_tree(base, upload)
+    submitted = upload.with_pinned_links(pinned.links)
+    files = submitted.files
     if files == base:
         raise HostedHarnessError(
             "fix_outside_tree_unchanged",
@@ -120,7 +121,7 @@ def submit_outside_attempt(
     fix_run_id = uuid.uuid4()
     # Storage first, outside the run's lock: trees no fix points at are harmless.
     store_outside_trees(
-        environment.organization_id, fix_run_id, base=base_body, submitted=files
+        environment.organization_id, fix_run_id, base=base_body, submitted=submitted
     )
     with transaction.atomic():
         # Two submissions at once take their numbers one after the other.
@@ -134,7 +135,7 @@ def submit_outside_attempt(
         used = len(counted)
         if refused := attempts_used(used, reader=reader):
             raise refused
-        _refuse_checked_already(counted, files)
+        _refuse_checked_already(counted, submitted)
         previous = attempts[-1] if attempts else None
         request = outside_attempt_request(
             source_run,
@@ -173,15 +174,13 @@ def submit_outside_attempt(
     return fix_run
 
 
-def _refuse_checked_already(
-    counted: list[AgentFixRun], files: dict[str, bytes]
-) -> None:
+def _refuse_checked_already(counted: list[AgentFixRun], submitted: ArchiveTree) -> None:
     """Refuse the tree an attempt that counts (counts_as_attempt) already submitted: its
     verdict would be the same, and it would use up one of the run's attempts. A tree whose
     attempt ended before a verdict was never checked, so it may be sent again."""
     for attempt in counted:
         stored = submitted_archive(attempt)
-        if stored is not None and archive_files(stored) == files:
+        if stored is not None and archive_tree(stored) == submitted:
             number = attempt.request["outside_candidate"]["number"]
             raise HostedHarnessError(
                 "fix_outside_tree_checked",

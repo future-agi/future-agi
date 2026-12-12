@@ -1,0 +1,540 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.ouraring.com/v2/docs",
+    "sha256": "cad87084d270a4e3b7231307064372ff89c32ca693f7a886124b7d30fa22d866"
+  },
+  "tools": [
+    {
+      "name": "list_readiness_scores",
+      "title": "List Oura readiness scores",
+      "description": "Retrieve a paginated list of readiness scores from Oura.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/daily_readiness"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum readiness scores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_readiness_score",
+      "title": "Get Oura readiness score",
+      "description": "Fetch full details for one Oura readiness score by readiness_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/daily_readiness/{readiness_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "readiness_id": {
+            "type": "string",
+            "description": "Oura readiness score identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "readiness_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_readiness_scores",
+      "title": "Search Oura readiness scores",
+      "description": "Search and filter Oura readiness scores by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/daily_readiness/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for readiness scores"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sleep_periods",
+      "title": "List Oura sleep periods",
+      "description": "Retrieve a paginated list of sleep periods from Oura.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/sleep"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sleep periods per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sleep_period",
+      "title": "Get Oura sleep period",
+      "description": "Fetch full details for one Oura sleep period by sleep_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/sleep/{sleep_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sleep_id": {
+            "type": "string",
+            "description": "Oura sleep period identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "sleep_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sleep_periods",
+      "title": "Search Oura sleep periods",
+      "description": "Search and filter Oura sleep periods by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/sleep/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sleep periods"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spo2_readings",
+      "title": "List Oura spo2 readings",
+      "description": "Retrieve a paginated list of spo2 readings from Oura.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/daily_spo2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spo2 readings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spo2_reading",
+      "title": "Get Oura spo2 reading",
+      "description": "Fetch full details for one Oura spo2 reading by spo2_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/daily_spo2/{spo2_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spo2_id": {
+            "type": "string",
+            "description": "Oura spo2 reading identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "spo2_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_spo2_readings",
+      "title": "Search Oura spo2 readings",
+      "description": "Search and filter Oura spo2 readings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/daily_spo2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for spo2 readings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_oura_tags",
+      "title": "List Oura oura tags",
+      "description": "Retrieve a paginated list of oura tags from Oura.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/enhanced_tag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oura tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oura_tag",
+      "title": "Get Oura oura tag",
+      "description": "Fetch full details for one Oura oura tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/enhanced_tag/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Oura oura tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_oura_tag",
+      "title": "Create Oura oura tag",
+      "description": "Create a new oura tag record in Oura.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/usercollection/enhanced_tag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_type_code": {
+            "type": "string",
+            "description": "Oura lifestyle tag code"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "ISO tag timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "tag_type_code",
+          "start_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_oura_tag",
+      "title": "Delete Oura oura tag",
+      "description": "Permanently delete a oura tag from Oura.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/usercollection/enhanced_tag/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Oura oura tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_daily_stress",
+      "title": "Fetch Oura daytime stress",
+      "description": "Retrieve daily restorative time and daytime physiological stress minutes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/daily_stress"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ring_hardware",
+      "title": "Get Oura Ring hardware info",
+      "description": "Inspect ring generation, firmware version, and size metadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/ring_configuration"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_heartrate_stream",
+      "title": "Fetch Oura 5-min heart rate",
+      "description": "Pull 5-minute interval resting and active heart rate samples.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/usercollection/heartrate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_datetime": {
+            "type": "string",
+            "description": "ISO start datetime"
+          },
+          "end_datetime": {
+            "type": "string",
+            "description": "ISO end datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ouraring.com",
+        "required": [
+          "start_datetime",
+          "end_datetime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

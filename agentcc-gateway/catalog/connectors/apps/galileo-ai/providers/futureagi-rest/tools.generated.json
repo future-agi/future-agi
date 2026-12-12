@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rungalileo.io",
+    "sha256": "13c7175c6065c09c95eabcb56a4ae73cac81e381f247ac38108c83333495b56b"
+  },
+  "tools": [
+    {
+      "name": "list_galileo_projects",
+      "title": "List Galileo galileo projects",
+      "description": "Retrieve a paginated list of galileo projects from Galileo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum galileo projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_galileo_project",
+      "title": "Get Galileo galileo project",
+      "description": "Fetch full details for one Galileo galileo project by galileo_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{galileo_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "galileo_project_id": {
+            "type": "string",
+            "description": "Galileo galileo project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "galileo_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_galileo_project",
+      "title": "Create Galileo galileo project",
+      "description": "Create a new galileo project record in Galileo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Evaluation project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "llm_monitor or prompt_evaluation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_galileo_project",
+      "title": "Update Galileo galileo project",
+      "description": "Update fields on an existing Galileo galileo project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{galileo_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "galileo_project_id": {
+            "type": "string",
+            "description": "Galileo galileo project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Evaluation project name"
+          },
+          "type": {
+            "type": "string",
+            "description": "llm_monitor or prompt_evaluation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "galileo_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_galileo_project",
+      "title": "Delete Galileo galileo project",
+      "description": "Permanently delete a galileo project from Galileo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{galileo_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "galileo_project_id": {
+            "type": "string",
+            "description": "Galileo galileo project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "galileo_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_protect_stages",
+      "title": "List Galileo protect stages",
+      "description": "Retrieve a paginated list of protect stages from Galileo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum protect stages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_protect_stage",
+      "title": "Get Galileo protect stage",
+      "description": "Fetch full details for one Galileo protect stage by protect_stage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/stages/{protect_stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "protect_stage_id": {
+            "type": "string",
+            "description": "Galileo protect stage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "protect_stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_protect_stage",
+      "title": "Create Galileo protect stage",
+      "description": "Create a new protect stage record in Galileo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Protect guardrail stage name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "prioritized_rulesets": {
+            "type": "array",
+            "description": "Ordered guardrail rulesets",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "name",
+          "project_id",
+          "prioritized_rulesets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_protect_stage",
+      "title": "Update Galileo protect stage",
+      "description": "Update fields on an existing Galileo protect stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/stages/{protect_stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "protect_stage_id": {
+            "type": "string",
+            "description": "Galileo protect stage identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Protect guardrail stage name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "prioritized_rulesets": {
+            "type": "array",
+            "description": "Ordered guardrail rulesets",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "protect_stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eval_experiments",
+      "title": "List Galileo eval experiments",
+      "description": "Retrieve a paginated list of eval experiments from Galileo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project_id}/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eval experiments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eval_experiment",
+      "title": "Get Galileo eval experiment",
+      "description": "Fetch full details for one Galileo eval experiment by eval_experiment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project_id}/experiments/{eval_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "eval_experiment_id": {
+            "type": "string",
+            "description": "Galileo eval experiment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "project_id",
+          "eval_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eval_experiment",
+      "title": "Create Galileo eval experiment",
+      "description": "Create a new eval experiment record in Galileo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project_id}/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Experiment run name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Eval dataset UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "project_id",
+          "name",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eval_experiment",
+      "title": "Update Galileo eval experiment",
+      "description": "Update fields on an existing Galileo eval experiment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{project_id}/experiments/{eval_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "eval_experiment_id": {
+            "type": "string",
+            "description": "Galileo eval experiment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Experiment run name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Eval dataset UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "project_id",
+          "eval_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_scorers",
+      "title": "List Galileo custom scorers",
+      "description": "Retrieve a paginated list of custom scorers from Galileo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/scorers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom scorers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_scorer",
+      "title": "Get Galileo custom scorer",
+      "description": "Fetch full details for one Galileo custom scorer by custom_scorer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/scorers/{custom_scorer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_scorer_id": {
+            "type": "string",
+            "description": "Galileo custom scorer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "custom_scorer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_scorer",
+      "title": "Create Galileo custom scorer",
+      "description": "Create a new custom scorer record in Galileo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/scorers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Scorer metric name"
+          },
+          "scorer_type": {
+            "type": "string",
+            "description": "luna, llm, or code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "name",
+          "scorer_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_galileo_protect",
+      "title": "Invoke Galileo Protect guardrail",
+      "description": "Evaluate an LLM input or output against real-time safety rulesets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/protect/invoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payload": {
+            "type": "object",
+            "description": "Input/output prompt text"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Protect stage UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "payload",
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_galileo_trace",
+      "title": "Log Galileo agent trace",
+      "description": "Ingest multi-step agent spans and tool calls for Luna quality scoring.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project_id}/traces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "traces": {
+            "type": "array",
+            "description": "Structured trace spans",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.galileo.ai",
+        "required": [
+          "project_id",
+          "traces"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

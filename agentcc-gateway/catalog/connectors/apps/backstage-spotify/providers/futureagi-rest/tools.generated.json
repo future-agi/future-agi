@@ -1,0 +1,560 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://backstage.io/docs/features/software-catalog/software-catalog-api/",
+    "sha256": "349753b1791b62281ad9e5f8c8c4e89b7355c08fd7a577b7e279aca5db6b5c27"
+  },
+  "tools": [
+    {
+      "name": "list_bs_entities",
+      "title": "List Backstage bs entities",
+      "description": "Retrieve a paginated list of bs entities from Backstage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalog/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Kind/spec filter e.g. kind=Component"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bs entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bs_entity",
+      "title": "Get Backstage bs entity",
+      "description": "Fetch full details for one Backstage bs entity by entity_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalog/entities/{entity_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Kind/spec filter e.g. kind=Component"
+          },
+          "entity_uid": {
+            "type": "string",
+            "description": "Backstage bs entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "entity_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bs_entity",
+      "title": "Delete Backstage bs entity",
+      "description": "Permanently delete a bs entity from Backstage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/catalog/entities/{entity_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Kind/spec filter e.g. kind=Component"
+          },
+          "entity_uid": {
+            "type": "string",
+            "description": "Backstage bs entity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "entity_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bs_locations",
+      "title": "List Backstage bs locations",
+      "description": "Retrieve a paginated list of bs locations from Backstage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalog/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bs locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bs_location",
+      "title": "Get Backstage bs location",
+      "description": "Fetch full details for one Backstage bs location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalog/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Backstage bs location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bs_location",
+      "title": "Create Backstage bs location",
+      "description": "Create a new bs location record in Backstage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/catalog/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "url"
+          },
+          "target": {
+            "type": "string",
+            "description": "catalog-info.yaml URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "type",
+          "target"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bs_location",
+      "title": "Delete Backstage bs location",
+      "description": "Permanently delete a bs location from Backstage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/catalog/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Backstage bs location identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bs_scaffolder_tasks",
+      "title": "List Backstage bs scaffolder tasks",
+      "description": "Retrieve a paginated list of bs scaffolder tasks from Backstage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/scaffolder/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bs scaffolder tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bs_scaffolder_task",
+      "title": "Get Backstage bs scaffolder task",
+      "description": "Fetch full details for one Backstage bs scaffolder task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/scaffolder/v2/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Backstage bs scaffolder task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bs_scaffolder_task",
+      "title": "Create Backstage bs scaffolder task",
+      "description": "Create a new bs scaffolder task record in Backstage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/scaffolder/v2/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "templateRef": {
+            "type": "string",
+            "description": "Template entity ref"
+          },
+          "values": {
+            "type": "object",
+            "description": "Template form parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "templateRef",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bs_techdocs",
+      "title": "List Backstage bs techdocs",
+      "description": "Retrieve a paginated list of bs techdocs from Backstage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/techdocs/metadata/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bs techdocs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bs_techdoc",
+      "title": "Get Backstage bs techdoc",
+      "description": "Fetch full details for one Backstage bs techdoc by entity_ref.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/techdocs/metadata/entities/{entity_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_ref": {
+            "type": "string",
+            "description": "Backstage bs techdoc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "entity_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_bs_entity",
+      "title": "Refresh Backstage catalog entity",
+      "description": "Trigger immediate YAML re-ingestion for a Backstage entity ref.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/catalog/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entityRef": {
+            "type": "string",
+            "description": "Full entity ref (kind:ns/name)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "entityRef"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_bs_entity",
+      "title": "Validate Backstage catalog-info YAML",
+      "description": "Validate entity schema syntax and location registration in dry-run mode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/catalog/validate-entity"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "object",
+            "description": "Parsed entity descriptor JSON"
+          },
+          "location": {
+            "type": "string",
+            "description": "Source location URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "entity",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_bs_facets",
+      "title": "Query Backstage catalog facets",
+      "description": "Retrieve aggregated counts by component type, lifecycle, and owner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/catalog/entity-facets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "facet": {
+            "type": "string",
+            "description": "Facet field e.g. spec.owner"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "facet"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_bs_scaffolder",
+      "title": "Cancel Backstage Scaffolder task",
+      "description": "Abort an in-progress Backstage golden-path template scaffolding job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/scaffolder/v2/tasks/{task_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Scaffolder task UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://catalog.backstage.io",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

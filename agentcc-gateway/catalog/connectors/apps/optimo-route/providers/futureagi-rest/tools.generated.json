@@ -1,0 +1,638 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://optimoroute.com/api/",
+    "sha256": "37803b80d02063a08997d871d53c33414031ea79dc76884a37b58669adaedaa4"
+  },
+  "tools": [
+    {
+      "name": "list_optimo_orders",
+      "title": "List OptimoRoute optimo orders",
+      "description": "Retrieve a paginated list of optimo orders from OptimoRoute.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum optimo orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_optimo_order",
+      "title": "Get OptimoRoute optimo order",
+      "description": "Fetch full details for one OptimoRoute optimo order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "OptimoRoute optimo order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_optimo_orders",
+      "title": "Search OptimoRoute optimo orders",
+      "description": "Search and filter OptimoRoute optimo orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for optimo orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_optimo_order",
+      "title": "Create OptimoRoute optimo order",
+      "description": "Create a new optimo order record in OptimoRoute.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_no": {
+            "type": "string",
+            "description": "Unique delivery or service order code"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD planned date"
+          },
+          "address": {
+            "type": "string",
+            "description": "Stop street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "order_no",
+          "date",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_optimo_order",
+      "title": "Update OptimoRoute optimo order",
+      "description": "Update fields on an existing OptimoRoute optimo order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "OptimoRoute optimo order identifier"
+          },
+          "order_no": {
+            "type": "string",
+            "description": "Unique delivery or service order code"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD planned date"
+          },
+          "address": {
+            "type": "string",
+            "description": "Stop street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_optimo_order",
+      "title": "Delete OptimoRoute optimo order",
+      "description": "Permanently delete a optimo order from OptimoRoute.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "OptimoRoute optimo order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_optimo_routes",
+      "title": "List OptimoRoute optimo routes",
+      "description": "Retrieve a paginated list of optimo routes from OptimoRoute.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/get_routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum optimo routes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_optimo_route",
+      "title": "Get OptimoRoute optimo route",
+      "description": "Fetch full details for one OptimoRoute optimo route by route_date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/get_routes/{route_date}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route_date": {
+            "type": "string",
+            "description": "OptimoRoute optimo route identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "route_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_optimo_routes",
+      "title": "Search OptimoRoute optimo routes",
+      "description": "Search and filter OptimoRoute optimo routes by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/get_routes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for optimo routes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_completion_pods",
+      "title": "List OptimoRoute completion pods",
+      "description": "Retrieve a paginated list of completion pods from OptimoRoute.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/get_completion_details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum completion pods per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_completion_pod",
+      "title": "Get OptimoRoute completion pod",
+      "description": "Fetch full details for one OptimoRoute completion pod by order_no.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/get_completion_details/{order_no}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_no": {
+            "type": "string",
+            "description": "OptimoRoute completion pod identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "order_no"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_completion_pods",
+      "title": "Search OptimoRoute completion pods",
+      "description": "Search and filter OptimoRoute completion pods by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/get_completion_details/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for completion pods"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_optimo_drivers",
+      "title": "List OptimoRoute optimo drivers",
+      "description": "Retrieve a paginated list of optimo drivers from OptimoRoute.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum optimo drivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_optimo_driver",
+      "title": "Get OptimoRoute optimo driver",
+      "description": "Fetch full details for one OptimoRoute optimo driver by driver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drivers/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "OptimoRoute optimo driver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_optimo_driver",
+      "title": "Create OptimoRoute optimo driver",
+      "description": "Create a new optimo driver record in OptimoRoute.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Technician or driver name"
+          },
+          "driver_serial": {
+            "type": "string",
+            "description": "Unique driver ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "name",
+          "driver_serial"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_optimo_driver",
+      "title": "Update OptimoRoute optimo driver",
+      "description": "Update fields on an existing OptimoRoute optimo driver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/drivers/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "OptimoRoute optimo driver identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Technician or driver name"
+          },
+          "driver_serial": {
+            "type": "string",
+            "description": "Unique driver ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_optimo_planning",
+      "title": "Trigger OptimoRoute auto-plan",
+      "description": "Run route optimization across all unassigned orders for a target date.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/start_planning"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD target date"
+          },
+          "balancing": {
+            "type": "string",
+            "description": "OFF, ON, or ON_FORCE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scheduling_info",
+      "title": "Check OptimoRoute order ETA",
+      "description": "Retrieve planned arrival time, assigned driver, and live tracking URL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/get_scheduling_info"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "orderNo": {
+            "type": "string",
+            "description": "OptimoRoute order number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.optimoroute.com",
+        "required": [
+          "orderNo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

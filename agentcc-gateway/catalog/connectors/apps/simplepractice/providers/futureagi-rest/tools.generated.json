@@ -1,0 +1,722 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.simplepractice.com/",
+    "sha256": "fa54a749c38420d59d021f4bb8c64d9da2dab3ca85096c5c0a82277940112e7c"
+  },
+  "tools": [
+    {
+      "name": "list_therapy_clients",
+      "title": "List SimplePractice therapy clients",
+      "description": "Retrieve a paginated list of therapy clients from SimplePractice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum therapy clients per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_therapy_client",
+      "title": "Get SimplePractice therapy client",
+      "description": "Fetch full details for one SimplePractice therapy client by client_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clients/{client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "SimplePractice therapy client identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_therapy_clients",
+      "title": "Search SimplePractice therapy clients",
+      "description": "Search and filter SimplePractice therapy clients by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clients/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for therapy clients"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_therapy_client",
+      "title": "Create SimplePractice therapy client",
+      "description": "Create a new therapy client record in SimplePractice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Client legal first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Client surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_therapy_client",
+      "title": "Update SimplePractice therapy client",
+      "description": "Update fields on an existing SimplePractice therapy client.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/clients/{client_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "SimplePractice therapy client identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Client legal first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Client surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "client_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_therapy_sessions",
+      "title": "List SimplePractice therapy sessions",
+      "description": "Retrieve a paginated list of therapy sessions from SimplePractice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum therapy sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_therapy_session",
+      "title": "Get SimplePractice therapy session",
+      "description": "Fetch full details for one SimplePractice therapy session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "SimplePractice therapy session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_therapy_session",
+      "title": "Create SimplePractice therapy session",
+      "description": "Create a new therapy session record in SimplePractice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Behavioral health client ID"
+          },
+          "cpt_code": {
+            "type": "string",
+            "description": "Psychotherapy code such as 90837"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "client_id",
+          "cpt_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_therapy_session",
+      "title": "Update SimplePractice therapy session",
+      "description": "Update fields on an existing SimplePractice therapy session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "SimplePractice therapy session identifier"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Behavioral health client ID"
+          },
+          "cpt_code": {
+            "type": "string",
+            "description": "Psychotherapy code such as 90837"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_therapy_session",
+      "title": "Delete SimplePractice therapy session",
+      "description": "Permanently delete a therapy session from SimplePractice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "SimplePractice therapy session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_progress_notes",
+      "title": "List SimplePractice progress notes",
+      "description": "Retrieve a paginated list of progress notes from SimplePractice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/progress_notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum progress notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_progress_note",
+      "title": "Get SimplePractice progress note",
+      "description": "Fetch full details for one SimplePractice progress note by note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/progress_notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "SimplePractice progress note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_progress_note",
+      "title": "Create SimplePractice progress note",
+      "description": "Create a new progress note record in SimplePractice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/progress_notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Linked therapy session ID"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "DAP, BIRP, or SOAP note type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "session_id",
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_progress_note",
+      "title": "Update SimplePractice progress note",
+      "description": "Update fields on an existing SimplePractice progress note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/progress_notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "SimplePractice progress note identifier"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "Linked therapy session ID"
+          },
+          "template_name": {
+            "type": "string",
+            "description": "DAP, BIRP, or SOAP note type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_treatment_plans",
+      "title": "List SimplePractice treatment plans",
+      "description": "Retrieve a paginated list of treatment plans from SimplePractice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/treatment_plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum treatment plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_treatment_plan",
+      "title": "Get SimplePractice treatment plan",
+      "description": "Fetch full details for one SimplePractice treatment plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/treatment_plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "SimplePractice treatment plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_treatment_plan",
+      "title": "Create SimplePractice treatment plan",
+      "description": "Create a new treatment plan record in SimplePractice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/treatment_plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Client ID"
+          },
+          "presenting_problem": {
+            "type": "string",
+            "description": "Primary behavioral diagnosis"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "client_id",
+          "presenting_problem"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_treatment_plan",
+      "title": "Update SimplePractice treatment plan",
+      "description": "Update fields on an existing SimplePractice treatment plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/treatment_plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "SimplePractice treatment plan identifier"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Client ID"
+          },
+          "presenting_problem": {
+            "type": "string",
+            "description": "Primary behavioral diagnosis"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_therapy_superbill",
+      "title": "Generate SimplePractice superbill",
+      "description": "Compile a monthly out-of-network reimbursement superbill PDF.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clients/{client_id}/superbills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "Client ID"
+          },
+          "billing_month": {
+            "type": "string",
+            "description": "YYYY-MM billing month"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "client_id",
+          "billing_month"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_telehealth_room",
+      "title": "Create SimplePractice video room",
+      "description": "Retrieve the HIPAA-compliant telehealth join URL for a scheduled session.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}/telehealth"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.simplepractice.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

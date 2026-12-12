@@ -565,17 +565,42 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
 def _chat_target_credentials(agent_definition):
     """The stored row naming the http chat endpoint and its key, if any.
 
-    Always None for now: no chat-endpoint source exists. ``ProviderCredentials``
-    rows (``agent_version.credentials`` and ``agent_definition.credentials_legacy``)
-    belong to the voice providers (Vapi, Retell, LiveKit), and a LiveKit
-    ``server_url`` may be stored as ``https://``. Reading them here would turn a
-    text agent with a voice row into an http target that sends the voice
-    provider's key to the voice server, so chat jobs use the callable target.
-    A future chat-specific source returns its row here; that one row then
-    supplies both the URL and the customer's key, so the target ref always
-    names the credential that owns the URL.
+    Voice provider rows (Vapi, Retell, LiveKit) are NEVER read here so a text
+    agent cannot accidentally send a voice provider's key to a voice server.
+    Only an explicit HTTP / OpenAI-compatible chat endpoint (``provider="others"``
+    and ``agent_type="text"`` with an ``http://`` or ``https://`` ``websocket_url``)
+    returns a chat target credential object.
     """
-    return None
+    from types import SimpleNamespace
+
+    provider = str(getattr(agent_definition, "provider", "") or "").strip().lower()
+    agent_type = str(getattr(agent_definition, "agent_type", "") or "").strip().lower()
+    if provider != "others" or agent_type != "text":
+        return None
+    endpoint_url = str(getattr(agent_definition, "websocket_url", "") or "").strip()
+    if not endpoint_url.startswith(("http://", "https://")):
+        return None
+
+    cred_row = None
+    latest_version = getattr(agent_definition, "latest_version", None)
+    for candidate in (
+        getattr(latest_version, "credentials", None),
+        getattr(agent_definition, "credentials_legacy", None),
+    ):
+        if candidate is None:
+            continue
+        cand_provider = str(getattr(candidate, "provider", "") or "").strip().lower()
+        if cand_provider in ("others", ""):
+            cred_row = candidate
+            break
+
+    api_key = str(getattr(cred_row, "api_key", "") or "").strip() if cred_row else ""
+    cred_id = getattr(cred_row, "id", None) if cred_row else None
+    return SimpleNamespace(
+        id=cred_id,
+        server_url=endpoint_url,
+        api_key=api_key if cred_id is not None else "",
+    )
 
 
 def _sink_api_url() -> str | None:

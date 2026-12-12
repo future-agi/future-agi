@@ -181,9 +181,10 @@ type geminiErrorResponse struct {
 }
 
 type geminiErrorDetail struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-	Status  string `json:"status"`
+	Code    int              `json:"code"`
+	Message string           `json:"message"`
+	Status  string           `json:"status"`
+	Details []map[string]any `json:"details,omitempty"`
 }
 
 // KnownRequestFields returns the JSON keys a generateContent body defines, so a

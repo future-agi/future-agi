@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "google-gke"
+version: "1.0.0"
+name: "Google Kubernetes Engine"
+description: "Provision and scale Google Kubernetes Engine clusters, node pools, and release channel upgrades."
+vendor:
+  name: "Google Cloud"
+  domains:
+    - "cloud.google.com"
+    - "googleapis.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "containers"
+  - "gcp"
+tags:
+  - "gcp"
+  - "gke"
+  - "kubernetes"
+  - "nodepools"
+docsUrl: "https://cloud.google.com/kubernetes-engine/docs/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/kubernetes-engine/docs/reference/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

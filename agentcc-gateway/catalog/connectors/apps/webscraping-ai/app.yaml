@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: webscraping-ai
+version: 1.0.0
+name: WebScraping.AI
+description: "Fetch rendered pages, clean text, answers and structured fields from web pages."
+vendor:
+  name: WebScraping.AI
+  domains: [webscraping.ai]
+eeCategory: research
+group: other
+categories: [research, web-scraping]
+tags: [scraping, extraction]
+docsUrl: https://webscraping.ai/integrations/mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://webscraping.ai/integrations/mcp-server
+    fetchedAt: 2026-11-21

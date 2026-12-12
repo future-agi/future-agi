@@ -1,0 +1,751 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.agorapulse.com/",
+    "sha256": "24f55a4e5ade1a623d01e1f5639ee15f3fbf12e5a6b6edfa475305c04b4709e4"
+  },
+  "tools": [
+    {
+      "name": "list_inbox_items",
+      "title": "List Agorapulse inbox items",
+      "description": "Retrieve a paginated list of inbox items from Agorapulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inbox/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inbox items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inbox_item",
+      "title": "Get Agorapulse inbox item",
+      "description": "Fetch full details for one Agorapulse inbox item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inbox/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Agorapulse inbox item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_inbox_items",
+      "title": "Search Agorapulse inbox items",
+      "description": "Search and filter Agorapulse inbox items by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inbox/items/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for inbox items"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inbox_item",
+      "title": "Update Agorapulse inbox item",
+      "description": "Update fields on an existing Agorapulse inbox item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/inbox/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Agorapulse inbox item identifier"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Social profile ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "to_review, reviewed, or assigned"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_inbox_item",
+      "title": "Delete Agorapulse inbox item",
+      "description": "Permanently delete a inbox item from Agorapulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/inbox/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Agorapulse inbox item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ap_scheduled_posts",
+      "title": "List Agorapulse ap scheduled posts",
+      "description": "Retrieve a paginated list of ap scheduled posts from Agorapulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publishing/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ap scheduled posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ap_scheduled_post",
+      "title": "Get Agorapulse ap scheduled post",
+      "description": "Fetch full details for one Agorapulse ap scheduled post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publishing/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Agorapulse ap scheduled post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ap_scheduled_post",
+      "title": "Create Agorapulse ap scheduled post",
+      "description": "Create a new ap scheduled post record in Agorapulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/publishing/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile_ids": {
+            "type": "array",
+            "description": "Target profiles",
+            "items": {
+              "type": "string"
+            }
+          },
+          "copy": {
+            "type": "string",
+            "description": "Post copy"
+          },
+          "publish_at": {
+            "type": "string",
+            "description": "ISO publish timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "profile_ids",
+          "copy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ap_scheduled_post",
+      "title": "Update Agorapulse ap scheduled post",
+      "description": "Update fields on an existing Agorapulse ap scheduled post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/publishing/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Agorapulse ap scheduled post identifier"
+          },
+          "profile_ids": {
+            "type": "array",
+            "description": "Target profiles",
+            "items": {
+              "type": "string"
+            }
+          },
+          "copy": {
+            "type": "string",
+            "description": "Post copy"
+          },
+          "publish_at": {
+            "type": "string",
+            "description": "ISO publish timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ap_scheduled_post",
+      "title": "Delete Agorapulse ap scheduled post",
+      "description": "Permanently delete a ap scheduled post from Agorapulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/publishing/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Agorapulse ap scheduled post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_moderation_rules",
+      "title": "List Agorapulse moderation rules",
+      "description": "Retrieve a paginated list of moderation rules from Agorapulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inbox/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moderation rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moderation_rule",
+      "title": "Get Agorapulse moderation rule",
+      "description": "Fetch full details for one Agorapulse moderation rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/inbox/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Agorapulse moderation rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moderation_rule",
+      "title": "Create Agorapulse moderation rule",
+      "description": "Create a new moderation rule record in Agorapulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inbox/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Inbox auto-moderation rule"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "Trigger keywords",
+            "items": {
+              "type": "string"
+            }
+          },
+          "action": {
+            "type": "string",
+            "description": "hide, label, or assign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "name",
+          "keywords",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_moderation_rule",
+      "title": "Update Agorapulse moderation rule",
+      "description": "Update fields on an existing Agorapulse moderation rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/inbox/rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Agorapulse moderation rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Inbox auto-moderation rule"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "Trigger keywords",
+            "items": {
+              "type": "string"
+            }
+          },
+          "action": {
+            "type": "string",
+            "description": "hide, label, or assign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_advocacy_campaigns",
+      "title": "List Agorapulse advocacy campaigns",
+      "description": "Retrieve a paginated list of advocacy campaigns from Agorapulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/advocacy/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum advocacy campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_advocacy_campaign",
+      "title": "Get Agorapulse advocacy campaign",
+      "description": "Fetch full details for one Agorapulse advocacy campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/advocacy/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Agorapulse advocacy campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_advocacy_campaign",
+      "title": "Create Agorapulse advocacy campaign",
+      "description": "Create a new advocacy campaign record in Agorapulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/advocacy/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Employee advocacy share campaign"
+          },
+          "share_url": {
+            "type": "string",
+            "description": "Article URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "title",
+          "share_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_advocacy_campaign",
+      "title": "Update Agorapulse advocacy campaign",
+      "description": "Update fields on an existing Agorapulse advocacy campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/advocacy/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Agorapulse advocacy campaign identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Employee advocacy share campaign"
+          },
+          "share_url": {
+            "type": "string",
+            "description": "Article URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_agorapulse_inbox_item",
+      "title": "Reply to Agorapulse social comment",
+      "description": "Post a public comment reply or private DM from the unified Agorapulse inbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/inbox/items/{item_id}/reply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Inbox item ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "item_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agorapulse_roi_metrics",
+      "title": "Get Agorapulse social ROI report",
+      "description": "Fetch UTM-tracked visits, leads, and revenue driven by published social posts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/roi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agorapulse.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

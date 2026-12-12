@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "lexoffice"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/lexoffice/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Lexware Office API key"
+      help: "API credential from your Lexware Office developer settings."
+      helpUrl: "https://developers.lexoffice.io/docs/"
+  verify:
+    tool: "list_lex_invoices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.lexoffice.io/docs/"
+    format: "openapi-3"
+    sha256: "389ff4f2fc6f028d0fa722611467dd0b02a83abadc77e17e1d93c2287b9b6777"
+    licence: "Vendor API specification at lexoffice.de"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.lexoffice.io/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

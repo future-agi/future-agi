@@ -1,7 +1,7 @@
 {
   "generated_from": "api_contracts/openapi/swagger.json",
   "summary": {
-    "mutation_endpoints_without_body_schema": 0,
+    "mutation_endpoints_without_body_schema": 3,
     "operations_without_response_schema": 0,
     "broad_success_response_schemas": 0,
     "operations_without_error_response_schema": 0,
@@ -121,7 +121,7 @@
       "broad_error_response_schemas": 0
     },
     "tracer": {
-      "mutation_endpoints_without_body_schema": 0,
+      "mutation_endpoints_without_body_schema": 3,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
       "operations_without_error_response_schema": 0,
@@ -156,7 +156,35 @@
       "broad_error_response_schemas": 0
     }
   },
-  "mutation_endpoints_without_body_schema": [],
+  "mutation_endpoints_without_body_schema": [
+    {
+      "group": "tracer",
+      "method": "POST",
+      "path": "/tracer/eval-task/dataset-source/",
+      "operation_id": "tracer_eval-task_dataset-source_create",
+      "tags": [
+        "tracer"
+      ]
+    },
+    {
+      "group": "tracer",
+      "method": "POST",
+      "path": "/tracer/eval-task/{task_id}/dataset-run/",
+      "operation_id": "tracer_eval-task_dataset-run_create",
+      "tags": [
+        "tracer"
+      ]
+    },
+    {
+      "group": "tracer",
+      "method": "POST",
+      "path": "/tracer/project/{project_id}/otlp-forwarding/test/",
+      "operation_id": "tracer_project_otlp-forwarding_test_create",
+      "tags": [
+        "tracer"
+      ]
+    }
+  ],
   "operations_without_response_schema": [],
   "broad_success_response_schemas": []
 }

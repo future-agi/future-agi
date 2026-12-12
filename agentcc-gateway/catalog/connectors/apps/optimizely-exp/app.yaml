@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "optimizely-exp"
+version: "1.0.0"
+name: "Optimizely Experimentation"
+description: "Enterprise A/B testing, multivariate experiments, and statistical results API."
+vendor:
+  name: "Optimizely"
+  domains:
+    - "optimizely.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "experimentation"
+  - "ab-testing"
+  - "feature-flags"
+tags:
+  - "optimizely"
+  - "ab-testing"
+  - "experiments"
+  - "cro"
+docsUrl: "https://docs.developers.optimizely.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.developers.optimizely.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

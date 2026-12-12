@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bringg"
+version: "1.0.0"
+name: "Bringg"
+description: "Orchestrate hybrid own-fleet and 3P carrier last-mile fulfillment and dispatch rules in Bringg."
+vendor:
+  name: "Bringg"
+  domains:
+    - "bringg.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "last-mile"
+  - "delivery-orchestration"
+  - "fleet"
+tags:
+  - "bringg"
+  - "multi-fleet"
+  - "dispatch"
+  - "retail"
+docsUrl: "https://developers.bringg.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.bringg.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

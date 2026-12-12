@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.survicate.com/data-export/",
+    "sha256": "95c4c1624edbd50ece7c7497f94639544f725dea65dbf802aa128d7c594e87c9"
+  },
+  "tools": [
+    {
+      "name": "list_feedback_surveys",
+      "title": "List Survicate feedback surveys",
+      "description": "Retrieve a paginated list of feedback surveys from Survicate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feedback surveys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feedback_survey",
+      "title": "Get Survicate feedback survey",
+      "description": "Fetch full details for one Survicate feedback survey by survey_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/surveys/{survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survicate feedback survey identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feedback_survey",
+      "title": "Create Survicate feedback survey",
+      "description": "Create a new feedback survey record in Survicate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Survey title"
+          },
+          "type": {
+            "type": "string",
+            "description": "web, mobile, email, or link"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feedback_survey",
+      "title": "Update Survicate feedback survey",
+      "description": "Update fields on an existing Survicate feedback survey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/surveys/{survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survicate feedback survey identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Survey title"
+          },
+          "type": {
+            "type": "string",
+            "description": "web, mobile, email, or link"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_survey_respondents",
+      "title": "List Survicate survey respondents",
+      "description": "Retrieve a paginated list of survey respondents from Survicate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/respondents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum survey respondents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_survey_respondent",
+      "title": "Get Survicate survey respondent",
+      "description": "Fetch full details for one Survicate survey respondent by respondent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/respondents/{respondent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "respondent_id": {
+            "type": "string",
+            "description": "Survicate survey respondent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "respondent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_survey_respondent",
+      "title": "Create Survicate survey respondent",
+      "description": "Create a new survey respondent record in Survicate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/respondents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Respondent email"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Customer metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_survey_respondent",
+      "title": "Delete Survicate survey respondent",
+      "description": "Permanently delete a survey respondent from Survicate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/respondents/{respondent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "respondent_id": {
+            "type": "string",
+            "description": "Survicate survey respondent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "respondent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_insights_notes",
+      "title": "List Survicate insights notes",
+      "description": "Retrieve a paginated list of insights notes from Survicate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/insights/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insights notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insights_note",
+      "title": "Get Survicate insights note",
+      "description": "Fetch full details for one Survicate insights note by note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/insights/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Survicate insights note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insights_note",
+      "title": "Create Survicate insights note",
+      "description": "Create a new insights note record in Survicate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/insights/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Customer feedback text"
+          },
+          "source": {
+            "type": "string",
+            "description": "Channel source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "content",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_insights_note",
+      "title": "Update Survicate insights note",
+      "description": "Update fields on an existing Survicate insights note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/insights/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Survicate insights note identifier"
+          },
+          "content": {
+            "type": "string",
+            "description": "Customer feedback text"
+          },
+          "source": {
+            "type": "string",
+            "description": "Channel source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_insights_note",
+      "title": "Delete Survicate insights note",
+      "description": "Permanently delete a insights note from Survicate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/insights/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Survicate insights note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_insight_topics",
+      "title": "List Survicate insight topics",
+      "description": "Retrieve a paginated list of insight topics from Survicate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/insights/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insight topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insight_topic",
+      "title": "Get Survicate insight topic",
+      "description": "Fetch full details for one Survicate insight topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/insights/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Survicate insight topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insight_topic",
+      "title": "Create Survicate insight topic",
+      "description": "Create a new insight topic record in Survicate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/insights/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Feedback theme topic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_insight_topic",
+      "title": "Update Survicate insight topic",
+      "description": "Update fields on an existing Survicate insight topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/insights/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Survicate insight topic identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Feedback theme topic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_survicate_responses",
+      "title": "List Survicate survey responses",
+      "description": "Retrieve paginated individual answers and attributes for a specific survey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/surveys/{survey_id}/responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_survicate_survey",
+      "title": "Toggle Survicate survey state",
+      "description": "Enable or pause response collection on a Survicate customer survey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/surveys/{survey_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Active collection flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://data-api.survicate.com",
+        "required": [
+          "survey_id",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

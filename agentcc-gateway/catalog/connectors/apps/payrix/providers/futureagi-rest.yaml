@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "payrix"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/payrix/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "APIKEY"
+      secret: true
+      label: "Payrix API key"
+      help: "API credential from your Payrix developer settings."
+      helpUrl: "https://portal.payrix.com/docs/api"
+  verify:
+    tool: "list_payrix_merchants"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://portal.payrix.com/docs/api"
+    format: "openapi-3"
+    sha256: "17b1f2fd847eb17914d1b259be19fee59bd6d93ef0fa8c990b8484f05340676a"
+    licence: "Vendor API specification at payrix.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://portal.payrix.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

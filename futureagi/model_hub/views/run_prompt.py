@@ -456,6 +456,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     "masked_actual_key": self._mask_gateway_provider_credential(cred),
                     "auth_failed_at": None,
                     "auth_error_class": None,
+                    "source": "gateway",
                 }
             )
         return entries
@@ -465,7 +466,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     )
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
-        legacy_items = list(self.get_serializer(queryset, many=True).data)
+        legacy_items = [
+            {**item, "source": item.get("source") or "model_hub"}
+            for item in self.get_serializer(queryset, many=True).data
+        ]
         gateway_items = self._gateway_byok_entries(
             item.get("provider") for item in legacy_items
         )
@@ -3404,10 +3408,24 @@ class LiteLLMModelListView(APIView):
             models_to_filter = iter(model_manager.models)
 
             if search_query:
+                search_lower = search_query.strip().lower()
+
+                def _matches_model_search(entry: dict) -> bool:
+                    name_val = str(entry.get("model_name", "") or "").lower()
+                    prov_val = str(entry.get("providers", "") or "").lower()
+                    qualified = (
+                        name_val
+                        if "/" in name_val or not prov_val
+                        else f"{prov_val}/{name_val}"
+                    )
+                    return (
+                        search_lower in name_val
+                        or search_lower in qualified
+                        or (bool(prov_val) and search_lower in prov_val)
+                    )
+
                 models_to_filter = (
-                    m
-                    for m in models_to_filter
-                    if search_query.lower() in m.get("model_name", "").lower()
+                    m for m in models_to_filter if _matches_model_search(m)
                 )
 
             if model_type:

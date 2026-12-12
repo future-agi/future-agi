@@ -16,6 +16,7 @@ from django.core import mail
 from django.test import override_settings
 
 from model_hub.models.annotation_queues import AnnotationNotificationState
+from tfc.middleware.workspace_context import set_workspace_context
 from tfc.utils import email_unsubscribe as eu
 from tfc.utils.email import email_helper
 
@@ -689,6 +690,8 @@ def test_a_dropped_mail_connection_is_reopened_for_the_next_recipient(user):
 @pytest.mark.django_db
 def test_link_for_a_deleted_account_says_so(api_client, user):
     token = eu.make_token(*_link(user, eu.INTEGRATION_ERRORS))
+    # The fixture user is the deletion target, not the membership audit actor.
+    set_workspace_context(user=None)
     user.delete()
 
     page = api_client.get(URL, {"token": token}).content

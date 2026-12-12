@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "infor-cloudsuite"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/infor-cloudsuite/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Infor CloudSuite API key"
+      help: "API credential from your Infor CloudSuite developer settings."
+      helpUrl: "https://developer.infor.com/"
+  verify:
+    tool: "list_infor_ap_vouchers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.infor.com/"
+    format: "openapi-3"
+    sha256: "ed70cf88c19cd9b2de5e98f1bf2ef670b9dc5baf3f31af0d0379c1aabbf18f17"
+    licence: "Vendor API specification at infor.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.infor.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

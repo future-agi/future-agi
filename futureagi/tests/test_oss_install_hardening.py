@@ -489,7 +489,10 @@ if [ "$1" = "compose" ]; then
       exit 0 ;;
     logs)
       [ "$3" = "2000" ] || exit 0
-      polls=$(bump migration_polls)
+      # Start with one attempt and advance once per health poll. Bootstrap
+      # and migration checks can read the same log more than once per poll.
+      polls=$(cat "$state/health_polls" 2>/dev/null || echo 0)
+      polls=$((polls + 1))
       if [ "$FAGI_STUB_MIGRATIONS" = "climbing" ]; then
         line=1
         while [ "$line" -le "$polls" ]; do
@@ -540,7 +543,7 @@ case "$1" in
     case "${last_arg#cid-}" in
       property-catalog-kafka)
         printf 'running|0|0|%s|%s\n' "$FAGI_STUB_KAFKA_HEALTH" "$started" ;;
-      fi-collector|fi-property-catalog-consumer)
+      backend|fi-collector|fi-property-catalog-consumer)
         printf 'running|0|0|none|%s\n' "$started" ;;
       app)
         restarts=0
@@ -622,13 +625,13 @@ case "$url" in
   http://localhost:*/) [ "$FAGI_STUB_UI" = "ok" ] && exit 0; exit 1 ;;
   *) exit 1 ;;
 esac
+file="$FAGI_STUB_STATE/health_polls"
+polls=$(cat "$file" 2>/dev/null || echo 0)
+polls=$((polls + 1))
+printf '%s\n' "$polls" > "$file"
 case "$FAGI_STUB_HEALTH" in
   ok) exit 0 ;;
   after:*)
-    file="$FAGI_STUB_STATE/health_polls"
-    polls=$(cat "$file" 2>/dev/null || echo 0)
-    polls=$((polls + 1))
-    printf '%s\n' "$polls" > "$file"
     [ "$polls" -gt "${FAGI_STUB_HEALTH#after:}" ] && exit 0
     exit 1 ;;
 esac

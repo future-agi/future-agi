@@ -2927,4 +2927,17 @@ describe("CUA audit safety nets in runDetail", () => {
     });
     expect(mapped.durationS).toBe(69);
   });
+
+  it("maps ttfw_ms, media_connected_offset_ms, and provider_end_reason in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-retell",
+      ttfw_ms: 1500,
+      media_connected_offset_ms: 12_000,
+      provider_end_reason: "inactivity",
+      transcript: [],
+    });
+    expect(mapped.stats.ttfwMs).toBe(1500);
+    expect(mapped.mediaConnectedOffsetMs).toBe(12_000);
+    expect(mapped.providerEndReason).toBe("inactivity");
+  });
 });

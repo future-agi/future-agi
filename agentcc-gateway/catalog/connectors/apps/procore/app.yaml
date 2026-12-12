@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "procore"
+version: "1.0.0"
+name: "Procore"
+description: "Manage commercial construction projects, RFIs, submittals, drawings, and punch lists in Procore."
+vendor:
+  name: "Procore Technologies"
+  domains:
+    - "procore.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "construction"
+  - "real-estate"
+  - "project-management"
+tags:
+  - "procore"
+  - "rfis"
+  - "submittals"
+  - "punch-list"
+docsUrl: "https://developers.procore.com/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.procore.com/reference/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

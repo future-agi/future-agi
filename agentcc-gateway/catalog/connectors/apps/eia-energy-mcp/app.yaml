@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "eia-energy-mcp"
+version: "1.0.0"
+name: "U.S. EIA Energy Data MCP"
+description: "Query live US electric grid generation, natural gas storage, and petroleum stats via EIA MCP."
+vendor:
+  name: "U.S. Energy Information Admin"
+  domains:
+    - "eia.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "energy-markets"
+  - "mcp"
+tags:
+  - "eia"
+  - "electricity"
+  - "crude-oil"
+  - "mcp"
+docsUrl: "https://www.eia.gov/opendata/documentation.php"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.eia.gov/opendata/documentation.php"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

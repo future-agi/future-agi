@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.oysterhr.com",
+    "sha256": "91c3f62aac4cd2eaab2aef9cfe14ffdc02f4d7de61b75955df150d70a0dc81d9"
+  },
+  "tools": [
+    {
+      "name": "list_oyster_engagements",
+      "title": "List Oyster oyster engagements",
+      "description": "Retrieve a paginated list of oyster engagements from Oyster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/engagements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oyster engagements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oyster_engagement",
+      "title": "Get Oyster oyster engagement",
+      "description": "Fetch full details for one Oyster oyster engagement by oyster_engagement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/engagements/{oyster_engagement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "oyster_engagement_id": {
+            "type": "string",
+            "description": "Oyster oyster engagement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "oyster_engagement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_oyster_engagement",
+      "title": "Create Oyster oyster engagement",
+      "description": "Create a new oyster engagement record in Oyster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/engagements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "engagement_type": {
+            "type": "string",
+            "description": "EMPLOYMENT or CONTRACTOR"
+          },
+          "role_title": {
+            "type": "string",
+            "description": "Role title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "country_code",
+          "engagement_type",
+          "role_title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_oyster_engagement",
+      "title": "Update Oyster oyster engagement",
+      "description": "Update fields on an existing Oyster oyster engagement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/engagements/{oyster_engagement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "oyster_engagement_id": {
+            "type": "string",
+            "description": "Oyster oyster engagement identifier"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "engagement_type": {
+            "type": "string",
+            "description": "EMPLOYMENT or CONTRACTOR"
+          },
+          "role_title": {
+            "type": "string",
+            "description": "Role title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "oyster_engagement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_oyster_engagement",
+      "title": "Delete Oyster oyster engagement",
+      "description": "Permanently delete a oyster engagement from Oyster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/engagements/{oyster_engagement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "oyster_engagement_id": {
+            "type": "string",
+            "description": "Oyster oyster engagement identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "oyster_engagement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_oyster_expenses",
+      "title": "List Oyster oyster expenses",
+      "description": "Retrieve a paginated list of oyster expenses from Oyster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oyster expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oyster_expense",
+      "title": "Get Oyster oyster expense",
+      "description": "Fetch full details for one Oyster oyster expense by oyster_expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/expenses/{oyster_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "oyster_expense_id": {
+            "type": "string",
+            "description": "Oyster oyster expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "oyster_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_oyster_expense",
+      "title": "Create Oyster oyster expense",
+      "description": "Create a new oyster expense record in Oyster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "engagement_id": {
+            "type": "string",
+            "description": "Engagement ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Expense amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "category": {
+            "type": "string",
+            "description": "travel, equipment, or software"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "engagement_id",
+          "amount",
+          "currency",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_oyster_expense",
+      "title": "Update Oyster oyster expense",
+      "description": "Update fields on an existing Oyster oyster expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/expenses/{oyster_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "oyster_expense_id": {
+            "type": "string",
+            "description": "Oyster oyster expense identifier"
+          },
+          "engagement_id": {
+            "type": "string",
+            "description": "Engagement ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Expense amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "category": {
+            "type": "string",
+            "description": "travel, equipment, or software"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "oyster_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_oyster_time_offs",
+      "title": "List Oyster oyster time offs",
+      "description": "Retrieve a paginated list of oyster time offs from Oyster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/time_off/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oyster time offs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oyster_time_off",
+      "title": "Get Oyster oyster time off",
+      "description": "Fetch full details for one Oyster oyster time off by oyster_time_off_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/time_off/requests/{oyster_time_off_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "oyster_time_off_id": {
+            "type": "string",
+            "description": "Oyster oyster time off identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "oyster_time_off_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_oyster_time_off",
+      "title": "Create Oyster oyster time off",
+      "description": "Create a new oyster time off record in Oyster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/time_off/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "engagement_id": {
+            "type": "string",
+            "description": "Engagement ID"
+          },
+          "first_day": {
+            "type": "string",
+            "description": "First day YYYY-MM-DD"
+          },
+          "last_day": {
+            "type": "string",
+            "description": "Last day YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "engagement_id",
+          "first_day",
+          "last_day"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_oyster_time_off",
+      "title": "Update Oyster oyster time off",
+      "description": "Update fields on an existing Oyster oyster time off.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/time_off/requests/{oyster_time_off_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "oyster_time_off_id": {
+            "type": "string",
+            "description": "Oyster oyster time off identifier"
+          },
+          "engagement_id": {
+            "type": "string",
+            "description": "Engagement ID"
+          },
+          "first_day": {
+            "type": "string",
+            "description": "First day YYYY-MM-DD"
+          },
+          "last_day": {
+            "type": "string",
+            "description": "Last day YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "oyster_time_off_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_oyster_payrolls",
+      "title": "List Oyster oyster payrolls",
+      "description": "Retrieve a paginated list of oyster payrolls from Oyster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payroll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum oyster payrolls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_oyster_payroll",
+      "title": "Get Oyster oyster payroll",
+      "description": "Fetch full details for one Oyster oyster payroll by oyster_payroll_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payroll/{oyster_payroll_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "oyster_payroll_id": {
+            "type": "string",
+            "description": "Oyster oyster payroll identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "oyster_payroll_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_oyster_payrolls",
+      "title": "Search Oyster oyster payrolls",
+      "description": "Search and filter Oyster oyster payrolls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payroll/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for oyster payrolls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_oyster_expense",
+      "title": "Approve Oyster expense claim",
+      "description": "Approve an international team member's reimbursement in Oyster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/expenses/{expense_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expense_id": {
+            "type": "string",
+            "description": "Expense ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_oyster_time_off",
+      "title": "Approve Oyster leave request",
+      "description": "Approve a pending global team member time-off request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/time_off/requests/{request_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Time-off request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.oysterhr.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

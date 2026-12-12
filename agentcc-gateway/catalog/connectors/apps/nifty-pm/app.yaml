@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nifty-pm"
+version: "1.0.0"
+name: "Nifty"
+description: "Collaborative workspace connecting project milestones, task boards, docs, and chat."
+vendor:
+  name: "Nifty"
+  domains:
+    - "niftypm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "project-management"
+  - "milestones"
+  - "docs"
+tags:
+  - "nifty"
+  - "milestones"
+  - "tasks"
+  - "portfolios"
+docsUrl: "https://docs.niftypm.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.niftypm.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

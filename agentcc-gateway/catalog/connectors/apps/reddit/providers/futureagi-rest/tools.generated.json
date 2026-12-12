@@ -1,0 +1,243 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.reddit.com/dev/api/",
+    "sha256": "3887648624b149b95d99bca212ef7620f16f874e7592d499e546babfa4ef62d8"
+  },
+  "tools": [
+    {
+      "name": "get_identity",
+      "title": "Get Reddit user identity",
+      "description": "Return username, karma, and account details of the authenticated Reddit user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "identity",
+        "read",
+        "submit"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/me"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://oauth.reddit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_subreddit_hot",
+      "title": "List hot subreddit posts",
+      "description": "Fetch top hot posts from a Reddit subreddit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "identity",
+        "read",
+        "submit"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/r/{subreddit}/hot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subreddit": {
+            "type": "string",
+            "description": "Subreddit name without r/"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max posts",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "subreddit"
+        ],
+        "x-origin": "https://oauth.reddit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_subreddit",
+      "title": "Search Reddit subreddit",
+      "description": "Search posts inside a subreddit by query and time range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "identity",
+        "read",
+        "submit"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/r/{subreddit}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subreddit": {
+            "type": "string",
+            "description": "Subreddit name"
+          },
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "restrict_sr": {
+            "type": "boolean",
+            "description": "Restrict to subreddit"
+          },
+          "sort": {
+            "type": "string",
+            "description": "Sort",
+            "enum": [
+              "relevance",
+              "hot",
+              "top",
+              "new"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "subreddit",
+          "q"
+        ],
+        "x-origin": "https://oauth.reddit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_post",
+      "title": "Submit Reddit post",
+      "description": "Publish a text or link submission to a subreddit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "identity",
+        "read",
+        "submit"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/api/submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sr": {
+            "type": "string",
+            "description": "Subreddit name"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Kind",
+            "enum": [
+              "self",
+              "link"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "Post title"
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown text body"
+          },
+          "url": {
+            "type": "string",
+            "description": "Link URL"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sr",
+          "kind",
+          "title"
+        ],
+        "x-origin": "https://oauth.reddit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_comment",
+      "title": "Post Reddit comment",
+      "description": "Reply to a Reddit post or comment fullname (thing_id).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "scopes": [
+        "identity",
+        "read",
+        "submit"
+      ],
+      "operation": {
+        "method": "POST",
+        "path": "/api/comment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Parent fullname (t3_... or t1_...)"
+          },
+          "text": {
+            "type": "string",
+            "description": "Markdown reply text"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "thing_id",
+          "text"
+        ],
+        "x-origin": "https://oauth.reddit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

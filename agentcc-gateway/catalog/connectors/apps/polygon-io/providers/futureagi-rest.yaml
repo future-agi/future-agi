@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "polygon-io"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/polygon-io/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Polygon.io API key"
+      help: "API credential from your Polygon.io developer settings."
+      helpUrl: "https://polygon.io/docs/stocks/getting-started"
+  verify:
+    tool: "list_poly_tickers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://polygon.io/docs/stocks/getting-started"
+    format: "openapi-3"
+    sha256: "2a587ae56d64029d56100ec6970e1f54eea4139e8e2e8a819fec123d06d5ab96"
+    licence: "Vendor API specification at polygon.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://polygon.io/docs/stocks/getting-started"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

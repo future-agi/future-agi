@@ -1,0 +1,71 @@
+# Greenhouse's hosted MCP server (open beta) with OAuth from Greenhouse's
+# authorization server, which registers clients dynamically (public clients,
+# PKCE S256, no secret). A Site Admin must first add the client's redirect URL
+# in Dev Center > MCP Access > Clients, and the admin's enabled scopes decide
+# which tools work. The scope below is the one the server advertises. EE reads
+# a pre-registered client from its environment and cannot register one, so it
+# gets none; OSS cannot register a client itself.
+schema: "connector-manifest/v1#provider"
+app: greenhouse
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.greenhouse.io/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://auth.greenhouse.io/authorize
+    tokenUrl: https://auth.greenhouse.io/token
+    scopes: ["greenhouse:mcp_client"]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://auth.greenhouse.io/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+  help: "A Site Admin must first add this client's redirect URL in Greenhouse Dev Center under MCP Access."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://support.greenhouse.io/hc/en-us/articles/52096319906971-Set-up-Greenhouse-MCP-with-supported-AI-tools
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.greenhouse.io/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://support.greenhouse.io/hc/en-us/articles/52096319906971-Set-up-Greenhouse-MCP-with-supported-AI-tools
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://auth.greenhouse.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://auth.greenhouse.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.greenhouse.io/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://auth.greenhouse.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://auth.greenhouse.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://auth.greenhouse.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

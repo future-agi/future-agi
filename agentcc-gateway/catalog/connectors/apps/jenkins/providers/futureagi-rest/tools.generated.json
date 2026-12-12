@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.jenkins.io/doc/book/using/remote-access-api/",
+    "sha256": "1e64ccac2a90eca5f8fa8596054eafe7b497f92185493df9153b681ddb20d871"
+  },
+  "tools": [
+    {
+      "name": "list_jenkins_jobs",
+      "title": "List Jenkins jenkins jobs",
+      "description": "Retrieve a paginated list of jenkins jobs from Jenkins.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/job"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jenkins jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jenkins_job",
+      "title": "Get Jenkins jenkins job",
+      "description": "Fetch full details for one Jenkins jenkins job by job_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/job/{job_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_name": {
+            "type": "string",
+            "description": "Jenkins jenkins job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "job_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jenkins_job",
+      "title": "Create Jenkins jenkins job",
+      "description": "Create a new jenkins job record in Jenkins.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/job"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Jenkins job name"
+          },
+          "config_xml": {
+            "type": "string",
+            "description": "Job config.xml payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "name",
+          "config_xml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jenkins_job",
+      "title": "Update Jenkins jenkins job",
+      "description": "Update fields on an existing Jenkins jenkins job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/job/{job_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_name": {
+            "type": "string",
+            "description": "Jenkins jenkins job identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Jenkins job name"
+          },
+          "config_xml": {
+            "type": "string",
+            "description": "Job config.xml payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "job_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jenkins_job",
+      "title": "Delete Jenkins jenkins job",
+      "description": "Permanently delete a jenkins job from Jenkins.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/job/{job_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_name": {
+            "type": "string",
+            "description": "Jenkins jenkins job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "job_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jenkins_nodes",
+      "title": "List Jenkins jenkins nodes",
+      "description": "Retrieve a paginated list of jenkins nodes from Jenkins.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/computer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jenkins nodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jenkins_node",
+      "title": "Get Jenkins jenkins node",
+      "description": "Fetch full details for one Jenkins jenkins node by node_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/computer/{node_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "node_name": {
+            "type": "string",
+            "description": "Jenkins jenkins node identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "node_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jenkins_node",
+      "title": "Create Jenkins jenkins node",
+      "description": "Create a new jenkins node record in Jenkins.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/computer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agent node label"
+          },
+          "numExecutors": {
+            "type": "integer",
+            "description": "Concurrent executors"
+          },
+          "remoteFS": {
+            "type": "string",
+            "description": "Workspace root path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "name",
+          "numExecutors",
+          "remoteFS"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jenkins_node",
+      "title": "Delete Jenkins jenkins node",
+      "description": "Permanently delete a jenkins node from Jenkins.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/computer/{node_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "node_name": {
+            "type": "string",
+            "description": "Jenkins jenkins node identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "node_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jenkins_views",
+      "title": "List Jenkins jenkins views",
+      "description": "Retrieve a paginated list of jenkins views from Jenkins.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jenkins views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jenkins_view",
+      "title": "Get Jenkins jenkins view",
+      "description": "Fetch full details for one Jenkins jenkins view by view_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/view/{view_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_name": {
+            "type": "string",
+            "description": "Jenkins jenkins view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "view_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jenkins_view",
+      "title": "Create Jenkins jenkins view",
+      "description": "Create a new jenkins view record in Jenkins.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/view"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dashboard view name"
+          },
+          "mode": {
+            "type": "string",
+            "description": "ListView or MyView"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "name",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jenkins_view",
+      "title": "Delete Jenkins jenkins view",
+      "description": "Permanently delete a jenkins view from Jenkins.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/view/{view_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_name": {
+            "type": "string",
+            "description": "Jenkins jenkins view identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "view_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jenkins_queue_items",
+      "title": "List Jenkins jenkins queue items",
+      "description": "Retrieve a paginated list of jenkins queue items from Jenkins.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/queue/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jenkins queue items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jenkins_queue_item",
+      "title": "Get Jenkins jenkins queue item",
+      "description": "Fetch full details for one Jenkins jenkins queue item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/queue/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Jenkins jenkins queue item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jenkins_queue_item",
+      "title": "Delete Jenkins jenkins queue item",
+      "description": "Permanently delete a jenkins queue item from Jenkins.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/queue/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Jenkins jenkins queue item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_jenkins_build",
+      "title": "Trigger Jenkins parameterized build",
+      "description": "Queue a new Jenkins job run with optional build parameters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/job/{job_name}/buildWithParameters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_name": {
+            "type": "string",
+            "description": "Jenkins job name"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Key-value build parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "job_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_jenkins_console",
+      "title": "Fetch Jenkins build console log",
+      "description": "Download progressive console output for a specific Jenkins build number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/job/{job_name}/{build_number}/consoleText"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_name": {
+            "type": "string",
+            "description": "Job name"
+          },
+          "build_number": {
+            "type": "integer",
+            "description": "Build number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "job_name",
+          "build_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_jenkins_build",
+      "title": "Abort running Jenkins build",
+      "description": "Stop an in-progress Jenkins pipeline execution immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/job/{job_name}/{build_number}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_name": {
+            "type": "string",
+            "description": "Job name"
+          },
+          "build_number": {
+            "type": "integer",
+            "description": "Build number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-jenkins.jenkins.io",
+        "required": [
+          "job_name",
+          "build_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

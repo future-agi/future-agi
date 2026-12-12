@@ -10,14 +10,17 @@ import (
 // Historical spend alone exhausts this budget. The small chat requests while
 // the background seed finishes cannot spend the limit within the timeout.
 func TestOrgBudgetCountsStartupSpendWithoutGlobalBudgets(t *testing.T) {
-	const orgs = `{"org-local":{"budgets":{"enabled":true,"org_limit":100,"hard_limit":true}}}`
+	const orgs = `{"org-local":{` + orgIPACLProvider + `"budgets":{"enabled":true,"org_limit":100,"hard_limit":true}}}`
 	const spend = `{"org-local":{"total_spend":100}}`
-	g := startOrgIPACLGateway(t, "", orgs, spend, false)
+	g := startOrgIPACLGatewayWithSpend(t, "", orgs, spend, false)
 
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		code, body := orgChat(g.url, "sk-org-local-0001")
 		if code == http.StatusTooManyRequests && strings.Contains(body, "org_budget_exceeded") {
 			return
+		}
+		if code == http.StatusServiceUnavailable && strings.Contains(body, "gateway_starting") {
+			continue
 		}
 		if code != http.StatusOK || time.Now().After(deadline) {
 			t.Fatalf("with $100 in historical spend: got %d %s, want 429 org_budget_exceeded", code, body)
@@ -32,9 +35,9 @@ func TestOrgBudgetCountsStartupSpendWithoutGlobalBudgets(t *testing.T) {
 // A request is admitted and its spend counted, after which the org's requests
 // are refused.
 func TestOrgBudgetAppliesWithGlobalBudgetsDisabled(t *testing.T) {
-	const orgs = `{"org-local":{"budgets":` +
+	const orgs = `{"org-local":{` + orgIPACLProvider + `"budgets":` +
 		`{"enabled":true,"org_limit":0.000001,"hard_limit":true}}}`
-	g := startOrgIPACLGateway(t, "", orgs, "{}", false)
+	g := startOrgIPACLGatewayWithSpend(t, "", orgs, "{}", false)
 
 	// The org settings land in the store just after they are served, and the
 	// first admitted request has to be counted before the limit is reached.
@@ -42,6 +45,9 @@ func TestOrgBudgetAppliesWithGlobalBudgetsDisabled(t *testing.T) {
 	code, body := 0, ""
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		code, body = orgChat(g.url, "sk-org-local-0001")
+		if code == http.StatusServiceUnavailable && strings.Contains(body, "gateway_starting") {
+			continue
+		}
 		if code == http.StatusOK {
 			admitted = true
 			continue

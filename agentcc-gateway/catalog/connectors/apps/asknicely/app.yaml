@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "asknicely"
+version: "1.0.0"
+name: "AskNicely"
+description: "Frontline customer experience and NPS platform linking survey scores to team coaching."
+vendor:
+  name: "AskNicely"
+  domains:
+    - "asknicely.com"
+    - "asknice.ly"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cx-surveys"
+  - "frontline-cx"
+  - "nps"
+tags:
+  - "nps"
+  - "frontline"
+  - "coaching"
+  - "surveys"
+docsUrl: "https://asknicely.asknice.ly/help/articles/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://asknicely.asknice.ly/help/articles/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

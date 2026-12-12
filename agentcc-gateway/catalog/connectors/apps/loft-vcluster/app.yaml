@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "loft-vcluster"
+version: "1.0.0"
+name: "Loft vCluster"
+description: "Provision Loft vCluster virtual Kubernetes clusters, spaces, projects, and auto-sleep policies."
+vendor:
+  name: "Loft Labs"
+  domains:
+    - "loft.sh"
+    - "vcluster.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kubernetes"
+  - "multi-tenancy"
+  - "platform-engineering"
+tags:
+  - "vcluster"
+  - "loft"
+  - "virtual-clusters"
+  - "sleep-mode"
+docsUrl: "https://www.vcluster.com/docs/platform/api/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.vcluster.com/docs/platform/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

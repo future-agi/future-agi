@@ -3,10 +3,8 @@ package batch
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
+	"math"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -16,57 +14,71 @@ import (
 )
 
 // BatchHandler processes a single chat completion request through the pipeline.
-// Returns the response, metadata (with "cost" key if available), and error.
+// Returns the response, metadata (with "cost" subtotal, explicit "cost_known"
+// and finalized attempt "billable" evidence when available, and
+// MetaRequestID once the item ran), and error. ctx carries the trace id of the
+// batch request that submitted the item (models.GetTraceID), when it had one.
 type BatchHandler func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error)
 
+// MetaRequestID is the metadata key a BatchHandler sets to the request id of
+// the item's run: the id the request log keeps the item's entry under. It
+// becomes the item's Result.RequestID.
+const MetaRequestID = "request_id"
+
 // Processor manages batch lifecycle.
-//
-// By default batches live in this process's memory (Submit, Get, Cancel). A
-// processor made by NewSharedProcessor keeps them in a SharedStore instead, so
-// any replica can read and cancel a batch and one replica executes it
-// (SubmitCtx, Lookup, CancelByID; see shared.go).
 type Processor struct {
 	batches   sync.Map // batch_id → *Batch
 	handler   BatchHandler
 	retention time.Duration
 	stopCh    chan struct{}
+	stopOnce  sync.Once
+	// done is closed once the retention loop has returned.
+	done chan struct{}
+	// keyCheck supplies synced membership and grant revocation eligibility.
+	// nil fails closed for every HTTP delegated batch.
+	keyCheck *KeyCheck
+	// shared, when set, keeps every batch where all replicas read it
+	// (WithSharedStore); owner names this replica in the batches it runs,
+	// and holds each one's lease, renewed every renewEvery on clock.
+	shared     SharedStore
+	owner      string
+	lease      time.Duration
+	renewEvery time.Duration
+	clock      ownerClock
 
-	// Shared mode; shared is nil when batches are replica-local.
-	shared    SharedStore
-	replicaID string
-	leaseTTL  time.Duration
-	heartbeat time.Duration
-	reapEvery time.Duration
-	maxAge    time.Duration
-
-	// Margins before maxAge; zero means the defaults (tests shorten them).
-	itemCeiling, finishReserve, deadlineGrace time.Duration
-
-	local    sync.Map // batch_id → context.CancelFunc of batches this replica executes
-	stopOnce sync.Once
-
-	// Stop closes admission before waiting for shared submissions, reap passes
-	// and the executors they start. No store I/O is done under admissionMu.
-	admissionMu sync.Mutex
-	work        sync.WaitGroup
-	drained     chan struct{}
+	// Replicated batch store mode (NewSharedProcessor).
+	replicated    ReplicatedStore
+	replicaID     string
+	leaseTTL      time.Duration
+	heartbeat     time.Duration
+	reapEvery     time.Duration
+	maxAge        time.Duration
+	itemCeiling   time.Duration
+	finishReserve time.Duration
+	deadlineGrace time.Duration
+	local         sync.Map
+	admissionMu   sync.Mutex
+	work          sync.WaitGroup
+	drained       chan struct{}
 }
 
 // Batch represents a group of requests processed together.
 type Batch struct {
-	ID          string     `json:"batch_id"`
-	Status      string     `json:"status"`
+	ID        string `json:"batch_id"`
+	Status    string `json:"status"`
+	ErrorCode string `json:"error_code,omitempty"`
+	// OrgID and KeyID identify the delegated principal (dlg_<jti>). Get and
+	// cancel answer only for the batch's own org (GetForOrg, CancelForOrg).
+	OrgID       string     `json:"org_id"`
+	KeyID       string     `json:"key_id,omitempty"`
 	Total       int        `json:"total"`
 	Results     []*Result  `json:"results,omitempty"`
 	MaxConc     int        `json:"max_concurrency"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 
-	// Owner is the account the batch was submitted for (set by the trusted
-	// administrative caller). Reads and cancels must present the same owner.
-	Owner string `json:"-"`
-
-	// requestHash is set for a batch submitted with an idempotency key.
+	// Owner is the account the batch was submitted for (replicated mode).
+	Owner       string `json:"-"`
 	requestHash string
 
 	cancel    context.CancelFunc
@@ -74,52 +86,77 @@ type Batch struct {
 	completed atomic.Int32
 	failed    atomic.Int32
 	cancelled atomic.Int32
+	// finished is closed once a batch this replica runs with a shared store
+	// has finished (nil for any other batch). publishMu orders its writes to
+	// the store, and finalStored ends them. storedStatus (under mu) is the
+	// status the store last took for it.
+	finished     chan struct{}
+	publishMu    sync.Mutex
+	finalStored  bool
+	storedStatus string
 }
 
 // Result is the outcome of a single sub-request.
 type Result struct {
-	Index        int                            `json:"index"`
-	Status       string                         `json:"status"` // success, error, cancelled
-	Response     *models.ChatCompletionResponse `json:"response,omitempty"`
-	Error        string                         `json:"error,omitempty"`
-	Cost         float64                        `json:"cost,omitempty"`
-	InputTokens  int                            `json:"input_tokens,omitempty"`
-	OutputTokens int                            `json:"output_tokens,omitempty"`
+	Index  int    `json:"index"`
+	Status string `json:"status"` // success, error, cancelled
+	// RequestID is the request id the item ran with (MetaRequestID), so its
+	// request-log entry can be found from the batch; empty for an item that
+	// never ran (cancelled, or refused before the pipeline).
+	RequestID string                         `json:"request_id,omitempty"`
+	Response  *models.ChatCompletionResponse `json:"response,omitempty"`
+	Error     string                         `json:"error,omitempty"`
+	Cost      float64                        `json:"cost,omitempty"`
+	// CostKnown requires a complete finalized charge, regardless of outcome.
+	CostKnown    bool `json:"cost_known"`
+	Billable     bool `json:"billable"` // finalized attempt definition, not HTTP status
+	InputTokens  int  `json:"input_tokens,omitempty"`
+	OutputTokens int  `json:"output_tokens,omitempty"`
 }
 
 // Summary holds aggregated batch metrics.
 type Summary struct {
-	TotalCost         float64 `json:"total_cost"`
-	TotalInputTokens  int     `json:"total_input_tokens"`
-	TotalOutputTokens int     `json:"total_output_tokens"`
-	Completed         int     `json:"completed"`
-	Failed            int     `json:"failed"`
-	Cancelled         int     `json:"cancelled"`
+	CostKnown              bool    `json:"cost_known"`
+	BillableFailedRequests int     `json:"billable_failed_requests"`
+	TotalCost              float64 `json:"total_cost"`
+	UnpricedRequests       int     `json:"unpriced_requests"`
+	TotalInputTokens       int     `json:"total_input_tokens"`
+	TotalOutputTokens      int     `json:"total_output_tokens"`
+	Completed              int     `json:"completed"`
+	Failed                 int     `json:"failed"`
+	Cancelled              int     `json:"cancelled"`
 }
 
 const defaultBatchRetention = 1 * time.Hour
 
 // NewProcessor creates a batch processor with the given handler.
 // Completed batches are cleaned up after 1 hour.
-func NewProcessor(handler BatchHandler) *Processor {
+func NewProcessor(handler BatchHandler, opts ...Option) *Processor {
 	p := &Processor{
-		handler:   handler,
-		retention: defaultBatchRetention,
-		stopCh:    make(chan struct{}),
+		handler:    handler,
+		retention:  defaultBatchRetention,
+		stopCh:     make(chan struct{}),
+		done:       make(chan struct{}),
+		lease:      defaultOwnerLease,
+		renewEvery: defaultLeaseRenew,
+		clock:      realClock{},
+	}
+	for _, opt := range opts {
+		opt(p)
 	}
 	go p.cleanupLoop()
 	return p
 }
 
-// Stop halts the background cleanup goroutine.
-// In shared mode it also hands the batches this replica is executing back, so
-// another replica resumes them. It is safe to call more than once.
+// Stop halts the background cleanup goroutine. It is safe to call more than
+// once. With a shared store, a batch this replica still runs ends as failed
+// (OwnerLost) and stops starting items, and every replica reads it so.
 func (p *Processor) Stop() {
 	p.stopOnce.Do(func() {
 		p.admissionMu.Lock()
 		close(p.stopCh)
 		p.admissionMu.Unlock()
-		if p.shared != nil {
+		if p.replicated != nil {
 			go func() {
 				p.work.Wait()
 				close(p.drained)
@@ -128,10 +165,13 @@ func (p *Processor) Stop() {
 	})
 }
 
-// Shared reports whether batches live in a SharedStore.
-func (p *Processor) Shared() bool { return p.shared != nil }
+// Done is closed once the background cleanup goroutine has returned.
+func (p *Processor) Done() <-chan struct{} {
+	return p.done
+}
 
 func (p *Processor) cleanupLoop() {
+	defer close(p.done)
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 	for {
@@ -153,22 +193,31 @@ func (p *Processor) cleanupLoop() {
 
 // Submit creates and starts processing a batch. Returns immediately.
 func (p *Processor) Submit(requests []*models.ChatCompletionRequest, maxConc int) *Batch {
-	b, _ := p.submit("", "", requests, maxConc) // fails only with a key
+	return p.SubmitWithTraceID(requests, maxConc, "")
+}
+
+// SubmitWithTraceID is Submit for a batch request whose trace id is traceID:
+// each item's handler gets it on its context (models.WithTraceID), so every
+// item's run carries the trace id of the request that submitted it.
+func (p *Processor) SubmitWithTraceID(requests []*models.ChatCompletionRequest, maxConc int, traceID string) *Batch {
+	return p.SubmitAs(requests, maxConc, traceID, Caller{})
+}
+
+// SubmitAs is SubmitWithTraceID for a batch that runs as caller (CallerFor):
+// the batch records the caller's org and key id, and each item's handler gets
+// the caller on its context, which RunAsChatRequest sends as the item's
+// credential and client address. It is nil when SubmitFor would refuse the
+// batch.
+func (p *Processor) SubmitAs(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) *Batch {
+	b, _ := p.SubmitFor(requests, maxConc, traceID, caller)
 	return b
 }
 
-// submit creates and starts a replica-local batch. With an idempotency key the
-// id is derived from owner and key, and while this replica still holds a batch
-// under that id it is returned instead of a second batch being started.
-func (p *Processor) submit(owner, key string, requests []*models.ChatCompletionRequest, maxConc int) (*Batch, error) {
-	id, hash := generateBatchID(), ""
-	if key != "" {
-		var err error
-		if hash, err = requestHash(requests, maxConc); err != nil {
-			return nil, err
-		}
-		id = keyedBatchID(owner, key)
-	}
+// SubmitFor is SubmitAs that reports a batch it refused. With a shared
+// store, the batch's record and this replica's lease on it are written
+// before any item runs; when they cannot be, nothing runs and the error is
+// ErrStateUnavailable. Without one it never fails.
+func (p *Processor) SubmitFor(requests []*models.ChatCompletionRequest, maxConc int, traceID string, caller Caller) (*Batch, error) {
 	if maxConc <= 0 {
 		maxConc = 10
 	}
@@ -177,17 +226,21 @@ func (p *Processor) submit(owner, key string, requests []*models.ChatCompletionR
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	if traceID != "" {
+		ctx = models.WithTraceID(ctx, traceID)
+	}
+	ctx = withCaller(ctx, caller)
 
 	b := &Batch{
-		ID:          id,
-		Status:      "processing",
-		Total:       len(requests),
-		Results:     make([]*Result, len(requests)),
-		MaxConc:     maxConc,
-		CreatedAt:   time.Now(),
-		Owner:       owner,
-		requestHash: hash,
-		cancel:      cancel,
+		ID:        generateBatchID(),
+		Status:    "processing",
+		OrgID:     caller.OrgID,
+		KeyID:     caller.KeyID,
+		Total:     len(requests),
+		Results:   make([]*Result, len(requests)),
+		MaxConc:   maxConc,
+		CreatedAt: time.Now(),
+		cancel:    cancel,
 	}
 
 	// Pre-initialize results.
@@ -195,22 +248,26 @@ func (p *Processor) submit(owner, key string, requests []*models.ChatCompletionR
 		b.Results[i] = &Result{Index: i, Status: "pending"}
 	}
 
-	if prev, loaded := p.batches.LoadOrStore(b.ID, b); loaded {
-		// Only an id derived from an idempotency key can be taken already.
-		cancel()
-		existing := prev.(*Batch)
-		if existing.Owner != owner || existing.requestHash != hash {
-			return nil, ErrIdempotencyKeyReused
+	leased := p.clock.Now()
+	if p.shared != nil {
+		if err := p.createShared(b); err != nil {
+			cancel()
+			return nil, err
 		}
-		return existing, nil
+		b.finished = make(chan struct{})
 	}
 
+	p.batches.Store(b.ID, b)
+
 	go p.processBatch(ctx, b, requests)
+	if b.finished != nil {
+		go p.ownBatch(b, leased)
+	}
 
 	return b, nil
 }
 
-// Get returns a batch by ID.
+// Get returns a batch this replica runs, by ID.
 func (p *Processor) Get(batchID string) (*Batch, bool) {
 	raw, ok := p.batches.Load(batchID)
 	if !ok {
@@ -219,24 +276,57 @@ func (p *Processor) Get(batchID string) (*Batch, bool) {
 	return raw.(*Batch), true
 }
 
-// Cancel cancels a batch and returns its current state.
+// GetForOrg is Get for a caller acting for orgID: a batch of another org
+// (or, for an orgID of "", any batch with an org) is not found. With a
+// shared store it also finds another replica's batch (GetFor); state it
+// cannot read is not found here.
+func (p *Processor) GetForOrg(batchID, orgID string) (*Batch, bool) {
+	b, err := p.GetFor(batchID, orgID)
+	return b, err == nil
+}
+
+// CancelForOrg is Cancel for a caller acting for orgID: a batch of another
+// org is not found and keeps running. With a shared store it also cancels
+// another replica's batch (CancelFor).
+func (p *Processor) CancelForOrg(batchID, orgID string) (*Batch, bool) {
+	b, err := p.CancelFor(batchID, orgID)
+	return b, err == nil
+}
+
+// Cancel cancels a batch this replica runs and returns its current state.
 func (p *Processor) Cancel(batchID string) (*Batch, bool) {
-	raw, ok := p.batches.Load(batchID)
+	return p.cancelWithReason(batchID, "")
+}
+
+func (p *Processor) cancelWithReason(batchID, code string) (*Batch, bool) {
+	b, ok := p.Get(batchID)
 	if !ok {
 		return nil, false
 	}
-	b := raw.(*Batch)
-
-	// Publish cancellation before waking workers that may finalize the batch.
-	b.mu.Lock()
-	if b.Status == "processing" {
-		b.Status = "cancelled"
-	}
-	b.mu.Unlock()
-
-	b.cancel()
-
+	p.stop(b, "cancelled", code)
 	return b, true
+}
+
+// stop ends b's run as status (cancelled, or failed for an owner that lost
+// its lease) with code, unless the run has already ended, and wakes its
+// workers.
+func (p *Processor) stop(b *Batch, status, code string) {
+	// Publish the terminal decision before waking workers: processBatch may
+	// finish immediately on cancellation and must not win with "completed".
+	b.mu.Lock()
+	changed := b.Status == "processing"
+	if changed {
+		b.Status = status
+		b.ErrorCode = code
+	}
+	// Publish the reason before waking queued items; repeated cancels must
+	// not erase it. No grant or person claims are included in this code.
+	b.mu.Unlock()
+	// Signal outside the lock so workers can finish and record their results.
+	b.cancel()
+	if changed {
+		p.publishProgress(b, nil)
+	}
 }
 
 func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*models.ChatCompletionRequest) {
@@ -254,16 +344,23 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				defer func() { <-sem }()
 			case <-ctx.Done():
 				b.mu.Lock()
-				b.Results[idx] = &Result{Index: idx, Status: "cancelled"}
+				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
 				b.mu.Unlock()
 				b.cancelled.Add(1)
 				return
 			}
 
-			// Check cancellation before calling handler.
+			// Check after acquiring capacity, not when the item was enqueued.
+			// A dropped cancel RPC cannot let revoked or expired people keep
+			// starting items. A stale/missing sync is also fail-closed.
+			if ctx.Err() == nil {
+				if reason := p.callerRejection(ctx); reason != "" {
+					p.cancelWithReason(b.ID, string(reason))
+				}
+			}
 			if ctx.Err() != nil {
 				b.mu.Lock()
-				b.Results[idx] = &Result{Index: idx, Status: "cancelled"}
+				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
 				b.mu.Unlock()
 				b.cancelled.Add(1)
 				return
@@ -271,12 +368,16 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 
 			resp, metadata, err := p.handler(withItem(ctx, b.ID, idx), r)
 
-			result := &Result{Index: idx}
+			result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
+			if costStr, ok := metadata["cost"]; ok {
+				if cost, err := strconv.ParseFloat(costStr, 64); err == nil && !math.IsNaN(cost) && !math.IsInf(cost, 0) && cost >= 0 {
+					result.Cost = cost
+					result.CostKnown = metadata["cost_known"] == "true"
+				}
+			}
 			if err != nil {
 				result.Status = "error"
-				// Kept with the batch and served until it expires: no
-				// credential the upstream quoted back.
-				result.Error = models.RedactSecrets(err.Error())
+				result.Error = err.Error()
 				b.failed.Add(1)
 			} else {
 				result.Status = "success"
@@ -285,17 +386,13 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 					result.InputTokens = resp.Usage.PromptTokens
 					result.OutputTokens = resp.Usage.CompletionTokens
 				}
-				if costStr, ok := metadata["cost"]; ok {
-					if cost, err := strconv.ParseFloat(costStr, 64); err == nil {
-						result.Cost = cost
-					}
-				}
 				b.completed.Add(1)
 			}
 
 			b.mu.Lock()
 			b.Results[idx] = result
 			b.mu.Unlock()
+			p.publishProgress(b, result)
 		}(i, req)
 	}
 
@@ -312,19 +409,30 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 	now := time.Now()
 	b.CompletedAt = &now
 	b.mu.Unlock()
+	if b.finished != nil {
+		close(b.finished)
+	}
 }
 
 // Summary returns aggregated metrics for the batch.
 func (b *Batch) Summary() Summary {
 	s := Summary{
+		CostKnown: true,
 		Completed: int(b.completed.Load()),
 		Failed:    int(b.failed.Load()),
 		Cancelled: int(b.cancelled.Load()),
 	}
 	b.mu.Lock()
 	for _, r := range b.Results {
+		if r == nil || !r.CostKnown {
+			s.UnpricedRequests++
+			s.CostKnown = false
+		}
 		if r == nil {
 			continue
+		}
+		if r.Status == "error" && r.Billable {
+			s.BillableFailedRequests++
 		}
 		s.TotalCost += r.Cost
 		s.TotalInputTokens += r.InputTokens
@@ -367,71 +475,10 @@ func (b *Batch) GetResults() []*Result {
 	return cp
 }
 
-// generateBatchID returns "batch-" and 128 random bits from crypto/rand: an ID is
-// not guessable, so holding one is not a way to find other batches.
 func generateBatchID() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
-		panic("crypto/rand.Read failed: " + err.Error())
+		panic("crypto/rand.Read failed: %v" + err.Error())
 	}
 	return "batch-" + hex.EncodeToString(b)
-}
-
-// IdempotencyKeyMaxLen bounds the idempotency key of a submit.
-const IdempotencyKeyMaxLen = 255
-
-var (
-	// ErrIdempotencyKeyReused is returned by SubmitWithKey when the key was used
-	// for a batch with other requests (or another concurrency). Nothing is run.
-	ErrIdempotencyKeyReused = errors.New("idempotency key was used for a different batch request")
-	// ErrIdempotencyKeyExpired is returned by SubmitWithKey when the key's batch
-	// is no longer stored (its results expired) but the key is still marked
-	// used. Nothing is run; a new submission needs a new key.
-	ErrIdempotencyKeyExpired = errors.New("idempotency key was used for a batch that is no longer stored")
-)
-
-// keyedBatchID derives the id of a batch submitted with an idempotency key from
-// its owner and the key, so every replica, and every resubmit with the same key,
-// names the same batch. It is as hard to guess as the key, and a read still
-// needs the owner.
-func keyedBatchID(owner, key string) string {
-	sum := sha256.Sum256([]byte("agentcc-batch-idempotency\x00" + owner + "\x00" + key))
-	return "batch-" + hex.EncodeToString(sum[:16])
-}
-
-// requestHash identifies a submit's requests and concurrency, so a resubmit with
-// the same key is told apart from another request that reuses the key.
-func requestHash(requests []*models.ChatCompletionRequest, maxConc int) (string, error) {
-	body, err := json.Marshal(requests)
-	if err != nil {
-		return "", errEncode
-	}
-	h := sha256.New()
-	h.Write(body)
-	h.Write([]byte("\x00" + strconv.Itoa(maxConc)))
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-type itemContextKey struct{}
-
-type itemRef struct {
-	batchID string
-	index   int
-}
-
-func withItem(ctx context.Context, batchID string, index int) context.Context {
-	return context.WithValue(ctx, itemContextKey{}, itemRef{batchID: batchID, index: index})
-}
-
-// ItemRequestID returns the request id of the batch item a BatchHandler call is
-// for: "<batch id>-item-<index>". It is the same on every replica and for every
-// run of the item, so the item's usage record (the request log, which the
-// control plane stores once per organization and request id and meters only
-// when stored) is kept and charged once per item. "" outside a batch item.
-func ItemRequestID(ctx context.Context) string {
-	ref, ok := ctx.Value(itemContextKey{}).(itemRef)
-	if !ok {
-		return ""
-	}
-	return ref.batchID + "-item-" + strconv.Itoa(ref.index)
 }

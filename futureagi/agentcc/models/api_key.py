@@ -66,7 +66,10 @@ class AgentccAPIKey(BaseModel):
         ("reject", "Reject"),
     ]
     metadata_enforcement = models.CharField(
-        max_length=10, choices=METADATA_ENFORCEMENT_CHOICES, default="off"
+        max_length=10,
+        choices=METADATA_ENFORCEMENT_CHOICES,
+        default="off",
+        db_default="off",
     )
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)

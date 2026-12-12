@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "importyeti-mcp"
+version: "1.0.0"
+name: "ImportYeti MCP"
+description: "Trace US customs ocean import manifests to discover overseas factory suppliers via ImportYeti MCP."
+vendor:
+  name: "ImportYeti"
+  domains:
+    - "importyeti.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "trade-intelligence"
+  - "sourcing"
+  - "mcp"
+tags:
+  - "importyeti"
+  - "customs-records"
+  - "factories"
+  - "mcp"
+docsUrl: "https://www.importyeti.com/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.importyeti.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

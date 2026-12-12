@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "prtg-paessler"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/prtg-paessler/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Paessler PRTG API key"
+      help: "API credential from your Paessler PRTG developer settings."
+      helpUrl: "https://www.paessler.com/manuals/prtg/application_programming_interface_api_definition"
+  verify:
+    tool: "list_prtg_devices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.paessler.com/manuals/prtg/application_programming_interface_api_definition"
+    format: "openapi-3"
+    sha256: "2f43188536e266c8a45dec40bd3bf857705887606872f1115f0339cdd120f055"
+    licence: "Vendor API specification at paessler.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.paessler.com/manuals/prtg/application_programming_interface_api_definition"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

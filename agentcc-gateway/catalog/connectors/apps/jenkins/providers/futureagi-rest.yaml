@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "jenkins"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/jenkins/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Jenkins API key"
+      help: "API credential from your Jenkins developer settings."
+      helpUrl: "https://www.jenkins.io/doc/book/using/remote-access-api/"
+    - in: "header"
+      name: "X-Jenkins-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "jenkins.io"
+      hostMatch: "self_hosted"
+      placeholder: "https://jenkins.your-company.com"
+      label: "Jenkins controller URL"
+      help: "Your self-hosted Jenkins controller URL, e.g. https://jenkins.your-company.com."
+      helpUrl: "https://www.jenkins.io/doc/book/using/remote-access-api/"
+  verify:
+    tool: "list_jenkins_jobs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.jenkins.io/doc/book/using/remote-access-api/"
+    format: "openapi-3"
+    sha256: "1e64ccac2a90eca5f8fa8596054eafe7b497f92185493df9153b681ddb20d871"
+    licence: "Vendor API specification at jenkins.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.jenkins.io/doc/book/using/remote-access-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,570 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.teachable.com/reference",
+    "sha256": "ecf869cf5c663b6b9295c38d635a7bd0a212dc9972fab728a523135db453a87f"
+  },
+  "tools": [
+    {
+      "name": "list_academy_courses",
+      "title": "List Teachable academy courses",
+      "description": "Retrieve a paginated list of academy courses from Teachable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum academy courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_academy_course",
+      "title": "Get Teachable academy course",
+      "description": "Fetch full details for one Teachable academy course by course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Teachable academy course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_academy_courses",
+      "title": "Search Teachable academy courses",
+      "description": "Search and filter Teachable academy courses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for academy courses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_academy_users",
+      "title": "List Teachable academy users",
+      "description": "Retrieve a paginated list of academy users from Teachable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum academy users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_academy_user",
+      "title": "Get Teachable academy user",
+      "description": "Fetch full details for one Teachable academy user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Teachable academy user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_academy_user",
+      "title": "Create Teachable academy user",
+      "description": "Create a new academy user record in Teachable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Learner email address"
+          },
+          "name": {
+            "type": "string",
+            "description": "Student display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "email",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_academy_user",
+      "title": "Update Teachable academy user",
+      "description": "Update fields on an existing Teachable academy user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Teachable academy user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Learner email address"
+          },
+          "name": {
+            "type": "string",
+            "description": "Student display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_course_lectures",
+      "title": "List Teachable course lectures",
+      "description": "Retrieve a paginated list of course lectures from Teachable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}/lectures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Teachable course ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum course lectures per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_course_lecture",
+      "title": "Get Teachable course lecture",
+      "description": "Fetch full details for one Teachable course lecture by lecture_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}/lectures/{lecture_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Teachable course ID"
+          },
+          "lecture_id": {
+            "type": "string",
+            "description": "Teachable course lecture identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "course_id",
+          "lecture_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pricing_plans",
+      "title": "List Teachable pricing plans",
+      "description": "Retrieve a paginated list of pricing plans from Teachable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pricing_plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pricing plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pricing_plan",
+      "title": "Get Teachable pricing plan",
+      "description": "Fetch full details for one Teachable pricing plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pricing_plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Teachable pricing plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enroll_teachable_student",
+      "title": "Enroll student in Teachable course",
+      "description": "Grant immediate course enrollment access to a registered academy user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/enroll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "description": "Teachable user ID"
+          },
+          "course_id": {
+            "type": "integer",
+            "description": "Course ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "user_id",
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unenroll_teachable_student",
+      "title": "Unenroll Teachable student",
+      "description": "Revoke a student's active enrollment in a Teachable course.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/unenroll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "description": "Teachable user ID"
+          },
+          "course_id": {
+            "type": "integer",
+            "description": "Course ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "user_id",
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_student_progress",
+      "title": "Fetch Teachable course progress",
+      "description": "Retrieve completion percentage and completed lectures for an enrolled learner.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}/progress"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Teachable course ID"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Student user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "course_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_course_transactions",
+      "title": "List Teachable academy sales",
+      "description": "Pull course checkout transactions, coupons applied, and net payouts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "integer",
+            "description": "Optional course ID filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_academy_enrollments",
+      "title": "List active academy enrollments",
+      "description": "Fetch enrolled student list, join dates, and completion status for a course.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Teachable course ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developers.teachable.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

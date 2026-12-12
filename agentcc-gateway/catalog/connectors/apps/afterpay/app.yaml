@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "afterpay"
+version: "1.0.0"
+name: "Afterpay"
+description: "Buy-now-pay-later checkout platform supporting deferred auth, split captures, and instant refunds."
+vendor:
+  name: "Block"
+  domains:
+    - "afterpay.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "bnpl"
+  - "checkout"
+tags:
+  - "afterpay"
+  - "clearpay"
+  - "pay-in-4"
+  - "ecommerce"
+docsUrl: "https://developers.afterpay.com/afterpay-online/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.afterpay.com/afterpay-online/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

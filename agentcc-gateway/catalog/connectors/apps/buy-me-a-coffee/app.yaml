@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "buy-me-a-coffee"
+version: "1.0.0"
+name: "Buy Me a Coffee"
+description: "Creator support and membership hub managing supporter feeds, monthly tiers, and digital extras."
+vendor:
+  name: "Publisherr"
+  domains:
+    - "buymeacoffee.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "creator-support"
+  - "memberships"
+  - "publishing"
+tags:
+  - "creators"
+  - "supporters"
+  - "memberships"
+  - "extras"
+docsUrl: "https://developers.buymeacoffee.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.buymeacoffee.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

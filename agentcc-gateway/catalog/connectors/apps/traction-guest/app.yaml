@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "traction-guest"
+version: "1.0.0"
+name: "Sign In Enterprise"
+description: "Automate ITAR/C-TPAT visitor sign-ins, watchlist screening, and badge printing in Sign In."
+vendor:
+  name: "Sign In Solutions"
+  domains:
+    - "signinenterprise.com"
+    - "tractionguest.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "visitor-management"
+  - "physical-security"
+  - "compliance"
+tags:
+  - "traction-guest"
+  - "watchlists"
+  - "itar"
+  - "badges"
+docsUrl: "https://docs.tractionguest.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.tractionguest.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

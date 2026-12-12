@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.socketlabs.com/",
+    "sha256": "0847089772231cb3cc26f7feb938df71863d1619ac12368b779f466c68c40417"
+  },
+  "tools": [
+    {
+      "name": "list_sl_email_batches",
+      "title": "List SocketLabs sl email batches",
+      "description": "Retrieve a paginated list of sl email batches from SocketLabs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/email"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl email batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_email_batch",
+      "title": "Get SocketLabs sl email batch",
+      "description": "Fetch full details for one SocketLabs sl email batch by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/email/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "SocketLabs sl email batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_email_batch",
+      "title": "Create SocketLabs sl email batch",
+      "description": "Create a new sl email batch record in SocketLabs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/email"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "integer",
+            "description": "Injection server ID"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Recipient and content objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "server_id",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_email_batch",
+      "title": "Delete SocketLabs sl email batch",
+      "description": "Permanently delete a sl email batch from SocketLabs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/email/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "SocketLabs sl email batch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_failed_messages",
+      "title": "List SocketLabs sl failed messages",
+      "description": "Retrieve a paginated list of sl failed messages from SocketLabs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reporting/messagesFailed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl failed messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_failed_message",
+      "title": "Get SocketLabs sl failed message",
+      "description": "Fetch full details for one SocketLabs sl failed message by failure_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reporting/messagesFailed/{failure_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "failure_id": {
+            "type": "string",
+            "description": "SocketLabs sl failed message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "failure_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sl_failed_messages",
+      "title": "Search SocketLabs sl failed messages",
+      "description": "Search and filter SocketLabs sl failed messages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reporting/messagesFailed/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sl failed messages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_failed_message",
+      "title": "Delete SocketLabs sl failed message",
+      "description": "Permanently delete a sl failed message from SocketLabs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/reporting/messagesFailed/{failure_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "failure_id": {
+            "type": "string",
+            "description": "SocketLabs sl failed message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "failure_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_queued_messages",
+      "title": "List SocketLabs sl queued messages",
+      "description": "Retrieve a paginated list of sl queued messages from SocketLabs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reporting/messagesQueued"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl queued messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_queued_message",
+      "title": "Get SocketLabs sl queued message",
+      "description": "Fetch full details for one SocketLabs sl queued message by queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reporting/messagesQueued/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "SocketLabs sl queued message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sl_queued_messages",
+      "title": "Search SocketLabs sl queued messages",
+      "description": "Search and filter SocketLabs sl queued messages by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reporting/messagesQueued/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sl queued messages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_queued_message",
+      "title": "Update SocketLabs sl queued message",
+      "description": "Update fields on an existing SocketLabs sl queued message.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/reporting/messagesQueued/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "SocketLabs sl queued message identifier"
+          },
+          "server_id": {
+            "type": "integer",
+            "description": "Server ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_suppression_list",
+      "title": "List SocketLabs sl suppression list",
+      "description": "Retrieve a paginated list of sl suppression list from SocketLabs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/suppressions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl suppression list per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_suppression_item",
+      "title": "Get SocketLabs sl suppression item",
+      "description": "Fetch full details for one SocketLabs sl suppression item by email_address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/suppressions/{email_address}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "SocketLabs sl suppression item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_suppression_item",
+      "title": "Create SocketLabs sl suppression item",
+      "description": "Create a new sl suppression item record in SocketLabs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/suppressions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "Suppressed recipient email"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Bounce or unsubscribe"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_suppression_item",
+      "title": "Delete SocketLabs sl suppression item",
+      "description": "Permanently delete a sl suppression item from SocketLabs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/suppressions/{email_address}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "SocketLabs sl suppression item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_socketlabs_processed_stats",
+      "title": "Get SocketLabs delivery metrics",
+      "description": "Fetch processed, delivered, bounced, and complained counts for a server ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reporting/messagesProcessed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "integer",
+            "description": "Server ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "ISO start datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "server_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_socketlabs_merge_email",
+      "title": "Send SocketLabs merge email batch",
+      "description": "Transmit personalized template emails using server-side merge field arrays.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/email/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_id": {
+            "type": "integer",
+            "description": "Server ID"
+          },
+          "template_id": {
+            "type": "integer",
+            "description": "Template ID"
+          },
+          "merge_data": {
+            "type": "object",
+            "description": "Per-recipient tokens"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://inject.socketlabs.com",
+        "required": [
+          "server_id",
+          "template_id",
+          "merge_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

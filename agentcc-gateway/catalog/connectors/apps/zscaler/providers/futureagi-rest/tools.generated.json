@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.zscaler.com/zia/getting-started-zia-api",
+    "sha256": "ff891ecd4eef678ca65b19b67bbdc40b1fcc3758cbf346952637595e73212be4"
+  },
+  "tools": [
+    {
+      "name": "list_zscaler_url_cats",
+      "title": "List Zscaler Zero Trust Exchange zscaler url cats",
+      "description": "Retrieve a paginated list of zscaler url cats from Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/urlCategories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_only": {
+            "type": "boolean",
+            "description": "Return custom categories"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zscaler url cats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zscaler_url_cat",
+      "title": "Get Zscaler Zero Trust Exchange zscaler url cat",
+      "description": "Fetch full details for one Zscaler Zero Trust Exchange zscaler url cat by zscaler_url_cat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/urlCategories/{zscaler_url_cat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_only": {
+            "type": "boolean",
+            "description": "Return custom categories"
+          },
+          "zscaler_url_cat_id": {
+            "type": "string",
+            "description": "Zscaler Zero Trust Exchange zscaler url cat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "zscaler_url_cat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zscaler_url_cat",
+      "title": "Create Zscaler Zero Trust Exchange zscaler url cat",
+      "description": "Create a new zscaler url cat record in Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/urlCategories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_only": {
+            "type": "boolean",
+            "description": "Return custom categories"
+          },
+          "configured_name": {
+            "type": "string",
+            "description": "Custom URL category name"
+          },
+          "urls": {
+            "type": "array",
+            "description": "Categorized domain patterns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "configured_name",
+          "urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zscaler_url_cat",
+      "title": "Delete Zscaler Zero Trust Exchange zscaler url cat",
+      "description": "Permanently delete a zscaler url cat from Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/urlCategories/{zscaler_url_cat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_only": {
+            "type": "boolean",
+            "description": "Return custom categories"
+          },
+          "zscaler_url_cat_id": {
+            "type": "string",
+            "description": "Zscaler Zero Trust Exchange zscaler url cat identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "zscaler_url_cat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zscaler_fw_rules",
+      "title": "List Zscaler Zero Trust Exchange zscaler fw rules",
+      "description": "Retrieve a paginated list of zscaler fw rules from Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/firewallFilteringRules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ENABLED or DISABLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zscaler fw rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zscaler_fw_rule",
+      "title": "Get Zscaler Zero Trust Exchange zscaler fw rule",
+      "description": "Fetch full details for one Zscaler Zero Trust Exchange zscaler fw rule by zscaler_fw_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/firewallFilteringRules/{zscaler_fw_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ENABLED or DISABLED"
+          },
+          "zscaler_fw_rule_id": {
+            "type": "string",
+            "description": "Zscaler Zero Trust Exchange zscaler fw rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "zscaler_fw_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zscaler_fw_rule",
+      "title": "Create Zscaler Zero Trust Exchange zscaler fw rule",
+      "description": "Create a new zscaler fw rule record in Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/firewallFilteringRules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ENABLED or DISABLED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Firewall policy name"
+          },
+          "action": {
+            "type": "string",
+            "description": "ALLOW/BLOCK_DROP/BLOCK_RESET"
+          },
+          "order": {
+            "type": "integer",
+            "description": "Rule order"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "name",
+          "action",
+          "order"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zscaler_fw_rule",
+      "title": "Delete Zscaler Zero Trust Exchange zscaler fw rule",
+      "description": "Permanently delete a zscaler fw rule from Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/firewallFilteringRules/{zscaler_fw_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ENABLED or DISABLED"
+          },
+          "zscaler_fw_rule_id": {
+            "type": "string",
+            "description": "Zscaler Zero Trust Exchange zscaler fw rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "zscaler_fw_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zscaler_dlp_dicts",
+      "title": "List Zscaler Zero Trust Exchange zscaler dlp dicts",
+      "description": "Retrieve a paginated list of zscaler dlp dicts from Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dlpDictionaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_only": {
+            "type": "boolean",
+            "description": "Filter custom dictionaries"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zscaler dlp dicts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zscaler_dlp_dict",
+      "title": "Get Zscaler Zero Trust Exchange zscaler dlp dict",
+      "description": "Fetch full details for one Zscaler Zero Trust Exchange zscaler dlp dict by zscaler_dlp_dict_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dlpDictionaries/{zscaler_dlp_dict_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_only": {
+            "type": "boolean",
+            "description": "Filter custom dictionaries"
+          },
+          "zscaler_dlp_dict_id": {
+            "type": "string",
+            "description": "Zscaler Zero Trust Exchange zscaler dlp dict identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "zscaler_dlp_dict_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zscaler_dlp_dict",
+      "title": "Create Zscaler Zero Trust Exchange zscaler dlp dict",
+      "description": "Create a new zscaler dlp dict record in Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dlpDictionaries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_only": {
+            "type": "boolean",
+            "description": "Filter custom dictionaries"
+          },
+          "name": {
+            "type": "string",
+            "description": "DLP dictionary title"
+          },
+          "patterns": {
+            "type": "array",
+            "description": "Regex match definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "name",
+          "patterns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zscaler_dlp_dict",
+      "title": "Delete Zscaler Zero Trust Exchange zscaler dlp dict",
+      "description": "Permanently delete a zscaler dlp dict from Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/dlpDictionaries/{zscaler_dlp_dict_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_only": {
+            "type": "boolean",
+            "description": "Filter custom dictionaries"
+          },
+          "zscaler_dlp_dict_id": {
+            "type": "string",
+            "description": "Zscaler Zero Trust Exchange zscaler dlp dict identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "zscaler_dlp_dict_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zscaler_locations",
+      "title": "List Zscaler Zero Trust Exchange zscaler locations",
+      "description": "Retrieve a paginated list of zscaler locations from Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Filter by country"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zscaler locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zscaler_location",
+      "title": "Get Zscaler Zero Trust Exchange zscaler location",
+      "description": "Fetch full details for one Zscaler Zero Trust Exchange zscaler location by zscaler_location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/locations/{zscaler_location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Filter by country"
+          },
+          "zscaler_location_id": {
+            "type": "string",
+            "description": "Zscaler Zero Trust Exchange zscaler location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "zscaler_location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zscaler_location",
+      "title": "Create Zscaler Zero Trust Exchange zscaler location",
+      "description": "Create a new zscaler location record in Zscaler Zero Trust Exchange.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Filter by country"
+          },
+          "name": {
+            "type": "string",
+            "description": "Branch office location"
+          },
+          "ip_addresses": {
+            "type": "array",
+            "description": "Static egress IPs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "name",
+          "ip_addresses"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zscaler_location",
+      "title": "Update Zscaler Zero Trust Exchange zscaler location",
+      "description": "Update fields on an existing Zscaler Zero Trust Exchange zscaler location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/locations/{zscaler_location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Filter by country"
+          },
+          "zscaler_location_id": {
+            "type": "string",
+            "description": "Zscaler Zero Trust Exchange zscaler location identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Branch office location"
+          },
+          "ip_addresses": {
+            "type": "array",
+            "description": "Static egress IPs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "zscaler_location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_zscaler_config",
+      "title": "Activate Zscaler Policy Changes",
+      "description": "Commit staged ZIA firewall and URL policy changes to production.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/status/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_zscaler_url",
+      "title": "Lookup Zscaler URL Category",
+      "description": "Classify up to 100 URLs against Zscaler threat and web categories.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/urlLookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "urls": {
+            "type": "array",
+            "description": "URLs to classify",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://zsapi.zscaler.net",
+        "required": [
+          "urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

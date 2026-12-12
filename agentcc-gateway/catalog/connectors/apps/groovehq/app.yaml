@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "groovehq"
+version: "1.0.0"
+name: "Groove"
+description: "Shared-inbox helpdesk for growing support teams managing customer conversations and folders."
+vendor:
+  name: "Groove HQ"
+  domains:
+    - "groovehq.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "shared-inbox"
+  - "customer-support"
+tags:
+  - "shared-inbox"
+  - "tickets"
+  - "smb"
+  - "knowledge-base"
+docsUrl: "https://www.groovehq.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.groovehq.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

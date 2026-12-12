@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "skydio-cloud"
+version: "1.0.0"
+name: "Skydio Cloud"
+description: "Manage autonomous Skydio drone fleets, Dock remote missions, flight telemetry, and inspection media."
+vendor:
+  name: "Skydio"
+  domains:
+    - "skydio.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "drones"
+  - "autonomous-uav"
+  - "inspection"
+tags:
+  - "skydio"
+  - "dfr"
+  - "dock"
+  - "media"
+docsUrl: "https://apidocs.skydio.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.skydio.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

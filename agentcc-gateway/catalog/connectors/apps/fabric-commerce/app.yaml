@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fabric-commerce"
+version: "1.0.0"
+name: "fabric"
+description: "Modular enterprise headless commerce platform spanning PIM, distributed OMS, and pricing engines."
+vendor:
+  name: "fabric"
+  domains:
+    - "fabric.inc"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "modular-commerce"
+  - "oms"
+  - "headless-commerce"
+tags:
+  - "pim"
+  - "oms"
+  - "offers"
+  - "composable"
+docsUrl: "https://docs.fabric.inc/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.fabric.inc/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

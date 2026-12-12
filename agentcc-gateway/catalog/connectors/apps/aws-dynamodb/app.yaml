@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "aws-dynamodb"
+version: "1.0.0"
+name: "AWS DynamoDB"
+description: "List tables, inspect schemas, query indexes, get/put/delete items via Amazon DynamoDB JSON 1.0."
+vendor:
+  name: "AWS DynamoDB"
+  domains:
+    - "amazonaws.com"
+    - "aws.amazon.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "databases"
+  - "cloud-infrastructure"
+tags:
+  - "cloud-infrastructure"
+  - "data"
+  - "databases"
+docsUrl: "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/Welcome.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/Welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

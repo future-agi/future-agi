@@ -9,8 +9,6 @@ import (
 )
 
 var (
-	// ErrNotFound is returned for a batch that does not exist (or has expired).
-	ErrNotFound = errors.New("batch not found")
 	// ErrLeaseHeld is returned when another replica is executing the batch.
 	ErrLeaseHeld = errors.New("batch lease held")
 	// ErrLeaseLost is returned when this replica no longer holds the batch's
@@ -60,12 +58,12 @@ type Lease struct {
 	Fence int64
 }
 
-// SharedStore keeps batch state where every replica can reach it. With it a
+// ReplicatedStore keeps batch state where every replica can reach it. With it a
 // batch is created, read and cancelled on any replica, exactly one replica
 // executes its items (the lease holder), and an item is sent upstream at most
 // once: it is marked started before the call, and a started item without a
 // result is never sent again.
-type SharedStore interface {
+type ReplicatedStore interface {
 	// Create stores a new batch with its requests, atomically. The batch is not
 	// accepted: no replica can claim it and the reaper skips it until Confirm.
 	// An unconfirmed batch is never run and expires with its keys. maxAge bounds

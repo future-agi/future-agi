@@ -73,10 +73,13 @@ providers:
 	t.Cleanup(stop)
 
 	url := fmt.Sprintf("http://127.0.0.1:%d", port)
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if resp, err := http.Get(url + "/healthz"); err == nil {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if resp, err := http.Get(url + "/readyz"); err == nil {
+			b, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			break
+			if resp.StatusCode == http.StatusOK || !strings.Contains(string(b), "connector_catalog_loading") {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			stop()

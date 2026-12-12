@@ -136,6 +136,8 @@ class DeterministicAgent:
         fewshots: list | None = None,
         knowledge_base_id: str | None = None,
         turing_api_url: str | None = None,
+        organization_id: str | None = None,
+        workspace_id: str | None = None,
         **kwargs,
     ) -> None:
         """
@@ -201,6 +203,8 @@ class DeterministicAgent:
         self.check_internet = check_internet
         self.fewshots = fewshots or []
         self.knowledge_base_id = knowledge_base_id
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
         self.criteria = criteria or ""
 
         self.turing_client: TuringClient | None = None
@@ -428,24 +432,31 @@ class DeterministicAgent:
         kb_identifier: str,
         seen_file_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
-        # Resolve knowledge-base document ids into provider file blocks.
-        urls = get_file_from_s3(str(kb_identifier))
-        if not urls:
+        # Resolve knowledge-base document ids into provider file blocks. Each
+        # file is identified by its object key: the same file listed twice
+        # yields one block, and its format comes from the key. The model reads
+        # it through the short-lived signed URL.
+        files = get_file_from_s3(
+            str(kb_identifier),
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+        )
+        if not files:
             return []
 
         blocks: list[dict[str, Any]] = []
-        for url in urls:
+        for key, signed_url in files:
             if seen_file_ids is not None:
-                if url in seen_file_ids:
+                if key in seen_file_ids:
                     continue
-                seen_file_ids.add(url)
+                seen_file_ids.add(key)
 
             blocks.append(
                 {
                     "type": "file",
                     "file": {
-                        "file_id": url,
-                        "format": mimetypes.guess_type(url)[0] or "application/pdf",
+                        "file_id": signed_url,
+                        "format": mimetypes.guess_type(key)[0] or "application/pdf",
                     },
                 }
             )
