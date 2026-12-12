@@ -49,6 +49,7 @@ from integrations.services.github_app import (
     installation_credential,
 )
 from simulate.constants.remote_browser import remote_browser_egress_domains
+from simulate.credential_validation import is_sensitive_environment_name
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -3310,6 +3311,11 @@ _EXPORT_SECRET_PURPOSE = "observability_export"
 _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
+# Customer Future AGI URLs or credentials conflict with traceAI export because
+# simulation_mark.customer_code_environment sets FI_BASE_URL to the collector host.
+_TRACEAI_CUSTOMER_FI_EXACT = frozenset(
+    {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
+)
 # The names the sandbox key ships under; no instrumenter reads them, so they never clash
 # with a name the customer's own code or its libraries look up.
 _INGEST_ALIAS_PREFIX = "FI_SIMULATION_INGEST_"
@@ -3364,6 +3370,18 @@ class _ExportPlan:
     secrets: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     egress_domains: frozenset[str] | None = None
     redaction_values: tuple[str, ...] = field(default=(), repr=False)
+
+
+def _declares_customer_fi_for_traceai(declared: set[str]) -> bool:
+    """Whether target_provider aliases declare Future AGI URLs or credentials that collide with traceAI export."""
+    if declared & _TRACEAI_CUSTOMER_FI_EXACT:
+        return True
+    return any(
+        alias.startswith("FI_")
+        and not alias.startswith(_INGEST_ALIAS_PREFIX)
+        and is_sensitive_environment_name(alias)
+        for alias in declared
+    )
 
 
 def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
@@ -3474,7 +3492,7 @@ def _decide_observability_export(
         if declared & _OTEL_EXPORT_NAMES:
             raise _ExportRefused("customer_configuration")
     elif instrumentation == "traceai":
-        if declared & (_OTEL_EXPORT_NAMES | {"FI_BASE_URL"}):
+        if declared & _OTEL_EXPORT_NAMES or _declares_customer_fi_for_traceai(declared):
             raise _ExportRefused("customer_configuration")
     elif instrumentation != "none":
         raise _ExportRefused("not_instrumented")
@@ -4326,18 +4344,17 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
     if str(values.get("FI_API_KEY") or "").strip():
         _fi_base_name, fi_base = configured_base(values, ("FI_BASE_URL",))
         if fi_base:
-            if fi_base.lower().startswith("https://"):
-                base_host = _base_url_host(values, ("FI_BASE_URL",))
-                if base_host:
-                    try:
-                        ipaddress.ip_address(base_host)
-                    except ValueError:
-                        domains.add(base_host)
+            base_host = _public_https_domain_host(values, "FI_BASE_URL")
+            if base_host:
+                domains.add(base_host)
         else:
             domains.add("api.futureagi.com")
+        traces_host = _public_https_domain_host(values, "FI_TRACES_URL")
+        if traces_host:
+            domains.add(traces_host)
     # A base URL the agent sets under a name of its own (LLM_BASE_URL) is a host it calls. Only a
     # public https host named by a domain opens. The names above keep their own rules, and bare
-    # FI_BASE_URL stays closed without FI_API_KEY.
+    # FI_BASE_URL / FI_TRACES_URL stay closed without FI_API_KEY.
     owned = {
         *OPENAI_BASE_ALIASES,
         *ANTHROPIC_BASE_ALIASES,
@@ -4360,6 +4377,21 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         except ValueError:
             domains.add(host)
     return domains
+
+
+def _public_https_domain_host(values: Mapping[str, Any], name: str) -> str | None:
+    """Public HTTPS domain host configured under ``name``, failing closed on HTTP, IPs, or private hosts."""
+    _matched, raw = configured_base(values, (name,))
+    if not raw or not raw.lower().startswith("https://"):
+        return None
+    host = _base_url_host(values, (name,))
+    if not host:
+        return None
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    return None
 
 
 def _base_url_host(values: Mapping[str, Any], names: tuple[str, ...]) -> str | None:

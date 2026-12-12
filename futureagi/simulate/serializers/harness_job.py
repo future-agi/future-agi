@@ -29,6 +29,7 @@ from simulate.credential_validation import (
     check_variable_values,
     filter_user_environment_names,
     is_runner_reserved_environment,
+    is_sensitive_environment_name,
     usable_env_choices,
 )
 from simulate.models.harness_versioning import TaskSplit
@@ -356,6 +357,16 @@ class HarnessSourceSerializer(serializers.Serializer):
         problems = check_variable_values(values)
         if problems:
             raise serializers.ValidationError(problems[0])
+        sensitive = sorted(
+            name for name in values if is_sensitive_environment_name(name)
+        )
+        if sensitive:
+            raise serializers.ValidationError(
+                "credential-looking names are not allowed in inline "
+                "source.environment_values; submit them via secret_values "
+                "(or credential_values / agent.secret_refs): "
+                f"{', '.join(sensitive)}"
+            )
         return values
 
     def validate(self, attrs):

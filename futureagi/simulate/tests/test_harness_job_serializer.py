@@ -383,3 +383,64 @@ def test_too_many_required_env_choices_are_refused():
 
     assert not serializer.is_valid()
     assert "required_env_choices" in serializer.errors
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "FI_POLICY_API_KEY",
+        "fi_api_key",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "API_TOKEN",
+        "SLACK_BOT_TOKEN",
+        "DATABASE_PASSWORD",
+        "DB_PASS",
+        "SENTRY_DSN",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "CLIENT_SECRET",
+        "AUTH_HEADER",
+        "BEARER_TOKEN",
+        "SERVICE_ROLE",
+    ],
+)
+def test_is_sensitive_environment_name_flags_credentials(name):
+    from simulate import credential_validation
+
+    detector = getattr(credential_validation, "is_sensitive_environment_name", None)
+    assert detector is not None
+    assert detector(name) is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "FI_BASE_URL",
+        "FI_TRACES_URL",
+        "OPENAI_BASE_URL",
+        "ENDPOINT_URL",
+        "DB_URL",
+        "LOG_LEVEL",
+        "APP_REGION",
+        "MAX_TOKENS",
+        "MAX_TOKEN",
+        "TOKEN_LIMIT",
+        "PROMPT_TOKEN",
+        "OUTPUT_TOKEN",
+        "PUBLIC_KEY_ID",
+        "KEYBOARD",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+        "OPENAI_KEY",
+        "PLAINTEXT_KEY",
+        "",
+    ],
+)
+def test_is_sensitive_environment_name_allows_non_secret_settings(name):
+    from simulate import credential_validation
+
+    detector = getattr(credential_validation, "is_sensitive_environment_name", None)
+    assert detector is not None
+    assert detector(name) is False
