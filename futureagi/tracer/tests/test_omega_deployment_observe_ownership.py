@@ -5,13 +5,13 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from rest_framework.test import APIRequestFactory, force_authenticate
-
 from accounts.models import Organization, User, Workspace
 from accounts.models.organization_membership import OrganizationMembership
 from omega_rollout import products as rollout_products
 from omega_rollout.testing import admit_for_tests
+from rest_framework.test import APIRequestFactory, force_authenticate
 from tfc.constants.roles import OrganizationRoles
+
 from tracer.models.omega_deployment_link import OmegaDeploymentObserveLink
 from tracer.services.deployment_ownership import (
     DeploymentOwnershipError,
@@ -41,7 +41,9 @@ class TestOmegaDeploymentObserveOwnership:
         )
         return user
 
-    def _post(self, user, workspace, deployment_id: str, name: str = "demo", headers=None):
+    def _post(
+        self, user, workspace, deployment_id: str, name: str = "demo", headers=None
+    ):
         factory = APIRequestFactory()
         extra = {}
         for k, v in (headers or {}).items():

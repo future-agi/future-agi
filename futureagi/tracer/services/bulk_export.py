@@ -55,6 +55,7 @@ def read_observe_page(job, cursor):
     Sorting is presentation only; use the list's stable default keyset ordering.
     """
     from tfc.middleware.workspace_context import workspace_context
+
     from tracer.serializers.bulk_export import validate_export_query
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.utils.workspace_scope import project_queryset_for_request
@@ -324,6 +325,6 @@ def run_export(job_id, *, destination=None, read_page=None):
             complete_scheduled_export(job, location=location, row_count=row_count)
     except ExportConfigurationError as exc:
         fail_export(job_id, str(exc))
-    except Exception:
+    except Exception:  # noqa: BLE001 - top-level export job boundary; mark failed without leaking vendor errors
         # Never persist vendor errors, filter values or credentials in status.
         fail_export(job_id)

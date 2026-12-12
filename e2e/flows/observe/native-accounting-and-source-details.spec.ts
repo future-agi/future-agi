@@ -168,8 +168,9 @@ test(
               ),
             ).toHaveText(tokenLabel, { timeout: UI_READY });
             await cost.getByText(costLabel, { exact: true }).hover();
-            const received = stage.count
-              ? `Counts only the ${stage.count.toLocaleString()} model call${stage.count === 1 ? "" : "s"} we received.`
+            const count: number = stage.count;
+            const received = count
+              ? `Counts only the ${count.toLocaleString()} model call${count === 1 ? "" : "s"} we received.`
               : "We haven't received any model calls.";
             await expect(page.getByRole("tooltip")).toHaveText(
               `${costValue}. ${received} The agent's own run summary isn't added, so the real total may be higher.`,

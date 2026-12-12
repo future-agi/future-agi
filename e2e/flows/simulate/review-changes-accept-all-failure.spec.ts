@@ -120,7 +120,7 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
     const { environmentId, changeCount } = await seedPendingReview(actor);
     const decisionsPattern = `**/harness-environments/${environmentId}/drafts/review/decisions/`;
     let decisionPosts = 0;
-    let releaseFirst: (() => void) | null = null;
+    let releaseFirst: () => void = () => {};
     const gate = new Promise<void>((resolve) => { releaseFirst = resolve; });
 
     await page.route(decisionsPattern, async (route) => {
@@ -139,7 +139,7 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
     );
     await acceptAll.dblclick();
     await expect(drawer.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
-    releaseFirst?.();
+    releaseFirst();
     await firstResponse;
     await expect(drawer.getByText(`${changeCount} of ${changeCount} decided`)).toBeVisible({ timeout: UI_READY });
     // Wait for any queued second mutation in the TanStack scope to flush before asserting count.

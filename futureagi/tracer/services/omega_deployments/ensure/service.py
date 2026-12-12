@@ -22,11 +22,9 @@ One concern: the write path behind ``POST /tracer/omega/deployments/<id>/observe
 from dataclasses import dataclass
 
 import structlog
-from django.db import IntegrityError, transaction
-from tracer.services.omega_deployments.ensure.quota import AlertsDeferred
-
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from django.db import IntegrityError, transaction
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.omega_deployment_link import OmegaDeploymentObserveLink
 from tracer.models.project import Project
@@ -40,6 +38,7 @@ from tracer.services.omega_deployments.ensure.monitors import (
     ensure_default_monitors,
     live_default_monitors,
 )
+from tracer.services.omega_deployments.ensure.quota import AlertsDeferred
 from tracer.utils.otel import get_or_create_project
 
 logger = structlog.get_logger(__name__)

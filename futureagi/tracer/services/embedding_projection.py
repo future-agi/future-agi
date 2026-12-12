@@ -19,11 +19,11 @@ from typing import cast
 
 import numpy as np
 import structlog
+from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from django.core.cache import cache
 from django.db.models import Avg
 from django.utils.dateparse import parse_datetime
 
-from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
 from tracer.services.clickhouse.clustering_tables import (
     TRACE_INPUTS_TABLE,
     ensure_trace_inputs_table,
@@ -290,7 +290,7 @@ def _release_slot(project_id: str) -> None:
     try:
         if (cache.get(_inflight_key(project_id)) or 0) > 0:
             cache.decr(_inflight_key(project_id))
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort cache slot cleanup in finally; never mask build error
         logger.warning("embedding_projection_slot_release_failed")
 
 

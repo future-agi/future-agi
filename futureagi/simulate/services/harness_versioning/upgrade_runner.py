@@ -14,6 +14,7 @@ from threading import Event, Thread
 from typing import Any
 from uuid import UUID, uuid4
 
+import structlog
 from django.db import connections, transaction
 from django.utils import timezone
 
@@ -30,6 +31,8 @@ from simulate.services.harness_versioning.versions import versioning_enabled
 
 Outcome: Any = getattr(_simulate_models, "HarnessVersioningBackfillOutcome", None)
 Progress: Any = getattr(_simulate_models, "HarnessVersioningBackfillProgress", None)
+
+logger = structlog.get_logger(__name__)
 
 
 class LeaseLost(RuntimeError):
@@ -373,7 +376,11 @@ def run_managed(job_ids=None, *, automatic=False, on_progress=None):
             try:
                 finish_claim(claim, interrupted=True)
             except Exception:  # noqa: BLE001 - preserve the original exception
-                pass
+                logger.debug(
+                    "harness_backfill_finish_claim_cleanup_failed",
+                    organization_id=str(claim.organization_id),
+                    exc_info=True,
+                )
             raise
     if on_progress is not None:
         on_progress(report.counts())

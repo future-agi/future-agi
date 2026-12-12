@@ -24,10 +24,9 @@ name) set the defaults up once.
 from typing import Any
 
 import structlog
+from accounts.models import User
 from django.db.models import F
 from django.utils import timezone
-
-from accounts.models import User
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.omega_deployment_link import OmegaDeploymentObserveLink
 from tracer.models.project import Project
@@ -101,8 +100,9 @@ def ensure_default_monitors(
         setattr(link, f"{field}_id", monitor_id)
     link.alerts_created_at = timezone.now()
     link.save(update_fields=[*_LINK_FIELDS, "alerts_created_at", "updated_at"])
+    ready_event = f"{LOG_PREFIX_BY_LINK_KIND[link.kind]}_monitors_ready"
     logger.info(
-        f"{LOG_PREFIX_BY_LINK_KIND[link.kind]}_monitors_ready",
+        ready_event,
         **_ee_id_field(link),
         project_id=str(link.project_id),
         adopted_from=str(lender.pk) if lender is not None else None,
@@ -121,8 +121,9 @@ def _record_deferral(
         updated_at=now,
     )
     link.refresh_from_db(fields=["alerts_deferred_count", "alerts_last_deferred_at"])
+    deferred_event = f"{LOG_PREFIX_BY_LINK_KIND[link.kind]}_alerts_deferred"
     logger.info(
-        f"{LOG_PREFIX_BY_LINK_KIND[link.kind]}_alerts_deferred",
+        deferred_event,
         organization_id=str(link.organization_id),
         workspace_id=str(link.workspace_id),
         **_ee_id_field(link),

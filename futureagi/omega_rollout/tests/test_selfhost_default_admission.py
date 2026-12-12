@@ -109,7 +109,13 @@ def test_post_migrate_signal_seeds_selfhost_defaults_idempotently(monkeypatch):
         "tfc.capabilities.service.get_deployment_location",
         return_value=DeploymentLocation.SELF_HOSTED,
     ):
-        post_migrate.send(sender=app_config, app_config=app_config, verbosity=0, interactive=False, using="default")
+        post_migrate.send(
+            sender=app_config,
+            app_config=app_config,
+            verbosity=0,
+            interactive=False,
+            using="default",
+        )
         first_rows = {
             r.product: (r.stage, r.percentage, r.paused)
             for r in ProductRollout.objects.all()
@@ -120,7 +126,13 @@ def test_post_migrate_signal_seeds_selfhost_defaults_idempotently(monkeypatch):
 
         # Second boot / re-migrate is a clean no-op and preserves operator changes.
         ProductRollout.objects.filter(product=p.HUB).update(paused=True)
-        post_migrate.send(sender=app_config, app_config=app_config, verbosity=0, interactive=False, using="default")
+        post_migrate.send(
+            sender=app_config,
+            app_config=app_config,
+            verbosity=0,
+            interactive=False,
+            using="default",
+        )
         assert ProductRollout.objects.get(product=p.HUB).paused is True
 
 

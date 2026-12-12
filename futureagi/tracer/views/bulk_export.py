@@ -1,14 +1,15 @@
 from datetime import timedelta
 
+import structlog
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
+
 from tracer.models.bulk_export import BulkExportJob
 from tracer.serializers.bulk_export import (
     BulkExportCreateSerializer,
@@ -29,6 +30,7 @@ from tracer.tasks.bulk_export import process_bulk_export
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 ERROR_RESPONSES = dict.fromkeys((400, 401, 403, 404), ApiErrorResponseSerializer)
+logger = structlog.get_logger(__name__)
 
 
 def _status(job, *, include_download=False):
@@ -39,17 +41,21 @@ def _status(job, *, include_download=False):
             payload["download_url"] = get_export_destination(job).url(job.file_location)
         except ExportConfigurationError as exc:
             payload["error"] = str(exc)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - status response must not leak credentials or vendor diagnostics
             # A removed encryption key/unavailable customer endpoint must not
             # leak credentials or vendor diagnostics from a status response.
-            pass
+            logger.warning(
+                "bulk_export_download_url_failed",
+                job_id=str(job.id),
+                error_class=type(exc).__name__,
+            )
     return payload
 
 
 def _enqueue(job_id):
     try:
         process_bulk_export.delay(job_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 - broker enqueue boundary; mark job failed cleanly
         fail_export(job_id, "Export could not be queued. Please retry.")
 
 

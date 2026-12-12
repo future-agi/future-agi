@@ -70,7 +70,7 @@ def _getaddrinfo(host, port, timeout):
     def run() -> None:
         try:
             box["infos"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except BaseException as exc:  # re-raised on the caller's thread
+        except BaseException as exc:  # noqa: BLE001 - marshaled and re-raised on the caller thread
             box["error"] = exc
 
     worker = threading.Thread(target=run, daemon=True)
@@ -260,7 +260,7 @@ def send_test_span(config) -> dict:
             body=body,
             timeout=remaining,
         )
-    except Exception as exc:  # message may echo request data; report the type only
+    except Exception as exc:  # noqa: BLE001 - outbound OTLP test boundary; report error type only to avoid echoing request data
         return {"ok": False, "error": f"Request failed ({type(exc).__name__})"}
     if 200 <= status < 300:
         return {"ok": True, "status_code": status}
