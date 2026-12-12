@@ -187,6 +187,59 @@ def test_explore_trace_legacy_withholds_on_postgres_trace_metadata_link(
     assert "kept goal" in sent[0]
 
 
+@pytest.mark.parametrize("level", [*NO_RECORDING_LEVELS, *KEPT_LEVELS])
+def test_explore_trace_legacy_uses_call_link_only_in_older_evidence(
+    tool_context, organization, workspace, monkeypatch, level
+):
+    call = linked_call(organization, workspace, level)
+    trace = make_trace(tool_context)
+    metadata = json.dumps({"goal": "current goal", "tool_result": RECORDING_URL})
+    current = replace(
+        ch_span(str(trace.id), str(trace.project_id), {}, metadata),
+        input=f"current input {RECORDING_URL}",
+        output=f"current output {STEREO_URL}",
+    )
+    # Only the older physical row carries the call link.
+    evidence = [(linked_attributes(call.id), "{}"), ({}, metadata)]
+    sent = _install_trace_stubs(monkeypatch, trace, [current], evidence)
+
+    result = _run(trace, tool_context)
+
+    assert not result.is_error, result.content
+    assert len(sent) == 1
+    assert "current input" in sent[0]
+    assert "current output" in sent[0]
+    assert "current goal" in sent[0]
+    if level in NO_RECORDING_LEVELS:
+        assert_no_recording(sent[0])
+        assert_no_recording(result.content)
+    else:
+        assert RECORDING_URL in sent[0]
+        assert STEREO_URL in sent[0]
+
+
+@pytest.mark.parametrize("level", KEPT_LEVELS)
+def test_explore_trace_legacy_keeps_postgres_trace_metadata_link(
+    tool_context, organization, workspace, monkeypatch, level
+):
+    call = linked_call(organization, workspace, level)
+    trace = make_trace(tool_context, metadata={SIMULATION_MARK_KEY: str(call.id)})
+    metadata = json.dumps({"tool_result": RECORDING_URL})
+    span = replace(
+        ch_span(str(trace.id), str(trace.project_id), {}, metadata),
+        input=f"kept input {RECORDING_URL}",
+        output=f"kept output {STEREO_URL}",
+    )
+    sent = _install_trace_stubs(monkeypatch, trace, [span], [({}, metadata)])
+
+    result = _run(trace, tool_context)
+
+    assert not result.is_error, result.content
+    assert len(sent) == 1
+    assert RECORDING_URL in sent[0]
+    assert STEREO_URL in sent[0]
+
+
 def test_explore_trace_legacy_withholds_on_resource_mark(tool_context, monkeypatch):
     trace = make_trace(tool_context)
     resources = json.dumps({"fi.simulation.origin": "simulation"})
