@@ -283,11 +283,47 @@ SCAN_CACHE_VERSION = "v2"
 SCAN_REUSE_DAYS = 7
 
 
+def _scan_runtime_key() -> str | None:
+    """Pinned sandbox runtime identity for scan cache isolation, or ``None`` if unpinned."""
+    from simulate.services.hosted_sandbox.base import SandboxProviderConfigurationError
+    from simulate.services.hosted_sandbox.factory import (
+        sandbox_provider_name,
+        sandbox_runtime_policy,
+    )
+
+    if str(getattr(settings, "ALK_HOSTED_SOURCE_OVERLAY", "") or "").strip():
+        logger.info("agent_scan_content_key_unavailable", reason="source_overlay")
+        return None
+    try:
+        provider = sandbox_provider_name().strip()
+        policy = sandbox_runtime_policy()
+    except SandboxProviderConfigurationError:
+        logger.info("agent_scan_content_key_unavailable", reason="runtime_provider")
+        return None
+    name = str(policy.name or "").strip()
+    build = str(policy.digest or "").strip()
+    if (
+        policy.permits_unpinned_parallelism
+        or not name
+        or (provider == "e2b" and not build)
+    ):
+        logger.info(
+            "agent_scan_content_key_unavailable",
+            reason="runtime_unpinned",
+            provider=provider,
+        )
+        return None
+    return f"{provider}|{name}|{build}"
+
+
 def _scan_content_key(
     organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
 ) -> str | None:
     """The same code gets the same key, whichever page or upload sent it: a GitHub
     commit and folder, or the file contents of an upload."""
+    runtime = _scan_runtime_key()
+    if runtime is None:
+        return None
     folder = _subfolder(source)
     if source.get("kind") == "github":
         commit = str(source.get("commit_sha") or "")
@@ -304,7 +340,7 @@ def _scan_content_key(
         if not commit:
             return None
         repository = str(source.get("repository") or "").lower()
-        return f"{SCAN_CACHE_VERSION}:github:{repository}:{commit}:{folder}"
+        return f"{SCAN_CACHE_VERSION}:{runtime}:github:{repository}:{commit}:{folder}"
     if source.get("kind") != "archive":
         return None
     import hashlib
@@ -327,7 +363,7 @@ def _scan_content_key(
         logger.info("agent_scan_content_key_unavailable")
         return None
     body = "\n".join(f"{path}:{sha}" for path, (sha, _) in sorted(digests.items()))
-    return f"{SCAN_CACHE_VERSION}:archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
+    return f"{SCAN_CACHE_VERSION}:{runtime}:archive:{hashlib.sha256(body.encode()).hexdigest()}:{folder}"
 
 
 def _earlier_scan(organization, workspace, content_key: str | None) -> AgentScan | None:

@@ -899,7 +899,10 @@ describe("UploadConnectFlow", () => {
     expect(screen.getByTestId("env-row-AGENTCC_BASE_URL")).toBeInTheDocument();
 
     const tracing = screen.getByTestId("connect-tracing-project-line");
-    expect(tracing).toHaveTextContent("Traces go to a new project");
+    expect(tracing).toHaveTextContent(
+      "Its code already uses traceAI. Pick the project it sends to, or create a new one, support-agent.",
+    );
+    expect(tracing).not.toHaveTextContent("Traces go to a new project");
     expect(tracing).not.toHaveTextContent("Its code doesn't send traces yet");
 
     fireEvent.click(screen.getByRole("button", { name: /^Back/ }));

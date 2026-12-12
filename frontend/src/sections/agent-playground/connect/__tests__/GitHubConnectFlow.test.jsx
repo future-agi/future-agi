@@ -1362,7 +1362,10 @@ describe("GitHubConnectFlow", () => {
     next();
 
     const tracing = screen.getByTestId("connect-tracing-project-line");
-    expect(tracing).toHaveTextContent("Traces go to a new project");
+    expect(tracing).toHaveTextContent(
+      "Its code already uses traceAI. Pick the project it sends to, or create a new one, recruiting-screener-langchain.",
+    );
+    expect(tracing).not.toHaveTextContent("Traces go to a new project");
     expect(tracing).not.toHaveTextContent("Its code doesn't send traces yet");
 
     back();

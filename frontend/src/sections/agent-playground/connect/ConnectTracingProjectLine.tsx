@@ -301,16 +301,16 @@ export default function ConnectTracingProjectLine({
   }, [options, value, prefillProjectId, prefillProjectName]);
 
   const slug = agentName.trim() ? observeSlugOf(agentName) : null;
-  const newTarget = slug ? (
-    <>
-      a new project,{" "}
-      <Box
-        component="span"
-        sx={{ fontFamily: MONO, fontWeight: 600, color: "text.primary" }}
-      >
-        {slug}
-      </Box>
-    </>
+  const slugTarget = slug ? (
+    <Box
+      component="span"
+      sx={{ fontFamily: MONO, fontWeight: 600, color: "text.primary" }}
+    >
+      {slug}
+    </Box>
+  ) : null;
+  const newTarget = slugTarget ? (
+    <>a new project, {slugTarget}</>
   ) : (
     <>
       a{" "}
@@ -353,13 +353,27 @@ export default function ConnectTracingProjectLine({
         . It settles when its first trace arrives.
       </>
     );
-  } else if (
-    agentKind === "livekit" ||
-    agentKind === "endpoint" ||
-    instrumentation === "traceai" ||
-    instrumentation === "opentelemetry"
-  ) {
+  } else if (agentKind === "livekit" || agentKind === "endpoint") {
     summary = <>Traces go to {newTarget}, or pick an existing project.</>;
+  } else if (instrumentation === "traceai") {
+    summary = slugTarget ? (
+      <>
+        Its code already uses traceAI. Pick the project it sends to, or create a
+        new one, {slugTarget}.
+      </>
+    ) : (
+      <>
+        Its code already uses traceAI. Pick the project it sends to, or create{" "}
+        {newTarget}.
+      </>
+    );
+  } else if (instrumentation === "opentelemetry") {
+    summary = (
+      <>
+        Its code uses OpenTelemetry. To see its traces here, send them to{" "}
+        {slugTarget ?? newTarget}, or pick an existing project.
+      </>
+    );
   } else {
     summary = (
       <>
