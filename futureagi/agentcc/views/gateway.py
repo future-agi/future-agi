@@ -155,6 +155,8 @@ from agentcc.services.settings_errors import (
     log_failure,
 )
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
+from tfc.constants.roles import OrganizationRoles
+from tfc.permissions.rbac import _is_workspace_bound_key
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import _reads_every_workspace
 from tfc.utils.general_methods import GeneralMethods
@@ -609,6 +611,26 @@ class AgentccGatewayViewSet(ViewSet):
     def _current_org_id(self, request):
         organization = self._current_org(request)
         return str(organization.id) if organization else ""
+
+    def _batch_visible(self, request, batch_id):
+        """Whether the caller submitted the batch or is an org Owner/Admin.
+
+        A batch with no recorded submitter is reachable by Owner/Admin only.
+        A request with no organization reaches none: the role lookup would fall
+        back to the caller's primary organization.
+        A workspace-bound API key reaches only the batches it submitted.
+        """
+        organization = self._current_org(request)
+        if not organization:
+            return False
+        submitter = cache.get(f"agentcc_batch_user:{batch_id}")
+        if submitter is not None and submitter == str(request.user.id):
+            return True
+        # A batch names no workspace, so the role would reach past the key's own.
+        if _is_workspace_bound_key(request):
+            return False
+        role = request.user.get_organization_role(organization)
+        return role in (OrganizationRoles.OWNER.value, OrganizationRoles.ADMIN.value)
 
     def _failed(self, event, error, message=SAVE_FAILED):
         """The 400 answer to an action that raised ``error``.
@@ -2105,6 +2127,11 @@ class AgentccGatewayViewSet(ViewSet):
             if batch_id:
                 try:
                     cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
+                    cache.set(
+                        f"agentcc_batch_user:{batch_id}",
+                        str(request.user.id),
+                        timeout=86400,
+                    )
                 except Exception as e:  # noqa: BLE001 - cache errors vary by backend
                     # The gateway has the batch either way: answer with what it
                     # said, never the cache's error text or a prompt to resubmit.
@@ -2142,6 +2169,8 @@ class AgentccGatewayViewSet(ViewSet):
             # (None) never authorized access, even for a caller with no org.
             if owner is None or owner != self._current_org_id(request):
                 return self._gm.not_found("Batch not found")
+            if not self._batch_visible(request, batch_id):
+                return self._gm.not_found("Batch not found")
             result = client.get_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -2166,6 +2195,8 @@ class AgentccGatewayViewSet(ViewSet):
             # A legacy submit could cache "" for no organization; a cache miss
             # (None) never authorized access, even for a caller with no org.
             if owner is None or owner != self._current_org_id(request):
+                return self._gm.not_found("Batch not found")
+            if not self._batch_visible(request, batch_id):
                 return self._gm.not_found("Batch not found")
             result = client.cancel_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
