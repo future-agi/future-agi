@@ -1081,6 +1081,9 @@ describe("jobRefetchInterval", () => {
       jobRefetchInterval({ status: { stage: "reading_sources" } }, 0),
     ).toBe(2000);
     expect(
+      jobRefetchInterval({ status: { stage: "applying_sources" } }, 0),
+    ).toBe(2000);
+    expect(
       jobRefetchInterval(
         {
           status: { stage: "awaiting_approval" },

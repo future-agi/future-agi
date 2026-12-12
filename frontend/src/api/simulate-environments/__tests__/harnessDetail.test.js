@@ -659,6 +659,18 @@ describe("harnessDetailToEnvironment", () => {
     expect(reading.buildStatus).toBe(BUILD_STATUS.BUILDING);
     expect(reading.awaitingApproval).toBe(false);
 
+    const applying = harnessDetailToEnvironment({
+      ...DETAIL,
+      overview: {
+        ...DETAIL.overview,
+        status: "applying_sources",
+        stage: "applying_sources",
+      },
+    }).env;
+    expect(applying.status).toBe(ENV_STATUS.APPLYING_SOURCES);
+    expect(applying.buildStatus).toBe(BUILD_STATUS.BUILDING);
+    expect(applying.awaitingApproval).toBe(false);
+
     const failed = harnessDetailToEnvironment({
       ...DETAIL,
       overview: {

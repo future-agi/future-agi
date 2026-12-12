@@ -287,6 +287,12 @@ describe("envStatusFor", () => {
     ["awaiting_approval", ENV_STATUS.BUILDING, ENV_STATUS.AWAITING_APPROVAL],
     ["awaiting_approval", "reading", ENV_STATUS.READING],
     ["reading_sources", "reading", ENV_STATUS.READING_SOURCES],
+    ["applying_sources", "reading", ENV_STATUS.APPLYING_SOURCES],
+    ["applying_sources", "applying_sources", ENV_STATUS.APPLYING_SOURCES],
+    ["awaiting_approval", "reading_sources", ENV_STATUS.READING_SOURCES],
+    ["awaiting_approval", "applying_sources", ENV_STATUS.APPLYING_SOURCES],
+    ["awaiting_approval", "source_failed", ENV_STATUS.SOURCE_FAILED],
+    ["awaiting_approval", "needs_review", ENV_STATUS.NEEDS_REVIEW],
     ["source_read_failed", "needs_input", ENV_STATUS.SOURCE_FAILED],
     ["source_needs_repair", "needs_input", ENV_STATUS.NEEDS_REVIEW],
     ["awaiting_user_input", "needs_input", ENV_STATUS.NEEDS_INPUT],
@@ -307,8 +313,13 @@ describe("envStatusFor", () => {
 
 describe("source review states in jobStatusFor, buildStatusFor and harnessEnvToRow", () => {
   it("never maps reading/failed/repair source stages to terminal failure or needs_input buildStatus", () => {
-    ["reading_sources", "source_read_failed", "source_needs_repair"].forEach(
-      (stage) => expect(buildStatusFor(stage)).toBe(BUILD_STATUS.BUILDING),
+    [
+      "reading_sources",
+      "applying_sources",
+      "source_read_failed",
+      "source_needs_repair",
+    ].forEach((stage) =>
+      expect(buildStatusFor(stage)).toBe(BUILD_STATUS.BUILDING),
     );
   });
 
@@ -319,6 +330,22 @@ describe("source review states in jobStatusFor, buildStatusFor and harnessEnvToR
         { metadata: { source_review: { id: "r1", state: "reading" } } },
       ),
     ).toBe(ENV_STATUS.READING_SOURCES);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_approval" },
+        {
+          metadata: {
+            source_review: { id: "r1", state: "reading", applying: true },
+          },
+        },
+      ),
+    ).toBe(ENV_STATUS.APPLYING_SOURCES);
+    expect(
+      jobStatusFor(
+        { stage: "applying_sources" },
+        { metadata: {} },
+      ),
+    ).toBe(ENV_STATUS.APPLYING_SOURCES);
     expect(
       jobStatusFor(
         { stage: "awaiting_approval" },
@@ -343,6 +370,23 @@ describe("source review states in jobStatusFor, buildStatusFor and harnessEnvToR
       jobStatusFor(
         { stage: "awaiting_source_review" },
         { metadata: { source_review: { id: "r1", state: "accepting" } } },
+      ),
+    ).toBe(ENV_STATUS.ADDING_SOURCES);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_source_review" },
+        { metadata: { source_review: { id: "r1", state: "ready" } } },
+      ),
+    ).toBe(ENV_STATUS.AWAITING_APPROVAL);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_source_review" },
+        {
+          metadata: {
+            design_review: { status: "approved" },
+            source_review: { id: "r1", state: "ready" },
+          },
+        },
       ),
     ).toBe(ENV_STATUS.ADDING_SOURCES);
   });
@@ -370,6 +414,16 @@ describe("source review states in jobStatusFor, buildStatusFor and harnessEnvToR
       }),
     ).toMatchObject({
       status: ENV_STATUS.READING_SOURCES,
+      awaitingApproval: false,
+    });
+    expect(
+      harnessEnvToRow({
+        id: "e1b",
+        status: "applying_sources",
+        stage: "applying_sources",
+      }),
+    ).toMatchObject({
+      status: ENV_STATUS.APPLYING_SOURCES,
       awaitingApproval: false,
     });
     expect(

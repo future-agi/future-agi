@@ -219,11 +219,14 @@ class TestStatus:
     ):
         job = _sourced_build(user, workspace, documents)
         HarnessSourceReview.objects.filter(pk=_row(job).pk).update(
-            state=HarnessSourceReview.State.READING
+            state=HarnessSourceReview.State.READING,
+            draft_digest="",
+            preview={},
         )
 
-        assert status_for(job) == "reading"
-        assert self._listed(job, "reading")
+        assert status_for(job) == "reading_sources"
+        assert self._listed(job, "reading_sources")
+        assert not self._listed(job, "reading")
         assert not self._listed(job, "awaiting_approval")
         assert not self._listed(job, "building")
 
@@ -259,26 +262,31 @@ class TestStatus:
             },
         )
 
-        assert status_for(job) == "needs_input"
-        assert self._listed(job, "needs_input")
+        assert status_for(job) == "source_failed"
+        assert self._listed(job, "source_failed")
+        assert not self._listed(job, "needs_input")
+        assert not self._listed(job, "needs_review")
         assert not self._listed(job, "awaiting_approval")
         assert not self._listed(job, "reading")
 
         qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
         counts = status_counts(qs)
-        assert counts["needs_input"] == 1
+        assert counts["source_failed"] == 1
+        assert counts["needs_input"] == 0
+        assert counts["needs_review"] == 0
         assert counts["awaiting_approval"] == 0
         assert counts["reading"] == 0
+        assert sum(counts.values()) == 1
 
         listed = environment_rows(list(annotate_for_list(qs)))[0]
         assert (listed["status"], listed["stage"]) == (
-            "needs_input",
+            "source_failed",
             "source_read_failed",
         )
 
         detail = environment_detail(job)
         assert (detail["overview"]["status"], detail["overview"]["stage"]) == (
-            "needs_input",
+            "source_failed",
             "source_read_failed",
         )
 
@@ -286,6 +294,7 @@ class TestStatus:
         assert serialized["status"]["stage"] == "source_read_failed"
         sr_meta = serialized["job"]["metadata"]["source_review"]
         assert sr_meta["state"] == "needs_repair"
+        assert sr_meta["applying"] is False
         assert sr_meta["failed"] is True
         assert sr_meta["blocking_codes"] == ["source_parse_failed"]
         # Top-level job.source_review preserves the strict 5-field OpenAPI contract.
@@ -313,27 +322,146 @@ class TestStatus:
         from simulate.services.harness_provider import serialize_job
 
         job = _sourced_build(user, workspace, documents)
+        # Initial read after _stage() has a non-empty staged_digest but empty draft_digest & preview.
         HarnessSourceReview.objects.filter(pk=_row(job).pk).update(
-            state=HarnessSourceReview.State.READING
+            state=HarnessSourceReview.State.READING,
+            staged_digest="e" * 64,
+            draft_digest="",
+            preview={},
         )
 
         qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
-        assert status_counts(qs)["reading"] == 1
-        assert status_counts(qs)["awaiting_approval"] == 0
+        counts = status_counts(qs)
+        assert counts["reading_sources"] == 1
+        assert counts["applying_sources"] == 0
+        assert counts["reading"] == 0
+        assert counts["awaiting_approval"] == 0
+        assert sum(counts.values()) == 1
 
         listed = environment_rows(list(annotate_for_list(qs)))[0]
-        assert (listed["status"], listed["stage"]) == ("reading", "reading_sources")
+        assert (listed["status"], listed["stage"]) == (
+            "reading_sources",
+            "reading_sources",
+        )
 
         detail = environment_detail(job)
         assert (detail["overview"]["status"], detail["overview"]["stage"]) == (
-            "reading",
+            "reading_sources",
             "reading_sources",
         )
 
         serialized = serialize_job(job)
         assert serialized["status"]["stage"] == "reading_sources"
         assert serialized["job"]["metadata"]["source_review"]["state"] == "reading"
+        assert serialized["job"]["metadata"]["source_review"]["applying"] is False
         assert serialized["job"]["metadata"]["source_review"]["failed"] is False
+
+    def test_applying_source_changes_reports_applying_sources_across_all_surfaces(
+        self,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services.harness_environment import (
+            annotate_for_list,
+            environment_detail,
+            environment_rows,
+            status_counts,
+        )
+        from simulate.services.harness_provider import serialize_job
+
+        source_id = f"src_{documents[0].id.hex}"
+        inner = reviews.sources.execute_source_request
+        calls = {"prepare": 0}
+
+        def prepare_with_privacy_first(payload):
+            result = inner(payload)
+            if payload.get("operation") == "prepare":
+                calls["prepare"] += 1
+                if calls["prepare"] == 1:
+                    result["result"]["draft"]["diagnostics"] = [
+                        {
+                            "code": "source_privacy_unresolved",
+                            "severity": "blocking",
+                            "span": {"source_id": source_id, "page": 1},
+                        }
+                    ]
+            return result
+
+        with patch.object(
+            reviews.sources, "execute_source_request", prepare_with_privacy_first
+        ):
+            job = _sourced_build(user, workspace, documents)
+        row = _row(job)
+        assert row.state == HarnessSourceReview.State.NEEDS_REPAIR
+        assert status_for(job) == "needs_review"
+
+        dispatched = []
+        with (
+            patch.object(
+                reviews,
+                "dispatch_preparation",
+                side_effect=lambda *args: dispatched.append(args),
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            reviews.reprepare_review(
+                _request(user, workspace),
+                row.id,
+                expected_revision=row.revision,
+                idempotency_key="apply-privacy-1",
+                keep_text_sources=[source_id],
+            )
+        assert len(dispatched) == 1
+
+        qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+        assert status_for(job) == "applying_sources"
+        assert self._listed(job, "applying_sources")
+        assert not self._listed(job, "reading_sources")
+        assert not self._listed(job, "reading")
+        assert not self._listed(job, "awaiting_approval")
+
+        counts = status_counts(qs)
+        assert counts["applying_sources"] == 1
+        assert counts["reading_sources"] == 0
+        assert counts["reading"] == 0
+        assert counts["awaiting_approval"] == 0
+        assert sum(counts.values()) == 1
+
+        listed = environment_rows(list(annotate_for_list(qs)))[0]
+        assert (listed["status"], listed["stage"]) == (
+            "applying_sources",
+            "applying_sources",
+        )
+        detail = environment_detail(job)
+        assert (detail["overview"]["status"], detail["overview"]["stage"]) == (
+            "applying_sources",
+            "applying_sources",
+        )
+        serialized = serialize_job(job)
+        assert serialized["status"]["stage"] == "applying_sources"
+        sr_meta = serialized["job"]["metadata"]["source_review"]
+        assert sr_meta["state"] == "reading"
+        assert sr_meta["applying"] is True
+        assert sr_meta["failed"] is False
+        assert set(serialized["job"]["source_review"]) == {
+            "id",
+            "state",
+            "revision",
+            "draft_digest",
+            "schema_digest",
+        }
+
+        # Once preparation settles to ready, status and stage return to awaiting_approval.
+        reviews.process_preparation(row.id)
+        assert status_for(job) == "awaiting_approval"
+        assert self._listed(job, "awaiting_approval")
+        assert not self._listed(job, "applying_sources")
+        settled = serialize_job(job)
+        assert settled["status"]["stage"] == AWAITING_STAGE
+        assert settled["job"]["metadata"]["source_review"]["applying"] is False
 
     def test_repairable_source_review_reports_source_needs_repair_stage(
         self,
@@ -342,7 +470,12 @@ class TestStatus:
         documents,
         mock_processor,  # noqa: F811
     ):
-        from simulate.services.harness_environment import environment_detail
+        from simulate.services.harness_environment import (
+            annotate_for_list,
+            environment_detail,
+            environment_rows,
+            status_counts,
+        )
         from simulate.services.harness_provider import serialize_job
 
         job = _sourced_build(user, workspace, documents)
@@ -360,12 +493,30 @@ class TestStatus:
             },
         )
 
-        assert status_for(job) == "needs_input"
-        assert self._listed(job, "needs_input")
+        qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+        assert status_for(job) == "needs_review"
+        assert self._listed(job, "needs_review")
+        assert not self._listed(job, "source_failed")
+        assert not self._listed(job, "needs_input")
         assert not self._listed(job, "awaiting_approval")
-        assert environment_detail(job)["overview"]["stage"] == "source_needs_repair"
+        counts = status_counts(qs)
+        assert counts["needs_review"] == 1
+        assert counts["source_failed"] == 0
+        assert counts["needs_input"] == 0
+        assert sum(counts.values()) == 1
+        listed = environment_rows(list(annotate_for_list(qs)))[0]
+        assert (listed["status"], listed["stage"]) == (
+            "needs_review",
+            "source_needs_repair",
+        )
+        detail = environment_detail(job)
+        assert (detail["overview"]["status"], detail["overview"]["stage"]) == (
+            "needs_review",
+            "source_needs_repair",
+        )
         serialized = serialize_job(job)
         assert serialized["status"]["stage"] == "source_needs_repair"
+        assert serialized["job"]["metadata"]["source_review"]["applying"] is False
         assert serialized["job"]["metadata"]["source_review"]["failed"] is False
         assert serialized["job"]["metadata"]["source_review"]["blocking_codes"] == [
             "source_privacy_unresolved"
@@ -429,19 +580,48 @@ class TestStatus:
         job.save(update_fields=["payload", "updated_at"])
         qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
 
-        # Reading
-        assert status_for(job) == "reading"
-        assert self._listed(job, "reading")
+        # Reading (initial read)
+        assert status_for(job) == "reading_sources"
+        assert self._listed(job, "reading_sources")
+        assert not self._listed(job, "reading")
         assert not self._listed(job, "awaiting_approval")
-        assert status_counts(qs)["reading"] == 1
+        assert status_counts(qs)["reading_sources"] == 1
+        assert environment_rows(list(annotate_for_list(qs)))[0]["status"] == (
+            "reading_sources"
+        )
         assert environment_rows(list(annotate_for_list(qs)))[0]["stage"] == (
             "reading_sources"
         )
         assert serialize_job(job)["status"]["stage"] == "reading_sources"
+        assert (
+            serialize_job(job)["job"]["metadata"]["source_review"]["applying"] is False
+        )
+
+        # Applying changes (reprepare in flight)
+        HarnessSourceReview.objects.filter(pk=review.pk).update(
+            state=HarnessSourceReview.State.READING,
+            preview={"sources": [{"pin": {"source_id": f"src_{documents[0].id.hex}"}}]},
+        )
+        assert status_for(job) == "applying_sources"
+        assert self._listed(job, "applying_sources")
+        assert not self._listed(job, "reading_sources")
+        assert not self._listed(job, "awaiting_approval")
+        assert status_counts(qs)["applying_sources"] == 1
+        assert environment_rows(list(annotate_for_list(qs)))[0]["status"] == (
+            "applying_sources"
+        )
+        assert environment_rows(list(annotate_for_list(qs)))[0]["stage"] == (
+            "applying_sources"
+        )
+        assert serialize_job(job)["status"]["stage"] == "applying_sources"
+        assert (
+            serialize_job(job)["job"]["metadata"]["source_review"]["applying"] is True
+        )
 
         # Failed read
         HarnessSourceReview.objects.filter(pk=review.pk).update(
             state=HarnessSourceReview.State.NEEDS_REPAIR,
+            draft_digest="",
             preview={
                 "diagnostics": [
                     {
@@ -452,14 +632,45 @@ class TestStatus:
                 ]
             },
         )
-        assert status_for(job) == "needs_input"
-        assert self._listed(job, "needs_input")
+        assert status_for(job) == "source_failed"
+        assert self._listed(job, "source_failed")
+        assert not self._listed(job, "needs_input")
         assert not self._listed(job, "awaiting_approval")
-        assert status_counts(qs)["needs_input"] == 1
+        assert status_counts(qs)["source_failed"] == 1
+        assert environment_rows(list(annotate_for_list(qs)))[0]["status"] == (
+            "source_failed"
+        )
         assert environment_rows(list(annotate_for_list(qs)))[0]["stage"] == (
             "source_read_failed"
         )
         assert serialize_job(job)["status"]["stage"] == "source_read_failed"
+
+        # Repairable (needs_review)
+        HarnessSourceReview.objects.filter(pk=review.pk).update(
+            state=HarnessSourceReview.State.NEEDS_REPAIR,
+            draft_digest="sha256:" + "b" * 64,
+            preview={
+                "diagnostics": [
+                    {
+                        "code": "source_privacy_unresolved",
+                        "severity": "blocking",
+                        "span": {"source_id": f"src_{documents[0].id.hex}"},
+                    }
+                ]
+            },
+        )
+        assert status_for(job) == "needs_review"
+        assert self._listed(job, "needs_review")
+        assert not self._listed(job, "source_failed")
+        assert not self._listed(job, "awaiting_approval")
+        assert status_counts(qs)["needs_review"] == 1
+        assert environment_rows(list(annotate_for_list(qs)))[0]["status"] == (
+            "needs_review"
+        )
+        assert environment_rows(list(annotate_for_list(qs)))[0]["stage"] == (
+            "source_needs_repair"
+        )
+        assert serialize_job(job)["status"]["stage"] == "source_needs_repair"
 
         # Ready
         HarnessSourceReview.objects.filter(pk=review.pk).update(
@@ -518,6 +729,7 @@ class TestStatus:
         qs = HostedHarnessJob.no_workspace_objects.filter(id=job.id)
         assert status_for(job) == "awaiting_approval"
         assert self._listed(job, "awaiting_approval")
+        assert not self._listed(job, "source_failed")
         assert not self._listed(job, "needs_input")
         listed = environment_rows(list(annotate_for_list(qs)))[0]
         assert (listed["status"], listed["stage"]) == (
@@ -850,13 +1062,26 @@ class TestApprove:
                 ],
             },
         )
-        assert status_for(job) == "needs_input"
+        assert status_for(job) == "source_failed"
         assert serialize_job(job)["status"]["stage"] == "source_read_failed"
 
-        retried = _post(client, workspace, URL.format(job.id) + "sources/retry/")
+        dispatched = []
+        with patch.object(
+            reviews,
+            "dispatch_preparation",
+            side_effect=lambda *args: dispatched.append(args),
+        ):
+            retried = _post(client, workspace, URL.format(job.id) + "sources/retry/")
 
         assert retried.status_code == 200, retried.content
         assert retried.json()["source_review_id"] == str(row.id)
+        # While retry_sources is in flight, it reports reading_sources (not applying_sources).
+        in_flight = serialize_job(job)
+        assert status_for(job) == "reading_sources"
+        assert in_flight["status"]["stage"] == "reading_sources"
+        assert in_flight["job"]["metadata"]["source_review"]["applying"] is False
+
+        reviews.process_preparation(row.id)
         refreshed = _row(job)
         assert refreshed.state == HarnessSourceReview.State.READY
         assert refreshed.revision > row.revision
@@ -888,7 +1113,7 @@ class TestApprove:
                 ]
             },
         )
-        assert status_for(job) == "needs_input"
+        assert status_for(job) == "source_failed"
         assert serialize_job(job)["status"]["stage"] == "source_read_failed"
 
         removed = _post(
@@ -953,6 +1178,67 @@ class TestApprove:
         assert job.current_stage == "queued"
         assert _row(job).state == HarnessSourceReview.State.ACCEPTED
         start.assert_called_once()
+
+    @pytest.mark.parametrize("failure_mode", ["dispatch_failed", "timed_out"])
+    def test_acceptance_dispatch_failure_or_timeout_reopens_design_from_building(
+        self,
+        failure_mode,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.tasks import environment_source_imports as tasks
+
+        job = _sourced_build(user, workspace, documents)
+        row = _row(job)
+        revision = _revision(client, workspace, job)
+
+        if failure_mode == "dispatch_failed":
+            patch_target = patch.object(
+                tasks.accept_environment_source_review,
+                "apply_async",
+                side_effect=OSError("broker down"),
+            )
+        else:
+            patch_target = patch.object(
+                tasks.accept_environment_source_review,
+                "apply_async",
+                return_value=None,
+            )
+
+        with (
+            patch_target,
+            patch(START),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            first = _approve(client, workspace, job, _sources_body(row), revision)
+        assert first.status_code == 200, first.content
+
+        if failure_mode == "timed_out":
+            budget = timedelta(seconds=tasks.SOURCE_REVIEW_BUDGET_SECONDS)
+            stuck = _row(job)
+            assert stuck.state == HarnessSourceReview.State.ACCEPTING
+            stuck.acceptance["started_at"] = (timezone.now() - budget).isoformat()
+            stuck.save(update_fields=["acceptance"])
+            reviews.get_review(_request(user, workspace), stuck.id)
+
+        job.refresh_from_db()
+        assert (job.state, job.current_stage, stored_review(job)["status"]) == (
+            HostedHarnessJob.State.RECEIVED,
+            AWAITING_STAGE,
+            AWAITING_APPROVAL,
+        )
+        assert status_for(job) == "awaiting_approval"
+        reopened = _row(job)
+        assert reopened.state == HarnessSourceReview.State.READY
+        assert reopened.acceptance["error"] == (
+            "source_accept_dispatch_failed"
+            if failure_mode == "dispatch_failed"
+            else "source_acceptance_timed_out"
+        )
 
 
 @pytest.mark.django_db

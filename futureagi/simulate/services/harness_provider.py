@@ -1062,6 +1062,7 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
         if summary:
             from simulate.services.harness_source_preview import (
                 blocking_diagnostic_codes,
+                is_applying_source_review,
                 is_failed_source_review,
             )
 
@@ -1071,6 +1072,9 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
                 "revision": summary["revision"],
                 "draft_digest": summary["draft_digest"],
                 "schema_digest": summary["basis__schema_digest"],
+                "applying": is_applying_source_review(
+                    summary["state"], summary["preview"], summary["draft_digest"]
+                ),
                 "failed": is_failed_source_review(
                     summary["state"], summary["preview"], summary["draft_digest"]
                 ),

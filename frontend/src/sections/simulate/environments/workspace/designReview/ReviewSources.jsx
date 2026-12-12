@@ -24,7 +24,11 @@ import useSessionState from "../sources/useSessionState";
 import { ROLES, plural } from "../sources/sources.constants";
 import { REVIEW_COPY } from "./designReview.constants";
 import { Spinner } from "./BuildStrip";
-import { canRetrySources, sourceRows } from "./designReview.utils";
+import {
+  canRetrySources,
+  isApplyingSourceReview,
+  sourceRows,
+} from "./designReview.utils";
 
 const COPY = REVIEW_COPY.sources;
 
@@ -32,6 +36,11 @@ const BADGE = {
   reading: { status: "reading", label: COPY.reading },
   applying: { status: "reading", label: COPY.applying },
   read: { status: "passed", label: COPY.read },
+  needs_review: { status: "needs_review", label: COPY.needsReview },
+  not_read: { status: "not_started", label: COPY.notRead },
+  unavailable: { status: "unavailable", label: COPY.unavailable },
+  cancelled: { status: "cancelled", label: COPY.cancelled },
+  expired: { status: "expired", label: COPY.expired },
   failed: { status: "failed", label: COPY.failed },
   adding: { status: "building", label: COPY.adding },
   added: { status: "passed", label: COPY.added },
@@ -50,11 +59,16 @@ const actionSx = {
 // Worst first, so a source that couldn't be read leads the summary.
 const SUMMARY_ORDER = [
   "failed",
+  "needs_review",
+  "unavailable",
   "reading",
   "applying",
   "adding",
+  "not_read",
   "read",
   "added",
+  "expired",
+  "cancelled",
 ];
 
 // About five sources, then the list scrolls instead of pushing the page down.
@@ -68,9 +82,10 @@ const listSx = {
   "& > *:last-child": { borderBottom: 0 },
 };
 
-// A row's badge: a source read again after Apply shows as Applying.
+// A row's badge: a source read again after Apply shows as Applying immediately.
+const APPLYING_REPLACEABLE = new Set(["reading", "read", "needs_review"]);
 const badgeKey = (status, applying) =>
-  applying && status === "reading" ? "applying" : status;
+  applying && APPLYING_REPLACEABLE.has(status) ? "applying" : status;
 
 // The build screen's one-line Sources heading: how many, and how they read.
 function SourcesSummary({ rows, applying, open, onToggle }) {
@@ -152,8 +167,17 @@ function foundWords(found) {
 }
 
 function SourceRow({ row, applying, editable, busy, onRetry, onRemove }) {
-  const badge = BADGE[badgeKey(row.status, applying)];
-  const detail = row.status === "failed" ? "" : foundWords(row.found);
+  const shownStatus = badgeKey(row.status, applying);
+  const badge = BADGE[shownStatus];
+  const detail = [
+    "failed",
+    "not_read",
+    "unavailable",
+    "cancelled",
+    "expired",
+  ].includes(row.status)
+    ? ""
+    : foundWords(row.found);
   const kindLabel = COPY.kind[row.kind] || COPY.kind.document;
   const purposeLabel = row.purpose ? COPY.purpose?.[row.purpose] : null;
   const subtitle = [kindLabel, purposeLabel].filter(Boolean).join(" · ");
@@ -191,7 +215,11 @@ function SourceRow({ row, applying, editable, busy, onRetry, onRemove }) {
             label={badge.label}
             variant="dot"
             role={row.status === "failed" ? "danger" : undefined}
-            icon={row.status === "reading" ? <Spinner /> : undefined}
+            icon={
+              ["reading", "applying"].includes(shownStatus) ? (
+                <Spinner />
+              ) : undefined
+            }
           />
         )}
         {detail && (
@@ -254,6 +282,9 @@ export default function ReviewSources({
   waiting,
   choosable,
   listOnly = false,
+  applying: applyingProp,
+  onApplying: onApplyingProp,
+  onBusyChange,
   onAcceptable,
 }) {
   const { data: review, isError } = useEnvironmentSourceReview(reviewId);
@@ -263,17 +294,22 @@ export default function ReviewSources({
   // The build screen folds the list to one line, so the build stays in view.
   const [open, setOpen] = useState(false);
   const busy = retry.isPending || remove.isPending;
+  useEffect(() => {
+    if (!onBusyChange) return undefined;
+    onBusyChange(busy);
+    return () => onBusyChange(false);
+  }, [busy, onBusyChange]);
   const editable = canEdit && waiting;
   const rows = sourceRows(items, review, isError);
   const showError = (error) =>
     enqueueSnackbar(errorMessage(error), { variant: "error" });
   const [applyingFrom, setApplyingFrom] = useSessionState(
-    reviewId ? `source-review:${reviewId}:applying` : null,
+    !onApplyingProp && reviewId ? `source-review:${reviewId}:applying` : null,
     null,
   );
   const sawReading = useRef(false);
   useEffect(() => {
-    if (!review || applyingFrom == null) return;
+    if (onApplyingProp || !review || applyingFrom == null) return;
     if (review.state === "reading") {
       sawReading.current = true;
       return;
@@ -282,9 +318,18 @@ export default function ReviewSources({
       sawReading.current = false;
       setApplyingFrom(null);
     }
-  }, [review, applyingFrom, setApplyingFrom]);
-  const onApplying = (byButton, revision) =>
+  }, [onApplyingProp, review, applyingFrom, setApplyingFrom]);
+  const onApplying = (byButton, revision) => {
+    if (onApplyingProp) {
+      onApplyingProp(byButton, revision);
+      return;
+    }
     setApplyingFrom(byButton ? revision : null);
+  };
+  const isApplying = Boolean(
+    (onApplyingProp ? applyingProp : applyingFrom != null) ||
+      isApplyingSourceReview(review),
+  );
   const panelShown =
     !listOnly &&
     (isError ||
@@ -314,7 +359,7 @@ export default function ReviewSources({
     <SourceRow
       key={row.key}
       row={row}
-      applying={applyingFrom != null}
+      applying={isApplying}
       editable={editable}
       busy={busy}
       onRetry={onRetry}
@@ -336,7 +381,7 @@ export default function ReviewSources({
           <Stack direction="row" alignItems="center">
             <SourcesSummary
               rows={rows}
-              applying={applyingFrom != null}
+              applying={isApplying}
               open={open}
               onToggle={() => setOpen((value) => !value)}
             />
@@ -382,6 +427,7 @@ export default function ReviewSources({
           <SourceReviewPanel
             compact
             inlineActions
+            suppressAcceptanceError
             suppressedFailureDiagnostics={shownFailureDiagnostics}
             reviewId={reviewId}
             ownerId={envId}
@@ -431,5 +477,8 @@ ReviewSources.propTypes = {
   waiting: PropTypes.bool,
   choosable: PropTypes.bool,
   listOnly: PropTypes.bool,
+  applying: PropTypes.bool,
+  onApplying: PropTypes.func,
+  onBusyChange: PropTypes.func,
   onAcceptable: PropTypes.func,
 };

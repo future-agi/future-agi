@@ -10564,6 +10564,10 @@
             "type": "string",
             "enum": [
               "reading",
+              "reading_sources",
+              "applying_sources",
+              "source_failed",
+              "needs_review",
               "awaiting_approval",
               "needs_input",
               "building",

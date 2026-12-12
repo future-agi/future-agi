@@ -128,6 +128,8 @@ function SourceReviewEditor({
   onShown,
   onAcceptable,
   onApprovalStateChange,
+  serverApplying = false,
+  suppressAcceptanceError = false,
   suppressedFailureDiagnostics = [],
 }) {
   const { id, state, revision, draft_digest: digest, preview, scope } = review;
@@ -157,6 +159,15 @@ function SourceReviewEditor({
   const rereading =
     rereadByButton &&
     (reprepare.isPending || (state === "reading" && sources.length > 0));
+  const applying = Boolean(
+    rereading ||
+      reprepare.isPending ||
+      (state === "reading" &&
+        (serverApplying ||
+          review.applying ||
+          Boolean(digest) ||
+          sources.length > 0)),
+  );
   const tables = preview?.destination_tables ?? scope.destination_tables ?? [];
   const inferRepairs = scope.kind !== "environment" && !scope.target_table;
   const diagnostics = preview?.diagnostics || [];
@@ -449,6 +460,8 @@ function SourceReviewEditor({
       state,
       canAccept,
       accepting,
+      applying,
+      cancelling: cancel.isPending,
       pending,
       stale: Boolean(stale),
     });
@@ -459,6 +472,8 @@ function SourceReviewEditor({
     state,
     canAccept,
     accepting,
+    applying,
+    cancel.isPending,
     pending,
     stale,
   ]);
@@ -692,7 +707,9 @@ function SourceReviewEditor({
       {state === "reading" && !readingNames.length && !rereading && (
         <Stack direction="row" alignItems="center" spacing={1} role="status">
           <CircularProgress size={16} />
-          <Typography>Reading sources…</Typography>
+          <Typography>
+            {applying ? "Applying changes…" : "Reading sources…"}
+          </Typography>
         </Stack>
       )}
       {reprepare.isPending && !rereading && (
@@ -708,11 +725,13 @@ function SourceReviewEditor({
       {state === "accepted" && (
         <Alert severity="success">Source review accepted.</Alert>
       )}
-      {review.acceptance_error && ["ready", "needs_repair"].includes(state) && (
-        <Alert severity="error">
-          {sourceAcceptanceErrorMessage(review.acceptance_error)}
-        </Alert>
-      )}
+      {!suppressAcceptanceError &&
+        review.acceptance_error &&
+        ["ready", "needs_repair"].includes(state) && (
+          <Alert severity="error">
+            {sourceAcceptanceErrorMessage(review.acceptance_error)}
+          </Alert>
+        )}
       {state === "cancelled" && (
         <Alert severity="info">Source review cancelled.</Alert>
       )}
@@ -999,6 +1018,10 @@ SourceReviewEditor.propTypes = {
   onAcceptable: PropTypes.func,
   // Reports readiness of this panel's own Approve button without hiding it.
   onApprovalStateChange: PropTypes.func,
+  // Server-known applying state (e.g. after reload while reprepare is running).
+  serverApplying: PropTypes.bool,
+  // True when an outer review stage already displays acceptance_error at the top.
+  suppressAcceptanceError: PropTypes.bool,
   // Failure diagnostics already shown on an outer source list (avoid duplicates without hiding unmatched alerts).
   suppressedFailureDiagnostics: PropTypes.arrayOf(PropTypes.object),
 };
@@ -1108,6 +1131,8 @@ SourceReviewPanel.propTypes = {
   onShown: PropTypes.func,
   onAcceptable: PropTypes.func,
   onApprovalStateChange: PropTypes.func,
+  serverApplying: PropTypes.bool,
+  suppressAcceptanceError: PropTypes.bool,
   suppressedFailureDiagnostics: PropTypes.arrayOf(PropTypes.object),
   onApplying: PropTypes.func,
 };

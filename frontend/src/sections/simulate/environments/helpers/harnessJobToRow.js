@@ -12,6 +12,7 @@ import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
   READING_SOURCES_STAGE,
+  APPLYING_SOURCES_STAGE,
   SOURCE_READ_FAILED_STAGE,
   SOURCE_NEEDS_REPAIR_STAGE,
   SOURCE_REVIEW_STAGES,
@@ -40,8 +41,17 @@ const FINALIZING_STAGES = new Set([
 
 export const SOURCE_LED_STAGES = new Set([
   READING_SOURCES_STAGE,
+  APPLYING_SOURCES_STAGE,
   SOURCE_READ_FAILED_STAGE,
   SOURCE_NEEDS_REPAIR_STAGE,
+]);
+
+const SOURCE_ENV_STATUSES = new Set([
+  ENV_STATUS.READING_SOURCES,
+  ENV_STATUS.APPLYING_SOURCES,
+  ENV_STATUS.ADDING_SOURCES,
+  ENV_STATUS.SOURCE_FAILED,
+  ENV_STATUS.NEEDS_REVIEW,
 ]);
 
 const STAGE_LED_STAGES = new Set([
@@ -58,6 +68,7 @@ const STAGE_LED_STAGES = new Set([
 // never Completed: more simulations can always run in it (PRD §7.1).
 export const stageToStatus = (stage) => {
   if (stage === READING_SOURCES_STAGE) return ENV_STATUS.READING_SOURCES;
+  if (stage === APPLYING_SOURCES_STAGE) return ENV_STATUS.APPLYING_SOURCES;
   if (stage === SOURCE_READ_FAILED_STAGE) return ENV_STATUS.SOURCE_FAILED;
   if (stage === SOURCE_NEEDS_REPAIR_STAGE) return ENV_STATUS.NEEDS_REVIEW;
   if (stage === AWAITING_APPROVAL_STAGE) return ENV_STATUS.AWAITING_APPROVAL;
@@ -89,6 +100,7 @@ export const envStatusFor = (stage, status) => {
   ) {
     return stageToStatus(stage);
   }
+  if (SOURCE_ENV_STATUSES.has(status)) return status;
   // Nothing is built until the design is approved, whatever the job is doing meanwhile.
   if (status === ENV_STATUS.AWAITING_APPROVAL) return status;
   if (status === ENV_STATUS.NEEDS_INPUT) return status;
@@ -102,14 +114,26 @@ export const envStatusFor = (stage, status) => {
 const readsDesign = (job) =>
   job?.metadata?.design_review?.status === DESIGN_READING;
 
-const sourceReviewStatusFor = (sourceReview) => {
+const sourceReviewStatusFor = (
+  sourceReview,
+  { approvedDesign = false } = {},
+) => {
   if (!sourceReview?.state) return null;
-  if (sourceReview.state === "reading") return ENV_STATUS.READING_SOURCES;
+  if (sourceReview.state === "reading") {
+    return sourceReview.applying
+      ? ENV_STATUS.APPLYING_SOURCES
+      : ENV_STATUS.READING_SOURCES;
+  }
   if (sourceReview.state === "accepting") return ENV_STATUS.ADDING_SOURCES;
   if (sourceReview.state === "needs_repair") {
     return sourceReview.failed
       ? ENV_STATUS.SOURCE_FAILED
       : ENV_STATUS.NEEDS_REVIEW;
+  }
+  if (sourceReview.state === "ready") {
+    return approvedDesign && !sourceReview.acceptance_error
+      ? ENV_STATUS.ADDING_SOURCES
+      : ENV_STATUS.AWAITING_APPROVAL;
   }
   return null;
 };
@@ -120,6 +144,7 @@ export const jobStatusFor = (status, job) => {
   const byStage = stageToStatus(status?.stage);
   if (
     byStage === ENV_STATUS.READING_SOURCES ||
+    byStage === ENV_STATUS.APPLYING_SOURCES ||
     byStage === ENV_STATUS.SOURCE_FAILED ||
     byStage === ENV_STATUS.NEEDS_REVIEW
   ) {
@@ -132,7 +157,9 @@ export const jobStatusFor = (status, job) => {
     status?.stage === AWAITING_APPROVAL_STAGE ||
     SOURCE_REVIEW_STAGES.includes(status?.stage);
   if (sourceStage && !readsDesign(job)) {
-    const bySource = sourceReviewStatusFor(job?.metadata?.source_review);
+    const bySource = sourceReviewStatusFor(job?.metadata?.source_review, {
+      approvedDesign: job?.metadata?.design_review?.status === "approved",
+    });
     if (bySource) return bySource;
   }
   return byStage;

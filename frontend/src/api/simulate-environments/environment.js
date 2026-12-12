@@ -17,6 +17,8 @@ import { useEnvironmentsStore } from "src/sections/simulate/environments/store/u
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
+  READING_SOURCES_STAGE,
+  APPLYING_SOURCES_STAGE,
   SOURCE_READ_FAILED_STAGE,
   SOURCE_NEEDS_REPAIR_STAGE,
   ENV_STATUS,
@@ -81,7 +83,10 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   const stage = data?.status?.stage;
   const sourceState = metadata?.source_review?.state;
   const sourcesInFlight =
-    sourceState === "reading" || sourceState === "accepting";
+    sourceState === "reading" ||
+    sourceState === "accepting" ||
+    stage === READING_SOURCES_STAGE ||
+    stage === APPLYING_SOURCES_STAGE;
   if (
     !data?.status?.cancel_requested_at &&
     !sourcesInFlight &&

@@ -24,7 +24,10 @@ import {
   errorMessage,
   terminalStages,
 } from "src/pages/dashboard/harness/harnessShared";
-import { SOURCE_REVIEW_STAGES } from "../../myEnvironments.constants";
+import {
+  APPLYING_SOURCES_STAGE,
+  SOURCE_REVIEW_STAGES,
+} from "../../myEnvironments.constants";
 import ChatSplitPane from "../../components/ChatSplitPane";
 import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
 import ViewerLock from "../../components/ViewerLock";
@@ -118,9 +121,10 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
     if (
       reviewingSources &&
       prev &&
-      ["reading", "accepting"].includes(prev) &&
       next &&
-      next !== prev
+      next !== prev &&
+      (["reading", "accepting"].includes(prev) ||
+        ["cancelled", "expired"].includes(next))
     ) {
       queryClient.invalidateQueries({ queryKey: ["harness-job", jobId] });
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
@@ -244,11 +248,23 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 canEdit={canEdit && !finished}
                 acceptLabel="Approve sources and customize copy"
                 onApprovalStateChange={onSourcePanelState}
+                serverApplying={Boolean(
+                  metadata.source_review?.applying ||
+                    status.stage === APPLYING_SOURCES_STAGE,
+                )}
                 onAccepted={() =>
                   queryClient.invalidateQueries({
                     queryKey: ["harness-job", jobId],
                   })
                 }
+                onCancelled={() => {
+                  queryClient.invalidateQueries({
+                    queryKey: ["harness-job", jobId],
+                  });
+                  queryClient.invalidateQueries({
+                    queryKey: myEnvironmentsListKey(),
+                  });
+                }}
                 onDismiss={() =>
                   navigate(paths.dashboard.simulate.environments.root)
                 }

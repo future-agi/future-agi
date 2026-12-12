@@ -141,6 +141,12 @@ describe("DesignReviewStage with sources", () => {
     rerender(<DesignReviewStage envId="e1" sources={sources} />);
     expect(screen.getByText(REVIEW_COPY.sources.applying)).toBeInTheDocument();
     expect(screen.queryByText(REVIEW_COPY.sources.reading)).toBeNull();
+    expect(screen.getByText(/Applying source changes/i)).toBeInTheDocument();
+    expect(approveButton()).toBeDisabled();
+    expect(approveButton().parentElement).toHaveAttribute(
+      "aria-label",
+      REVIEW_COPY.approveBlocked.applyingSources,
+    );
 
     sourceReview = {
       state: "ready",
@@ -151,6 +157,7 @@ describe("DesignReviewStage with sources", () => {
     rerender(<DesignReviewStage envId="e1" sources={sources} />);
     expect(screen.queryByText(REVIEW_COPY.sources.applying)).toBeNull();
     expect(screen.getByText(REVIEW_COPY.sources.read)).toBeInTheDocument();
+    expect(approveButton()).toBeEnabled();
   });
 
   it("approves the design and the sources with one button", () => {
@@ -394,7 +401,7 @@ describe("DesignReviewStage with sources", () => {
     expect(approveButton()).toBeDisabled();
     expect(approveButton().parentElement).toHaveAttribute(
       "aria-label",
-      REVIEW_COPY.approveBlocked.sourceChoices,
+      REVIEW_COPY.approveBlocked.loadingSources,
     );
   });
 

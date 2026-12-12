@@ -28,8 +28,10 @@ export default function LivePill({ env, building }) {
   const design = env?.designBuild?.status;
   const isCancelled =
     env?.status === ENV_STATUS.CANCELLED || design === "cancelled";
+  const isExpired = env?.status === ENV_STATUS.EXPIRED;
   const isSourceFailed = env?.status === ENV_STATUS.SOURCE_FAILED;
   const isReadingSources = env?.status === ENV_STATUS.READING_SOURCES;
+  const isApplyingSources = env?.status === ENV_STATUS.APPLYING_SOURCES;
   const isAddingSources = env?.status === ENV_STATUS.ADDING_SOURCES;
   const isNeedsReview = env?.status === ENV_STATUS.NEEDS_REVIEW;
   const isParked = env?.status === ENV_STATUS.PARKED;
@@ -42,6 +44,7 @@ export default function LivePill({ env, building }) {
   const isAwaiting =
     !isSourceFailed &&
     !isReadingSources &&
+    !isApplyingSources &&
     !isAddingSources &&
     !isNeedsReview &&
     !isParked &&
@@ -49,6 +52,7 @@ export default function LivePill({ env, building }) {
     !isNeedsInput &&
     !isReading &&
     !isCancelled &&
+    !isExpired &&
     !isCancelling &&
     (Boolean(env?.awaitingApproval) ||
       env?.status === ENV_STATUS.AWAITING_APPROVAL);
@@ -76,8 +80,10 @@ export default function LivePill({ env, building }) {
     !isParked &&
     !isSourceFailed &&
     !isReadingSources &&
+    !isApplyingSources &&
     !isAddingSources &&
     !isCancelled &&
+    !isExpired &&
     !isCancelling &&
     !isFailed &&
     !isFinalizing &&
@@ -89,13 +95,17 @@ export default function LivePill({ env, building }) {
     ? ENV_STATUS.CANCELLED
     : isCancelling
       ? ENV_STATUS.CANCELLING
-      : isFailed
+      : isExpired
+        ? ENV_STATUS.EXPIRED
+        : isFailed
         ? ENV_STATUS.FAILED
         : isSourceFailed
           ? ENV_STATUS.SOURCE_FAILED
           : isReadingSources
             ? ENV_STATUS.READING_SOURCES
-            : isAddingSources
+            : isApplyingSources
+              ? ENV_STATUS.APPLYING_SOURCES
+              : isAddingSources
               ? ENV_STATUS.ADDING_SOURCES
               : isNeedsReview
                 ? ENV_STATUS.NEEDS_REVIEW
@@ -119,16 +129,20 @@ export default function LivePill({ env, building }) {
                                   ? "needs_agent"
                                   : ENV_STATUS.READY;
   const label = isCancelled
-    ? WORKSPACE_COPY.cancelledLabel
+    ? env?.statusLabel || WORKSPACE_COPY.cancelledLabel
     : isCancelling
       ? WORKSPACE_COPY.cancellingLabel
-      : isFailed
+      : isExpired
+        ? env?.statusLabel || WORKSPACE_COPY.expiredLabel
+        : isFailed
         ? WORKSPACE_COPY.failedLabel
         : isSourceFailed
           ? env?.statusLabel || WORKSPACE_COPY.sourceFailedLabel
           : isReadingSources
             ? env?.statusLabel || WORKSPACE_COPY.readingSourcesLabel
-            : isAddingSources
+            : isApplyingSources
+              ? env?.statusLabel || WORKSPACE_COPY.applyingSourcesLabel
+              : isAddingSources
               ? env?.statusLabel || WORKSPACE_COPY.addingSourcesLabel
               : isNeedsReview
                 ? env?.statusLabel || WORKSPACE_COPY.needsReviewLabel
@@ -153,16 +167,20 @@ export default function LivePill({ env, building }) {
                                   ? BENCHMARK_COPY.needsAgentLabel
                                   : WORKSPACE_COPY.live;
   const tooltip = isCancelled
-    ? WORKSPACE_COPY.cancelledTooltip
+    ? env?.statusTooltip || WORKSPACE_COPY.cancelledTooltip
     : isCancelling
       ? WORKSPACE_COPY.cancellingTooltip
-      : isFailed
+      : isExpired
+        ? env?.statusTooltip || WORKSPACE_COPY.expiredTooltip
+        : isFailed
         ? WORKSPACE_COPY.failedTooltip
         : isSourceFailed
           ? env?.statusTooltip || WORKSPACE_COPY.sourceFailedTooltip
           : isReadingSources
             ? env?.statusTooltip || WORKSPACE_COPY.readingSourcesTooltip
-            : isAddingSources
+            : isApplyingSources
+              ? env?.statusTooltip || WORKSPACE_COPY.applyingSourcesTooltip
+              : isAddingSources
               ? env?.statusTooltip || WORKSPACE_COPY.addingSourcesTooltip
               : isNeedsReview
                 ? env?.statusTooltip || WORKSPACE_COPY.needsReviewTooltip
@@ -196,9 +214,11 @@ export default function LivePill({ env, building }) {
     !isNeedsReview &&
     !isNeedsChanges &&
     !isParked &&
+    !isExpired &&
     !isSourceFailed &&
     (isReading ||
       isReadingSources ||
+      isApplyingSources ||
       isAddingSources ||
       isBuilding ||
       isFinalizing ||

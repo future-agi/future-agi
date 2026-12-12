@@ -1042,43 +1042,59 @@ def test_public_source_preview_backfills_messages_for_legacy_diagnostics_without
 
 def test_source_review_stage_distinguishes_reading_failed_and_repairable():
     from simulate.services.harness_source_preview import (
+        is_applying_source_review,
         is_failed_source_review,
         source_review_stage,
+        source_review_status,
     )
 
+    assert not is_applying_source_review("reading", {}, "")
     assert source_review_stage("reading", {}, "") == "reading_sources"
-    assert (
-        source_review_stage(
-            "needs_repair",
-            {
-                "diagnostics": [
-                    {"code": "source_parse_failed", "severity": "blocking", "span": {}}
-                ]
-            },
-            _DIGEST,
-        )
-        == "source_read_failed"
+    assert source_review_status("reading", {}, "") == "reading_sources"
+
+    # Reprepare in flight with an existing draft_digest -> applying_sources.
+    applying_preview = {"sources": [{"pin": {"source_id": "src_1"}}]}
+    assert is_applying_source_review("reading", applying_preview, _DIGEST)
+    assert source_review_stage("reading", applying_preview, _DIGEST) == (
+        "applying_sources"
     )
-    assert is_failed_source_review(
-        "needs_repair",
-        {"diagnostics": [{"code": "source_parse_failed", "severity": "blocking"}]},
-        _DIGEST,
+    assert source_review_status("reading", applying_preview, _DIGEST) == (
+        "applying_sources"
     )
-    assert (
-        source_review_stage(
-            "needs_repair",
+
+    # Reprepare in flight after source_schema_ambiguous (no draft_digest yet, preview has sources).
+    assert is_applying_source_review("reading", applying_preview, "")
+    assert source_review_stage("reading", applying_preview, "") == "applying_sources"
+    assert source_review_status("reading", applying_preview, "") == "applying_sources"
+
+    failed_preview = {
+        "diagnostics": [
+            {"code": "source_parse_failed", "severity": "blocking", "span": {}}
+        ]
+    }
+    assert not is_applying_source_review("needs_repair", failed_preview, _DIGEST)
+    assert source_review_stage("needs_repair", failed_preview, _DIGEST) == (
+        "source_read_failed"
+    )
+    assert source_review_status("needs_repair", failed_preview, _DIGEST) == (
+        "source_failed"
+    )
+    assert is_failed_source_review("needs_repair", failed_preview, _DIGEST)
+
+    ambiguous_preview = {
+        "diagnostics": [
             {
-                "diagnostics": [
-                    {
-                        "code": "source_schema_ambiguous",
-                        "severity": "blocking",
-                        "span": {},
-                    }
-                ]
-            },
-            "",
-        )
-        == "source_needs_repair"
+                "code": "source_schema_ambiguous",
+                "severity": "blocking",
+                "span": {},
+            }
+        ]
+    }
+    assert source_review_stage("needs_repair", ambiguous_preview, "") == (
+        "source_needs_repair"
+    )
+    assert source_review_status("needs_repair", ambiguous_preview, "") == (
+        "needs_review"
     )
     assert not is_failed_source_review(
         "needs_repair",
@@ -1089,7 +1105,9 @@ def test_source_review_stage_distinguishes_reading_failed_and_repairable():
         },
         _DIGEST,
     )
+    assert not is_applying_source_review("ready", applying_preview, _DIGEST)
     assert source_review_stage("ready", {}, _DIGEST) is None
+    assert source_review_status("ready", {}, _DIGEST) is None
 
 
 @pytest.mark.django_db

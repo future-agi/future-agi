@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canRetrySources,
+  isApplyingSourceReview,
   isFailureDiagnostic,
   removedItems,
   resolveDesignReviewState,
@@ -298,6 +299,75 @@ describe("resolveDesignReviewState single source of truth", () => {
     ).toBe(
       "14 agent rules · 2 policy rules · 8 use cases. Nothing is built until you approve.",
     );
+    expect(
+      resolveDesignReviewState({
+        review: baseReview,
+        sources: policySources,
+        sourceReview: {
+          state: "reading",
+          preview: {
+            sources: [{ pin: { source_id: "src_d1", role: "policy" } }],
+          },
+        },
+      }),
+    ).toMatchObject({
+      canApprove: false,
+      approveDisabled: true,
+      sourcesBlock: "applyingSources",
+      headerStatus: ENV_STATUS.APPLYING_SOURCES,
+      chatBlockedMessage: REVIEW_COPY.chatByState.applyingSources,
+      runBlockedReason: REVIEW_COPY.runBlockedByState.applyingSources,
+      approveTip: REVIEW_COPY.approveBlocked.applyingSources,
+    });
+
+    expect(
+      resolveDesignReviewState({
+        review: baseReview,
+        sources: policySources,
+        sourceReview: {
+          state: "needs_repair",
+          preview: {
+            sources: [{ pin: { source_id: "src_d1", role: "policy" } }],
+            diagnostics: [
+              {
+                code: "source_privacy_unresolved",
+                severity: "blocking",
+                span: { source_id: "src_d1" },
+              },
+            ],
+          },
+        },
+        applyingSources: true,
+      }),
+    ).toMatchObject({
+      canApprove: false,
+      approveDisabled: true,
+      sourcesBlock: "applyingSources",
+      headerStatus: ENV_STATUS.APPLYING_SOURCES,
+    });
+
+    expect(
+      REVIEW_COPY.summary({
+        tables: 0,
+        tools: 0,
+        rules: 14,
+        useCases: 8,
+        sourceSummary: { state: "applying", hasPolicy: true, policyRules: 0 },
+      }),
+    ).toBe(
+      "14 rules from the agent (updating policy rules) · 8 use cases. Applying source changes. Nothing is built until you approve.",
+    );
+  });
+
+  it("never reports Awaiting approval while applying changes or reading sources", () => {
+    const state = resolveDesignReviewState({
+      reviewLoading: true,
+      sources: policySources,
+      jobStage: "applying_sources",
+      jobSourceReview: { state: "reading", applying: true },
+    });
+    expect(state.headerStatus).toBe(ENV_STATUS.APPLYING_SOURCES);
+    expect(state.approveDisabled).toBe(true);
   });
 
   it.each([
@@ -350,6 +420,181 @@ describe("resolveDesignReviewState single source of truth", () => {
     expect(state.headerLabel).toBe("Not ready");
     expect(state.chatBlockedMessage).toBe(REVIEW_COPY.chatByState.unavailable);
   });
+
+  it("handles audit #56 edge cases: cold-load, remount loading, retry/remove busy, cancelled/expired, priority, unavailable summary, and canRetrySources", () => {
+    // P0-4: fresh retry_sources (no draft_digest / no preview sources) is NOT applying even if jobStage is stale.
+    expect(
+      isApplyingSourceReview(
+        { state: "reading", draft_digest: null, preview: { sources: [] } },
+        { jobStage: "applying_sources", jobSourceReview: { applying: true } },
+      ),
+    ).toBe(false);
+    expect(
+      isApplyingSourceReview(
+        { state: "reading", draft_digest: "sha256:prev", preview: {} },
+        {},
+      ),
+    ).toBe(true);
+
+    // P0-5: cold-load uses jobStage/jobSourceReview instead of flashing readingSources; remount ready with acceptable=null holds loadingSources.
+    expect(
+      resolveDesignReviewState({
+        review: baseReview,
+        sources: policySources,
+        sourceReview: null,
+        jobStage: "source_read_failed",
+        jobSourceReview: { state: "needs_repair", failed: true },
+      }),
+    ).toMatchObject({
+      sourcesBlock: "sourceFailed",
+      headerStatus: ENV_STATUS.SOURCE_FAILED,
+    });
+    expect(
+      resolveDesignReviewState({
+        review: baseReview,
+        sources: policySources,
+        sourceReview: readySourceReview,
+        acceptable: null,
+      }),
+    ).toMatchObject({
+      sourcesBlock: "loadingSources",
+      headerStatus: ENV_STATUS.READING,
+      headerLabel: "Loading sources",
+      approveDisabled: true,
+    });
+
+    // P1-7: mutating (remove/retry in flight) disables Approve; cancelled/expired never map to sourceChoices.
+    expect(
+      resolveDesignReviewState({
+        review: baseReview,
+        sources: policySources,
+        sourceReview: readySourceReview,
+        acceptable: readyAcceptable,
+        mutatingSources: true,
+      }),
+    ).toMatchObject({
+      approveDisabled: true,
+      sourcesBlock: "readingSources",
+      headerStatus: ENV_STATUS.READING_SOURCES,
+    });
+    expect(
+      resolveDesignReviewState({
+        review: baseReview,
+        sources: policySources,
+        sourceReview: { state: "cancelled", preview: {} },
+      }),
+    ).toMatchObject({
+      sourcesBlock: "sourceCancelled",
+      headerStatus: ENV_STATUS.CANCELLED,
+      headerLabel: "Cancelled",
+    });
+    expect(
+      resolveDesignReviewState({
+        review: baseReview,
+        sources: policySources,
+        sourceReview: { state: "expired", preview: {} },
+      }),
+    ).toMatchObject({
+      sourcesBlock: "sourceExpired",
+      headerStatus: ENV_STATUS.EXPIRED,
+    });
+
+    // P2-10: unavailable summary copy matches Retry under Sources.
+    expect(
+      REVIEW_COPY.summary({
+        tables: 0,
+        tools: 0,
+        rules: 2,
+        useCases: 1,
+        sourceSummary: { state: "unavailable", hasPolicy: false, policyRules: 0 },
+      }),
+    ).toContain("The sources couldn't be loaded. Retry under Sources.");
+
+    // P2-11: approveTip prioritizes sourcesBlock over editingOpen, matching header/chat.
+    expect(
+      resolveDesignReviewState({
+        review: baseReview,
+        sources: policySources,
+        sourceReview: {
+          state: "needs_repair",
+          preview: {
+            diagnostics: [
+              { code: "source_parse_failed", severity: "blocking", span: {} },
+            ],
+          },
+        },
+        editingOpen: true,
+      }),
+    ).toMatchObject({
+      headerStatus: ENV_STATUS.SOURCE_FAILED,
+      approveTip: REVIEW_COPY.approveBlocked.sourceFailed,
+    });
+
+    // P2-13: canRetrySources is false on repairable-only source_schema_ambiguous even without draft_digest.
+    expect(
+      canRetrySources({
+        state: "needs_repair",
+        draft_digest: null,
+        preview: {
+          diagnostics: [
+            { code: "source_schema_ambiguous", severity: "blocking", span: {} },
+          ],
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("maps sourceRows accurately for needs_review, batch abort not_read, cancelled, and expired", () => {
+    const d1 = "11111111-2222-3333-4444-555555555555";
+    const d2 = "99999999-2222-3333-4444-555555555555";
+    const twoItems = [
+      { key: `document:${d1}`, kind: "document", name: "a.pdf", purpose: "policy" },
+      { key: `document:${d2}`, kind: "document", name: "b.pdf", purpose: "reference" },
+    ];
+    const repairRows = sourceRows([twoItems[0]], {
+      state: "needs_repair",
+      draft_digest: "sha256:x",
+      preview: {
+        sources: [
+          {
+            pin: { source_id: `src_${d1.replaceAll("-", "")}`, role: "policy" },
+            origin: { document_id: d1 },
+          },
+        ],
+        diagnostics: [
+          {
+            code: "source_privacy_unresolved",
+            severity: "blocking",
+            span: { source_id: `src_${d1.replaceAll("-", "")}` },
+          },
+        ],
+      },
+    });
+    expect(repairRows[0].status).toBe("needs_review");
+
+    const abortRows = sourceRows(twoItems, {
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        sources: [],
+        diagnostics: [
+          {
+            code: "source_parse_failed",
+            severity: "blocking",
+            span: { source_id: `src_${d1.replaceAll("-", "")}` },
+          },
+        ],
+      },
+    });
+    expect(abortRows.map((row) => row.status)).toEqual(["failed", "not_read"]);
+
+    expect(
+      sourceRows([twoItems[0]], { state: "cancelled", preview: {} })[0].status,
+    ).toBe("cancelled");
+    expect(
+      sourceRows([twoItems[0]], { state: "expired", preview: {} })[0].status,
+    ).toBe("expired");
+  });
 });
 
 describe("resolveSourceReviewState for standalone source reviews", () => {
@@ -362,6 +607,37 @@ describe("resolveSourceReviewState for standalone source reviews", () => {
     ).toMatchObject({
       canApprove: false,
       headerStatus: ENV_STATUS.READING_SOURCES,
+    });
+
+    expect(
+      resolveSourceReviewState({
+        sourceReview: {
+          state: "reading",
+          preview: { sources: [{ pin: { source_id: "src_1" } }] },
+        },
+        jobStage: "applying_sources",
+      }),
+    ).toMatchObject({
+      canApprove: false,
+      headerStatus: ENV_STATUS.APPLYING_SOURCES,
+    });
+
+    expect(
+      resolveSourceReviewState({
+        sourceReview: { state: "needs_repair" },
+        panelState: {
+          reviewId: "rev-1",
+          state: "needs_repair",
+          canAccept: false,
+          accepting: false,
+          applying: true,
+          pending: true,
+          stale: false,
+        },
+      }),
+    ).toMatchObject({
+      canApprove: false,
+      headerStatus: ENV_STATUS.APPLYING_SOURCES,
     });
 
     expect(
@@ -422,6 +698,56 @@ describe("resolveSourceReviewState for standalone source reviews", () => {
     ).toMatchObject({
       canApprove: true,
       headerStatus: ENV_STATUS.AWAITING_APPROVAL,
+    });
+
+    expect(
+      resolveSourceReviewState({
+        sourceReview: { state: "accepted" },
+        jobStage: "source_review_dispatch_pending",
+      }),
+    ).toMatchObject({
+      canApprove: false,
+      headerStatus: ENV_STATUS.BUILDING,
+    });
+
+    expect(
+      resolveSourceReviewState({
+        sourceReview: null,
+        jobSourceReview: { state: "ready" },
+      }),
+    ).toMatchObject({
+      canApprove: false,
+      headerStatus: ENV_STATUS.READING,
+      headerLabel: "Loading sources",
+    });
+
+    expect(
+      resolveSourceReviewState({ sourceReview: { state: "expired" } }),
+    ).toMatchObject({
+      canApprove: false,
+      headerStatus: ENV_STATUS.EXPIRED,
+    });
+    expect(
+      resolveSourceReviewState({ sourceReview: { state: "cancelled" } }),
+    ).toMatchObject({
+      canApprove: false,
+      headerStatus: ENV_STATUS.CANCELLED,
+      headerLabel: "Cancelled",
+    });
+    expect(
+      resolveSourceReviewState({
+        sourceReview: { state: "ready" },
+        panelState: {
+          reviewId: "rev-1",
+          state: "ready",
+          canAccept: true,
+          cancelling: true,
+          pending: true,
+        },
+      }),
+    ).toMatchObject({
+      canApprove: false,
+      headerStatus: ENV_STATUS.CANCELLING,
     });
   });
 });

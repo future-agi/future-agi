@@ -127,6 +127,9 @@ export const WORKSPACE_COPY = {
   readingSourcesLabel: "Reading sources",
   readingSourcesTooltip:
     "Reading the uploaded sources before you can approve the design. Nothing is built yet.",
+  applyingSourcesLabel: "Applying changes",
+  applyingSourcesTooltip:
+    "Applying your changes to the sources. Wait for this to finish before approving.",
   addingSourcesLabel: "Adding sources",
   addingSourcesTooltip:
     "Adding the approved sources before starting the build.",
@@ -146,6 +149,9 @@ export const WORKSPACE_COPY = {
   cancellingTooltip: "Stopping the build and cleaning up its sandbox.",
   cancelledLabel: "Build stopped",
   cancelledTooltip: "You stopped this build before it finished.",
+  expiredLabel: "Expired",
+  expiredTooltip:
+    "Source review expired. Prepare a new review to use these sources.",
   runningTooltip:
     "A simulation is running. Results land under Runs when it finishes.",
   failedTooltip:

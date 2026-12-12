@@ -1518,7 +1518,7 @@ def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
     ).first()
     if row is None:
         return False
-    return bool(
+    updated = bool(
         HarnessSourceReview.objects.filter(
             pk=row.pk, state=State.ACCEPTING, acceptance__attempt=attempt
         ).update(
@@ -1528,6 +1528,13 @@ def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
             acceptance={"error": code},
         )
     )
+    if updated and row.owner_kind == Owner.BUILD_JOB:
+        from simulate.services.harness_design_review import (
+            reopen_after_sources_refused,
+        )
+
+        reopen_after_sources_refused(row.owner_id, row.id)
+    return updated
 
 
 def dispatch_acceptance(review_id, attempt: str | None) -> bool:
@@ -1581,13 +1588,7 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
         retryable = not isinstance(exc, HostedHarnessError) or exc.retryable
         if retryable and retry_available:
             raise
-        failed = _fail_acceptance(row.id, attempt, code)
-        if failed and row.owner_kind == Owner.BUILD_JOB:
-            from simulate.services.harness_design_review import (
-                reopen_after_sources_refused,
-            )
-
-            reopen_after_sources_refused(row.owner_id, row.id)
+        _fail_acceptance(row.id, attempt, code)
         if retryable:
             raise
 

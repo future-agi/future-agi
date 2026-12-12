@@ -104,6 +104,9 @@ export default function DesignReviewStage({
     sourceReview,
     acceptable,
     onAcceptable,
+    applying,
+    onApplying,
+    onSourcesBusy,
     editingRule,
     setEditingRule,
     editingOpen,
@@ -131,6 +134,9 @@ export default function DesignReviewStage({
         canEdit={canEdit}
         waiting={open}
         choosable={choosable}
+        applying={applying}
+        onApplying={onApplying}
+        onBusyChange={onSourcesBusy}
         onAcceptable={onAcceptable}
       />
     );
@@ -595,7 +601,7 @@ export default function DesignReviewStage({
           <Typography
             sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
           >
-            {waiting
+            {waiting || retryAccept
               ? REVIEW_COPY.summary({
                   tables: tables.length,
                   tools: tools.length,
@@ -743,13 +749,21 @@ export default function DesignReviewStage({
             source={
               [
                 ruleCommon ? sourceWords(ruleCommon) : null,
-                sourceSummary?.hasPolicy && sourceSummary.state === "reading"
-                  ? REVIEW_COPY.rulesPendingNote
+                sourceSummary?.hasPolicy && sourceSummary.state === "applying"
+                  ? REVIEW_COPY.rulesApplyingNote
                   : sourceSummary?.hasPolicy &&
-                      (sourceSummary.state === "failed" ||
-                        sourceSummary.state === "unavailable")
-                    ? REVIEW_COPY.rulesFailedNote
-                    : null,
+                      sourceSummary.state === "reading"
+                    ? REVIEW_COPY.rulesPendingNote
+                    : sourceSummary?.hasPolicy &&
+                        sourceSummary.state === "choices"
+                      ? REVIEW_COPY.rulesChoicesNote
+                      : sourceSummary?.hasPolicy &&
+                          sourceSummary.state === "failed"
+                        ? REVIEW_COPY.rulesFailedNote
+                        : sourceSummary?.hasPolicy &&
+                            sourceSummary.state === "unavailable"
+                          ? REVIEW_COPY.rulesUnavailableNote
+                          : null,
               ]
                 .filter(Boolean)
                 .join(" · ") || null

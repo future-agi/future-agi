@@ -36,8 +36,6 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     STATUS_AWAITING_APPROVAL,
     STATUS_DESIGNING,
-    STATUS_NEEDS_INPUT,
-    STATUS_READING,
 )
 from simulate.models import (
     HarnessDesignDocument,
@@ -459,16 +457,13 @@ def design_phase(job: HostedHarnessJob, *, source_review: Any = _UNSET) -> str |
         return None
     if job.current_stage == AWAITING_REVIEW:
         from simulate.services.harness_environment import (
-            _reads_sources,
+            _source_review_status_for_job,
             _sources_are_accepting,
-            _sources_need_repair,
         )
 
         kw = {} if source_review is _UNSET else {"source_review": source_review}
-        if _reads_sources(job, **kw):
-            return STATUS_READING
-        if _sources_need_repair(job, **kw):
-            return STATUS_NEEDS_INPUT
+        if gated := _source_review_status_for_job(job, **kw):
+            return gated
         if _sources_are_accepting(job, **kw):
             return None
         return STATUS_AWAITING_APPROVAL

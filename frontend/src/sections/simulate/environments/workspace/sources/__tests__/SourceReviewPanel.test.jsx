@@ -672,7 +672,13 @@ describe("Prebuild source review", () => {
     await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
     try {
       act(() => focusManager.setFocused(false));
-      serverReview = { ...repair, state: "reading", revision: 4 };
+      serverReview = {
+        ...repair,
+        state: "reading",
+        revision: 4,
+        draft_digest: null,
+        preview: {},
+      };
       // Coming back to the tab refetches; the review is now being read for another reason.
       act(() => focusManager.setFocused(true));
       expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
@@ -1266,5 +1272,57 @@ describe("Prebuild source review", () => {
     expect(
       screen.queryByText("Password-protected PDFs can't be read."),
     ).toBeNull();
+  });
+
+  it("shows Applying changes… instead of Reading sources… on reload when serverApplying or prior preview/digest is present", async () => {
+    serverReview = { ...repair, state: "reading", revision: 3 };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve sources and start build"
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Applying changes…")).toBeInTheDocument();
+    expect(screen.queryByText("Reading sources…")).toBeNull();
+  });
+
+  it("reports applying: false when state is ready even if serverApplying is still stale true", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onApprovalStateChange = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          serverApplying
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve sources and start build"
+          onApprovalStateChange={onApprovalStateChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Approve sources and start build",
+      }),
+    ).toBeEnabled();
+    expect(onApprovalStateChange.mock.calls.at(-1)[0]).toMatchObject({
+      reviewId: "review-1",
+      state: "ready",
+      canAccept: true,
+      applying: false,
+    });
   });
 });

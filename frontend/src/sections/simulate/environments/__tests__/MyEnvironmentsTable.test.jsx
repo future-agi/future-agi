@@ -198,31 +198,38 @@ describe("MyEnvironmentsTable", () => {
     );
   });
 
-  it("shows Reading sources, Source failed, and Needs review in the status column (never Awaiting approval)", async () => {
+  it("shows Reading sources, Applying changes, Source failed, and Needs review in the status column (never Awaiting approval)", async () => {
     const [base] = HARNESS_ENVS.results;
     listHarnessEnvironments.mockResolvedValue({
       ...HARNESS_ENVS,
-      count: 3,
+      count: 4,
       results: [
         {
           ...base,
           id: "s1",
           name: "Reading Policy Env",
-          status: "reading",
+          status: "reading_sources",
           stage: "reading_sources",
+        },
+        {
+          ...base,
+          id: "s1b",
+          name: "Applying Policy Env",
+          status: "applying_sources",
+          stage: "applying_sources",
         },
         {
           ...base,
           id: "s2",
           name: "Failed Policy Env",
-          status: "needs_input",
+          status: "source_failed",
           stage: "source_read_failed",
         },
         {
           ...base,
           id: "s3",
           name: "Repair Policy Env",
-          status: "needs_input",
+          status: "needs_review",
           stage: "source_needs_repair",
         },
       ],
@@ -231,6 +238,9 @@ describe("MyEnvironmentsTable", () => {
     await screen.findByText("Reading Policy Env");
     expect(
       within(rowFor("Reading Policy Env")).getByText("Reading sources"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Applying Policy Env")).getByText("Applying changes"),
     ).toBeInTheDocument();
     expect(
       within(rowFor("Failed Policy Env")).getByText("Source failed"),

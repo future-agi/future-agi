@@ -175,6 +175,10 @@ def test_status_filter_matches_the_status_each_row_reports(
     counts = _get(auth_client, workspace, status="failed")["status_counts"]
     assert counts == {
         "reading": 1,
+        "reading_sources": 0,
+        "applying_sources": 0,
+        "source_failed": 0,
+        "needs_review": 0,
         "awaiting_approval": 1,
         "needs_input": 1,
         "building": 2,
@@ -182,6 +186,114 @@ def test_status_filter_matches_the_status_each_row_reports(
         "completed": 1,
         "failed": 2,
     }
+
+
+@pytest.mark.django_db
+def test_source_review_statuses_are_first_class_filters_and_disjoint_counts(
+    auth_client, organization, workspace
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import HarnessSourceReview
+
+    agent = _agent(organization, workspace, "Sourced")
+    expires = timezone.now() + timedelta(minutes=30)
+
+    def _with_review(offset, *, review_state, draft_digest="", preview=None):
+        job = _payload(
+            _set(
+                _environment(agent, offset),
+                state=State.RECEIVED,
+                current_stage="awaiting_approval",
+            ),
+            metadata={"design_review": {"status": "awaiting_approval"}},
+        )
+        review = HarnessSourceReview.objects.create(
+            organization=organization,
+            workspace=workspace,
+            owner=job,
+            owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
+            state=review_state,
+            basis={"revision": 1, "schema_digest": None},
+            draft_digest=draft_digest,
+            preview=preview or {},
+            expires_at=expires,
+        )
+        job.payload["metadata"]["source_review_id"] = str(review.id)
+        job.save(update_fields=["payload"])
+        return job
+
+    agent_reading = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.RECEIVED,
+            current_stage="understanding_agent",
+        ),
+        metadata={"design_review": {"status": "reading"}},
+    )
+    reading_sources = _with_review(
+        2, review_state=HarnessSourceReview.State.READING, draft_digest="", preview={}
+    )
+    applying_sources = _with_review(
+        3,
+        review_state=HarnessSourceReview.State.READING,
+        draft_digest="sha256:" + "a" * 64,
+        preview={"sources": [{"pin": {"source_id": "src_1"}}]},
+    )
+    source_failed = _with_review(
+        4,
+        review_state=HarnessSourceReview.State.NEEDS_REPAIR,
+        preview={
+            "diagnostics": [
+                {"code": "source_parse_failed", "severity": "blocking", "span": {}}
+            ]
+        },
+    )
+    needs_review = _with_review(
+        5,
+        review_state=HarnessSourceReview.State.NEEDS_REPAIR,
+        draft_digest="sha256:" + "b" * 64,
+        preview={
+            "diagnostics": [
+                {
+                    "code": "source_privacy_unresolved",
+                    "severity": "blocking",
+                    "span": {"source_id": "src_1"},
+                }
+            ]
+        },
+    )
+    ready = _with_review(
+        6,
+        review_state=HarnessSourceReview.State.READY,
+        draft_digest="sha256:" + "c" * 64,
+        preview={"diagnostics": []},
+    )
+    parked_input = _set(
+        _environment(agent, 7),
+        state=State.PARKED,
+        current_stage="awaiting_user_input",
+    )
+
+    by_status = {
+        "reading": agent_reading,
+        "reading_sources": reading_sources,
+        "applying_sources": applying_sources,
+        "source_failed": source_failed,
+        "needs_review": needs_review,
+        "awaiting_approval": ready,
+        "needs_input": parked_input,
+    }
+    listed = _get(auth_client, workspace)
+    assert listed["count"] == len(by_status)
+    assert sum(listed["status_counts"].values()) == listed["count"]
+    for status_name, job in by_status.items():
+        assert listed["status_counts"][status_name] == 1
+        filtered = _get(auth_client, workspace, status=status_name)
+        assert _ids(filtered) == {str(job.id)}
+        assert [row["status"] for row in filtered["results"]] == [status_name]
 
 
 @pytest.mark.django_db
@@ -954,6 +1066,10 @@ def test_automatic_adaptation_is_listed_until_run_dispatch(
         "failed",
         "awaiting_approval",
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
     } - {expected}:
         assert body["status_counts"][other] == 0
         assert not _ids(_get(auth_client, workspace, status=other))

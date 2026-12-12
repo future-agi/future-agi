@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useDesignReview } from "src/api/simulate-environments/designReview";
 import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
+import useSessionState from "../sources/useSessionState";
 import { PARK_AFTER_MS, REVIEW_STATUS } from "./designReview.constants";
 import { isParked, kept, resolveDesignReviewState } from "./designReview.utils";
 
@@ -23,6 +24,8 @@ function useMinuteClock(enabled) {
 export default function useDesignReviewController({
   envId,
   sources = null,
+  jobSourceReview = null,
+  jobStage = null,
   enabled = true,
   onSourceSettled = null,
 }) {
@@ -37,6 +40,37 @@ export default function useDesignReviewController({
     reported?.body && reported.body.review_id !== sources?.reviewId
       ? null
       : reported;
+
+  const [applyingFrom, setApplyingFrom] = useSessionState(
+    sources?.reviewId ? `source-review:${sources.reviewId}:applying` : null,
+    null,
+  );
+  const sawReading = useRef(false);
+  const sourceReview = sourceQuery.data;
+  if (applyingFrom != null && sourceReview?.state === "reading") {
+    sawReading.current = true;
+  }
+  const applyingSettled =
+    applyingFrom != null &&
+    Boolean(sourceReview) &&
+    sourceReview.state !== "reading" &&
+    (sawReading.current || sourceReview.revision > applyingFrom);
+  useEffect(() => {
+    if (applyingSettled) {
+      sawReading.current = false;
+      setApplyingFrom(null);
+    }
+  }, [applyingSettled, setApplyingFrom]);
+  const onApplying = useCallback(
+    (byButton, revision) => {
+      if (!byButton) sawReading.current = false;
+      setApplyingFrom(byButton ? revision : null);
+    },
+    [setApplyingFrom],
+  );
+  const applying = applyingFrom != null && !applyingSettled;
+  const [mutatingSources, setMutatingSources] = useState(false);
+  const onSourcesBusy = useCallback((next) => setMutatingSources(Boolean(next)), []);
 
   const [editingRule, setEditingRule] = useState(null);
   const [continuedAt, setContinuedAt] = useState(null);
@@ -53,9 +87,10 @@ export default function useDesignReviewController({
     if (
       enabled &&
       prev &&
-      ["reading", "accepting"].includes(prev) &&
       sourceState &&
-      sourceState !== prev
+      sourceState !== prev &&
+      (["reading", "accepting"].includes(prev) ||
+        ["cancelled", "expired"].includes(sourceState))
     ) {
       onSourceSettled?.(sourceState);
     }
@@ -74,8 +109,12 @@ export default function useDesignReviewController({
     reviewLoading: reviewQuery.isLoading,
     reviewError: reviewQuery.isError,
     sources,
-    sourceReview: sourceQuery.data,
+    sourceReview,
     sourceLoadFailed: sourceQuery.isError,
+    applyingSources: applying,
+    mutatingSources,
+    jobSourceReview,
+    jobStage,
     acceptable,
     parked,
     editingOpen,
@@ -88,10 +127,13 @@ export default function useDesignReviewController({
     isLoading: reviewQuery.isLoading,
     isError: reviewQuery.isError,
     refetch: reviewQuery.refetch,
-    sourceReview: sourceQuery.data,
+    sourceReview,
     sourceLoadFailed: sourceQuery.isError,
     acceptable,
     onAcceptable,
+    applying,
+    onApplying,
+    onSourcesBusy,
     editingRule,
     setEditingRule,
     editingOpen,

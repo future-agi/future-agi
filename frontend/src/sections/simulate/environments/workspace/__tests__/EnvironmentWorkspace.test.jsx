@@ -1597,6 +1597,149 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("shows Applying changes (never Reading sources or Awaiting approval) immediately when applying source fixes until settled", async () => {
+    const privateReview = {
+      id: "review-1",
+      revision: 2,
+      state: "needs_repair",
+      draft_digest: `sha256:${"b".repeat(64)}`,
+      scope: {
+        id: "job-build",
+        kind: "build_job",
+        schema_digest: `sha256:${"s".repeat(64)}`,
+      },
+      preview: {
+        sources: [
+          {
+            pin: { source_id: "src_d1", role: "policy" },
+            origin: { document_id: "d1" },
+            filename: "policy.pdf",
+            statements: [
+              {
+                statement_id: "src_d1:page:1:statement:1",
+                page: 1,
+                text: "Contact alice@example.com for escalations.",
+                text_truncated: false,
+              },
+            ],
+          },
+        ],
+        diagnostics: [
+          {
+            code: "source_privacy_unresolved",
+            severity: "blocking",
+            span: { source_id: "src_d1", page: 1 },
+          },
+        ],
+      },
+    };
+    let currentSourceReview = privateReview;
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "awaiting_approval" },
+          source_review: {
+            id: "review-1",
+            state: "needs_repair",
+            failed: false,
+            applying: false,
+            revision: 2,
+          },
+          review_sources: [
+            {
+              key: "document:d1",
+              kind: "document",
+              name: "policy.pdf",
+              purpose: "policy",
+            },
+          ],
+        },
+      },
+      status: { stage: "source_needs_repair", created_at: NOW },
+    });
+    const fallbackGet = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-source-reviews/review-1/") {
+        return Promise.resolve({ data: currentSourceReview });
+      }
+      if (url.endsWith("/design-review/")) {
+        return Promise.resolve({
+          data: {
+            status: "awaiting_approval",
+            created_at: new Date().toISOString(),
+            tables: [],
+            tools: [],
+            rules: [{ id: "r1", text: "Greet the caller." }],
+            use_cases: [{ id: "u1", text: "Check an order." }],
+            actors: [],
+            unsupported: [],
+            edits: [],
+            brief: {},
+            revision: "a".repeat(64),
+          },
+        });
+      }
+      return fallbackGet(url);
+    });
+    let resolveReprepare;
+    axios.post.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveReprepare = resolve)),
+    );
+
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+    expect(await screen.findByText("Needs review")).toBeInTheDocument();
+    const applyBtn = await screen.findByRole("button", { name: "Apply 1 fix" });
+    fireEvent.click(applyBtn);
+
+    // Immediately on click (before HTTP resolves), header & chat flip to Applying changes.
+    expect(await screen.findByText("Applying changes")).toBeInTheDocument();
+    expect(screen.queryByText("Reading sources")).toBeNull();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+    expect(
+      screen.getAllByText(
+        "Applying your changes to the sources. You can approve the design once this finishes.",
+      ).length,
+    ).toBeGreaterThan(0);
+
+    // Server enters reading with previous preview preserved.
+    currentSourceReview = {
+      ...privateReview,
+      state: "reading",
+      revision: 3,
+    };
+    await act(async () => {
+      resolveReprepare({ data: currentSourceReview });
+    });
+    expect(await screen.findByText("Applying")).toBeInTheDocument();
+    expect(screen.getByText("Applying changes")).toBeInTheDocument();
+    expect(screen.queryByText("Reading sources")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeDisabled();
+
+    // Once reprepare finishes into ready, flips cleanly to Awaiting approval.
+    currentSourceReview = {
+      ...privateReview,
+      ...SOURCED_REVIEWS.read,
+      revision: 4,
+    };
+    await act(async () => {
+      await client.refetchQueries({
+        queryKey: ["harness-source-review", "review-1"],
+      });
+    });
+    expect(await screen.findByText("Awaiting approval")).toBeInTheDocument();
+    expect(screen.queryByText("Applying changes")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
+  });
+
   it("goes straight to the build view once the design is approved, with the sources being added", async () => {
     mockSourcedBuild(false, "adding", { approved: true });
     renderWorkspace("/dashboard/simulate/environments/job-build");
@@ -1604,8 +1747,14 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(await screen.findByText("1 adding")).toBeInTheDocument();
     expect(screen.getByText("Adding sources")).toBeInTheDocument();
     expect(screen.queryByText("Awaiting approval")).toBeNull();
+    expect(
+      screen.getAllByText(
+        "Approved. The sources are being added before the build starts.",
+      ).length,
+    ).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
     expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
     expect(screen.queryByText("Review the design")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Approve and build" }),
@@ -1735,6 +1884,12 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(
       await screen.findByRole("button", { name: "Approve and build" }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Approved. The build is running from this design."),
+    ).toBeNull();
+    expect(
+      screen.getAllByText("The sources could not be added. Try again."),
+    ).toHaveLength(1);
   });
 
   it("stays on the build view while an accepted source review hands off to the build", async () => {

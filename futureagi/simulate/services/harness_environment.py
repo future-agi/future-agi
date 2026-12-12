@@ -21,11 +21,13 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
 from django.db.models import (
+    BooleanField,
     Case,
     Count,
     Exists,
     F,
     Func,
+    IntegerField,
     JSONField,
     OuterRef,
     Prefetch,
@@ -50,13 +52,17 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STATUS_APPLYING_SOURCES,
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
     STATUS_COMPLETED,
     STATUS_FAILED,
     STATUS_NEEDS_INPUT,
+    STATUS_NEEDS_REVIEW,
     STATUS_READING,
+    STATUS_READING_SOURCES,
     STATUS_RUNNING,
+    STATUS_SOURCE_FAILED,
     ActorsTab,
 )
 from simulate.constants.hosted_harness import WORKER_ENFORCEMENT_LABELS
@@ -200,8 +206,10 @@ def annotate_for_list(
             approval_requested=Exists(
                 _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
-            sources_reading=Exists(_sources_reading()),
-            sources_needs_repair=Exists(_sources_needs_repair()),
+            sources_reading=Exists(_sources_reading_only()),
+            sources_applying=Exists(_sources_applying()),
+            sources_failed=Exists(_sources_failed()),
+            sources_needs_review=Exists(_sources_needs_review()),
             sources_accepting=Exists(_sources_accepting()),
             last_execution_id=Subquery(
                 user_executions()
@@ -409,6 +417,10 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
     if in_flight == 0:
         return {
             STATUS_READING: 0,
+            STATUS_READING_SOURCES: 0,
+            STATUS_APPLYING_SOURCES: 0,
+            STATUS_SOURCE_FAILED: 0,
+            STATUS_NEEDS_REVIEW: 0,
             STATUS_AWAITING_APPROVAL: parked_approval_count,
             STATUS_NEEDS_INPUT: needs_input_count,
             STATUS_RUNNING: running,
@@ -422,25 +434,38 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
         .order_by()
         .aggregate(
             reading=Count("id", filter=_status_q(STATUS_READING)),
+            reading_sources=Count("id", filter=_status_q(STATUS_READING_SOURCES)),
+            applying_sources=Count("id", filter=_status_q(STATUS_APPLYING_SOURCES)),
+            source_failed=Count("id", filter=_status_q(STATUS_SOURCE_FAILED)),
+            needs_review=Count("id", filter=_status_q(STATUS_NEEDS_REVIEW)),
             awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
-            needs_input=Count("id", filter=_status_q(STATUS_NEEDS_INPUT)),
         )
     )
     reading = in_flight_counts["reading"]
+    reading_sources = in_flight_counts["reading_sources"]
+    applying_sources = in_flight_counts["applying_sources"]
+    source_failed = in_flight_counts["source_failed"]
+    needs_review = in_flight_counts["needs_review"]
     awaiting_in_flight = in_flight_counts["awaiting_approval"]
-    needs_input_in_flight = in_flight_counts["needs_input"]
     return {
         STATUS_READING: reading,
+        STATUS_READING_SOURCES: reading_sources,
+        STATUS_APPLYING_SOURCES: applying_sources,
+        STATUS_SOURCE_FAILED: source_failed,
+        STATUS_NEEDS_REVIEW: needs_review,
         STATUS_AWAITING_APPROVAL: parked_approval_count + awaiting_in_flight,
-        STATUS_NEEDS_INPUT: needs_input_count + needs_input_in_flight,
+        STATUS_NEEDS_INPUT: needs_input_count,
         STATUS_RUNNING: running,
         STATUS_COMPLETED: completed,
         STATUS_FAILED: failed,
         STATUS_BUILDING: (
             in_flight
             - reading
+            - reading_sources
+            - applying_sources
+            - source_failed
+            - needs_review
             - awaiting_in_flight
-            - needs_input_in_flight
             + automatic_building
         ),
     }
@@ -481,14 +506,111 @@ def _active_source_review_in(state: str) -> QuerySet[HarnessSourceReview]:
     )
 
 
+def _preview_sources_len() -> Func:
+    return Func(
+        F("preview"),
+        template=(
+            "(CASE WHEN jsonb_typeof((%(expressions)s) -> 'sources') = 'array' "
+            "THEN jsonb_array_length((%(expressions)s) -> 'sources') ELSE 0 END)"
+        ),
+        output_field=IntegerField(),
+    )
+
+
+def _has_failed_blocking_diagnostic() -> Func:
+    from simulate.services.harness_source_preview import REPAIRABLE_DIAGNOSTIC_CODES
+
+    repairable_sql = ", ".join(
+        f"'{code}'" for code in sorted(REPAIRABLE_DIAGNOSTIC_CODES)
+    )
+    return Func(
+        F("preview"),
+        template=(
+            "(CASE WHEN jsonb_typeof((%(expressions)s) -> 'diagnostics') = 'array' "
+            "THEN EXISTS ("
+            "SELECT 1 FROM jsonb_array_elements((%(expressions)s) -> 'diagnostics') AS d "
+            "WHERE jsonb_typeof(d) = 'object' "
+            "AND d ->> 'severity' = 'blocking' "
+            "AND COALESCE(d ->> 'code', '') <> '' "
+            f"AND (d ->> 'code') NOT IN ({repairable_sql})"
+            ") ELSE FALSE END)"
+        ),
+        output_field=BooleanField(),
+    )
+
+
+def _has_any_blocking_diagnostic() -> Func:
+    return Func(
+        F("preview"),
+        template=(
+            "(CASE WHEN jsonb_typeof((%(expressions)s) -> 'diagnostics') = 'array' "
+            "THEN EXISTS ("
+            "SELECT 1 FROM jsonb_array_elements((%(expressions)s) -> 'diagnostics') AS d "
+            "WHERE jsonb_typeof(d) = 'object' "
+            "AND d ->> 'severity' = 'blocking' "
+            "AND COALESCE(d ->> 'code', '') <> ''"
+            ") ELSE FALSE END)"
+        ),
+        output_field=BooleanField(),
+    )
+
+
 def _sources_reading() -> QuerySet[HarnessSourceReview]:
-    """A build's or design's picked sources still being read while waiting on review."""
+    """A build's or design's picked sources still in ``reading`` (initial read or applying)."""
     return _active_source_review_in(HarnessSourceReview.State.READING)
+
+
+def _sources_applying() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources applying user changes (reprepare)."""
+    return (
+        _active_source_review_in(HarnessSourceReview.State.READING)
+        .annotate(_sources_len=_preview_sources_len())
+        .filter(~Q(draft_digest="") | Q(_sources_len__gt=0))
+    )
+
+
+def _sources_reading_only() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources on initial read or retry (no prior preview)."""
+    return (
+        _active_source_review_in(HarnessSourceReview.State.READING)
+        .annotate(_sources_len=_preview_sources_len())
+        .filter(Q(draft_digest=""), Q(_sources_len=0))
+    )
 
 
 def _sources_needs_repair() -> QuerySet[HarnessSourceReview]:
     """A build's or design's picked sources that failed to read or need repair choices."""
     return _active_source_review_in(HarnessSourceReview.State.NEEDS_REPAIR)
+
+
+def _sources_failed() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources that failed to read (unrepairable)."""
+    return (
+        _active_source_review_in(HarnessSourceReview.State.NEEDS_REPAIR)
+        .annotate(
+            _has_failed_diag=_has_failed_blocking_diagnostic(),
+            _has_blocking_diag=_has_any_blocking_diagnostic(),
+        )
+        .filter(
+            Q(_has_failed_diag=True)
+            | (Q(_has_blocking_diag=False) & Q(draft_digest=""))
+        )
+    )
+
+
+def _sources_needs_review() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources waiting on actionable repair choices."""
+    return (
+        _active_source_review_in(HarnessSourceReview.State.NEEDS_REPAIR)
+        .annotate(
+            _has_failed_diag=_has_failed_blocking_diagnostic(),
+            _has_blocking_diag=_has_any_blocking_diagnostic(),
+        )
+        .filter(
+            Q(_has_failed_diag=False)
+            & (Q(_has_blocking_diag=True) | ~Q(draft_digest=""))
+        )
+    )
 
 
 def _sources_accepting() -> QuerySet[HarnessSourceReview]:
@@ -577,41 +699,44 @@ def _active_source_reviews_by_job(
     return by_job
 
 
-def _reads_sources(
+def _source_review_status_for_job(
     job: HostedHarnessJob,
-    reading: bool | None = None,
     *,
+    sources_reading: bool | None = None,
     source_review: Any = _UNSET,
-) -> bool:
-    if not _job_waits_on_source_review(job):
-        return False
-    if source_review is not _UNSET:
-        return (
-            source_review is not None
-            and source_review.state == HarnessSourceReview.State.READING
-        )
-    if reading is not None:
-        return bool(reading)
-    annotated = getattr(job, "sources_reading", None)
-    if annotated is not None:
-        return bool(annotated)
-    review = _active_source_review(job)
-    return review is not None and review.state == HarnessSourceReview.State.READING
+) -> str | None:
+    """First-class status for an open source review blocking ``job``, else ``None``."""
+    from simulate.services.harness_source_preview import source_review_status
 
-
-def _sources_need_repair(job: HostedHarnessJob, *, source_review: Any = _UNSET) -> bool:
     if not _job_waits_on_source_review(job):
-        return False
+        return None
     if source_review is not _UNSET:
-        return (
-            source_review is not None
-            and source_review.state == HarnessSourceReview.State.NEEDS_REPAIR
+        if source_review is None:
+            return None
+        return source_review_status(
+            source_review.state, source_review.preview, source_review.draft_digest
         )
-    annotated = getattr(job, "sources_needs_repair", None)
-    if annotated is not None:
-        return bool(annotated)
+    if sources_reading is not None:
+        return STATUS_READING_SOURCES if sources_reading else None
+    if (
+        hasattr(job, "sources_applying")
+        or hasattr(job, "sources_reading")
+        or hasattr(job, "sources_failed")
+        or hasattr(job, "sources_needs_review")
+    ):
+        if getattr(job, "sources_applying", False):
+            return STATUS_APPLYING_SOURCES
+        if getattr(job, "sources_reading", False):
+            return STATUS_READING_SOURCES
+        if getattr(job, "sources_failed", False):
+            return STATUS_SOURCE_FAILED
+        if getattr(job, "sources_needs_review", False):
+            return STATUS_NEEDS_REVIEW
+        return None
     review = _active_source_review(job)
-    return review is not None and review.state == HarnessSourceReview.State.NEEDS_REPAIR
+    if review is None:
+        return None
+    return source_review_status(review.state, review.preview, review.draft_digest)
 
 
 def _sources_are_accepting(
@@ -700,8 +825,12 @@ def _normal_status_q(status: str) -> Q:
     )
 
     sources_waiting = _waiting_source_review_q()
-    sources_reading = sources_waiting & Q(Exists(_sources_reading()))
-    sources_needs_repair = sources_waiting & Q(Exists(_sources_needs_repair()))
+    sources_applying = sources_waiting & Q(Exists(_sources_applying()))
+    sources_reading_only = sources_waiting & Q(Exists(_sources_reading_only()))
+    sources_failed = sources_waiting & Q(Exists(_sources_failed()))
+    sources_needs_review = sources_waiting & Q(Exists(_sources_needs_review()))
+    sources_reading_any = sources_applying | sources_reading_only
+    sources_blocked = sources_reading_any | sources_failed | sources_needs_review
     sources_accepting = Q(current_stage=AWAITING_REVIEW) & Q(
         Exists(_sources_accepting())
     )
@@ -718,12 +847,12 @@ def _normal_status_q(status: str) -> Q:
         )
     )
     # An unfinished design or sourced build waits on the person only when its sources
-    # are ready for approval (or its design proposal is open). Reading, failed/needs-repair,
-    # and already-accepting sources never report awaiting_approval.
+    # are ready for approval (or its design proposal is open). Reading, applying,
+    # failed, needs-review, and already-accepting sources never report awaiting_approval.
     reviewing = (
         Q(current_stage=AWAITING_REVIEW)
-        & ~sources_reading
-        & ~sources_needs_repair
+        & ~agent_reading
+        & ~sources_blocked
         & ~sources_accepting
         & ~design_approved_review
     )
@@ -735,31 +864,38 @@ def _normal_status_q(status: str) -> Q:
     # CASE maps a missing JSON key to false, so negating `waits` keeps other jobs.
     design_asks = Q(Case(When(design_waits, then=True), default=False))
     waits = (
-        (
-            Q(current_stage=AWAITING_STAGE)
-            & ~sources_reading
-            & ~sources_needs_repair
-            & ~agent_reading
-        )
+        (Q(current_stage=AWAITING_STAGE) & ~sources_blocked & ~agent_reading)
         | reviewing
         | design_asks
     )
     adaptation_awaiting = Q(Case(When(awaiting, then=True), default=False))
-    in_flight_needs_input = (
-        ~Q(state__in=known)
-        & ~adaptation_awaiting
-        & ~design_asks
-        & ~agent_reading
-        & ~sources_reading
-        & sources_needs_repair
+    in_flight_base = ~Q(state__in=known) & ~adaptation_awaiting & ~design_asks
+    in_flight_source_base = in_flight_base & ~agent_reading
+    in_flight_applying = in_flight_source_base & sources_applying
+    in_flight_reading_sources = (
+        in_flight_source_base & ~sources_applying & sources_reading_only
+    )
+    in_flight_source_failed = (
+        in_flight_source_base & ~sources_reading_any & sources_failed
+    )
+    in_flight_needs_review = (
+        in_flight_source_base
+        & ~sources_reading_any
+        & ~sources_failed
+        & sources_needs_review
     )
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
     if status == STATUS_NEEDS_INPUT:
-        return (
-            Q(state=parked, current_stage=AWAITING_USER_INPUT_STAGE)
-            | in_flight_needs_input
-        )
+        return Q(state=parked, current_stage=AWAITING_USER_INPUT_STAGE)
+    if status == STATUS_APPLYING_SOURCES:
+        return in_flight_applying
+    if status == STATUS_READING_SOURCES:
+        return in_flight_reading_sources
+    if status == STATUS_SOURCE_FAILED:
+        return in_flight_source_failed
+    if status == STATUS_NEEDS_REVIEW:
+        return in_flight_needs_review
     if status == STATUS_AWAITING_APPROVAL:
         return (Q(state=parked) & ~Q(current_stage=AWAITING_USER_INPUT_STAGE)) | (
             ~Q(state__in=known) & (awaiting | waits)
@@ -772,12 +908,16 @@ def _normal_status_q(status: str) -> Q:
         return Q(state__in=_RUN_STATES)
     # CASE maps a missing JSON key to false before negation.
     unasked = (
-        ~Q(state__in=known) & ~adaptation_awaiting & ~waits & ~in_flight_needs_input
+        in_flight_base
+        & ~waits
+        & ~in_flight_applying
+        & ~in_flight_reading_sources
+        & ~in_flight_source_failed
+        & ~in_flight_needs_review
     )
-    reading = agent_reading | sources_reading
     if status == STATUS_READING:
-        return unasked & reading
-    return unasked & ~reading
+        return unasked & agent_reading
+    return unasked & ~agent_reading
 
 
 def _voice_q() -> Q:
@@ -1599,7 +1739,9 @@ def status_for(
         else _active_source_review(job)
         if sources_reading is None
         and not hasattr(job, "sources_reading")
-        and not hasattr(job, "sources_needs_repair")
+        and not hasattr(job, "sources_applying")
+        and not hasattr(job, "sources_failed")
+        and not hasattr(job, "sources_needs_review")
         and not hasattr(job, "sources_accepting")
         else _UNSET
     )
@@ -1621,12 +1763,12 @@ def status_for(
     )
 
     review_meta = stored_review(job) or {}
-    if review_meta.get("status") == READING or _reads_sources(
-        job, sources_reading, source_review=active_review
-    ):
+    if review_meta.get("status") == READING:
         return STATUS_READING
-    if _sources_need_repair(job, source_review=active_review):
-        return STATUS_NEEDS_INPUT
+    if source_status := _source_review_status_for_job(
+        job, sources_reading=sources_reading, source_review=active_review
+    ):
+        return source_status
     if job.current_stage == AWAITING_STAGE:
         return STATUS_AWAITING_APPROVAL
     if (

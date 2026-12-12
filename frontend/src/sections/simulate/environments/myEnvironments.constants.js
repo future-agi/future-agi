@@ -1,12 +1,14 @@
 export const AWAITING_APPROVAL_STAGE = "awaiting_approval";
 export const AWAITING_USER_INPUT_STAGE = "awaiting_user_input";
 export const READING_SOURCES_STAGE = "reading_sources";
+export const APPLYING_SOURCES_STAGE = "applying_sources";
 export const SOURCE_READ_FAILED_STAGE = "source_read_failed";
 export const SOURCE_NEEDS_REPAIR_STAGE = "source_needs_repair";
 export const SOURCE_REVIEW_STAGES = [
   "awaiting_source_review",
   "source_review_dispatch_pending",
   READING_SOURCES_STAGE,
+  APPLYING_SOURCES_STAGE,
   SOURCE_READ_FAILED_STAGE,
   SOURCE_NEEDS_REPAIR_STAGE,
 ];
@@ -21,6 +23,7 @@ export const ENV_STATUS = {
   PARKED: "parked",
   READING: "reading",
   READING_SOURCES: "reading_sources",
+  APPLYING_SOURCES: "applying_sources",
   ADDING_SOURCES: "adding_sources",
   SOURCE_FAILED: "source_failed",
   BUILDING: "building",
@@ -29,6 +32,7 @@ export const ENV_STATUS = {
   FINALIZING: "finalizing",
   CANCELLING: "cancelling",
   CANCELLED: "cancelled",
+  EXPIRED: "expired",
   PASSED: "passed",
   FAILED: "failed",
   READY: "ready",
@@ -52,6 +56,7 @@ export const LIVE_ENV_STATUSES = new Set([
   ENV_STATUS.NEEDS_REVIEW,
   ENV_STATUS.READING,
   ENV_STATUS.READING_SOURCES,
+  ENV_STATUS.APPLYING_SOURCES,
   ENV_STATUS.ADDING_SOURCES,
   ENV_STATUS.SOURCE_FAILED,
   ...Object.values(DESIGN_STATE),
@@ -81,6 +86,7 @@ export const STATUS_META = {
   parked: { label: "Paused", role: "warning" },
   reading: { label: "Reading the agent", role: "info" },
   reading_sources: { label: "Reading sources", role: "info" },
+  applying_sources: { label: "Applying changes", role: "info" },
   adding_sources: { label: "Adding sources", role: "info" },
   source_failed: { label: "Source failed", role: "danger" },
   building: { label: "Building", role: "info" },
@@ -91,6 +97,7 @@ export const STATUS_META = {
   finalizing: { label: "Finalizing", role: "info" },
   cancelling: { label: "Cancelling", role: "neutral" },
   cancelled: { label: "Cancelled", role: "neutral" },
+  expired: { label: "Expired", role: "warning" },
   passed: { label: "Passed", role: "success" },
   failed: { label: "Failed", role: "danger" },
   // Built and runnable.
@@ -111,7 +118,12 @@ export const ROW_ACTION_LABEL = {
 
 export const BUILDING_TOOLTIP = "Wait for setup to finish";
 export const AWAITING_APPROVAL_TOOLTIP = "Approve its design first";
+export const READING_AGENT_TOOLTIP =
+  "Wait for the agent to finish being read";
 export const READING_SOURCES_TOOLTIP = "Wait for sources to finish reading";
+export const APPLYING_SOURCES_TOOLTIP =
+  "Wait for source changes to finish applying";
+export const ADDING_SOURCES_TOOLTIP = "Wait for sources to finish being added";
 export const SOURCE_FAILED_TOOLTIP = "Fix or remove the failed source first";
 export const NEEDS_REVIEW_TOOLTIP = "Finish reviewing sources first";
 

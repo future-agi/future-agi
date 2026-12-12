@@ -105,6 +105,11 @@ describe("The copy's design", () => {
   it.each([
     ["reading_sources", { state: "reading" }, "Reading sources"],
     [
+      "applying_sources",
+      { state: "reading", applying: true },
+      "Applying changes",
+    ],
+    [
       "source_read_failed",
       { state: "needs_repair", failed: true },
       "Source failed",

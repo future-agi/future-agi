@@ -7,7 +7,10 @@ import {
   ROW_ACTION_LABEL,
   AWAITING_APPROVAL_TOOLTIP,
   BUILDING_TOOLTIP,
+  READING_AGENT_TOOLTIP,
   READING_SOURCES_TOOLTIP,
+  APPLYING_SOURCES_TOOLTIP,
+  ADDING_SOURCES_TOOLTIP,
   SOURCE_FAILED_TOOLTIP,
   NEEDS_REVIEW_TOOLTIP,
 } from "../myEnvironments.constants";
@@ -35,6 +38,7 @@ export default function RowActionsMenu({
     ENV_STATUS.NEEDS_REVIEW,
     ENV_STATUS.READING,
     ENV_STATUS.READING_SOURCES,
+    ENV_STATUS.APPLYING_SOURCES,
     ENV_STATUS.ADDING_SOURCES,
     ENV_STATUS.SOURCE_FAILED,
     ENV_STATUS.BUILDING,
@@ -44,13 +48,19 @@ export default function RowActionsMenu({
   const unbuiltTooltip =
     active?.status === ENV_STATUS.AWAITING_APPROVAL
       ? AWAITING_APPROVAL_TOOLTIP
-      : active?.status === ENV_STATUS.READING_SOURCES
-        ? READING_SOURCES_TOOLTIP
-        : active?.status === ENV_STATUS.SOURCE_FAILED
-          ? SOURCE_FAILED_TOOLTIP
-          : active?.status === ENV_STATUS.NEEDS_REVIEW
-            ? NEEDS_REVIEW_TOOLTIP
-            : BUILDING_TOOLTIP;
+      : active?.status === ENV_STATUS.READING
+        ? READING_AGENT_TOOLTIP
+        : active?.status === ENV_STATUS.READING_SOURCES
+          ? READING_SOURCES_TOOLTIP
+          : active?.status === ENV_STATUS.APPLYING_SOURCES
+            ? APPLYING_SOURCES_TOOLTIP
+            : active?.status === ENV_STATUS.ADDING_SOURCES
+              ? ADDING_SOURCES_TOOLTIP
+              : active?.status === ENV_STATUS.SOURCE_FAILED
+                ? SOURCE_FAILED_TOOLTIP
+                : active?.status === ENV_STATUS.NEEDS_REVIEW
+                  ? NEEDS_REVIEW_TOOLTIP
+                  : BUILDING_TOOLTIP;
   const runLabel =
     active?.runsTotal > 0 && !unbuilt
       ? ROW_ACTION_LABEL.rerun

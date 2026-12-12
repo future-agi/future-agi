@@ -47,6 +47,7 @@ import {
 } from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
 import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
+import { designReviewKey } from "src/api/simulate-environments/designReview";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { LoadingScreen } from "src/components/loading-screen";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
@@ -65,6 +66,7 @@ import {
   BUILD_STATUS,
   DESIGN_STATE,
   ENV_STATUS,
+  APPLYING_SOURCES_STAGE,
   SOURCE_REVIEW_STAGES,
   STATUS_META,
 } from "../myEnvironments.constants";
@@ -82,6 +84,7 @@ import DesignReviewStage from "./designReview/DesignReviewStage";
 import ReviewSources from "./designReview/ReviewSources";
 import BuildStrip from "./designReview/BuildStrip";
 import useDesignReviewController from "./designReview/useDesignReviewController";
+import { REVIEW_COPY } from "./designReview/designReview.constants";
 import {
   resolveSourceReviewState,
   withReviewHeaderStatus,
@@ -275,6 +278,29 @@ export default function EnvironmentWorkspace() {
     queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
     queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
   }, [queryClient, envId]);
+  const approvedSourceStateRef = useRef(approvedSourceReview?.state);
+  useEffect(() => {
+    const nextState = approvedSourceReview?.state;
+    const prevState = approvedSourceStateRef.current;
+    approvedSourceStateRef.current = nextState;
+    if (
+      approvedSources &&
+      prevState &&
+      nextState &&
+      nextState !== prevState &&
+      (prevState === "accepting" ||
+        ["accepted", "cancelled", "expired"].includes(nextState))
+    ) {
+      refreshAfterSourceSettle();
+      queryClient.invalidateQueries({ queryKey: designReviewKey(envId) });
+    }
+  }, [
+    approvedSources,
+    approvedSourceReview?.state,
+    refreshAfterSourceSettle,
+    queryClient,
+    envId,
+  ]);
   const designReviewVisible =
     Boolean(env) &&
     !metadata.customization &&
@@ -291,6 +317,8 @@ export default function EnvironmentWorkspace() {
   const designReview = useDesignReviewController({
     envId,
     sources: designReviewSources,
+    jobSourceReview: metadata.source_review,
+    jobStage,
     enabled: designReviewVisible,
     onSourceSettled: refreshAfterSourceSettle,
   });
@@ -306,9 +334,10 @@ export default function EnvironmentWorkspace() {
     if (
       standaloneReviewActive &&
       prevState &&
-      ["reading", "accepting"].includes(prevState) &&
       nextState &&
-      nextState !== prevState
+      nextState !== prevState &&
+      (["reading", "accepting"].includes(prevState) ||
+        ["cancelled", "expired"].includes(nextState))
     ) {
       refreshAfterSourceSettle();
     }
@@ -1071,49 +1100,32 @@ export default function EnvironmentWorkspace() {
           env={
             standaloneSourceState
               ? withReviewHeaderStatus(buildingEnv, standaloneSourceState)
-              : addingSources
+              : awaiting
                 ? {
                     ...buildingEnv,
-                    status:
-                      approvedSourceReview?.state === "accepted"
-                        ? ENV_STATUS.BUILDING
-                        : ENV_STATUS.ADDING_SOURCES,
-                    awaitingApproval: false,
-                    buildingLabel:
-                      approvedSourceReview?.state === "accepted"
-                        ? WORKSPACE_COPY.buildingLabel
-                        : WORKSPACE_COPY.addingSourcesLabel,
-                    buildingTooltip:
-                      approvedSourceReview?.state === "accepted"
-                        ? WORKSPACE_COPY.buildingTooltip
-                        : WORKSPACE_COPY.addingSourcesTooltip,
+                    buildingLabel: "Awaiting approval",
+                    buildingTooltip: "Review and approve to continue.",
+                    awaitingApproval: true,
                   }
-                : awaiting
+                : reviewStage &&
+                    !reviewId &&
+                    (buildingEnv.status === ENV_STATUS.AWAITING_APPROVAL ||
+                      buildingEnv.awaitingApproval)
                   ? {
                       ...buildingEnv,
-                      buildingLabel: "Awaiting approval",
-                      buildingTooltip: "Review and approve to continue.",
-                      awaitingApproval: true,
+                      status: ENV_STATUS.BUILDING,
+                      awaitingApproval: false,
+                      buildingLabel: WORKSPACE_COPY.buildingLabel,
+                      buildingTooltip: WORKSPACE_COPY.buildingTooltip,
                     }
-                  : reviewStage &&
-                      !reviewId &&
-                      (buildingEnv.status === ENV_STATUS.AWAITING_APPROVAL ||
-                        buildingEnv.awaitingApproval)
+                  : // The pill says Designing only when the backend says so; until then it reads Building.
+                    designState === DESIGN_STATE.DESIGNING
                     ? {
                         ...buildingEnv,
-                        status: ENV_STATUS.BUILDING,
-                        awaitingApproval: false,
-                        buildingLabel: WORKSPACE_COPY.buildingLabel,
-                        buildingTooltip: WORKSPACE_COPY.buildingTooltip,
+                        buildingLabel: STATUS_META.designing.label,
+                        buildingTooltip: WORKSPACE_COPY.designingTooltip,
                       }
-                    : // The pill says Designing only when the backend says so; until then it reads Building.
-                      designState === DESIGN_STATE.DESIGNING
-                      ? {
-                          ...buildingEnv,
-                          buildingLabel: STATUS_META.designing.label,
-                          buildingTooltip: WORKSPACE_COPY.designingTooltip,
-                        }
-                      : buildingEnv
+                    : buildingEnv
           }
           envState={envState}
           canRun={false}
@@ -1170,7 +1182,12 @@ export default function EnvironmentWorkspace() {
                       : "Approve sources and start build"
                   }
                   onApprovalStateChange={onStandalonePanelState}
+                  serverApplying={Boolean(
+                    metadata.source_review?.applying ||
+                      jobStage === APPLYING_SOURCES_STAGE,
+                  )}
                   onAccepted={() => jobQuery.refetch()}
+                  onCancelled={refreshAfterSourceSettle}
                   onDismiss={() =>
                     navigate(paths.dashboard.simulate.environments.root)
                   }
@@ -1329,12 +1346,25 @@ export default function EnvironmentWorkspace() {
   // everywhere the moment it lands, not only in the Settings field.
   const backedName = evalDetailQuery.data?.overview?.name;
   const renamed = Boolean(env && backed && backedName);
+  const addingApprovedSources =
+    addingSources && approvedSourceReview?.state !== "accepted";
   const displayEnv =
-    renamed || composition || designJob
+    renamed || composition || designJob || addingSources
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          ...(addingSources
+            ? {
+                status: addingApprovedSources
+                  ? ENV_STATUS.ADDING_SOURCES
+                  : ENV_STATUS.BUILDING,
+                awaitingApproval: false,
+                statusTooltip: addingApprovedSources
+                  ? WORKSPACE_COPY.addingSourcesTooltip
+                  : WORKSPACE_COPY.buildingTooltip,
+              }
+            : {}),
           // Built by the builder from a design: it has no agent of its own.
           // Its suite, once built, is what an agent is fitted and adapted to.
           ...(designJob && !designBuilds
@@ -1509,6 +1539,9 @@ export default function EnvironmentWorkspace() {
         }
         runBlockedReason={runReason(
           (designJob && WORKSPACE_COPY.designTooltip) ||
+            (addingApprovedSources && WORKSPACE_COPY.addingSourcesTooltip) ||
+            (displayEnv?.status === ENV_STATUS.READING &&
+              WORKSPACE_COPY.readingTooltip) ||
             (building && WORKSPACE_COPY.buildingTooltip) ||
             (buildNeedsInput && WORKSPACE_COPY.needsInputTooltip) ||
             (buildFailed && WORKSPACE_COPY.failedTooltip) ||
@@ -1562,7 +1595,7 @@ export default function EnvironmentWorkspace() {
             reviewId={reviewId}
             items={reviewSources}
             canEdit={canEdit}
-            waiting
+            waiting={designReviewStatus !== "approved"}
             listOnly
           />
         </Box>
@@ -1666,7 +1699,11 @@ export default function EnvironmentWorkspace() {
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
                       ? CONSOLE_COPY.stopped
-                      : BUILD_QUESTION_COPY.composerBuildFrozen
+                      : addingApprovedSources
+                        ? REVIEW_COPY.chatByState.addingSources
+                        : displayEnv?.status === ENV_STATUS.READING
+                          ? WORKSPACE_COPY.readingTooltip
+                          : BUILD_QUESTION_COPY.composerBuildFrozen
                     : chat.frozenReason
                 }
                 preComposer={
@@ -1686,7 +1723,11 @@ export default function EnvironmentWorkspace() {
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
                       ? CONSOLE_COPY.stopped
-                      : CONSOLE_COPY.emptyBuilding
+                      : addingApprovedSources
+                        ? REVIEW_COPY.chatByState.addingSources
+                        : displayEnv?.status === ENV_STATUS.READING
+                          ? WORKSPACE_COPY.readingTooltip
+                          : CONSOLE_COPY.emptyBuilding
                     : undefined
                 }
                 answerWithOptions={chat.answerWithOptions}

@@ -7,8 +7,13 @@ from typing import Literal
 
 # The list's status-pill states; the pipeline's finer stage travels alongside as ``stage``.
 STATUS_READING = "reading"
+STATUS_READING_SOURCES = "reading_sources"
+STATUS_APPLYING_SOURCES = "applying_sources"
+STATUS_SOURCE_FAILED = "source_failed"
+STATUS_NEEDS_REVIEW = "needs_review"
 # Fine-grained stages when an open source review gates approval.
-STAGE_READING_SOURCES = "reading_sources"
+STAGE_READING_SOURCES = STATUS_READING_SOURCES
+STAGE_APPLYING_SOURCES = STATUS_APPLYING_SOURCES
 STAGE_SOURCE_READ_FAILED = "source_read_failed"
 STAGE_SOURCE_NEEDS_REPAIR = "source_needs_repair"
 # A design waits for a person: the design review's, or an adaptation's in review, until it is approved.

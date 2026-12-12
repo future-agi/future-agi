@@ -1,4 +1,10 @@
-import { ENV_STATUS, READING_SOURCES_STAGE, SOURCE_NEEDS_REPAIR_STAGE, SOURCE_READ_FAILED_STAGE } from "../../myEnvironments.constants";
+import {
+  APPLYING_SOURCES_STAGE,
+  ENV_STATUS,
+  READING_SOURCES_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+} from "../../myEnvironments.constants";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import {
   checkableRuleIds,
@@ -89,6 +95,10 @@ export const isFailureDiagnostic = (diagnostic) =>
   Boolean(diagnostic?.code) &&
   !REPAIRABLE_DIAGNOSTIC_CODES.has(diagnostic.code);
 
+const isRepairableDiagnostic = (diagnostic) =>
+  diagnostic?.severity === "blocking" &&
+  REPAIRABLE_DIAGNOSTIC_CODES.has(diagnostic?.code);
+
 export const failureDiagnosticKey = (diagnostic) =>
   `${diagnostic?.code || ""}\0${diagnostic?.span?.source_id || ""}\0${sourceDiagnosticMessage(diagnostic)}`;
 
@@ -96,6 +106,8 @@ const SOURCE_STATUS = {
   reading: "reading",
   accepting: "adding",
   accepted: "added",
+  cancelled: "cancelled",
+  expired: "expired",
 };
 
 function itemSourceId(item) {
@@ -131,18 +143,24 @@ export const sourcesFailed = (review) => {
   return !review.draft_digest && !hasRepairable;
 };
 
-export const canRetrySources = (review) =>
-  nothingPrepared(review) || sourcesFailed(review);
+export const canRetrySources = (review) => sourcesFailed(review);
 
 export function sourceRows(items = [], review, loadFailed = false) {
   const state = review?.state;
   const sources = review?.preview?.sources || [];
-  const failures = (review?.preview?.diagnostics || []).filter(
-    isFailureDiagnostic,
+  const diagnostics = review?.preview?.diagnostics || [];
+  const failures = diagnostics.filter(isFailureDiagnostic);
+  const repairs = diagnostics.filter(isRepairableDiagnostic);
+  const repairChoiceIds = new Set(
+    (review?.preview?.destination_schema?.repair_choices || [])
+      .map((choice) => choice?.source_id)
+      .filter(Boolean),
   );
   const general = failures.find((one) => !one.span?.source_id) || null;
   const reviewFailed = sourcesFailed(review);
-  return items.map((item) => {
+  const matchedFailures = new Set();
+
+  const preliminary = items.map((item) => {
     const found = sources.filter((source) => readFrom(item, source));
     const expectedId = itemSourceId(item);
     const own =
@@ -151,21 +169,60 @@ export function sourceRows(items = [], review, loadFailed = false) {
           (expectedId && one.span?.source_id === expectedId) ||
           found.some((source) => source.pin?.source_id === one.span?.source_id),
       ) || null;
+    if (own) matchedFailures.add(own);
+    return { item, found, expectedId, own };
+  });
+
+  const unmatchedFailures = failures.filter(
+    (one) => one.span?.source_id && !matchedFailures.has(one),
+  );
+  const missingCount = preliminary.filter(
+    (entry) => !entry.found.length && !entry.own,
+  ).length;
+  const hasGlobalSchemaAmbiguity = repairs.some(
+    (one) => one.code === "source_schema_ambiguous" && !one.span?.source_id,
+  );
+
+  return preliminary.map(({ item, found, expectedId, own }) => {
     const fallbackFailure =
       !found.length && reviewFailed
         ? general ||
-          (failures.length === 1 && items.length === 1 ? failures[0] : null) ||
+          (unmatchedFailures.length === 1 && missingCount === 1
+            ? unmatchedFailures[0]
+            : null) ||
           (!failures.length
-            ? { code: "source_processor_unavailable", severity: "blocking", span: {} }
+            ? {
+                code: "source_processor_unavailable",
+                severity: "blocking",
+                span: {},
+              }
             : null)
         : null;
-    const failure =
-      state === "needs_repair" ? own || fallbackFailure : null;
+    const failure = state === "needs_repair" ? own || fallbackFailure : null;
+    const needsRepair =
+      state === "needs_repair" &&
+      !failure &&
+      (repairs.some(
+        (one) =>
+          (expectedId && one.span?.source_id === expectedId) ||
+          found.some((source) => source.pin?.source_id === one.span?.source_id),
+      ) ||
+        found.some((source) => repairChoiceIds.has(source.pin?.source_id)) ||
+        (hasGlobalSchemaAmbiguity &&
+          (item.purpose === "seed_records" ||
+            found.some((source) => source.pin?.role === "seed_records"))));
     const status = !review
       ? loadFailed
         ? "unavailable"
         : "reading"
-      : SOURCE_STATUS[state] || (failure ? "failed" : "read");
+      : SOURCE_STATUS[state] ||
+        (failure
+          ? "failed"
+          : needsRepair
+            ? "needs_review"
+            : state === "needs_repair" && !found.length
+              ? "not_read"
+              : "read");
     return {
       ...item,
       purpose: item.purpose || found[0]?.pin?.role || null,
@@ -177,12 +234,65 @@ export function sourceRows(items = [], review, loadFailed = false) {
   });
 }
 
-export function approveBlockedBy({ sourceReview, acceptable, loadFailed }) {
+export const isApplyingSourceReview = (
+  sourceReview,
+  { jobSourceReview = null, jobStage = null } = {},
+) => {
+  if (sourceReview) {
+    if (sourceReview.state !== "reading") return false;
+    return Boolean(
+      sourceReview.applying ||
+        sourceReview.draft_digest ||
+        sourceReview.preview?.sources?.length > 0,
+    );
+  }
+  return Boolean(
+    jobSourceReview?.applying || jobStage === APPLYING_SOURCES_STAGE,
+  );
+};
+
+export function approveBlockedBy({
+  sourceReview,
+  acceptable,
+  loadFailed,
+  applying = false,
+  mutating = false,
+  jobSourceReview = null,
+  jobStage = null,
+}) {
   if (!sourceReview && loadFailed) return "sourcesUnavailable";
-  if (!sourceReview || sourceReview.state === "reading")
+  if (
+    sourceReview?.state === "accepting" ||
+    (!sourceReview && jobSourceReview?.state === "accepting")
+  ) {
+    return "addingSources";
+  }
+  if (
+    applying ||
+    isApplyingSourceReview(sourceReview, { jobSourceReview, jobStage })
+  ) {
+    return "applyingSources";
+  }
+  if (mutating) return "readingSources";
+  if (!sourceReview) {
+    if (jobSourceReview?.failed || jobStage === SOURCE_READ_FAILED_STAGE)
+      return "sourceFailed";
+    if (
+      jobSourceReview?.state === "needs_repair" ||
+      jobStage === SOURCE_NEEDS_REPAIR_STAGE
+    )
+      return "sourceChoices";
+    if (jobSourceReview?.state === "cancelled") return "sourceCancelled";
+    if (jobSourceReview?.state === "expired") return "sourceExpired";
+    if (jobSourceReview?.state === "ready") return "loadingSources";
     return "readingSources";
-  if (sourceReview.state === "accepting") return "addingSources";
+  }
+  if (sourceReview.state === "reading") return "readingSources";
+  if (sourceReview.state === "cancelled") return "sourceCancelled";
+  if (sourceReview.state === "expired") return "sourceExpired";
   if (sourcesFailed(sourceReview)) return "sourceFailed";
+  if (sourceReview.state === "ready" && acceptable == null)
+    return "loadingSources";
   if (!acceptable?.ready || !acceptable?.body) return "sourceChoices";
   return null;
 }
@@ -207,6 +317,10 @@ export function resolveDesignReviewState({
   sources = null,
   sourceReview = null,
   sourceLoadFailed = false,
+  applyingSources = false,
+  mutatingSources = false,
+  jobSourceReview = null,
+  jobStage = null,
   acceptable = null,
   parked = false,
   editingOpen = false,
@@ -219,6 +333,10 @@ export function resolveDesignReviewState({
         sourceReview,
         acceptable,
         loadFailed: sourceLoadFailed,
+        applying: applyingSources,
+        mutating: mutatingSources,
+        jobSourceReview,
+        jobStage,
       })
     : null;
   const hasPolicy = hasSources
@@ -234,17 +352,25 @@ export function resolveDesignReviewState({
 
   const sourceSummaryState = !hasSources
     ? null
-    : sourcesBlock === "readingSources"
-      ? "reading"
-      : sourcesBlock === "sourceFailed"
-        ? "failed"
-        : sourcesBlock === "sourcesUnavailable"
-          ? "unavailable"
-          : sourcesBlock === "sourceChoices"
-            ? "choices"
-            : sourcesBlock === "addingSources"
-              ? "adding"
-              : "ready";
+    : sourcesBlock === "applyingSources"
+      ? "applying"
+      : sourcesBlock === "readingSources"
+        ? "reading"
+        : sourcesBlock === "loadingSources"
+          ? "loading"
+          : sourcesBlock === "sourceFailed"
+            ? "failed"
+            : sourcesBlock === "sourcesUnavailable"
+              ? "unavailable"
+              : sourcesBlock === "sourceChoices"
+                ? "choices"
+                : sourcesBlock === "addingSources"
+                  ? "adding"
+                  : sourcesBlock === "sourceCancelled"
+                    ? "cancelled"
+                    : sourcesBlock === "sourceExpired"
+                      ? "expired"
+                      : "ready";
   const sourceSummary = hasSources
     ? {
         state: sourceSummaryState,
@@ -254,7 +380,43 @@ export function resolveDesignReviewState({
     : null;
 
   if (reviewLoading) {
-    const readingSources = hasSources && sourcesBlock === "readingSources";
+    const loadingStateByBlock = {
+      applyingSources: {
+        headerStatus: ENV_STATUS.APPLYING_SOURCES,
+        headerLabel: WORKSPACE_COPY.applyingSourcesLabel,
+        headerTooltip: WORKSPACE_COPY.applyingSourcesTooltip,
+        chatBlockedMessage: REVIEW_COPY.chatByState.applyingSources,
+        runBlockedReason: REVIEW_COPY.runBlockedByState.applyingSources,
+      },
+      readingSources: {
+        headerStatus: ENV_STATUS.READING_SOURCES,
+        headerLabel: WORKSPACE_COPY.readingSourcesLabel,
+        headerTooltip: WORKSPACE_COPY.readingSourcesTooltip,
+        chatBlockedMessage: REVIEW_COPY.chatByState.readingSources,
+        runBlockedReason: REVIEW_COPY.runBlockedByState.readingSources,
+      },
+      sourceFailed: {
+        headerStatus: ENV_STATUS.SOURCE_FAILED,
+        headerLabel: WORKSPACE_COPY.sourceFailedLabel,
+        headerTooltip: WORKSPACE_COPY.sourceFailedTooltip,
+        chatBlockedMessage: REVIEW_COPY.chatByState.sourceFailed,
+        runBlockedReason: REVIEW_COPY.runBlockedByState.sourceFailed,
+      },
+      sourceChoices: {
+        headerStatus: ENV_STATUS.NEEDS_REVIEW,
+        headerLabel: WORKSPACE_COPY.needsReviewLabel,
+        headerTooltip: WORKSPACE_COPY.needsReviewTooltip,
+        chatBlockedMessage: REVIEW_COPY.chatByState.sourceChoices,
+        runBlockedReason: REVIEW_COPY.runBlockedByState.sourceChoices,
+      },
+    };
+    const picked = (hasSources && loadingStateByBlock[sourcesBlock]) || {
+      headerStatus: ENV_STATUS.READING,
+      headerLabel: REVIEW_COPY.headerLabels.loading,
+      headerTooltip: REVIEW_COPY.chatByState.loading,
+      chatBlockedMessage: REVIEW_COPY.chatByState.loading,
+      runBlockedReason: REVIEW_COPY.runBlockedByState.loading,
+    };
     return {
       waiting: false,
       retryAccept: false,
@@ -265,21 +427,7 @@ export function resolveDesignReviewState({
       canApprove: false,
       approveDisabled: true,
       approveTip: "",
-      headerStatus: readingSources
-        ? ENV_STATUS.READING_SOURCES
-        : ENV_STATUS.READING,
-      headerLabel: readingSources
-        ? WORKSPACE_COPY.readingSourcesLabel
-        : REVIEW_COPY.headerLabels.loading,
-      headerTooltip: readingSources
-        ? WORKSPACE_COPY.readingSourcesTooltip
-        : REVIEW_COPY.chatByState.loading,
-      chatBlockedMessage: readingSources
-        ? REVIEW_COPY.chatByState.readingSources
-        : REVIEW_COPY.chatByState.loading,
-      runBlockedReason: readingSources
-        ? REVIEW_COPY.runBlockedByState.readingSources
-        : REVIEW_COPY.runBlockedByState.loading,
+      ...picked,
     };
   }
 
@@ -334,10 +482,10 @@ export function resolveDesignReviewState({
     ? REVIEW_COPY.agentChanged
     : emptyWorld
       ? REVIEW_COPY.emptyWorldTip
-      : editingOpen
-        ? REVIEW_COPY.finishEditing
-        : sourcesBlock
-          ? REVIEW_COPY.approveBlocked[sourcesBlock]
+      : sourcesBlock
+        ? REVIEW_COPY.approveBlocked[sourcesBlock]
+        : editingOpen
+          ? REVIEW_COPY.finishEditing
           : "";
 
   let headerStatus = ENV_STATUS.AWAITING_APPROVAL;
@@ -358,6 +506,7 @@ export function resolveDesignReviewState({
     runBlockedReason = REVIEW_COPY.runBlockedByState.approved;
   } else if (review.status === REVIEW_STATUS.DISCARDED) {
     headerStatus = ENV_STATUS.CANCELLED;
+    headerLabel = REVIEW_COPY.headerLabels.cancelled;
     headerTooltip = REVIEW_COPY.discarded;
     chatBlockedMessage = REVIEW_COPY.chatByState.discarded;
     runBlockedReason = REVIEW_COPY.runBlockedByState.discarded;
@@ -382,6 +531,11 @@ export function resolveDesignReviewState({
     headerTooltip = REVIEW_COPY.emptyWorldTip;
     chatBlockedMessage = REVIEW_COPY.chatByState.emptyWorld;
     runBlockedReason = REVIEW_COPY.runBlockedByState.emptyWorld;
+  } else if (sourcesBlock === "applyingSources") {
+    headerStatus = ENV_STATUS.APPLYING_SOURCES;
+    headerTooltip = WORKSPACE_COPY.applyingSourcesTooltip;
+    chatBlockedMessage = REVIEW_COPY.chatByState.applyingSources;
+    runBlockedReason = REVIEW_COPY.runBlockedByState.applyingSources;
   } else if (sourcesBlock === "readingSources") {
     headerStatus = ENV_STATUS.READING_SOURCES;
     headerTooltip = WORKSPACE_COPY.readingSourcesTooltip;
@@ -402,6 +556,23 @@ export function resolveDesignReviewState({
     headerTooltip = REVIEW_COPY.approveBlocked.sourcesUnavailable;
     chatBlockedMessage = REVIEW_COPY.chatByState.sourcesUnavailable;
     runBlockedReason = REVIEW_COPY.runBlockedByState.sourcesUnavailable;
+  } else if (sourcesBlock === "loadingSources") {
+    headerStatus = ENV_STATUS.READING;
+    headerLabel = REVIEW_COPY.headerLabels.loadingSources;
+    headerTooltip = REVIEW_COPY.chatByState.loadingSources;
+    chatBlockedMessage = REVIEW_COPY.chatByState.loadingSources;
+    runBlockedReason = REVIEW_COPY.runBlockedByState.loadingSources;
+  } else if (sourcesBlock === "sourceCancelled") {
+    headerStatus = ENV_STATUS.CANCELLED;
+    headerLabel = REVIEW_COPY.headerLabels.cancelled;
+    headerTooltip = REVIEW_COPY.chatByState.sourceCancelled;
+    chatBlockedMessage = REVIEW_COPY.chatByState.sourceCancelled;
+    runBlockedReason = REVIEW_COPY.runBlockedByState.sourceCancelled;
+  } else if (sourcesBlock === "sourceExpired") {
+    headerStatus = ENV_STATUS.EXPIRED;
+    headerTooltip = REVIEW_COPY.chatByState.sourceExpired;
+    chatBlockedMessage = REVIEW_COPY.chatByState.sourceExpired;
+    runBlockedReason = REVIEW_COPY.runBlockedByState.sourceExpired;
   } else if (sourcesBlock === "sourceChoices") {
     headerStatus = ENV_STATUS.NEEDS_REVIEW;
     headerTooltip = WORKSPACE_COPY.needsReviewTooltip;
@@ -457,6 +628,49 @@ export function resolveSourceReviewState({
       runBlockedReason: REVIEW_COPY.runBlockedByState.sourceFailed,
     };
   }
+  if (panelState?.cancelling) {
+    return {
+      canApprove: false,
+      headerStatus: ENV_STATUS.CANCELLING,
+      headerTooltip: WORKSPACE_COPY.cancellingTooltip,
+      chatEmptyMessage: chat.cancelling.empty,
+      chatFrozenReason: chat.cancelling.frozen,
+      runBlockedReason: WORKSPACE_COPY.cancellingTooltip,
+    };
+  }
+  if (state === "accepting" || panelState?.accepting) {
+    return {
+      canApprove: false,
+      headerStatus: ENV_STATUS.ADDING_SOURCES,
+      headerTooltip: WORKSPACE_COPY.addingSourcesTooltip,
+      chatEmptyMessage: chat.adding.empty,
+      chatFrozenReason: chat.adding.frozen,
+      runBlockedReason: REVIEW_COPY.runBlockedByState.addingSources,
+    };
+  }
+  if (state === "accepted") {
+    return {
+      canApprove: false,
+      headerStatus: ENV_STATUS.BUILDING,
+      headerTooltip: WORKSPACE_COPY.buildingTooltip,
+      chatEmptyMessage: chat.accepted.empty,
+      chatFrozenReason: chat.accepted.frozen,
+      runBlockedReason: REVIEW_COPY.runBlockedByState.approved,
+    };
+  }
+  if (
+    panelState?.applying ||
+    isApplyingSourceReview(sourceReview, { jobSourceReview, jobStage })
+  ) {
+    return {
+      canApprove: false,
+      headerStatus: ENV_STATUS.APPLYING_SOURCES,
+      headerTooltip: WORKSPACE_COPY.applyingSourcesTooltip,
+      chatEmptyMessage: chat.applying.empty,
+      chatFrozenReason: chat.applying.frozen,
+      runBlockedReason: REVIEW_COPY.runBlockedByState.applyingSources,
+    };
+  }
   if (
     state === "reading" ||
     (!sourceReview && jobStage === READING_SOURCES_STAGE)
@@ -468,16 +682,6 @@ export function resolveSourceReviewState({
       chatEmptyMessage: chat.reading.empty,
       chatFrozenReason: chat.reading.frozen,
       runBlockedReason: REVIEW_COPY.runBlockedByState.readingSources,
-    };
-  }
-  if (state === "accepting" || panelState?.accepting) {
-    return {
-      canApprove: false,
-      headerStatus: ENV_STATUS.ADDING_SOURCES,
-      headerTooltip: WORKSPACE_COPY.addingSourcesTooltip,
-      chatEmptyMessage: chat.adding.empty,
-      chatFrozenReason: chat.adding.frozen,
-      runBlockedReason: REVIEW_COPY.runBlockedByState.addingSources,
     };
   }
   if (
@@ -511,6 +715,7 @@ export function resolveSourceReviewState({
     return {
       canApprove: false,
       headerStatus: ENV_STATUS.CANCELLED,
+      headerLabel: REVIEW_COPY.headerLabels.cancelled,
       headerTooltip: chat.cancelled.empty,
       chatEmptyMessage: chat.cancelled.empty,
       chatFrozenReason: chat.cancelled.frozen,
@@ -520,7 +725,7 @@ export function resolveSourceReviewState({
   if (state === "expired") {
     return {
       canApprove: false,
-      headerStatus: ENV_STATUS.NEEDS_CHANGES,
+      headerStatus: ENV_STATUS.EXPIRED,
       headerTooltip: chat.expired.empty,
       chatEmptyMessage: chat.expired.empty,
       chatFrozenReason: chat.expired.frozen,
@@ -528,6 +733,17 @@ export function resolveSourceReviewState({
     };
   }
   if (state === "ready") {
+    if (!sourceReview && panelState == null) {
+      return {
+        canApprove: false,
+        headerStatus: ENV_STATUS.READING,
+        headerLabel: REVIEW_COPY.headerLabels.loadingSources,
+        headerTooltip: chat.loading.empty,
+        chatEmptyMessage: chat.loading.empty,
+        chatFrozenReason: chat.loading.frozen,
+        runBlockedReason: REVIEW_COPY.runBlockedByState.loadingSources,
+      };
+    }
     const readyToApprove =
       panelState != null
         ? Boolean(panelState.canAccept) &&

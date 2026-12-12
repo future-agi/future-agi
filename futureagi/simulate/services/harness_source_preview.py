@@ -7,9 +7,14 @@ from pathlib import PurePath
 from typing import Any
 
 from simulate.constants.harness_environment import (
+    STAGE_APPLYING_SOURCES,
     STAGE_READING_SOURCES,
     STAGE_SOURCE_NEEDS_REPAIR,
     STAGE_SOURCE_READ_FAILED,
+    STATUS_APPLYING_SOURCES,
+    STATUS_NEEDS_REVIEW,
+    STATUS_READING_SOURCES,
+    STATUS_SOURCE_FAILED,
 )
 
 STATEMENT_PREVIEW_LIMIT = 2000
@@ -277,12 +282,46 @@ def is_failed_source_review(
     return not draft_digest
 
 
+def is_applying_source_review(
+    state: str | None, preview: dict[str, Any] | None, draft_digest: str | None
+) -> bool:
+    """Whether a reading source review is applying user changes (reprepare) rather than initial read."""
+    if state != "reading":
+        return False
+    if draft_digest:
+        return True
+    return isinstance(preview, dict) and bool(preview.get("sources"))
+
+
+def source_review_status(
+    state: str | None, preview: dict[str, Any] | None, draft_digest: str | None
+) -> str | None:
+    """The first-class environment status when an open source review blocks approval."""
+    if state == "reading":
+        return (
+            STATUS_APPLYING_SOURCES
+            if is_applying_source_review(state, preview, draft_digest)
+            else STATUS_READING_SOURCES
+        )
+    if state == "needs_repair":
+        return (
+            STATUS_SOURCE_FAILED
+            if is_failed_source_review(state, preview, draft_digest)
+            else STATUS_NEEDS_REVIEW
+        )
+    return None
+
+
 def source_review_stage(
     state: str | None, preview: dict[str, Any] | None, draft_digest: str | None
 ) -> str | None:
     """The fine-grained environment stage when an open source review blocks approval."""
     if state == "reading":
-        return STAGE_READING_SOURCES
+        return (
+            STAGE_APPLYING_SOURCES
+            if is_applying_source_review(state, preview, draft_digest)
+            else STAGE_READING_SOURCES
+        )
     if state == "needs_repair":
         return (
             STAGE_SOURCE_READ_FAILED
