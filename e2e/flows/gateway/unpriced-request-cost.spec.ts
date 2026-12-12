@@ -20,9 +20,10 @@ const REQUEST_ID_HEADER = 'x-agentcc-request-id';
 // The gateway posts each request log to the backend webhook; the poll absorbs its flush interval.
 const LOG_VISIBLE = POLL.ASYNC_JOB;
 const UI_READY = 60_000;
-// frontend/src/sections/gateway/utils/formatters.js EMPTY / NO_PRICE.
+// frontend/src/sections/gateway/utils/formatters.js EMPTY / NO_PRICE and logs/logCost.js NO_CHARGE.
 const EMPTY_COST = '\u2014';
 const NO_PRICE = 'No price found';
+const NO_CHARGE = 'No charge computed';
 // Catalogue-priced control, served by the managed mock like every org-listed model.
 const PRICED_MODEL = 'gpt-4o-mini';
 
@@ -200,7 +201,11 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
       expect(pricedText()).not.toBe('$0.00');
       await expect(costCell(unpricedModel)).toHaveText(EMPTY_COST);
       await expect(costCell(unpricedModel).locator(`[title="${NO_PRICE}"]`)).toHaveCount(1);
-      await expect(costCell(freeModel)).toHaveText('$0.00');
+      // Zero-rate org custom pricing leaves cost_source null (finalize.go:222-227);
+      // logCost.js renders that as EMPTY_COST titled NO_CHARGE ("No charge computed"), not NO_PRICE.
+      await expect(costCell(freeModel)).toHaveText(EMPTY_COST);
+      await expect(costCell(freeModel).locator(`[title="${NO_CHARGE}"]`)).toHaveCount(1);
+      await expect(costCell(freeModel).locator(`[title="${NO_PRICE}"]`)).toHaveCount(0);
       await expect(costCell(PRICED_MODEL)).toHaveText(pricedText());
       await expect(page.locator('.ag-center-cols-container [col-id="builtin:cost"]').locator(`[title="${NO_PRICE}"]`)).toHaveCount(1);
     }, { timeout: UI_READY });
@@ -235,7 +240,10 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
 
     await test.step('backend check 5: drawer Cost for the free request', async () => {
       await openDrawer(freeModel);
-      await expect(drawerCost(page)).toHaveText('Cost$0.00');
+      const cost = drawerCost(page);
+      await expect(cost).toContainText(EMPTY_COST);
+      await expect(cost.getByText(NO_CHARGE, { exact: true })).toBeVisible();
+      await expect(cost.getByText(NO_PRICE, { exact: true })).toHaveCount(0);
       await closeDrawer();
     }, { timeout: UI_READY });
 
