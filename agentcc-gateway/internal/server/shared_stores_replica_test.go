@@ -597,9 +597,16 @@ func TestSharedStores_BootDuringRedisOutageFailsClosedAndStaysReadyWithRedisDegr
 
 	srv, _ := newSharedStoreReplica(t, "http://127.0.0.1:1", resilient, "agentcc:outage-test:")
 
+	// Right after boot /readyz answers 503 while the delegated nonce epoch warms
+	// up, Redis or not; that 503 still wins over the Redis report.
+	if w := doReplicaHTTP(srv, http.MethodGet, "/readyz", "", nil, nil); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "delegated nonce epoch warming") {
+		t.Fatalf("/readyz while warming during a Redis outage = %d %s, want 503 delegated nonce epoch warming", w.Code, w.Body.String())
+	}
+	srv.delegated = auth.NewEnvelopeVerifier(srv.cfg.Admin.Token, time.Now().Add(-time.Minute))
+
 	// /readyz is the readiness probe for every replica, and they all share this
-	// Redis: an outage must not take the pods out of service. It stays 200 and
-	// reports Redis as degraded while the circuit breaker is open.
+	// Redis: an outage must not take the pods out of service. Once warm it
+	// stays 200 and reports Redis as degraded while the circuit breaker is open.
 	wReady := doReplicaHTTP(srv, http.MethodGet, "/readyz", "", nil, nil)
 	var ready struct {
 		Status string `json:"status"`
