@@ -65,6 +65,10 @@ def workspace_scope_is_empty() -> bool:
     fn = getattr(_wc, "workspace_scope_is_empty", None)
     if callable(fn):
         return bool(fn())
+    no_ws = getattr(_wc, "no_workspace_access_bound", None)
+    cur_fn = getattr(_wc, "get_current_workspace", None)
+    if callable(no_ws) and callable(cur_fn):
+        return bool(no_ws()) and cur_fn() is None
     req = getattr(_wc, "_workspace_scope_required", None)
     cur = getattr(_wc, "_current_workspace", None)
     if req is not None and cur is not None:

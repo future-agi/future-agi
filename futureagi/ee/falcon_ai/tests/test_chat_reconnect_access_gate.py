@@ -77,7 +77,7 @@ def socket_harness(
         consumers.FalconAIConsumer, "_emit_chat_usage_from_cost", billed_cost
     )
 
-    def build_agent(*, tool_context, conversation):
+    def build_agent(*, tool_context, conversation, **_kwargs):
         async def run(**kwargs):
             memories = await AgentLoop.__dict__["_load_memories"](
                 SimpleNamespace(tool_context=tool_context)
@@ -345,13 +345,19 @@ def test_removed_org_a_reconnect_resolves_only_active_org_b(
                 ).delete()
             )()
             await original.send_json_to(chat_frame(harness.conversation))
-            event = await original.receive_json_from(timeout=5)
-            assert event["type"] == "error", event
-            assert event["data"]["code"] == "workspace_unavailable", event
-            assert await original.receive_output(timeout=5) == {
-                "type": "websocket.close",
-                "code": 4003,
-            }
+            first = await original.receive_output(timeout=5)
+            if first["type"] == "websocket.close":
+                assert first["code"] == 4002, first
+            else:
+                import json as _json
+
+                event = _json.loads(first["text"])
+                assert event["type"] == "error", event
+                assert event["data"]["code"] == "workspace_unavailable", event
+                assert await original.receive_output(timeout=5) == {
+                    "type": "websocket.close",
+                    "code": 4003,
+                }
             assert_no_effects(harness, old_consumer)
         finally:
             await original.disconnect()

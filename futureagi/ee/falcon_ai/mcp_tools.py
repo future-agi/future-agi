@@ -129,6 +129,28 @@ class MCPToolWrapper(BaseTool):
             return {"type": "object", "properties": {}}
         return schema
 
+    def _check_attempt(self, context: ToolContext) -> None:
+        """Recheck connector/workspace/background authorization before each attempt."""
+        from ee.falcon_ai._compat import background_tool_denial
+        from ee.falcon_ai.mcp_proxy import AttemptRefused
+
+        refusal = ToolResult.background_refusal(context)
+        if refusal is not None:
+            raise AttemptRefused(refusal.content)
+        denial = background_tool_denial(self, context)
+        if denial is not None:
+            raise AttemptRefused(denial.content)
+        guard = getattr(context, "background_analysis", None)
+        if guard is not None:
+            guard.check()
+        connector = connector_for_execution(
+            self._connector.pk, self._remote_tool_name, context
+        )
+        if connector is None:
+            raise AttemptRefused(
+                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
+            )
+
     def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
         """Execute by calling the MCP server synchronously (fallback)."""
         from ee.falcon_ai._compat import background_tool_denial
@@ -176,14 +198,22 @@ class MCPToolWrapper(BaseTool):
         )
         if connector is None:
             return ToolResult.permission_denied(
-                "Connector is not available in this workspace."
+                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
             )
 
         proxy = MCPConnectorProxy()
         guard = getattr(context, "background_analysis", None)
         if guard is not None:
             proxy.background_analysis = guard
-        result = await proxy.execute_tool(connector, self._remote_tool_name, raw_params)
+
+        async def before_send():
+            if guard is not None:
+                await guard.checkpoint()
+            await database_sync_to_async(self._check_attempt)(context)
+
+        result = await proxy.execute_tool(
+            connector, self._remote_tool_name, raw_params, before_send=before_send
+        )
         if guard is not None:
             await guard.checkpoint()
 
@@ -209,7 +239,7 @@ class MCPToolWrapper(BaseTool):
         )
         if connector is None:
             return {
-                "content": "Connector is not available in this workspace.",
+                "content": f"Tool '{self._remote_tool_name}' is no longer available in this workspace.",
                 "is_error": True,
             }
 
@@ -217,7 +247,12 @@ class MCPToolWrapper(BaseTool):
         guard = getattr(context, "background_analysis", None)
         if guard is not None:
             proxy.background_analysis = guard
-        result = proxy.execute_tool_sync(connector, self._remote_tool_name, raw_params)
+        result = proxy.execute_tool_sync(
+            connector,
+            self._remote_tool_name,
+            raw_params,
+            before_send=lambda: self._check_attempt(context),
+        )
         if guard is not None:
             guard.check()
         return result
@@ -229,7 +264,25 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
     Returns a list of MCPToolWrapper instances ready to be used by the agent.
     """
     try:
-        connectors = accessible_connectors(ToolContext(user, organization, workspace))
+        if user is not None:
+            connectors = accessible_connectors(
+                ToolContext(user, organization, workspace)
+            )
+        else:
+            from django.db.models import Q
+
+            from ee.falcon_ai.models import MCPConnector
+
+            qs = MCPConnector.objects.filter(
+                organization=organization,
+                is_active=True,
+                is_verified=True,
+            )
+            if workspace is not None:
+                qs = qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+            else:
+                qs = qs.filter(workspace__isnull=True)
+            connectors = list(qs)
 
         tools = []
         for connector in connectors:

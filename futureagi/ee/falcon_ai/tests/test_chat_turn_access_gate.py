@@ -84,7 +84,7 @@ def test_chat_turn_checks_live_access_before_effects(
     fetch = Mock(return_value="")
     monkeypatch.setattr("ee.falcon_ai.url_fetcher.fetch_urls_from_message", fetch)
 
-    def build_agent(*, tool_context, conversation):
+    def build_agent(*, tool_context, conversation, **_kwargs):
         async def run(**kwargs):
             await AgentLoop.__dict__["_load_memories"](
                 SimpleNamespace(tool_context=tool_context)

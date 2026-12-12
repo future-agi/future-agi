@@ -42,7 +42,7 @@ def running_turn(socket_harness, monkeypatch):
     """A chat turn that runs until it is stopped."""
     turn = SimpleNamespace(started=None, stopped=False)
 
-    def build_agent(*, tool_context, conversation):
+    def build_agent(*, tool_context, conversation, **_kwargs):
         async def run(**kwargs):
             turn.started.set()
             try:

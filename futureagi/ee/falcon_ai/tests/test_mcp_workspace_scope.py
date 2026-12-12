@@ -12,14 +12,16 @@ from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.mcp_tools import MCPToolWrapper
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.tests import test_workspace_scope as native_scope
-from ee.falcon_ai.tests._test_compat import workspace_scope_is_empty
+from ee.falcon_ai.tests._test_compat import (
+    set_workspace_context_compat,
+    workspace_scope_is_empty,
+)
 from ee.falcon_ai.tests.test_workspace_scope import landing, membership_rows
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     get_current_user,
     get_current_workspace,
-    set_workspace_context,
     workspace_context,
 )
 
@@ -197,7 +199,7 @@ def test_accessible_connector_control(
 def test_discovery_restores_ambient_context(scope_state, connector, ambient_empty):
     state = scope_state
     ambient_workspace = None if ambient_empty else state.private
-    set_workspace_context(
+    set_workspace_context_compat(
         workspace=ambient_workspace,
         organization=state.org,
         user=state.owner,
@@ -224,7 +226,7 @@ def test_nested_evaluator_rechecks_connector_access(
     evaluator._resolve_organization_id = lambda: str(state.org.pk)
     evaluator._resources_used = []
     with workspace_context(state.private, state.org, state.member):
-        set_workspace_context(require_workspace=True)
+        set_workspace_context_compat(require_workspace=True)
         result = evaluator._tool_call_mcp(SCHEMA["name"], {})
         assert "error" not in result, result
         assert_calls(proxy_boundary, "sync", 1)

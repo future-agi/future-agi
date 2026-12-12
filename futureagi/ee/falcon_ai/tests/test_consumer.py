@@ -35,6 +35,15 @@ def _make_consumer(query_string="workspace_id=ws-123", user=None):
     consumer.accept = AsyncMock()
     consumer.close = AsyncMock()
     consumer.send_json = AsyncMock()
+    consumer.channel_layer = AsyncMock()
+    consumer.channel_name = "synthetic-channel"
+    # Membership revalidation has its own tests (test_consumer_membership.py).
+    consumer._membership = MagicMock(
+        spec=consumer._membership,
+        ensure_member=AsyncMock(return_value=True),
+        closed=False,
+    )
+    consumer._workspace_still_allowed = AsyncMock(return_value=True)
     # These protocol unit tests use synthetic user/org objects. Live turn
     # authorization and its ordering use real rows in test_chat_turn_access_gate.
     consumer._chat_access_allowed = AsyncMock(return_value=True)
@@ -614,6 +623,7 @@ class TestFalconAIConsumer:
         # (test_workspace_memories.py); the workspace here is not a stored row.
         consumer._owns_conversation = AsyncMock(return_value=True)
         consumer._workspace_still_allowed = AsyncMock(return_value=True)
+        consumer._chat_access_allowed = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(
@@ -804,6 +814,7 @@ def _reconnect_frames(user, organization, workspace, conversation_id):
     consumer.organization = organization
     consumer.organization_id = str(organization.id)
     consumer.workspace = workspace
+    del consumer._owns_conversation
     async_to_sync(consumer.receive_json)(
         {"type": "reconnect", "conversation_id": str(conversation_id)}
     )

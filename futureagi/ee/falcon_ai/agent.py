@@ -72,6 +72,7 @@ class AgentLoop:
         # Set once the check refuses a tool call: the reply ends there, with no
         # further model call.
         self.workspace_ended = False
+        self.model_used = ""
         self.llm_client = FalconLLMClient()
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
@@ -137,6 +138,7 @@ class AgentLoop:
         or when the user cannot access it.
         """
         from ee.falcon_ai.models import FalconMemory
+        from ee.falcon_ai.tool_scope import authenticated_tool_scope
 
         user = self.tool_context.user
         workspace = self.tool_context.workspace
@@ -145,11 +147,12 @@ class AgentLoop:
                 return []
             if not user.can_access_workspace(workspace):
                 return []
-            memories = FalconMemory.no_workspace_objects.filter(
-                organization=self.tool_context.organization,
-                workspace=workspace,
-            ).values("key", "value")[:20]
-            return list(memories)
+            with authenticated_tool_scope(self.tool_context):
+                memories = FalconMemory.objects.filter(
+                    organization=self.tool_context.organization,
+                    workspace=workspace,
+                ).values("key", "value")[:20]
+                return list(memories)
         except Exception:
             return []
 
@@ -187,6 +190,7 @@ class AgentLoop:
         tools_override=None,
         raise_on_stream_error: bool = False,
         one_time_callback=None,
+        pending_updates=None,
     ):
         from ee.falcon_ai._compat import analysis_transport_scope
 
@@ -205,6 +209,7 @@ class AgentLoop:
                 tools_override,
                 raise_on_stream_error=raise_on_stream_error,
                 one_time_callback=one_time_callback,
+                pending_updates=pending_updates,
             )
 
     async def _run(
@@ -221,6 +226,7 @@ class AgentLoop:
         tools_override=None,
         raise_on_stream_error: bool = False,
         one_time_callback=None,
+        pending_updates=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
@@ -372,7 +378,10 @@ class AgentLoop:
             self.conversation,
             history_messages,
         ) = await self.context_manager.compact_if_needed(
-            self.conversation, history_messages, self.llm_client
+            self.conversation,
+            history_messages,
+            self.llm_client,
+            pending_updates=pending_updates,
         )
 
         # 4. Build messages with context management
@@ -487,6 +496,7 @@ class AgentLoop:
                     delta = choices[0].get("delta", {})
                     finish_reason = choices[0].get("finish_reason")
                     model_used = chunk.get("model", model_used)
+                    self.model_used = model_used
 
                     # Track usage if present in chunk
                     usage = chunk.get("usage")
@@ -963,7 +973,10 @@ class AgentLoop:
         title = None
         if not self.workspace_ended:
             title = await self._maybe_generate_title(
-                user_message, full_content, send_callback
+                user_message,
+                full_content,
+                send_callback,
+                pending_updates=pending_updates,
             )
 
         # Return data for saving
@@ -981,7 +994,7 @@ class AgentLoop:
         }
 
     async def _maybe_generate_title(
-        self, user_message, assistant_response, send_callback
+        self, user_message, assistant_response, send_callback, *, pending_updates=None
     ):
         """Generate a short title for new conversations (title == 'New conversation')."""
         if self.conversation.title != "New conversation":
@@ -1019,6 +1032,9 @@ class AgentLoop:
 
             title = "".join(title_parts).strip().strip('"').strip("'")[:100]
             if title:
+                if pending_updates is not None:
+                    pending_updates["title"] = title
+                    return title
                 await self._save_conversation_title(title)
                 await send_callback(
                     {
