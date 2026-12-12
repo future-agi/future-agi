@@ -19,6 +19,7 @@ class AuditAction:
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    USER_PRIVILEGED_CREATED = "user.privileged_created"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.

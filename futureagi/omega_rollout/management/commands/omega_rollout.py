@@ -1,9 +1,9 @@
-"""Operate the Omega product rollout from a shell (READINESS 3.13). Every change names the staff
-operator who makes it (`--actor`: active staff holding operate_rollout, with an organization) and a
+"""Operate the Omega product rollout from a shell. Every change names the rollout operator
+who makes it (`--actor`: active user holding operate_rollout, with an organization) and a
 reason, and is audited like a change made through the API.
 
     manage.py omega_rollout status
-    manage.py omega_rollout stage console S1 --actor ops@futureagi.com --reason "partners signed"
+    manage.py omega_rollout stage console S1 --actor ops@example.com --reason "partners signed"
     manage.py omega_rollout percentage hub 25 --actor ... --reason ...
     manage.py omega_rollout allow console --org <uuid> [--workspace <uuid>] [--cohort partner] --actor ... --reason ...
     manage.py omega_rollout deny sandboxes --org <uuid> --workspace <uuid> --actor ... --reason ...
@@ -40,7 +40,7 @@ ACTIONS = (
 
 
 class Command(BaseCommand):
-    help = "Read or change the rollout of the hosted Omega products (staff operators only)."
+    help = "Read or change the rollout of the hosted Omega products (rollout operators only)."
 
     def add_arguments(self, parser):
         parser.add_argument("action", choices=ACTIONS)
@@ -52,7 +52,7 @@ class Command(BaseCommand):
             "--cohort", default=p.COHORT_PARTNER, choices=list(p.COHORTS)
         )
         parser.add_argument(
-            "--actor", help="email of the staff operator making the change"
+            "--actor", help="email of the rollout operator making the change"
         )
         parser.add_argument("--email", help="person whose operator grant changes")
         parser.add_argument(
@@ -114,9 +114,6 @@ class Command(BaseCommand):
             before = self._operator_snapshot(person, permission)
             granting = action == "grant-operator"
             if granting:
-                if not person.is_staff:
-                    person.is_staff = True
-                    person.save(update_fields=["is_staff"])
                 if not before["operate_rollout"]:
                     person.user_permissions.add(permission)
             elif before["operate_rollout"]:
@@ -144,11 +141,8 @@ class Command(BaseCommand):
             notice = " (nothing to revoke)"
         elif after["operator"]:
             notice = (
-                " (direct grant removed; still an operator through a group or superuser status; "
-                "staff status kept)"
+                " (direct grant removed; still an operator through a group or superuser status)"
             )
-        else:
-            notice = " (staff status kept)"
         self.stdout.write(
             f"{action} {person.email}: operator now = {'yes' if after['operator'] else 'no'}{notice}"
         )
@@ -248,13 +242,13 @@ class Command(BaseCommand):
 
         if not email:
             raise CommandError(
-                "--actor <staff email> is required: every change names its operator"
+                "--actor <operator email> is required: every change names its operator"
             )
-        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        user = self._operator_identity(User.objects.filter(is_active=True), email)
         if user is None:
-            raise CommandError("--actor must be an active staff operator")
+            raise CommandError("--actor must be an active rollout operator")
         try:
-            # The API's rule: staff, operate_rollout, and an org to audit the change under.
+            # Active user holding operate_rollout and an active org to audit the change under.
             return require_operator(user)
         except ops.RolloutChangeRefused as exc:
             raise CommandError(f"{exc.code}: {exc}") from exc

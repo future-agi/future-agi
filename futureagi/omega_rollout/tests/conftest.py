@@ -102,8 +102,6 @@ class Tenants:
 def tenants(db):
     t = Tenants()
     t.operator = make_person("rollout-operator", org_level=Level.OWNER)
-    t.operator.user.is_staff = True
-    t.operator.user.save(update_fields=["is_staff"])
     t.operator.user.user_permissions.add(
         Permission.objects.get(
             content_type__app_label="omega_rollout", codename="operate_rollout"

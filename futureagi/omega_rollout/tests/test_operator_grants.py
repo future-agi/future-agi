@@ -82,23 +82,25 @@ def operator_change_state():
 
 
 def make_operator(person, permission):
-    person.is_staff = True
-    person.save(update_fields=["is_staff"])
     person.user_permissions.add(permission)
 
 
 def test_grant_makes_person_an_operator_without_an_approver_organization(
     tenants, approver, operate_permission
 ):
+    from accounts.admin import has_sos_access
+
     person = tenants.a.user
+    assert person.is_staff is False
     before = user_state(person)
 
     out, err = run_command(*operator_args("grant-operator", person, approver))
 
     fresh = User.objects.get(pk=person.pk)
     assert require_operator(fresh) == fresh
+    assert fresh.is_staff is False
+    assert has_sos_access(fresh) is False
     expected = before
-    expected["fields"]["is_staff"] = True
     expected["permissions"].add(operate_permission.pk)
     assert user_state(person) == expected
     assert out == f"grant-operator {person.email}: operator now = yes\n"
@@ -124,9 +126,11 @@ def test_second_grant_is_unchanged_but_is_audited(tenants, approver):
     assert event.before == event.after
 
 
-def test_revoke_removes_only_the_grant_and_leaves_staff(
+def test_revoke_removes_only_the_grant_and_never_leaves_staff_escalation(
     tenants, approver, operate_permission
 ):
+    from accounts.admin import has_sos_access
+
     person = tenants.a.user
     make_operator(person, operate_permission)
     before = user_state(person)
@@ -137,13 +141,49 @@ def test_revoke_removes_only_the_grant_and_leaves_staff(
     expected["permissions"].remove(operate_permission.pk)
     assert user_state(person) == expected
     fresh = User.objects.get(pk=person.pk)
-    with pytest.raises(RolloutChangeRefused, match="Only active Future AGI staff"):
+    with pytest.raises(RolloutChangeRefused, match="Only active operators"):
         require_operator(fresh)
-    assert fresh.is_staff is True
-    assert out == (
-        f"revoke-operator {person.email}: operator now = no (staff status kept)\n"
-    )
+    assert fresh.is_staff is False
+    assert has_sos_access(fresh) is False
+    assert out == f"revoke-operator {person.email}: operator now = no\n"
     assert err == ""
+
+
+def test_grant_and_revoke_operator_never_grants_staff_or_sos_impersonation(
+    tenants, approver
+):
+    from accounts.admin import has_sos_access
+
+    person = tenants.a.user
+    assert person.is_staff is False
+    assert has_sos_access(person) is False
+
+    run_command(*operator_args("grant-operator", person, approver))
+    granted = User.objects.get(pk=person.pk)
+    assert granted.is_staff is False
+    assert granted.is_superuser is False
+    assert has_sos_access(granted) is False
+    assert require_operator(granted) == granted
+
+    # Non-staff rollout operator can execute rollout actions without SOS access.
+    out, err = run_command(
+        "stage",
+        p.CONSOLE,
+        "S1",
+        "--actor",
+        granted.email,
+        "--reason",
+        "non-staff operator rollout test",
+    )
+    assert json.loads(out)["products"][p.CONSOLE]["stage"] == p.S1
+    assert err == ""
+
+    run_command(*operator_args("revoke-operator", granted, approver))
+    revoked = User.objects.get(pk=person.pk)
+    assert revoked.is_staff is False
+    assert has_sos_access(revoked) is False
+    with pytest.raises(RolloutChangeRefused, match="Only active operators"):
+        require_operator(revoked)
 
 
 @pytest.mark.parametrize("source", ["none", "group", "superuser"])
@@ -203,7 +243,6 @@ def test_other_fields_permissions_groups_and_memberships_are_preserved(
 
     expected = before
     if action == "grant-operator":
-        expected["fields"]["is_staff"] = True
         expected["permissions"].add(operate_permission.pk)
     else:
         expected["permissions"].remove(operate_permission.pk)
@@ -362,13 +401,13 @@ def test_audit_names_person_approver_reason_and_person_organization(
     identity = {"user_id": str(person.pk), "email": person.email}
     assert event.before == {
         **identity,
-        "is_staff": not granting,
+        "is_staff": False,
         "operate_rollout": not granting,
         "operator": not granting,
     }
     assert event.after == {
         **identity,
-        "is_staff": True,
+        "is_staff": False,
         "operate_rollout": granting,
         "operator": granting,
     }
@@ -463,8 +502,7 @@ def test_revoke_reports_remaining_effective_authority_without_removing_it(
     assert require_operator(fresh) == fresh
     assert out == (
         f"revoke-operator {person.email}: operator now = yes "
-        "(direct grant removed; still an operator through a group or superuser status; "
-        "staff status kept)\n"
+        "(direct grant removed; still an operator through a group or superuser status)\n"
     )
     assert err == ""
     event = RolloutAuditEvent.objects.get()

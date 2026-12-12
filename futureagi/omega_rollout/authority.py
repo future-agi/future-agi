@@ -81,7 +81,6 @@ def is_operator(user) -> bool:
     return bool(
         user is not None
         and getattr(user, "is_active", False)
-        and getattr(user, "is_staff", False)
         and user.has_perm(OPERATE)
     )
 
@@ -93,12 +92,12 @@ def require_operator(actor, *, allow_seed: bool = True):
     if actor is None or actor is SEED:
         raise RolloutChangeRefused(
             "operator_required",
-            "Every rollout change names the staff operator who makes it.",
+            "Every rollout change names the operator who makes it.",
         )
     if not is_operator(actor):
         raise RolloutChangeRefused(
             "not_an_operator",
-            "Only active Future AGI staff holding operate_rollout change the rollout.",
+            "Only active operators holding operate_rollout may change the rollout.",
         )
     if home_organization(actor) is None:
         raise RolloutChangeRefused(

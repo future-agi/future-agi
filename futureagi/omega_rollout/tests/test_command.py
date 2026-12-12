@@ -62,10 +62,12 @@ def test_allow_all_and_kill_restore_through_the_cli(tenants):
 def test_production_startup_guard_allows_create_user_and_omega_rollout_without_shell(
     monkeypatch,
 ):
-    """OME-1776: under ENV_TYPE=production + NO_STARTUP_DB_MUTATIONS=true,
+    """Under ENV_TYPE=production + NO_STARTUP_DB_MUTATIONS=true,
     create_user --superuser/--staff and omega_rollout are startup-safe (no SQL
     or manage.py shell needed), while manage.py shell stays refused."""
+    from accounts.admin import has_sos_access
     from accounts.models import User
+    from accounts.models.audit_log import AuditAction, AuditLog
     from model_hub.apps import (
         explicit_management_mutation_authorized,
         guarded_management_command,
@@ -81,8 +83,8 @@ def test_production_startup_guard_allows_create_user_and_omega_rollout_without_s
     assert guarded_management_command(["manage.py", "shell"]) == "shell"
     assert explicit_management_mutation_authorized(["manage.py", "shell"]) is False
 
-    # End-to-end no-SQL bootstrap: create superuser approver + staff operator,
-    # grant operate_rollout via omega_rollout, and admit the operator's org.
+    # End-to-end no-SQL bootstrap: create superuser approver + non-staff rollout operator,
+    # grant operate_rollout via omega_rollout (without staff/SOS escalation), and admit org.
     call_command(
         "create_user",
         "--email",
@@ -102,13 +104,17 @@ def test_production_startup_guard_allows_create_user_and_omega_rollout_without_s
         "Prod Operator",
         "--password",
         "StrongPass123!@#",
-        "--staff",
         stdout=StringIO(),
     )
     approver = User.objects.get(email="approver-prod@example.com")
     operator = User.objects.get(email="operator-prod@example.com")
     assert approver.is_superuser and approver.is_staff
-    assert operator.is_staff and not operator.is_superuser
+    assert not operator.is_staff and not operator.is_superuser
+    assert not has_sos_access(operator)
+    assert AuditLog.objects.filter(
+        action=AuditAction.USER_PRIVILEGED_CREATED,
+        target_id=approver.pk,
+    ).exists()
 
     grant_out = StringIO()
     call_command(
@@ -123,6 +129,9 @@ def test_production_startup_guard_allows_create_user_and_omega_rollout_without_s
         stdout=grant_out,
     )
     assert "operator now = yes" in grant_out.getvalue()
+    operator.refresh_from_db()
+    assert not operator.is_staff
+    assert not has_sos_access(operator)
 
     org_id = str(operator.organization_id)
     status = run(
