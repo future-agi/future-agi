@@ -67,7 +67,7 @@ class TopicMapMiniView(TopicsLicenseRequired, APIView):
         if not _map_on(request):
             return self._gm.not_found("Not found")
         config = TopicConfig.objects.filter(project=project).first()
-        refused = topics_off(self._gm, config)
+        refused = topics_off(self._gm, config, read_only=True)
         if refused is not None:
             return refused
         item = (

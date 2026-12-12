@@ -416,3 +416,20 @@ def test_a_viewer_can_read(
     )
     response = read(viewer(organization, workspace), route, observe_project)
     assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def test_paused_project_keeps_its_last_overview_without_permitting_writes(
+    auth_client, observe_project
+):
+    from tfc.utils.general_methods import GeneralMethods
+    from tracer.views.topics._common import topics_off
+
+    config = TopicConfig.objects.create(
+        project=observe_project, status=TopicConfigStatus.PAUSED_CREDITS, enabled=True
+    )
+    response = read(auth_client, OVERVIEW, observe_project)
+    assert response.status_code == 200, response.content
+    assert response.json()["result"]["source"] == "live"
+    assert topics_off(GeneralMethods(), config).status_code == 409
+    config.refresh_from_db()
+    assert config.status == TopicConfigStatus.PAUSED_CREDITS

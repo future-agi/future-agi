@@ -276,3 +276,22 @@ describe("Live Topics workspace", () => {
     ).toBeVisible();
   });
 });
+
+it("waits for the initial sort before mounting any live result requests", async () => {
+  state.config = {
+    ...state.config,
+    status: "backfilling",
+    enabled: true,
+    lenses: [{ id: "want", name: "What users want" }],
+    backfill: { done: 8, total: 50 },
+  };
+  setup();
+  expect(await screen.findByText("Finding your first topics")).toBeVisible();
+  expect(
+    screen.getByRole("progressbar", { name: "Sorting progress" }),
+  ).toHaveAttribute("aria-valuenow", "16");
+  expect(screen.queryByText("Could not read live topics")).toBeNull();
+  expect(state.get.mock.calls.every(([url]) => url.endsWith("/config/"))).toBe(
+    true,
+  );
+});

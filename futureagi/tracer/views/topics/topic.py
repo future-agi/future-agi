@@ -66,7 +66,7 @@ class _TopicReadView(TopicsLicenseRequired, APIView):
         if project is None:
             raise _Refused(self._gm.not_found("Project not found"))
         config = TopicConfig.objects.filter(project=project).first()
-        refused = topics_off(self._gm, config)
+        refused = topics_off(self._gm, config, read_only=True)
         if refused is not None:
             raise _Refused(refused)
         topic = Topic.objects.filter(project=project, id=topic_id).first()

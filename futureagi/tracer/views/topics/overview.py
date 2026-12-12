@@ -178,7 +178,7 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
                 return _data_unavailable(self._gm)
             return self._gm.success_response(result)
 
-        off = topics_off(self._gm, config)
+        off = topics_off(self._gm, config, read_only=True)
         if off is not None:
             return off
         unit = getattr(config, "unit", None) or "sessions"
@@ -250,7 +250,7 @@ class TopicChangesView(TopicsLicenseRequired, APIView):
         refused = _lens_refused(self._gm, config, lens)
         if refused is not None:
             return refused
-        off = topics_off(self._gm, config)
+        off = topics_off(self._gm, config, read_only=True)
         if off is not None:
             return off
         window = (data["start"], data["end"])

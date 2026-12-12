@@ -97,7 +97,7 @@ def _live_project(gm, request, data):
     if project is None:
         return None, None, gm.not_found("Project not found")
     config = TopicConfig.objects.filter(project=project).first()
-    refused = topics_off(gm, config)
+    refused = topics_off(gm, config, read_only=True)
     if refused is not None:
         return None, None, refused
     return project, config, None

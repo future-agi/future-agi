@@ -63,9 +63,12 @@ def lens_ids(config: TopicConfig | None) -> list[str]:
     return [str(lens.get("id") if isinstance(lens, dict) else lens) for lens in lenses]
 
 
-def topics_off(gm, config: TopicConfig | None):
+def topics_off(gm, config: TopicConfig | None, *, read_only: bool = False):
     """A 409 while Topics is not live for the project, else None."""
-    if config is not None and config.status == TopicConfigStatus.LIVE:
+    if config is not None and (
+        config.status == TopicConfigStatus.LIVE
+        or (read_only and config.status == TopicConfigStatus.PAUSED_CREDITS)
+    ):
         return None
     return gm.custom_error_response(
         status.HTTP_409_CONFLICT,

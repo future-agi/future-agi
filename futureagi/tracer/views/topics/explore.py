@@ -146,7 +146,7 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
 
         source = data["source"]
         if source == explore.SOURCE_LIVE:
-            refused = topics_off(self._gm, config)
+            refused = topics_off(self._gm, config, read_only=True)
             if refused is not None:
                 return refused
         else:

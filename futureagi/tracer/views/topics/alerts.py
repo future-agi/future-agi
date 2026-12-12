@@ -90,7 +90,7 @@ class TopicAlertsView(TopicsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         config = TopicConfig.objects.filter(project=project).first()
-        refused = topics_off(self._gm, config)
+        refused = topics_off(self._gm, config, read_only=True)
         if refused is not None:
             return refused
         rows = alerts.alert_rows(project, data.get("topic_id"))

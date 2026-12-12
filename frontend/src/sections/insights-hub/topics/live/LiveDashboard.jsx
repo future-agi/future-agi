@@ -151,6 +151,7 @@ function Status({
           color="inherit"
           size="small"
           onClick={onReview}
+          disabled={backfill || paused}
           aria-label="Review suggestions"
         >
           Review
@@ -201,12 +202,41 @@ Status.propTypes = {
   config: PropTypes.object.isRequired,
   onSettings: PropTypes.func.isRequired,
   canWrite: PropTypes.bool,
-  onReview: PropTypes.func.isRequired,
+  onReview: PropTypes.func,
   onRefresh: PropTypes.func.isRequired,
   onReport: PropTypes.func.isRequired,
 };
 
-export default function LiveDashboard({
+// A backfill has no readable overview yet. The config query polls while
+// sorting, so only mount the data queries after the worker has committed.
+export default function LiveDashboard(props) {
+  const { config, canWrite, onSettings, onReport, onRefresh } = props;
+  if (config.status !== "backfilling") return <ReadyDashboard {...props} />;
+  return (
+    <Stack gap={2} sx={{ px: { xs: 1.5, sm: 3 }, pt: 2, pb: 4, minWidth: 0 }}>
+      <Status
+        config={config}
+        canWrite={canWrite}
+        onSettings={onSettings}
+        onReport={onReport}
+        onReview={null}
+        onRefresh={onRefresh}
+      />
+      <Stack alignItems="center" spacing={1} sx={{ py: 5 }} role="status">
+        <Iconify icon="solar:widget-4-linear" width={28} />
+        <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600 }}>
+          Finding your first topics
+        </Typography>
+        <Typography variant="s1" color="text.secondary">
+          You can leave this page while sorting continues.
+        </Typography>
+      </Stack>
+      <Box aria-hidden="true">{loading}</Box>
+    </Stack>
+  );
+}
+
+function ReadyDashboard({
   projectId,
   config,
   canWrite,
@@ -231,8 +261,7 @@ export default function LiveDashboard({
   const section = useRef(null);
   const top = useRef(null);
   const interval = useTopicsRefetchInterval(projectId);
-  const sorting = config.status === "backfilling";
-  const refreshEvery = sorting ? 15000 : interval;
+  const refreshEvery = interval;
   useEffect(() => {
     if (!refreshEvery) return undefined;
     const timer = setInterval(() => {
@@ -461,11 +490,7 @@ export default function LiveDashboard({
     body = (
       <Stack gap={1} alignItems="center" sx={{ py: 6 }}>
         <Typography variant="m3">
-          {query
-            ? "No matching topics"
-            : sorting
-              ? "Sorting your first topics…"
-              : "No topics in this period"}
+          {query ? "No matching topics" : "No topics in this period"}
         </Typography>
         {query ? (
           <Button onClick={() => setQuery("")}>Clear search</Button>
@@ -645,3 +670,5 @@ LiveDashboard.propTypes = {
   onReport: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
 };
+
+ReadyDashboard.propTypes = LiveDashboard.propTypes;

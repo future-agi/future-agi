@@ -81,6 +81,12 @@ test('Discover live topics from raw conversations and classify a later batch', a
   let finishMovie: (()=>Promise<void>) | undefined;
   const recording = process.env.E2E_RECORD_VIDEO === '1';
   page.setDefaultTimeout(75_000);
+  const premature: number[] = [];
+  page.on('response', (response) => {
+    if (new URL(response.url()).pathname === '/tracer/topics/overview/' && response.status() >= 400) {
+      premature.push(response.status());
+    }
+  });
   const project = await seedProject(actor, probe, info, 'live-support');
   const store = async (first: number, count: number) => {
     const req = await request.newContext();
@@ -184,6 +190,7 @@ test('Discover live topics from raw conversations and classify a later batch', a
     await expect(page.getByRole('region',{name:'Worth your attention'})).toBeVisible();
     await expect(page.locator('a[href*="source=live"]').first()).toBeVisible();
     await expect(page.getByText(/108 (of 108 )?sessions sorted/)).toBeVisible();
+    expect(premature).toEqual([]);
     await snapshot('02-live-discovery');
   });
   await test.step('Send genuinely later sessions through the same collector',async()=>{
