@@ -65,6 +65,7 @@ def test_signup_hook_registers_without_third_party_keys_and_without_waiting(
 
 
 def test_registration_goes_to_the_configured_url(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_URL", "https://telemetry.example.test/")
     response = MagicMock(status_code=201)
     response.json.return_value = {"instance_secret": "s"}
