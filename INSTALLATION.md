@@ -154,7 +154,7 @@ Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
 `create_user` and `omega_rollout` instead (no direct SQL needed):
 
 ```bash
-# 1. Create an active superuser approver and a staff operator account:
+# 1. Create an active superuser approver and a rollout operator account:
 printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
   --email approver@example.com --name "Approver" --superuser
 printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
@@ -169,6 +169,8 @@ docker compose exec -T app python manage.py omega_rollout status
 docker compose exec -T app python manage.py omega_rollout allow all \
   --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
 ```
+
+> **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
 
 ### Reset a password
 

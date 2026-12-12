@@ -65,7 +65,6 @@ class AuditAction:
             ROLLOUT_REQUEST_DECLINED,
         }
     )
->>>>>>> origin/release/2026-12-11
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),
