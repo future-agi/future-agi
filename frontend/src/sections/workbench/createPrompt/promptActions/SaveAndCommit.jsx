@@ -13,7 +13,6 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useParams } from "react-router";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 

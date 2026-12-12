@@ -472,9 +472,9 @@ export const useFalconSocket = ({ onWidgetRender } = {}) => {
 
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
       socketRef.current.send(JSON.stringify(payload));
-    } else {
-      pendingPayloadsRef.current.push(payload);
+      return true;
     }
+    return false;
   }, []);
 
   const sendActivateSkill = useCallback((skillId) => {
