@@ -284,10 +284,11 @@ _RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_tr
 # holds a searched span.
 _RCA_TRACE_SCOPE = "toString(trace_id) IN (SELECT rca_trace_id FROM rca_traces)"
 # The searched traces' live spans: the row source each side's relation is
-# joined onto, once per side.
+# joined onto, once per side. ``*`` leaves out MATERIALIZED columns, so the
+# one ``_SPAN_COLS`` reads (``trace_name``) is named.
 _RCA_ROWS = "rca_rows"
 _RCA_SCOPED_ROWS = (
-    "(SELECT * FROM spans "
+    "(SELECT *, trace_name FROM spans "
     f"PREWHERE project_id = %(pid)s AND {_RCA_TRACE_SCOPE} "
     f"WHERE is_deleted = 0) AS {_RCA_ROWS}"
 )
