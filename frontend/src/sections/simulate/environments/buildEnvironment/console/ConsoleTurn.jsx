@@ -46,12 +46,16 @@ const STEP_SHAPE = PropTypes.shape({
   count: PropTypes.number,
   lines: PropTypes.arrayOf(PropTypes.string),
   question: PropTypes.object,
+  blockingInput: PropTypes.object,
   resolved: PropTypes.bool,
   answerText: PropTypes.string,
   // The server did not take the answer: the reason it serves.
   answerFailed: PropTypes.shape({ reason: PropTypes.string }),
   closed: PropTypes.shape({ reason: PropTypes.string }),
   onSubmit: PropTypes.func,
+  onAnswer: PropTypes.func,
+  onAnswerSecret: PropTypes.func,
+  onStop: PropTypes.func,
   onSkip: PropTypes.func,
   onRetry: PropTypes.func,
 });
@@ -241,7 +245,11 @@ export function Step({ step }) {
     return (
       <AskUserQuestionCard
         question={step.question}
+        blockingInput={step.blockingInput}
         onSubmit={step.onSubmit}
+        onAnswer={step.onAnswer}
+        onAnswerSecret={step.onAnswerSecret}
+        onStop={step.onStop}
         onSkip={step.onSkip}
         resolved={step.resolved}
         answerText={step.answerText}

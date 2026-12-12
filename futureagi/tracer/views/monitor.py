@@ -420,6 +420,33 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     )
                 )
                 data = self._scope_safe_update_data(request, instance, partial=partial)
+                allow_resubscribe = bool(data.pop("allow_resubscribe", False))
+                if (
+                    "notification_emails" in data
+                    and isinstance(data["notification_emails"], list)
+                    and not allow_resubscribe
+                ):
+                    current_lower = {
+                        e.strip().lower()
+                        for e in (instance.notification_emails or [])
+                        if isinstance(e, str)
+                    }
+                    unsubscribed_lower = {
+                        entry.get("email", "").strip().lower()
+                        for entry in (instance.logs or [])
+                        if isinstance(entry, dict)
+                        and entry.get("type") == "UNSUBSCRIBE"
+                        and isinstance(entry.get("email"), str)
+                    } - current_lower
+                    if unsubscribed_lower:
+                        data["notification_emails"] = [
+                            e
+                            for e in data["notification_emails"]
+                            if not (
+                                isinstance(e, str)
+                                and e.strip().lower() in unsubscribed_lower
+                            )
+                        ]
 
                 serializer = self.get_serializer(instance, data=data, partial=partial)
                 if not serializer.is_valid():
@@ -427,7 +454,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 updated_instance = serializer.save()
                 updated_instance.logs.append(
                     {
-                        "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                        "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                         "message": f"Monitor {updated_instance.name} has been updated",
                         "type": "INFO",
                     }
@@ -636,7 +663,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 user_alert = serializer.save(
                     logs=[
                         {
-                            "timestamp": datetime.now().strftime(
+                            "timestamp": timezone.now().strftime(
                                 "%Y-%m-%dT%H:%M:%S.%fZ"
                             ),
                             "message": f"Monitor {data.get('name')} has been created",
@@ -742,7 +769,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             filters=monitor.filters,
             logs=[
                 {
-                    "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                     "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
                     "type": "INFO",
                 }
@@ -1152,7 +1179,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
             updated_count = log_entries.update(
-                resolved=True, resolved_at=datetime.now(), resolved_by=request.user
+                resolved=True, resolved_at=timezone.now(), resolved_by=request.user
             )
 
             return self._gm.success_response(
