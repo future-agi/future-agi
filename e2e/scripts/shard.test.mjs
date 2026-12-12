@@ -107,7 +107,7 @@ test("the last shard always carries once-per-stack load; restoring runs add shar
   // the last shard runs the flow catalog check and Python/TS SDK live suites.
   assert.deepEqual(
     startingLoads(8, "distributed", "true"),
-    [0, 155, 200, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
+    [0, 140, 195, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
   );
   for (const restores of ["", "false", "TRUE"])
     assert.deepEqual(
@@ -122,7 +122,7 @@ test("the last shard always carries once-per-stack load; restoring runs add shar
   assert.deepEqual(startingLoads(1, "distributed", "true"), [0]);
   assert.deepEqual(
     startingLoads(6, "standalone", "true"),
-    [0, 115, 240, 0, 0, LAST_SHARD_LOADS.standalone],
+    [0, 165, 270, 0, 0, LAST_SHARD_LOADS.standalone],
   );
   // A stack without measured loads splits evenly.
   assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
@@ -806,7 +806,7 @@ test("the backoff doubles up to its cap, and slow or hung tries count against th
 });
 
 test("the receipts cutoff ends every read's retries", () => {
-  assert.equal(API_RETRY_CUTOFF_SECONDS, 90 + 300 + 150);
+  assert.equal(API_RETRY_CUTOFF_SECONDS, 180 + 300 + 60);
   // Only `receipts` sets it, from its own start.
   assert.match(
     readFileSync(
@@ -1049,12 +1049,12 @@ test("the report reads both listings again until they show every shard and recei
   );
   assert.equal(
     SETTLE_PAUSES.reduce((sum, pause) => sum + pause, 0),
-    90,
+    180,
   );
   assert.equal(s.reads.length, 2 * (SETTLE_PAUSES.length + 1));
   assert.match(
     s.error.message,
-    /^after 90 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
+    /^after 180 s of reading, the run's listings still do not show job e2e \(distributed, 2\/2\)$/,
   );
   // Every job listed, one receipt not yet: it waits for that receipt too.
   s = settle({

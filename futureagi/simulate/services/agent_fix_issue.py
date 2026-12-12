@@ -10,6 +10,7 @@ launch's own rules, and a refusal becomes the job's ending.
 from __future__ import annotations
 
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -26,7 +27,7 @@ from simulate.models import (
     HarnessSuiteMember,
     HostedHarnessJob,
 )
-from simulate.pydantic_schemas.agent_fix import VARIATIONS_PER_CASE
+from simulate.pydantic_schemas.agent_fix import variations_per_case_for
 from simulate.pydantic_schemas.agent_fix_issue import (
     IssueJobEnding,
     IssueJobPhase,
@@ -38,6 +39,7 @@ from simulate.selectors.agent_fix import (
     default_max_minutes,
     environment_variations_blocker,
     fewest_failing_cases,
+    org_epoch_admission_blocker,
     scenario_results,
 )
 from simulate.selectors.agent_fix_issue import (
@@ -90,6 +92,7 @@ from simulate.services.evidence_import import (
     discard_evidence_import,
     discard_open_cases,
     lock_import_environment,
+    read_repeat_candidates,
     redraft_stale_cases,
     sources_awaiting_review,
 )
@@ -111,6 +114,7 @@ from simulate.temporal.client import (
     cancel_hosted_harness_gateway_workflow,
     start_agent_fix_issue_workflow,
 )
+from simulate.utils.websocket_notifications import schedule_issue_epoch_update
 from tracer.models.trace_error_analysis import TraceErrorGroup
 
 logger = structlog.get_logger(__name__)
@@ -220,7 +224,8 @@ def create_issue_job(
                 job_id=str(held.id),
             )
         # Lock order is issue advisory -> sorted source advisories -> environment row.
-        # No path may take the environment row before its source advisory.
+        # No path may request a source advisory lock while holding the environment
+        # row lock.
         for source in sorted(sources):
             advisory_xact_lock(
                 f"issue-epoch-source:{environment.pk}:{issue.project_id}:{unit}:{source}"
@@ -240,8 +245,21 @@ def create_issue_job(
 
         refuse_reviewed(environment)
         evidence = import_evidence(issue.project, unit, sources)
+        # What the picks' repeats hold is read now too: the import tells a repeat
+        # from a changed source with it, and must read nothing under the row lock.
+        repeat_reads = read_repeat_candidates(
+            environment.id,
+            keys=[(unit, issue.project_id, one) for one in sources],
+            evidence=evidence,
+        )
         # Other imports need not take the pick reservation. Recheck on the fresh,
         # locked environment before an import can retire another's waiting case.
+        # A refusal here, or below for a pick that repeats another import's
+        # conversation, is a 409 a retry can clear: the import it names may be
+        # discarded or added right after. Epochs that pick one source are ordered
+        # by its advisory lock; epochs of different issues that overlap only by
+        # conversation are not, so the later one is refused under the row lock.
+        # Accepted: clients retry, and the refusal names the picks.
         environment = lock_import_environment(environment.id)
         refuse_reviewed(environment)
         evidence_import, _evidence = create_evidence_import(
@@ -252,6 +270,7 @@ def create_issue_job(
             user=user,
             source_issue=issue,
             evidence=evidence,
+            repeat_reads=repeat_reads,
         )
         cases = list(evidence_import.cases.select_related("duplicate_of"))
         # A pick that repeats another pick is drafted once, as that pick; one that
@@ -290,6 +309,7 @@ def create_issue_job(
             launch={"diagnosis_override": clean_override} if clean_override else None,
             created_by=user,
         )
+        schedule_issue_epoch_update(job)
         if pending:
             start_drafting(
                 evidence_import,
@@ -411,7 +431,8 @@ def _launch_cases(
     suite = HarnessSuiteMember.no_workspace_objects.filter(
         suite_version_id=environment.suite_version_id
     ).count()
-    require_variation_room(suite + len(added), _variation_cases(len(keys)))
+    for failing_count in _variation_case_counts(len(keys)):
+        require_variation_room(suite + len(added), failing_count)
     return added, keys
 
 
@@ -437,10 +458,10 @@ def _check_baseline_tree(
     return check_tree(baseline_tree(environment))
 
 
-def _variation_cases(scenarios: int) -> int:
-    """The most failing cases an epoch from ``scenarios`` writes variations of: it
-    writes them only below the floor of failing cases."""
-    return min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
+def _variation_case_counts(scenarios: int) -> range:
+    """Failing case counts from ``scenarios`` that would launch and write variations."""
+    upper = min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
+    return range(fewest_failing_cases(), upper + 1)
 
 
 def _not_in_review() -> HostedHarnessError:
@@ -624,6 +645,12 @@ def _run(
         require_harness_call_usage(environment)
         # Writing the variations is a builder turn, billed as authoring.
         require_harness_authoring(organization_id)
+        if blocked := org_epoch_admission_blocker(
+            environment.organization_id,
+            requested_budget_usd=Decimal(launch.budget_credits) / Decimal(100),
+            consume_rate=False,
+        ):
+            raise blocked
         if added:
             add_to_suite(
                 locked.evidence_import,
@@ -657,9 +684,16 @@ def _run(
                 suite = HarnessSuiteMember.no_workspace_objects.filter(
                     suite_version_id=environment.suite_version_id
                 ).count()
+                floor = settings.AGENT_FIX_MIN_FAILING_CASES
                 # Every scenario of the suite is the epoch's to check, with variations of
-                # the most failing ones it can write them of.
-                variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
+                # whichever failing count below the floor would add the most variations.
+                variations = max(
+                    (
+                        failing_count * variations_per_case_for(failing_count, floor)
+                        for failing_count in _variation_case_counts(len(keys))
+                    ),
+                    default=0,
+                )
                 resolved_minutes = default_max_minutes(suite + variations)
             launch = launch.model_copy(update={"max_minutes": resolved_minutes})
         if launch.diagnosis_override is None:
@@ -675,6 +709,7 @@ def _run(
         locked.launch = launch.model_dump(mode="json")
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
+        schedule_issue_epoch_update(locked)
         job_id = str(locked.id)
         transaction.on_commit(lambda: dispatch_run(run))
         transaction.on_commit(lambda: _start_workflow(job_id))
@@ -824,6 +859,7 @@ def advance_issue_job(job_id: str) -> bool:
             return True
         job.fix_run = fix_run
         job.save(update_fields=["fix_run", "updated_at"])
+        schedule_issue_epoch_update(job)
     logger.info("agent_fix_issue_job_launched", job=job_id, fix_run=str(fix_run.id))
     return True
 
@@ -838,6 +874,7 @@ def _baseline_failed(job: AgentFixIssueJob) -> IssueJobEnding:
 def _set_ending(job: AgentFixIssueJob, ending: IssueJobEnding) -> None:
     job.ending = ending.model_dump()
     job.save(update_fields=["ending", "updated_at"])
+    schedule_issue_epoch_update(job)
     job_id = job.id
     transaction.on_commit(lambda: notify_issue_job_ended(job_id))
     logger.info("agent_fix_issue_job_ended", job=str(job.id), code=ending.code)

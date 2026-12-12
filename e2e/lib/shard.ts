@@ -130,24 +130,25 @@ export function readDurations(file: string = DURATIONS_FILE): Record<string, num
  * splits evenly.
  */
 export const DB_REUSE_LOADS: Record<string, Record<number, number>> = {
-  // Post-#7986 fast migrate, measured across three green merge-group runs
-  // (48532266238, 48532271093, 48532278717) at 2.066 units/s:
-  // shard 2 cold-boot delta over restore+boot: 91.4, 83.4, 47.4 s (mean 74.1 s -> 155);
-  // shard 3 dump compare: 90, 91, 107 s (mean 96.0 s -> 200).
-  distributed: { 2: 155, 3: 200 },
-  // Same three runs at 2.066 units/s:
-  // shard 2 cold-boot delta over restore+boot: 60.8, 64.6, 42.4 s (mean 55.9 s -> 115);
-  // shard 3 dump compare: 131, 112, 101 s (mean 114.7 s -> 240).
-  standalone: { 2: 115, 3: 240 },
+  // Post-#7986/#8395/#8402, measured across green runs 48615453146 & 48615152391
+  // at 1.924 dist-units/s (2 workers):
+  // shard 2 cold-boot delta over restore+boot: 93.3, 52.7 s (mean 73.0 s -> 140);
+  // shard 3 dump compare: 106, 94 s (mean 100.0 s -> 195).
+  distributed: { 2: 140, 3: 195 },
+  // Same two runs at 2.182 dist-units/s (3 workers, 1.339x stand/dist per-spec ratio):
+  // shard 2 cold-boot delta over restore+boot: 72.0, 79.8 s (mean 75.9 s -> 165);
+  // shard 3 dump compare: 122, 127 s (mean 124.5 s -> 270).
+  standalone: { 2: 165, 3: 270 },
 };
 
 export const LAST_SHARD_LOADS: Record<string, number> = {
-  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true):
-  // Flow catalog + selftest (~91 s) and Python/TS SDK live suites (~229-258 s),
-  // totaling ~320-350 s (~650-680 duration units) so the last shard finishes
-  // alongside shards 1..N-1 instead of extending the run by 5-6 minutes.
-  distributed: 680,
-  standalone: 650,
+  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true): Flow catalog
+  // + SDK install + Py/TS SDK live suites. Baseline from 48615453146 &
+  // 48615152391 minus the measured Flow catalog speedup on 48711220146
+  // (distributed: 91.5 -> 34 s = -57.5 s -> 308 s at 1.924 u/s -> 590;
+  // standalone: 81 -> 45 s = -36 s -> 285 s at 2.182 u/s -> 625).
+  distributed: 590,
+  standalone: 625,
 };
 
 /**

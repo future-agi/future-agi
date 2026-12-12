@@ -21,6 +21,7 @@ const Image = forwardRef(
       alt,
       src,
       afterLoad,
+      onError,
       delayTime,
       threshold,
       beforeLoad,
@@ -63,6 +64,7 @@ const Image = forwardRef(
         alt={alt}
         src={src}
         afterLoad={afterLoad}
+        onError={onError}
         delayTime={delayTime}
         threshold={threshold}
         beforeLoad={beforeLoad}
@@ -132,6 +134,7 @@ const Image = forwardRef(
 
 Image.propTypes = {
   afterLoad: PropTypes.func,
+  onError: PropTypes.func,
   alt: PropTypes.string,
   beforeLoad: PropTypes.func,
   delayMethod: PropTypes.string,

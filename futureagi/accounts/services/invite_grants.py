@@ -86,7 +86,8 @@ def check_pending_invite_grant(
     - names only workspaces they administer, each below Workspace Admin;
     - administers every workspace on an existing invite, each held there
       below Workspace Admin, and an invite with no workspace is not theirs;
-    - does not act on an expired invite.
+    - does not resend or cancel an expired invite; offering again over one is
+      allowed, within the levels and workspaces above.
     """
     if operation not in INVITE_OPERATIONS:
         raise ValueError(f"Unknown invite operation: {operation!r}")
@@ -125,7 +126,7 @@ def check_pending_invite_grant(
         return
     if existing_invite.level != org_level:
         raise InviteGrantRefused()
-    if existing_invite.is_expired:
+    if existing_invite.is_expired and operation != INVITE_OVERWRITE:
         raise InviteGrantRefused()
     entries = existing_invite.workspace_access or []
     if not entries:

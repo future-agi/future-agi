@@ -9,6 +9,7 @@ import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { hasBlockingPreflightCheck } from "src/api/simulate-environments/preflightChecks";
 import { useRuntimePreflight } from "src/api/simulate-environments/useRuntimePreflight";
 import { useBuildEnvironment } from "src/api/simulate-environments/environments";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
@@ -28,6 +29,7 @@ import {
   valuesFromCreateError,
   valuesFromPreflight,
 } from "../buildDrawer/forms/refusedValues";
+import { keyGate } from "../panels/keyGate";
 
 const sourceIdentity = (draft) =>
   JSON.stringify(
@@ -49,7 +51,7 @@ const sourceIdentity = (draft) =>
  *     credential report feeds the form's preflight result.
  *   - `resetPreflight()` on any form edit — a green result for one source must
  *     never build a different one.
- *   - `commitBuild()` on "Build environment" (only enabled once `readyToSubmit`)
+ *   - `commitBuild()` on "Build environment" (only enabled once `canCommit`)
  *     — creates the real harness job and navigates straight to the environment
  *     workspace (`/environments/:jobId`), which hosts the build experience and
  *     then becomes the live workspace. There is no separate /build page.
@@ -58,6 +60,8 @@ export default function usePanelBuild() {
   const navigate = useNavigate();
   const setDraft = useEnvironmentsStore((s) => s.setDraft);
   const preflight = useRuntimePreflight();
+  const preflightRef = useRef(preflight);
+  preflightRef.current = preflight;
   const build = useBuildEnvironment();
   const sources = useBuildSources();
   const {
@@ -192,13 +196,13 @@ export default function usePanelBuild() {
     setCreateRefusal([]);
     setRefusedAgentId(null);
     buildAfterCheck.current = false;
-    if (preflight.data || preflight.error || preflight.isPending)
-      preflight.reset();
+    const latest = preflightRef.current;
+    if (latest.data || latest.error || latest.isPending) latest.reset();
     setPrepared(null);
     setSentNames([]);
     heldValues.current = null;
     buildKey.current = null;
-  }, [preflight]);
+  }, []);
 
   const setParallelism = useCallback(
     (value) => {
@@ -211,7 +215,8 @@ export default function usePanelBuild() {
   const commitBuild = useCallback(() => {
     if (
       !prepared ||
-      !preflight.data?.ready_to_submit ||
+      !keyGate(preflight.data).proceed ||
+      hasBlockingPreflightCheck(preflight.data) ||
       !preflight.data?.credentials ||
       sources.blocked ||
       committing ||
@@ -320,7 +325,7 @@ export default function usePanelBuild() {
 
   useEffect(() => {
     if (!buildAfterCheck.current || preflight.isPending || preparing) return;
-    if (preflight.data?.ready_to_submit && preflight.data?.credentials) {
+    if (keyGate(preflight.data).proceed && preflight.data?.credentials) {
       buildAfterCheck.current = false;
       commitBuild();
     } else if (preflight.data || preflight.error) {
@@ -353,6 +358,18 @@ export default function usePanelBuild() {
     ? splitByOrigin(refusedRows, sentNames, agentHeld)
     : { formRows: refusedRows, agentRows: [] };
 
+  const keys = preflight.data ? keyGate(preflight.data) : null;
+  const hasBlock = hasBlockingPreflightCheck(preflight.data);
+  const passed = preflight.data?.ready_to_submit === true && !hasBlock;
+  const canCommit =
+    !createRefusal.length &&
+    !(
+      parallelismEnabled !== false && isParallelismOverLimit(parallelismInput)
+    ) &&
+    !hasBlock &&
+    Boolean(keys?.proceed) &&
+    !!preflight.data?.credentials;
+
   const status =
     preparing || preflight.isPending
       ? "running"
@@ -366,13 +383,9 @@ export default function usePanelBuild() {
     status,
     sources,
     result: preflight.data,
-    readyToSubmit:
-      !createRefusal.length &&
-      !(
-        parallelismEnabled !== false && isParallelismOverLimit(parallelismInput)
-      ) &&
-      preflight.data?.ready_to_submit === true &&
-      !!preflight.data?.credentials,
+    readyToSubmit: canCommit && passed,
+    canCommit,
+    keys,
     committing,
     parallelism,
     parallelismInput,

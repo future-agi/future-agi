@@ -8,6 +8,9 @@ from unittest.mock import patch
 import pytest
 from django.test import override_settings
 
+from ee.licensing import state
+from ee.usage import deployment
+from ee.usage.services.license import LicenseResult, LicenseValidator
 from tfc.capabilities import service
 from tfc.capabilities import testing as capability_testing
 from tfc.licensing.types import (
@@ -16,11 +19,6 @@ from tfc.licensing.types import (
     LicenseSnapshot,
     LicenseState,
 )
-
-from ee.licensing import state
-from ee.usage import deployment
-from ee.usage.services.license import LicenseResult, LicenseValidator
-
 
 check_capability_isolation = capability_testing.check_capability_isolation
 preserve_capability_service = capability_testing.preserve_capability_service
