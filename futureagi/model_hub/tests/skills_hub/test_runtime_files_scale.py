@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from model_hub.serializers.skills_hub_runtime import RuntimeUsageQuery
 from model_hub.services.skills_hub import runtime_api, runtime_reads
 from model_hub.services.skills_hub.runtime_files import MAX_INDEX_FILES
 from model_hub.tests.skills_hub import test_runtime_api_http as runtime_fixtures
@@ -197,6 +198,12 @@ def test_usage_and_filter_bound_the_complete_index_for_sparse_reads(
     versions = publish_versions(100, 200)
     extra = publish_skill(hub_skill).version
     insert_rows(live_service, (file_load(project, v, [0, 199]) for v in versions))
+
+    assert RuntimeUsageQuery().fields["limit"].max_value == 100
+    response = file_usage(limit=101)
+    assert response.status_code == 400, response.data
+    assert response.data["code"] == "invalid_runtime_query"
+
     rows = two_pages(file_usage, "rows")
     actual = [
         (row["version_id"], row["file"]["ordinal"], row["file"]["path"]) for row in rows

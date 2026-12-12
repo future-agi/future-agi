@@ -315,8 +315,10 @@ def test_backfill_scrubs_file_evidence_across_a_full_batch_and_dead_letters():
     assert {row["pg_id"] for row in dead} == {f"{i:016x}" for i in failures}
     for row in dead:
         assert row["error_class"] == "ADAPTER_FAIL"
-        assert "fi.skill.files_read" not in row["raw_pg_row"]
-        assert PATHS[0] not in row["raw_pg_row"]
+        # Check the whole insert: error_message is separate from raw_pg_row.
+        payload = str(row)
+        assert "fi.skill.files_read" not in payload
+        assert PATHS[0] not in payload
         raw = json.loads(row["raw_pg_row"])
         assert raw["id"] == row["pg_id"]
         sequence = int(row["pg_id"], 16)
