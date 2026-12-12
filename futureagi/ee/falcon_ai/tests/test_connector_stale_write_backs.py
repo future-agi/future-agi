@@ -4,17 +4,17 @@ pointed it at another server meanwhile.
 Refreshing a token, starting or finishing an OAuth sign-in and discovering
 tools each call the connector's server and then save what came back. If the
 connector was pointed at another server during that call (the edit clears
-its credentials and tools), the save is skipped, the call fails cleanly, and
-the stored row keeps the cleared values. With no such edit, each still saves
-as before.
+its credentials and tools), the save is refused, the call answers
+CONNECTOR_AUTH_REQUIRED (a 409 over REST), and the stored row keeps the
+cleared values. With no such edit, each still saves as before.
 
 Also here: a sign-in finishes only for the state it started with; an edit
 compares against the row as stored now; a different authorization server
 means a new registration; listing without a workspace follows the same rule
 as reading one connector; an old workspace-admin role name stored on an
 organization membership grants nothing there; the admin form leaves the
-credentials and verification out and refuses a page loaded before another
-edit, the app's own saves included; a refresh is not saved over a newer
+address, credentials and verification out and refuses a page loaded before
+another edit, the app's own saves included; a refresh is not saved over a newer
 sign-in, and a call whose refresh loses sends nothing; and a connector holding
 a credential is called at its configured URL only.
 
@@ -43,8 +43,17 @@ from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from conftest import WorkspaceAwareAPIClient
-from ee.falcon_ai import models, oauth_client, outbound, views_connectors
-from ee.falcon_ai.admin import MCPConnectorAdmin
+from ee.falcon_ai import oauth_client, outbound, views_connectors
+from ee.falcon_ai.admin import (
+    PAGE_VERSION_FIELD,
+    MCPConnectorAdmin,
+    connector_page_version,
+)
+from ee.falcon_ai.credentials import (
+    AUTH_REQUIRED,
+    FalconCredentialError,
+    encrypt_falcon_token,
+)
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.views_connectors import MCPConnectorListView
@@ -86,6 +95,11 @@ CREDENTIAL_FORM_FIELDS = (
     "oauth_code_verifier",
     "oauth_state",
 )
+# How a save refused because the connector changed is answered: by a REST
+# view, by the proxy's discovery or test, and by a tool call.
+REFUSED_BODY = {"status": False, "message": AUTH_REQUIRED, "code": AUTH_REQUIRED}
+PROXY_REFUSED = {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
+TOOL_CALL_REFUSED = {"content": AUTH_REQUIRED, "is_error": True, "code": AUTH_REQUIRED}
 
 
 def _repoint(connector):
@@ -122,14 +136,21 @@ def old_server(monkeypatch):
     of the network. When ``repoint_on`` is requested, ``connector`` is first
     pointed at the new server, as an edit made during the call would (or
     ``edit`` is run on it instead). ``status`` is what the previous server
-    itself answers with."""
+    itself answers with. ``requests`` holds each request's URL and
+    Authorization header, ``methods`` its HTTP method."""
     state = SimpleNamespace(
-        connector=None, repoint_on=None, edit=_repoint, requests=[], status=200
+        connector=None,
+        repoint_on=None,
+        edit=_repoint,
+        requests=[],
+        methods=[],
+        status=200,
     )
 
     def handler(request):
         url = str(request.url)
         state.requests.append((url, request.headers.get("authorization")))
+        state.methods.append(request.method)
         if state.repoint_on == url and state.connector is not None:
             state.edit(state.connector)
             state.repoint_on = None
@@ -152,11 +173,13 @@ def old_server(monkeypatch):
         if url == OLD_SERVER_URL and state.status != 200:
             return httpx.Response(state.status)
         if url == OLD_SERVER_URL:
+            # The proxy numbers its requests; a connector answers each by its id.
+            request_id = json.loads(request.content or b"{}").get("id")
             return httpx.Response(
                 200,
                 json={
                     "jsonrpc": "2.0",
-                    "id": 1,
+                    "id": request_id,
                     "result": {"tools": [{"name": SERVER_TOOL}]},
                 },
             )
@@ -171,6 +194,13 @@ def old_server(monkeypatch):
         lambda timeout: mock_client(timeout, follow_redirects=True),
     )
     monkeypatch.setattr(outbound, "client", lambda timeout: mock_client(timeout))
+    # The sign-in type check reads the status through the address check's
+    # own client.
+    monkeypatch.setattr(
+        views_connectors,
+        "guarded_httpx_client",
+        lambda *args, timeout=None, **kwargs: mock_client(timeout),
+    )
     return state
 
 
@@ -232,6 +262,11 @@ def _assert_row_keeps_the_repoint(connector):
     assert row.is_verified is False
 
 
+def _assert_refused(resp):
+    assert resp.status_code == 409, resp.content
+    assert resp.json() == REFUSED_BODY
+
+
 def _decoded(value):
     return oauth_client._decode_token(value)
 
@@ -244,13 +279,14 @@ class TestTokenRefresh:
         connector = _connector(user, workspace)
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError, match=AUTH_REQUIRED):
             oauth_client.refresh_access_token(connector)
 
         _assert_row_keeps_the_repoint(connector)
-        # The copy in use carries nothing from the old server either.
-        assert connector.oauth_access_token == ""
-        assert connector.oauth_refresh_token == ""
+        # The copy in use keeps what it was loaded with: never the old
+        # server's new token.
+        assert _decoded(connector.oauth_access_token) == "synthetic-access"
+        assert _decoded(connector.oauth_refresh_token) == "synthetic-refresh"
 
     def test_a_refresh_with_no_repoint_is_saved(self, user, workspace, old_server):
         connector = _connector(user, workspace)
@@ -275,12 +311,14 @@ class TestTokenRefresh:
 
         result = MCPConnectorProxy().discover_tools_sync(connector)
 
-        assert result == {"success": False, "error": models.CONNECTOR_CHANGED}
+        assert result == PROXY_REFUSED
         # Nothing at all goes to the server: not the old token, and not a
         # request without one either.
         sent = [auth for url, auth in old_server.requests if url == OLD_SERVER_URL]
         assert sent == []
         _assert_row_keeps_the_repoint(connector)
+        # The error save is discarded too: the row moved on.
+        assert _row(connector).last_error == ""
 
 
 def _new_authorization_server(connector):
@@ -338,7 +376,7 @@ class TestRefreshBoundToItsSignIn:
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
         old_server.edit = _newer_sign_in_same_registration
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError, match=AUTH_REQUIRED):
             oauth_client.refresh_access_token(connector)
 
         row = _row(connector)
@@ -354,7 +392,7 @@ class TestRefreshBoundToItsSignIn:
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
         old_server.edit = _new_metadata_only
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError, match=AUTH_REQUIRED):
             oauth_client.refresh_access_token(connector)
 
         row = _row(connector)
@@ -369,7 +407,7 @@ class TestRefreshBoundToItsSignIn:
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
         old_server.edit = _new_authorization_server
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError, match=AUTH_REQUIRED):
             oauth_client.refresh_access_token(connector)
 
         row = _row(connector)
@@ -385,7 +423,7 @@ class TestRefreshBoundToItsSignIn:
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
         old_server.edit = _repoint_and_back
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError, match=AUTH_REQUIRED):
             oauth_client.refresh_access_token(connector)
 
         row = _row(connector)
@@ -410,9 +448,9 @@ def _expired_verified_connector(user, workspace):
 @pytest.mark.django_db
 class TestRefreshLosingDuringACall:
     """A call whose token refresh loses to a newer sign-in at the same server
-    answers that the connector changed. It sends nothing to the server (not
-    even without a token) and leaves verification and the last error as they
-    are stored."""
+    is refused with CONNECTOR_AUTH_REQUIRED (a 409 over REST). It sends
+    nothing to the server (not even without a token) and leaves verification
+    and the last error as they are stored."""
 
     @pytest.fixture
     def server(self, old_server, user, workspace):
@@ -439,47 +477,44 @@ class TestRefreshLosingDuringACall:
         assert _decoded(row.oauth_access_token) == NEWER_ACCESS
         assert _decoded(row.oauth_refresh_token) == NEWER_REFRESH
 
-    def test_discover_answers_connector_changed(self, auth_client, server):
+    def test_discover_is_refused_and_saves_nothing(self, auth_client, server):
         connector = server.connector
 
         resp = auth_client.post(
             f"{LIST_URL}{connector.id}/discover/", {}, format="json"
         )
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        _assert_refused(resp)
         assert TOKEN_URL in [url for url, _ in server.requests]
         assert self._calls_to_the_server(server) == []
         self._assert_row_untouched_by_the_call(connector)
 
-    def test_proxy_discovery_answers_connector_changed(self, server):
-        # The server is unchanged, so an error save would still land: the
-        # call must not try one.
+    def test_proxy_discovery_is_refused_and_saves_nothing(self, server):
+        # The server is unchanged, but the error save is still discarded: the
+        # copy in use holds the tokens the newer sign-in replaced.
         connector = server.connector
 
         result = MCPConnectorProxy().discover_tools_sync(connector)
 
-        assert result == {"success": False, "error": models.CONNECTOR_CHANGED}
+        assert result == PROXY_REFUSED
         assert self._calls_to_the_server(server) == []
         self._assert_row_untouched_by_the_call(connector)
 
-    def test_test_answers_connector_changed(self, auth_client, server):
+    def test_test_is_refused_and_saves_nothing(self, auth_client, server):
         connector = server.connector
 
         resp = auth_client.post(f"{LIST_URL}{connector.id}/test/", {}, format="json")
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        _assert_refused(resp)
         assert self._calls_to_the_server(server) == []
         self._assert_row_untouched_by_the_call(connector)
 
-    def test_a_tool_call_answers_connector_changed(self, server):
+    def test_a_tool_call_is_refused_and_saves_nothing(self, server):
         connector = server.connector
 
         result = MCPConnectorProxy().execute_tool_sync(connector, SERVER_TOOL, {})
 
-        assert result["is_error"] is True
-        assert models.CONNECTOR_CHANGED in result["content"]
+        assert result == TOOL_CALL_REFUSED
         assert self._calls_to_the_server(server) == []
         self._assert_row_untouched_by_the_call(connector)
 
@@ -511,10 +546,11 @@ class TestStartingSignIn:
 
         resp = self._authenticate(auth_client, connector)
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        _assert_refused(resp)
         assert "authorization_url" not in resp.json()
         _assert_row_keeps_the_repoint(connector)
+        # Nothing is sent after the refused save.
+        assert [url for url, _ in old_server.requests] == [METADATA_URL, REGISTER_URL]
 
     def test_with_no_repoint_the_registration_is_saved(
         self, auth_client, user, workspace, old_server
@@ -562,9 +598,11 @@ class TestFinishingSignIn:
 
         resp = self._callback(auth_client, connector)
 
-        assert resp.status_code == 502
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         _assert_row_keeps_the_repoint(connector)
+        # A superseded callback does not write its error either.
+        assert _row(connector).last_error == ""
         assert OLD_SERVER_URL not in [url for url, _ in old_server.requests]
 
     def test_with_no_repoint_the_tokens_are_saved(
@@ -591,14 +629,16 @@ class TestFinishingSignIn:
 
         resp = self._callback(auth_client, connector)
 
-        assert resp.status_code == 502
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         row = _row(connector)
         assert row.server_url == OLD_SERVER_URL
         assert row.oauth_access_token == ""
         assert row.oauth_refresh_token == ""
         assert row.oauth_state == NEWER_STATE
         assert row.is_verified is False
+        assert row.last_error == ""
+        assert OLD_SERVER_URL not in [url for url, _ in old_server.requests]
 
 
 @pytest.mark.django_db
@@ -634,7 +674,7 @@ class TestToolSelection:
 
         resp = self._select(auth_client, connector, [SERVER_TOOL])
 
-        assert resp.status_code == 502, resp.content
+        _assert_refused(resp)
         _assert_row_keeps_the_repoint(connector)
 
     def test_with_no_repoint_the_selection_is_saved(self, auth_client, user, workspace):
@@ -666,9 +706,12 @@ class TestDiscovery:
 
         resp = self._discover(auth_client, connector)
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        _assert_refused(resp)
         _assert_row_keeps_the_repoint(connector)
+        # The error save is discarded too: the row moved on.
+        assert _row(connector).last_error == ""
+        # Only the server the connector had when the call started was called.
+        assert [url for url, _ in old_server.requests] == [OLD_SERVER_URL]
 
     def test_with_no_repoint_the_tools_are_saved(
         self, auth_client, user, workspace, old_server
@@ -717,10 +760,13 @@ class TestAuthenticateWithoutOAuth:
 
         resp = self._authenticate(auth_client, connector)
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        _assert_refused(resp)
         _assert_row_keeps_the_repoint(connector)
         assert _row(connector).auth_header_value == ""
+        # The header went only to the address the call started with, and
+        # nothing was sent after the refused save.
+        header = "Bearer synthetic-header-value"
+        assert old_server.requests == [(OLD_SERVER_URL, header)]
 
     def test_a_detected_sign_in_type_after_a_repoint_is_not_saved(
         self, auth_client, user, workspace, old_server
@@ -731,10 +777,13 @@ class TestAuthenticateWithoutOAuth:
 
         resp = self._authenticate(auth_client, connector)
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        _assert_refused(resp)
         _assert_row_keeps_the_repoint(connector)
         assert _row(connector).auth_type == "none"
+        # Only the status check went out, to the address the call started
+        # with: its 401 is what the refused save would have made OAuth.
+        assert old_server.methods == ["GET"]
+        assert old_server.requests == [(OLD_SERVER_URL, None)]
 
 
 @pytest.mark.django_db
@@ -866,18 +915,31 @@ VERIFIED_POST = {
 
 @pytest.mark.django_db
 class TestAdminSave:
-    def test_an_admin_repoint_clears_credentials_and_tools(
-        self, staff_client, user, workspace
+    def test_an_admin_save_cannot_repoint_or_restore_what_a_repoint_cleared(
+        self, staff_client, auth_client, user, workspace, dns
     ):
+        # The admin shows the address read-only: a repoint goes through the
+        # connector API, which clears the old server's credentials and tools.
         connector = _verified_connector(user, workspace)
+        api = auth_client.patch(
+            f"{LIST_URL}{connector.id}/", {"server_url": NEW_SERVER_URL}, format="json"
+        )
+        assert api.status_code == 200, api.content
+        _assert_row_keeps_the_repoint(connector)
         data = _load_change_page(staff_client, connector)
-        data["server_url"] = NEW_SERVER_URL
+        data["name"] = "Renamed connector"
+        # Posted as if they were still form fields: the old address and the
+        # old server's verification and tools.
+        data.update(server_url=OLD_SERVER_URL, transport="sse", **VERIFIED_POST)
 
         resp = staff_client.post(_change_url(connector), data)
 
         assert resp.status_code == 302, resp.content
         _assert_row_keeps_the_repoint(connector)
-        assert _row(connector).auth_header_value == ""
+        row = _row(connector)
+        assert row.name == "Renamed connector"
+        assert row.transport == "streamable_http"
+        assert row.auth_header_value == ""
 
     def test_an_admin_rename_keeps_credentials_and_tools(
         self, staff_client, user, workspace
@@ -993,7 +1055,24 @@ class TestAdminSave:
         assert form_fields.isdisjoint(CREDENTIAL_FORM_FIELDS)
         assert form_fields.isdisjoint(VERIFIED_POST)
         assert "last_discovery_at" not in form_fields
-        assert {"name", "server_url", "transport"} <= form_fields
+        # The address is left out too: a repoint goes through the API, which
+        # clears the credentials with it.
+        assert form_fields.isdisjoint({"server_url", "transport"})
+        assert {"name", "is_active"} <= form_fields
+
+    def test_the_change_page_carries_the_page_version(
+        self, staff_client, user, workspace
+    ):
+        # Rendered from the admin's own field list: without the hidden
+        # version a browser posts none back, and every save is refused.
+        connector = _verified_connector(user, workspace)
+
+        resp = staff_client.get(_change_url(connector))
+
+        assert resp.status_code == 200
+        version = connector_page_version(_row(connector))
+        hidden = f'<input type="hidden" name="{PAGE_VERSION_FIELD}" value="{version}"'
+        assert hidden in resp.content.decode()
 
 
 @pytest.mark.django_db
@@ -1092,10 +1171,12 @@ class TestConcurrentEdits:
             format="json",
         )
 
-        assert resp.status_code == 200, resp.content
+        # The whole stale edit is refused: the newer address keeps its header.
+        _assert_refused(resp)
         row = _row(connector)
-        assert row.server_url == OLD_SERVER_URL
-        assert row.auth_header_value == ""
+        assert row.server_url == NEW_SERVER_URL
+        assert decrypt_token(row.auth_header_value) == "synthetic-new-header"
+        assert row.name == "Synthetic connector"
 
     def test_with_no_other_edit_a_new_header_is_kept(
         self, auth_client, user, workspace, dns
@@ -1307,7 +1388,11 @@ def _unsaved_connector(server_url, transport, **credentials):
 
 
 CREDENTIALS = {
-    "header": {"auth_type": "bearer", "auth_header_value": "synthetic-header"},
+    # Stored the way the connector API stores a header: encrypted.
+    "header": {
+        "auth_type": "bearer",
+        "auth_header_value": encrypt_falcon_token("synthetic-header"),
+    },
     "access_token": {
         "auth_type": "oauth",
         "oauth_access_token": oauth_client._encode_token("synthetic-access"),
