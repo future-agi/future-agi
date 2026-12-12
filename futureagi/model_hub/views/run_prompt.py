@@ -83,7 +83,7 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey
+from model_hub.models.api_key import ApiKey, mask_key  # noqa: E402
 from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.models.choices import (
     CellStatus,
@@ -400,11 +400,87 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         payload["key"] = None
         return payload
 
+    @staticmethod
+    def _mask_gateway_provider_credential(cred):
+        """Return a masked representation of a gateway BYOK credential without
+        exposing plaintext secrets."""
+        try:
+            from cryptography.fernet import InvalidToken
+
+            from integrations.services.credentials import CredentialManager
+
+            decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+            if isinstance(decrypted, dict):
+                api_key = decrypted.get("api_key") or decrypted.get("key")
+                if isinstance(api_key, str) and api_key.strip():
+                    return mask_key(api_key.strip())
+                if decrypted:
+                    return mask_key(decrypted)
+        except (ImportError, InvalidToken, ValueError, TypeError, RuntimeError) as exc:
+            logger.warning(
+                "gateway_provider_credential_mask_fallback",
+                credential_id=str(getattr(cred, "id", "")),
+                error_type=type(exc).__name__,
+            )
+        return "****"
+
+    def _gateway_byok_entries(self, existing_providers):
+        """Return active BYOK gateway provider entries for the caller's scope
+        not already represented in legacy ``model_hub.ApiKey``."""
+        scope = self._key_scope()
+        if scope is None:
+            return []
+        try:
+            from agentcc.models.provider_credential import AgentccProviderCredential
+        except ImportError:
+            return []
+
+        creds = AgentccProviderCredential.no_workspace_objects.filter(
+            organization=scope["organization"],
+            deleted=False,
+            is_active=True,
+        )
+        workspace = scope["workspace"]
+        if workspace is not None:
+            creds = creds.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+
+        seen = {str(p).strip().lower() for p in existing_providers if p}
+        entries = []
+        for cred in creds.order_by("-created_at"):
+            provider_name = (cred.provider_name or "").strip()
+            provider_key = provider_name.lower()
+            if not provider_key or provider_key in seen:
+                continue
+            seen.add(provider_key)
+            entries.append(
+                {
+                    "id": str(cred.id),
+                    "provider": provider_name,
+                    "organization": (
+                        str(cred.organization_id) if cred.organization_id else None
+                    ),
+                    "masked_actual_key": self._mask_gateway_provider_credential(cred),
+                    "auth_failed_at": None,
+                    "auth_error_class": None,
+                }
+            )
+        return entries
+
     @swagger_auto_schema(
         responses={200: ApiKeyListResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
+        queryset = self.filter_queryset(self.get_queryset())
+        legacy_items = list(self.get_serializer(queryset, many=True).data)
+        gateway_items = self._gateway_byok_entries(
+            item.get("provider") for item in legacy_items
+        )
+        combined = legacy_items + gateway_items
+
+        page = self.paginate_queryset(combined)
+        if page is not None:
+            return self.get_paginated_response(page)
+        return Response(combined)
 
     @validated_request(
         request_serializer=ApiKeyRequestSerializer,
