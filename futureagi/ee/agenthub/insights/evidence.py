@@ -3441,9 +3441,12 @@ def _legacy_recording_in_scope(
         projects = {str(project) for project in raw if project}
         return bool(projects) and target_project in projects
 
+    from django.core.exceptions import ImproperlyConfigured
+    from django.db import DatabaseError
+
     try:
         call_project_sets = _legacy_call_project_ids(call_id)
-    except Exception:
+    except (DatabaseError, ImproperlyConfigured, RuntimeError, ValueError, TypeError):
         return False
     return bool(call_project_sets) and all(
         target_project in project_ids for project_ids in call_project_sets
