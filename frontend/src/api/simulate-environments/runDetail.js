@@ -555,21 +555,13 @@ export function functionCallTranscriptRows(calls = []) {
 /** One stable timeline shared by the chat and voice drawers. */
 export function callTranscript(raw) {
   const transcript = Array.isArray(raw?.transcript) ? raw.transcript : [];
-  const functionCalls = Array.isArray(raw?.function_calls)
-    ? raw.function_calls
-    : [];
-  const hasAgentFunctionCalls = functionCalls.some(
-    (call) => call && call.kind !== "world_actor_action",
-  );
   return [
     ...transcript.map((turn) => ({
       ...turn,
-      // Avoid rendering the same tool calls both under a message and as trace cards.
-      ...(hasAgentFunctionCalls ? { tool_calls: null } : {}),
       start_time_seconds: relativeTime(turn),
       end_time_seconds: relativeTime(turn, true),
     })),
-    ...functionCallTranscriptRows(functionCalls),
+    ...functionCallTranscriptRows(raw?.function_calls),
   ].sort((a, b) => {
     const startA = a.start_time_seconds;
     const startB = b.start_time_seconds;
@@ -694,14 +686,18 @@ function callEvalResult(evalId, data, canonical) {
 // A transcript row's text. Voice rows carry a string; a hosted chat row's
 // `content` is a list of OpenAI-style `{role, content}` parts (strings or
 // `{text}` also occur). Always returns a string.
-function messageText(content) {
+function messageText(content, include) {
   if (content == null) return "";
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
-    return content.map(messageText).filter(Boolean).join("\n");
+    return content
+      .map((part) => messageText(part, include))
+      .filter(Boolean)
+      .join("\n");
   }
   if (typeof content === "object") {
-    return messageText(content.content ?? content.text ?? "");
+    if (include && !include(content)) return "";
+    return messageText(content.content ?? content.text ?? "", include);
   }
   return String(content);
 }
@@ -721,24 +717,11 @@ const NON_CONVERSATION_CONTENT_KINDS = new Set([
   "system",
 ]);
 
-function conversationText(content) {
-  if (content == null) return "";
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content.map(conversationText).filter(Boolean).join("\n");
-  }
-  if (typeof content === "object") {
-    const kind = String(content.kind || "").toLowerCase();
-    const role = String(content.role || "").toLowerCase();
-    if (
-      NON_CONVERSATION_CONTENT_KINDS.has(kind) ||
-      NON_CONVERSATION_ROLES.has(role)
-    ) {
-      return "";
-    }
-    return conversationText(content.content ?? content.text ?? "");
-  }
-  return String(content);
+function isConversationPart(part) {
+  return (
+    !NON_CONVERSATION_CONTENT_KINDS.has(String(part.kind || "").toLowerCase()) &&
+    !NON_CONVERSATION_ROLES.has(String(part.role || "").toLowerCase())
+  );
 }
 
 /**
@@ -767,7 +750,7 @@ export function mapCallDetail(raw) {
   const words = transcriptRows.reduce((total, row, index) => {
     const role = turns[index].role || normalizeRole(row.role);
     if (NON_CONVERSATION_ROLES.has(role)) return total;
-    const text = conversationText(row.content);
+    const text = messageText(row.content, isConversationPart);
     return total + (text ? text.trim().split(/\s+/).filter(Boolean).length : 0);
   }, 0);
 
@@ -1039,15 +1022,8 @@ export function useCallTraces(executionId, callExecutionId) {
     // one tab only.
   });
   const traces = useMemo(
-    () =>
-      (query.data?.traces ?? [])
-        .filter(
-          (row) =>
-            row?.call_execution_id == null ||
-            row.call_execution_id === callExecutionId,
-        )
-        .map(traceRow),
-    [query.data, callExecutionId],
+    () => (query.data?.traces ?? []).map(traceRow),
+    [query.data],
   );
   return {
     projectId: query.data?.project_id ?? null,

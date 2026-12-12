@@ -2952,7 +2952,7 @@ describe("chat call detail tool-call isolation, words, and traces", () => {
     expect(mapped.stats.toolCalls).toBe(1);
   });
 
-  it("does not duplicate embedded turn tool_calls when function_calls carries agent calls", () => {
+  it("preserves transcript tool calls supplied by the server", () => {
     const rows = callTranscript({
       transcript: [
         {
@@ -2984,44 +2984,9 @@ describe("chat call detail tool-call isolation, words, and traces", () => {
 
     const assistantRow = rows.find((row) => row.id === "a1");
     const toolRows = rows.filter((row) => row.speaker_role === "tool");
-    expect(assistantRow.tool_calls).toBeNull();
+    expect(assistantRow.tool_calls).toEqual([{ name: "lookup_order", arguments: { id: "A-1" } }]);
     expect(toolRows).toHaveLength(1);
     expect(rows.map((row) => row.id)).toEqual(["u1", "fc-1", "a1"]);
   });
 
-  it("drops traces marked with another call_execution_id in useCallTraces", async () => {
-    axios.get.mockReset().mockResolvedValue({
-      data: {
-        project_id: "hidden-project",
-        traces: [
-          {
-            trace_id: "trace-own",
-            name: "own_turn",
-            start_time: "2026-10-14T11:08:13Z",
-            status: "OK",
-            latency_ms: 420,
-            call_execution_id: "call-alpha",
-          },
-          {
-            trace_id: "trace-other",
-            name: "other_turn",
-            start_time: "2026-10-14T11:08:14Z",
-            status: "OK",
-            latency_ms: 510,
-            call_execution_id: "call-beta",
-          },
-        ],
-      },
-    });
-
-    const { result } = renderHook(
-      () => useCallTraces("exec-1", "call-alpha"),
-      { wrapper: makeWrapper() },
-    );
-
-    await waitFor(() => expect(result.current.traces).toHaveLength(1));
-    expect(result.current.traces.map((trace) => trace.traceId)).toEqual([
-      "trace-own",
-    ]);
-  });
 });

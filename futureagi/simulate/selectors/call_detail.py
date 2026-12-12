@@ -24,11 +24,6 @@ from simulate.services.hosted_harness_ingestion import (
 )
 from simulate.services.run_results_v3 import recorded_calls
 from simulate.services.run_results_v3_queries import call_actor_delivery
-from simulate.services.tool_call_ownership import (
-    CallToolTraceIdentity,
-    build_call_tool_trace_identity,
-    filter_tool_calls_for_call,
-)
 from simulate.types import (
     CallActorDelivery,
     SharedRecord,
@@ -466,7 +461,7 @@ def transcript_turns(
     actors: Sequence[Mapping[str, str]],
     chat: bool,
     *,
-    call_identity: CallToolTraceIdentity | None = None,
+    traced_agent_calls: bool = False,
 ) -> list[dict[str, Any]]:
     """The transcript with every turn's speaker said outright: an actor's turn carries its id, role and channel, and
     a chat row that is the scenario's own task reads as the task's, never the person's."""
@@ -477,13 +472,11 @@ def transcript_turns(
         row = dict(source)
         # A chat row names its speaker only by `role`; every turn says it as `speaker_role` too.
         row.setdefault("speaker_role", row.get("role"))
+        if chat and traced_agent_calls:
+            row.pop("tool_calls", None)
         listed = row.get("tool_calls")
         if isinstance(listed, list) and listed:
-            if call_identity is not None:
-                listed = filter_tool_calls_for_call(listed, call_identity).kept
-                row["tool_calls"] = listed
-            if listed:
-                row.update(_tool_row(listed))
+            row.update(_tool_row(listed))
         if chat:
             items = [
                 item for item in row.get("content") or [] if isinstance(item, dict)
@@ -1003,11 +996,7 @@ def trial_state(
     raw_records = state.get("records")
     records = raw_records if isinstance(raw_records, dict) else {}
     unreadable = state.get("unreadable") is True or records.get("unreadable") is True
-    call_identity = build_call_tool_trace_identity(call, metadata=metadata)
-    raw_changes = filter_tool_calls_for_call(
-        _entries(state.get("state_changes")), call_identity
-    ).kept
-    changes = [_state_change(one) for one in raw_changes]
+    changes = [_state_change(one) for one in _entries(state.get("state_changes"))]
     decisions = _entries(state.get("decisions"))
     names = {
         one["id"]: one["name"]
@@ -1168,13 +1157,7 @@ def earlier_attempts(call: CallExecution) -> list[EarlierAttempt]:
                 trial_state(
                     call,
                     calls=tagged_function_calls(
-                        recorded_calls(
-                            one.provider_call_data,
-                            kept[str(one.id)],
-                            call_identity=build_call_tool_trace_identity(
-                                call, metadata=kept[str(one.id)]
-                            ),
-                        )
+                        recorded_calls(one.provider_call_data, kept[str(one.id)])
                     ),
                     metadata=kept[str(one.id)],
                 )

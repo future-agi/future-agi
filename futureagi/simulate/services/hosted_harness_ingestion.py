@@ -62,17 +62,7 @@ from simulate.services.public_benchmark_runtime.grading import (
     _sanitize_verdict_value,
     sanitize_benchmark_verdict_payload,
 )
-from simulate.services.tool_call_ownership import (
-    HARNESS_BINDING_TOKEN_KEY,
-    HARNESS_PROVIDER_CALL_IDS_KEY,
-    HARNESS_TOOL_TRACE_EXECUTION_KEY,
-    HARNESS_TRACE_IDS_KEY,
-    CallToolTraceIdentity,
-    build_call_tool_trace_identity,
-    clean_identifier,
-    extract_transcript_identifiers,
-    filter_tool_calls_for_call,
-)
+from simulate.services.tool_call_ownership import filter_tool_calls_for_call
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
@@ -1236,11 +1226,6 @@ def _apply_receipt_to_call(
     # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
     # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
     metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
-    cleaned_execution_key = clean_identifier(scenario_key)
-    if cleaned_execution_key is not None:
-        metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] = cleaned_execution_key
-    else:
-        metadata.pop(HARNESS_TOOL_TRACE_EXECUTION_KEY, None)
     unverified = unverified_checks(job, metadata[SCENARIO_KEY])
     if unverified:
         metadata[UNVERIFIED_KEY] = unverified
@@ -1375,13 +1360,6 @@ def _apply_receipt_to_call(
             call.recording_available = True
             update_fields.append("recording_available")
 
-        connected_provider_call_ids = sorted(
-            _connected_provider_call_ids(job, scenario_key)
-        )
-        if connected_provider_call_ids:
-            metadata[HARNESS_PROVIDER_CALL_IDS_KEY] = connected_provider_call_ids
-        else:
-            metadata.pop(HARNESS_PROVIDER_CALL_IDS_KEY, None)
         transcript = next(
             (item for item in artifacts if item.kind == "transcript"), None
         )
@@ -1391,25 +1369,17 @@ def _apply_receipt_to_call(
                 call,
                 transcript,
                 metadata,
-                execution_key=cleaned_execution_key,
             )
             chat_stored = (
                 call.simulation_call_type == CallExecution.SimulationCallType.TEXT
             )
             call.transcript_available = True
             update_fields.append("transcript_available")
-        call_identity = build_call_tool_trace_identity(
-            call,
-            metadata=metadata,
-            receipt_body=body,
-            execution_key=cleaned_execution_key,
-            provider_call_ids=connected_provider_call_ids,
-        )
         tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
             job,
             scenario_key,
             base_time,
-            call_identity,
+            str(call.id),
             attempt_id=body.get("attempt_id"),
         )
         if tool_trace is not None and tool_calls is not None:
@@ -1418,6 +1388,7 @@ def _apply_receipt_to_call(
             metadata["hosted_harness_artifacts"][tool_trace.kind] = _artifact_entry(
                 tool_trace
             )
+        if tool_calls is not None:
             provider_data = dict(call.provider_call_data or {})
             livekit_data = dict(provider_data.get("livekit") or {})
             livekit_data["tool_calls"] = tool_calls
@@ -2493,26 +2464,6 @@ def _ingest_hosted_visual_artifacts(
         visual["surface_measurement_status"] = measurement_status
 
 
-def _connected_provider_call_ids(job: HostedHarnessJob, scenario_key: str) -> set[str]:
-    if not isinstance(job, HostedHarnessJob):
-        return set()
-    provider_call_ids: set[str] = set()
-    events = HostedHarnessEvent.no_workspace_objects.filter(
-        attempt__job=job,
-        accepted=True,
-        event_type="call_connected",
-    ).values_list("payload", flat=True)
-    for payload in events:
-        if (
-            isinstance(payload, dict)
-            and payload.get("scenario_key") == scenario_key
-            and isinstance(payload.get("provider_call_id"), str)
-            and payload["provider_call_id"].strip()
-        ):
-            provider_call_ids.add(payload["provider_call_id"].strip())
-    return provider_call_ids
-
-
 def parse_hosted_tool_trace_rows(
     artifact: HostedHarnessArtifact,
 ) -> list[dict[str, Any]]:
@@ -2550,8 +2501,6 @@ def manifest_tool_trace_artifact(
     attempt_id: object = None,
 ) -> tuple[HostedHarnessArtifact | None, bool]:
     """Resolve a scenario's tool_trace from the latest upload manifest in scope."""
-    if not isinstance(job, HostedHarnessJob):
-        return None, False
     queryset = HostedHarnessManifest.no_workspace_objects.filter(attempt__job=job)
     if attempt_id is not None:
         try:
@@ -2586,44 +2535,28 @@ def manifest_tool_trace_artifact(
     return artifact, True
 
 
-def dedup_sibling_tool_trace_artifacts(
-    job: HostedHarnessJob,
-    *,
-    attempt_id: object = None,
-) -> list[HostedHarnessArtifact]:
-    """Return a bounded window of non-empty job tool_trace artifacts for pre-manifest dedup lookup."""
-    if not isinstance(job, HostedHarnessJob):
-        return []
-    queryset = HostedHarnessArtifact.no_workspace_objects.filter(
-        job=job,
-        kind="tool_trace",
-        size__gt=0,
+def _rerun_started_at(job: HostedHarnessJob, attempt_id: object) -> datetime | None:
+    if attempt_id is None:
+        return None
+    try:
+        parsed_attempt_id = UUID(str(attempt_id))
+    except ValueError:
+        return None
+    attempt = (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            id=parsed_attempt_id, job=job, attempt_number__gt=1
+        )
+        .only("created_at")
+        .first()
     )
-    if attempt_id is not None:
-        try:
-            parsed_attempt_id = UUID(str(attempt_id))
-        except ValueError:
-            parsed_attempt_id = None
-        if parsed_attempt_id is not None:
-            attempt_row = (
-                HostedHarnessAttempt.no_workspace_objects.filter(
-                    id=parsed_attempt_id, job=job
-                )
-                .values("attempt_number", "created_at")
-                .first()
-            )
-            if attempt_row is not None and attempt_row["attempt_number"] > 1:
-                queryset = queryset.filter(created_at__gte=attempt_row["created_at"])
-    return list(
-        queryset.order_by("-created_at", "-id")[:MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS]
-    )
+    return attempt.created_at if attempt else None
 
 
 def _select_and_read_hosted_tool_trace(
     job: HostedHarnessJob,
     scenario_key: str,
     base_time: float | None,
-    call_identity: CallToolTraceIdentity,
+    call_execution_id: str,
     *,
     attempt_id: object = None,
 ) -> tuple[HostedHarnessArtifact | None, list[dict[str, Any]] | None]:
@@ -2636,30 +2569,25 @@ def _select_and_read_hosted_tool_trace(
             return manifest_artifact, _read_hosted_tool_trace(
                 manifest_artifact,
                 base_time,
-                call_identity=call_identity,
-                require_identified=False,
+                call_execution_id=call_execution_id,
             )
 
+    artifacts = HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, kind="tool_trace"
+    )
+    rerun_start = _rerun_started_at(job, attempt_id)
+    if rerun_start is not None:
+        artifacts = artifacts.filter(created_at__gte=rerun_start)
     latest_artifact = (
-        HostedHarnessArtifact.no_workspace_objects.filter(
-            job=job,
-            scenario_key=scenario_key,
-            kind="tool_trace",
-        )
-        .order_by("created_at", "id")
-        .last()
+        artifacts.filter(scenario_key=scenario_key).order_by("created_at", "id").last()
     )
     if latest_artifact is not None:
         # The scenario's newest trace is authoritative; never fall back to older attempts or scan siblings.
         return latest_artifact, _read_hosted_tool_trace(
             latest_artifact,
             base_time,
-            call_identity=call_identity,
-            require_identified=False,
+            call_execution_id=call_execution_id,
         )
-
-    if not isinstance(job, HostedHarnessJob):
-        return None, None
 
     if not manifest_present and attempt_id is None:
         manifest_artifact, manifest_present = manifest_tool_trace_artifact(
@@ -2669,37 +2597,37 @@ def _select_and_read_hosted_tool_trace(
             return manifest_artifact, _read_hosted_tool_trace(
                 manifest_artifact,
                 base_time,
-                call_identity=call_identity,
-                require_identified=False,
+                call_execution_id=call_execution_id,
             )
 
     if manifest_present:
-        return None, None
+        return None, [] if rerun_start is not None else None
 
-    for artifact in dedup_sibling_tool_trace_artifacts(job, attempt_id=attempt_id):
+    for artifact in artifacts.filter(size__gt=0).order_by("-created_at", "-id")[
+        :MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS
+    ]:
         try:
             rows = parse_hosted_tool_trace_rows(artifact)
         except (HostedHarnessError, S3Error):
             continue
         filtered = filter_tool_calls_for_call(
-            rows, call_identity, require_identified=True
+            rows, call_execution_id, require_identified=True
         )
-        if filtered.matched > 0:
+        if filtered:
             calls = [
                 _rebased(value, base_time, field="tool trace artifact")
-                for value in filtered.kept
+                for value in filtered
             ]
             return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
 
-    return None, None
+    return None, [] if rerun_start is not None else None
 
 
 def _read_hosted_tool_trace(
     artifact: HostedHarnessArtifact,
     base_time: float | None,
     *,
-    call_identity: CallToolTraceIdentity | None = None,
-    require_identified: bool = False,
+    call_execution_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Read the sealed JSONL tool trace into the authorized call detail payload.
 
@@ -2707,10 +2635,8 @@ def _read_hosted_tool_trace(
     sits at its turn in the transcript and playback reaches it.
     """
     rows = parse_hosted_tool_trace_rows(artifact)
-    if call_identity is not None:
-        rows = filter_tool_calls_for_call(
-            rows, call_identity, require_identified=require_identified
-        ).kept
+    if call_execution_id is not None:
+        rows = filter_tool_calls_for_call(rows, call_execution_id)
     calls = [_rebased(value, base_time, field="tool trace artifact") for value in rows]
     # These calls are stored in provider_call_data. Malformed lines are skipped
     # above; text Postgres cannot store is stored cleaned, as for the transcript,
@@ -2945,8 +2871,6 @@ def _ingest_hosted_transcript(
     call: CallExecution,
     artifact: HostedHarnessArtifact,
     metadata: dict[str, Any] | None = None,
-    *,
-    execution_key: str | None = None,
 ) -> float | None:
     """Materialize the sealed transcript artifact into the normal call transcript model.
 
@@ -2970,25 +2894,9 @@ def _ingest_hosted_transcript(
         # sealed artifact and the signed receipt stay as they were verified.
         payload = storable_jsonb_strings(payload)
         messages = payload.get("messages") if isinstance(payload, dict) else []
-        transcript_identity: CallToolTraceIdentity | None = None
+        call_execution_id = str(call.id)
         # Who else was in the call, who took part and when; a rerun without them clears it.
         if metadata is not None:
-            binding_token, transcript_trace_ids = extract_transcript_identifiers(
-                payload
-            )
-            if binding_token:
-                metadata[HARNESS_BINDING_TOKEN_KEY] = binding_token
-            else:
-                metadata.pop(HARNESS_BINDING_TOKEN_KEY, None)
-            if transcript_trace_ids:
-                metadata[HARNESS_TRACE_IDS_KEY] = transcript_trace_ids
-            else:
-                metadata.pop(HARNESS_TRACE_IDS_KEY, None)
-            transcript_identity = build_call_tool_trace_identity(
-                call,
-                metadata=metadata,
-                execution_key=execution_key,
-            )
             record = _call_actor_record(
                 payload.get("call_actors") if isinstance(payload, dict) else None
             )
@@ -2999,9 +2907,7 @@ def _ingest_hosted_transcript(
             # World actors' actions are theirs, never the agent's tool calls; placed on the clock once it is known.
             world = payload.get("world_actors") if isinstance(payload, dict) else None
             actions = world.get("actions") if isinstance(world, dict) else None
-            actions = filter_tool_calls_for_call(
-                _entries(actions), transcript_identity
-            ).kept
+            actions = filter_tool_calls_for_call(_entries(actions), call_execution_id)
             if actions:
                 metadata[WORLD_ACTIONS_KEY] = actions
             else:
@@ -3022,8 +2928,8 @@ def _ingest_hosted_transcript(
             }
             if "state_changes" in trial:
                 trial["state_changes"] = filter_tool_calls_for_call(
-                    trial["state_changes"], transcript_identity
-                ).kept
+                    trial["state_changes"], call_execution_id
+                )
             # Whether the harness cut the list of shared records, as it sealed it beside the list.
             if isinstance(world, dict) and isinstance(
                 world.get("shared_records_truncated"), bool
@@ -3127,12 +3033,8 @@ def _ingest_hosted_transcript(
                 }
                 raw_tool_calls = message.get("tool_calls")
                 if isinstance(raw_tool_calls, list) and raw_tool_calls:
-                    kept_tool_calls = (
-                        filter_tool_calls_for_call(
-                            raw_tool_calls, transcript_identity
-                        ).kept
-                        if transcript_identity is not None
-                        else raw_tool_calls
+                    kept_tool_calls = filter_tool_calls_for_call(
+                        raw_tool_calls, call_execution_id
                     )
                     if kept_tool_calls:
                         segment["tool_calls"] = kept_tool_calls

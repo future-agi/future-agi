@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
-from django.core.management import call_command
-from django.core.management.base import CommandError
 from django.utils import timezone
 from rest_framework import status
 
@@ -21,29 +17,21 @@ from simulate.models import (
     CallExecution,
     HostedHarnessArtifact,
     HostedHarnessAttempt,
-    HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessManifest,
-    HostedHarnessReceipt,
     HostedHarnessScenario,
     RunTest,
     Scenarios,
     SimulatorAgent,
     TestExecution,
 )
-from simulate.models.chat_message import ChatMessageModel
 from simulate.services import hosted_harness_ingestion as ingestion
-from simulate.services import run_traces_v3
-from simulate.services.agent_setup import store_agent
 from simulate.services.call_provider import (
     HOSTED_TARGET_PROVIDER,
     call_agent_provider,
     call_agent_provider_expression,
 )
-from simulate.services.tool_call_ownership import HARNESS_TOOL_TRACE_EXECUTION_KEY
-from simulate.tests.test_agent_setup_service import source_agent
-from tracer.services.simulation_project import ensure_simulation_project
 
 pytestmark = pytest.mark.django_db
 
@@ -268,20 +256,10 @@ def _receipt_body(
     }
 
 
-@pytest.mark.parametrize(
-    "identifier_mode",
-    [
-        "call_execution_id",
-        "binding_token",
-        "trace_id",
-        "provider_call_id",
-        "execution_key",
-    ],
-)
 def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
-    auth_client, organization, workspace, storage, identifier_mode
+    auth_client, organization, workspace, storage
 ):
-    _, test_execution, job, attempt, scenario = _make_chat_run(organization, workspace)
+    _, test_execution, job, _, scenario = _make_chat_run(organization, workspace)
     call_alpha, alloc_alpha = _allocate_chat_call(
         job=job,
         test_execution=test_execution,
@@ -293,51 +271,14 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
         test_execution=test_execution,
         scenario=scenario,
         scenario_key="scenario-beta",
-        as_scenario_registration=identifier_mode == "execution_key",
+        as_scenario_registration=True,
     )
 
     # Overlapping timing: both calls run simultaneously during 1700000000..1700000022.
     alpha_start = 1700000000.0
     beta_start = 1700000002.0
-    alpha_extra: dict = {}
-    beta_extra: dict = {}
-    alpha_metrics: dict | None = None
-    beta_metrics: dict | None = None
-
-    if identifier_mode == "call_execution_id":
-        alpha_tag = {"call_execution_id": str(call_alpha.id)}
-        beta_tag = {"call_execution_id": str(call_beta.id)}
-    elif identifier_mode == "binding_token":
-        alpha_extra = {"binding_token": "bind-alpha-01"}
-        beta_extra = {"alk_binding": "bind-beta-02"}
-        alpha_tag = {"binding_token": "bind-alpha-01"}
-        beta_tag = {"alk_binding": "bind-beta-02"}
-    elif identifier_mode == "trace_id":
-        alpha_extra = {"trace_id": "trace-alpha-01"}
-        beta_extra = {"trace_ids": ["trace-beta-02"]}
-        alpha_tag = {"trace_id": "trace-alpha-01"}
-        beta_tag = {"trace_id": "trace-beta-02"}
-    elif identifier_mode == "provider_call_id":
-        alpha_metrics = {"provider_call_id": "prov-alpha-01"}
-        HostedHarnessEvent.no_workspace_objects.create(
-            event_id=f"ev-{uuid.uuid4().hex[:12]}",
-            attempt=attempt,
-            sequence=1,
-            stage="running",
-            event_type="call_connected",
-            payload={
-                "scenario_key": "scenario-beta",
-                "provider_call_id": "prov-beta-02",
-            },
-            digest="sha256:" + "1" * 64,
-            emitted_at=timezone.now(),
-            accepted=True,
-        )
-        alpha_tag = {"provider_call_id": "prov-alpha-01"}
-        beta_tag = {"provider_call_id": "prov-beta-02"}
-    else:
-        alpha_tag = {"execution_key": "scenario-alpha"}
-        beta_tag = {"execution_key": "scenario-beta"}
+    alpha_tag = {"call_execution_id": str(call_alpha.id), "trace_id": "unrelated"}
+    beta_tag = {"call_execution_id": str(call_beta.id)}
 
     interleaved_world_actions = [
         {
@@ -408,7 +349,6 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
                 customer_at=alpha_start,
                 agent_at=alpha_start + 12.0,
                 agent_attempted=2,
-                extra=alpha_extra,
                 world_actions=interleaved_world_actions,
                 state_changes=interleaved_state_changes,
                 agent_tool_calls=interleaved_message_tool_calls,
@@ -427,7 +367,6 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
                 customer_at=beta_start,
                 agent_at=beta_start + 14.0,
                 agent_attempted=1,
-                extra=beta_extra,
                 world_actions=list(reversed(interleaved_world_actions)),
                 state_changes=list(reversed(interleaved_state_changes)),
                 agent_tool_calls=list(reversed(interleaved_message_tool_calls)),
@@ -480,7 +419,6 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
                 started_at="2023-11-14T22:13:20Z",
                 ended_at="2023-11-14T22:13:40Z",
                 transcript_sha256=alpha_transcript.sha256,
-                target_metrics=alpha_metrics,
             ),
         )
         ingestion._apply_receipt_to_call(
@@ -489,18 +427,8 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
                 started_at="2023-11-14T22:13:22Z",
                 ended_at="2023-11-14T22:13:42Z",
                 transcript_sha256=beta_transcript.sha256,
-                target_metrics=beta_metrics,
             ),
         )
-
-    call_alpha.refresh_from_db()
-    call_beta.refresh_from_db()
-    alpha_metadata = call_alpha.call_metadata
-    beta_metadata = call_beta.call_metadata
-    assert "harness_execution_key" not in alpha_metadata
-    assert "harness_execution_key" not in beta_metadata
-    assert alpha_metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] == "scenario-alpha"
-    assert beta_metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] == "scenario-beta"
 
     alpha_response = auth_client.get(CALL_DETAIL_URL.format(call_alpha.id))
     beta_response = auth_client.get(CALL_DETAIL_URL.format(call_beta.id))
@@ -518,6 +446,7 @@ def test_concurrent_chat_calls_keep_only_their_own_tool_calls_by_identifier(
         for item in alpha_data["function_calls"]
         if item["kind"] == "world_actor_action"
     ]
+    assert not alpha_data["transcript"][1].get("tool_calls")
     alpha_reply_tools = alpha_data["transcript"][1]["content"][0]["tool_calls"]
     alpha_state_changes = alpha_data["trial_state"]["state_changes"]
     assert [turn["speaker_role"] for turn in alpha_data["transcript"]] == [
@@ -758,80 +687,6 @@ def test_concurrent_zero_tool_call_chat_ignores_foreign_rows_and_preserves_world
     assert quiet_data["trial_state"]["state_changes"][0]["attempted"] == 0
 
 
-def test_read_path_filters_foreign_tagged_rows_and_keeps_legacy_untagged_rows(
-    auth_client, organization, workspace
-):
-    _, test_execution, job, _, scenario = _make_chat_run(organization, workspace)
-    call_tagged, _ = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="tagged-read",
-    )
-    call_legacy, _ = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="legacy-read",
-    )
-    foreign_id = str(uuid.uuid4())
-
-    call_tagged.status = CallExecution.CallStatus.COMPLETED
-    call_tagged.provider_call_data = {
-        "livekit": {
-            "tool_calls": [
-                {
-                    "name": "own_read_tool",
-                    "call_execution_id": str(call_tagged.id),
-                    "start_time_ms": 1200,
-                },
-                {
-                    "name": "foreign_read_tool",
-                    "call_execution_id": foreign_id,
-                    "start_time_ms": 1500,
-                },
-            ]
-        }
-    }
-    call_tagged.save(update_fields=["status", "provider_call_data"])
-    ChatMessageModel.objects.create(
-        call_execution=call_tagged,
-        organization=organization,
-        workspace=workspace,
-        session_id=f"sess-{call_tagged.id}",
-        role=ChatMessageModel.RoleChoices.ASSISTANT,
-        messages=["Checked."],
-        content=[{"role": "assistant", "content": "Checked."}],
-        tool_calls=[
-            {"name": "own_embedded_tool", "call_execution_id": str(call_tagged.id)},
-            {"name": "foreign_embedded_tool", "call_execution_id": foreign_id},
-        ],
-    )
-
-    call_legacy.status = CallExecution.CallStatus.COMPLETED
-    call_legacy.provider_call_data = {
-        "livekit": {
-            "tool_calls": [
-                {"name": "legacy_untagged_tool", "start_time_ms": 500},
-            ]
-        }
-    }
-    call_legacy.save(update_fields=["status", "provider_call_data"])
-
-    tagged_data = auth_client.get(CALL_DETAIL_URL.format(call_tagged.id)).json()
-    legacy_data = auth_client.get(CALL_DETAIL_URL.format(call_legacy.id)).json()
-
-    assert [item["name"] for item in tagged_data["function_calls"]] == ["own_read_tool"]
-    assert [item["name"] for item in tagged_data["transcript"][0]["tool_calls"]] == [
-        "own_embedded_tool"
-    ]
-    assert tagged_data["tool_call_count"] == 1
-    assert [item["name"] for item in legacy_data["function_calls"]] == [
-        "legacy_untagged_tool"
-    ]
-    assert legacy_data["tool_call_count"] == 1
-
-
 @pytest.mark.parametrize(
     ("configured_provider", "call_metadata", "expected_provider"),
     [
@@ -876,336 +731,7 @@ def test_provider_shows_configured_target_or_none_for_hosted_chat_calls(
     assert response.json()["provider"] == expected_provider
 
 
-def test_traces_endpoint_returns_only_spans_marked_with_that_call_id(
-    auth_client, organization, workspace, monkeypatch
-):
-    agent, test_execution, job, _, scenario = _make_chat_run(organization, workspace)
-    version = agent.create_version(
-        description="", commit_message="initial", status="active"
-    )
-    test_execution.agent_version = version
-    test_execution.save(update_fields=["agent_version"])
-    store_agent(
-        agent_version_id=version.id,
-        agent=source_agent(kind="source"),
-        sdk_version="0.2.3",
-    )
-    hidden_project = ensure_simulation_project(agent)
-
-    call_alpha, _ = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="trace-alpha",
-    )
-    call_beta, _ = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="trace-beta",
-    )
-
-    overlap_time = timezone.now().replace(microsecond=0)
-
-    class LeakyFakeClickHouse:
-        """Simulates ClickHouse returning concurrent/untagged rows to test both SQL params and defense-in-depth."""
-
-        def __init__(self, rows):
-            self.rows = rows
-            self.calls = []
-
-        def execute_read(self, query, params=None, timeout_ms=None, settings=None):
-            self.calls.append(SimpleNamespace(query=query, params=params))
-            return list(self.rows), [], 1.0
-
-    fake_ch = LeakyFakeClickHouse(
-        rows=[
-            (
-                "trace-alpha-1",
-                True,
-                "alpha_turn",
-                overlap_time,
-                "OK",
-                110,
-                str(call_alpha.id),
-            ),
-            (
-                "trace-beta-1",
-                True,
-                "beta_turn",
-                overlap_time,
-                "OK",
-                120,
-                str(call_beta.id),
-            ),
-            ("trace-untagged", True, "orphan_turn", overlap_time, "OK", 90, ""),
-        ]
-    )
-    monkeypatch.setattr(run_traces_v3, "get_clickhouse_client", lambda: fake_ch)
-
-    alpha_res = auth_client.get(
-        RUN_TRACES_URL.format(test_execution.id),
-        {"call_execution_id": str(call_alpha.id)},
-    )
-    beta_res = auth_client.get(
-        RUN_TRACES_URL.format(test_execution.id),
-        {"call_execution_id": str(call_beta.id)},
-    )
-    assert alpha_res.status_code == status.HTTP_200_OK, alpha_res.data
-    assert beta_res.status_code == status.HTTP_200_OK, beta_res.data
-    assert alpha_res.json()["project_id"] == str(hidden_project.id)
-    assert [item["trace_id"] for item in alpha_res.json()["traces"]] == [
-        "trace-alpha-1"
-    ]
-    assert [item["trace_id"] for item in beta_res.json()["traces"]] == ["trace-beta-1"]
-    assert fake_ch.calls[0].params["call_execution_id"] == str(call_alpha.id)
-    assert fake_ch.calls[1].params["call_execution_id"] == str(call_beta.id)
-
-
-def test_backfill_call_tool_calls_dry_run_default_and_apply_identifiable_only(
-    organization, workspace, storage
-):
-    _, test_execution, job, attempt, scenario = _make_chat_run(
-        organization, workspace, scenario_count=4
-    )
-    base_dt = datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
-    base_epoch = base_dt.timestamp()
-    foreign_id = str(uuid.uuid4())
-
-    call_mixed, alloc_mixed = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="bf-mixed",
-        started_at=base_dt,
-    )
-    call_zero, alloc_zero = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="bf-zero",
-        started_at=base_dt,
-    )
-    call_legacy, alloc_legacy = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="bf-legacy",
-        started_at=base_dt,
-    )
-    call_partial, alloc_partial = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="bf-partial",
-        started_at=base_dt,
-    )
-
-    mixed_transcript = _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-mixed",
-        kind="transcript",
-        payload_bytes=json.dumps(
-            _transcript_payload(
-                customer_text="Hi",
-                agent_text="Done",
-                customer_at=base_epoch,
-                agent_at=base_epoch + 5.0,
-                agent_attempted=1,
-            )
-        ).encode("utf-8"),
-    )
-
-    mixed_initial = [
-        {
-            "name": "own_tool",
-            "at": base_epoch + 2.0,
-            "call_execution_id": str(call_mixed.id),
-        },
-        {
-            "name": "leaked_tool",
-            "at": base_epoch + 3.0,
-            "call_execution_id": foreign_id,
-        },
-    ]
-    zero_initial = [
-        {
-            "name": "leaked_only_tool",
-            "at": base_epoch + 1.0,
-            "call_execution_id": foreign_id,
-        },
-    ]
-    legacy_initial = [
-        {"name": "legacy_tool", "at": base_epoch + 2.0, "start_time_ms": 2000},
-    ]
-    partial_initial = [
-        {
-            "name": "tagged_tool",
-            "at": base_epoch + 2.0,
-            "call_execution_id": str(call_partial.id),
-        },
-        {"name": "untagged_tool", "at": base_epoch + 3.0},
-    ]
-
-    for call_row, initial_calls, extra_meta in [
-        (
-            call_mixed,
-            mixed_initial,
-            {
-                "hosted_harness_artifacts": {
-                    "transcript": {"sha256": mixed_transcript.sha256}
-                }
-            },
-        ),
-        (call_zero, zero_initial, {}),
-        (call_legacy, legacy_initial, {}),
-        (call_partial, partial_initial, {}),
-    ]:
-        call_row.status = CallExecution.CallStatus.COMPLETED
-        call_row.provider_call_data = {"livekit": {"tool_calls": list(initial_calls)}}
-        call_row.call_metadata = extra_meta
-        call_row.save(update_fields=["status", "provider_call_data", "call_metadata"])
-
-    _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-mixed",
-        kind="tool_trace",
-        payload_bytes=_jsonl_bytes(mixed_initial),
-        content_type="application/x-ndjson",
-    )
-    _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-zero",
-        kind="tool_trace",
-        payload_bytes=_jsonl_bytes(zero_initial),
-        content_type="application/x-ndjson",
-    )
-    _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-legacy",
-        kind="tool_trace",
-        payload_bytes=_jsonl_bytes([{"name": "legacy_tool", "at": base_epoch + 2.0}]),
-        content_type="application/x-ndjson",
-    )
-    _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-partial",
-        kind="tool_trace",
-        payload_bytes=_jsonl_bytes(partial_initial),
-        content_type="application/x-ndjson",
-    )
-
-    for alloc in (alloc_mixed, alloc_zero, alloc_legacy, alloc_partial):
-        HostedHarnessReceipt.no_workspace_objects.create(
-            job=job,
-            attempt=attempt,
-            scenario=alloc.source_scenario,
-            execution=alloc,
-            attempt_number=1,
-            digest="sha256:" + uuid.uuid4().hex + uuid.uuid4().hex,
-            status="passed",
-            body={"status": "passed", "call": {}},
-        )
-
-    with pytest.raises(CommandError):
-        call_command("backfill_call_tool_calls", "--dry-run", "--apply")
-
-    dry_stdout = io.StringIO()
-    call_command("backfill_call_tool_calls", "--job", str(job.id), stdout=dry_stdout)
-    dry_output = dry_stdout.getvalue()
-    assert "DRY RUN:" in dry_output
-    assert "would_change=2" in dry_output
-    assert "unfixable=2" in dry_output
-
-    # Dry-run must change nothing in the database.
-    call_mixed.refresh_from_db()
-    call_zero.refresh_from_db()
-    call_legacy.refresh_from_db()
-    call_partial.refresh_from_db()
-    assert call_mixed.provider_call_data["livekit"]["tool_calls"] == mixed_initial
-    assert call_zero.provider_call_data["livekit"]["tool_calls"] == zero_initial
-    assert call_legacy.provider_call_data["livekit"]["tool_calls"] == legacy_initial
-    assert call_partial.provider_call_data["livekit"]["tool_calls"] == partial_initial
-
-    apply_stdout = io.StringIO()
-    call_command(
-        "backfill_call_tool_calls", "--job", str(job.id), "--apply", stdout=apply_stdout
-    )
-    apply_output = apply_stdout.getvalue()
-    assert "APPLIED:" in apply_output
-    assert "updated=2" in apply_output
-    assert "unfixable=2" in apply_output
-
-    call_mixed.refresh_from_db()
-    call_zero.refresh_from_db()
-    call_legacy.refresh_from_db()
-    call_partial.refresh_from_db()
-    assert call_mixed.provider_call_data["livekit"]["tool_calls"] == [
-        {
-            "name": "own_tool",
-            "at": base_epoch + 2.0,
-            "call_execution_id": str(call_mixed.id),
-            "start_time_ms": 2000,
-        }
-    ]
-    assert call_zero.provider_call_data["livekit"]["tool_calls"] == []
-    assert call_legacy.provider_call_data["livekit"]["tool_calls"] == legacy_initial
-    assert call_partial.provider_call_data["livekit"]["tool_calls"] == partial_initial
-
-    rerun_stdout = io.StringIO()
-    call_command(
-        "backfill_call_tool_calls", "--job", str(job.id), "--apply", stdout=rerun_stdout
-    )
-    rerun_output = rerun_stdout.getvalue()
-    assert "updated=0" in rerun_output
-    assert "unchanged=2" in rerun_output
-    assert "unfixable=2" in rerun_output
-
-
-def test_backfill_call_tool_calls_never_reads_artifacts_from_another_job(
-    organization, workspace, storage
-):
-    _, exec_a, job_a, _, scenario_a = _make_chat_run(
-        organization, workspace, scenario_count=1
-    )
-    _, _, job_b, _, _ = _make_chat_run(organization, workspace, scenario_count=1)
-    call_a, _ = _allocate_chat_call(
-        job=job_a,
-        test_execution=exec_a,
-        scenario=scenario_a,
-        scenario_key="isolated-a",
-    )
-    call_a.status = CallExecution.CallStatus.COMPLETED
-    call_a.provider_call_data = {"livekit": {"tool_calls": [{"name": "existing"}]}}
-    call_a.save(update_fields=["status", "provider_call_data"])
-
-    _put_artifact(
-        storage,
-        job_b,
-        scenario_key="isolated-a",
-        kind="tool_trace",
-        payload_bytes=_jsonl_bytes(
-            [{"name": "cross_job_tool", "call_execution_id": str(call_a.id)}]
-        ),
-        content_type="application/x-ndjson",
-    )
-
-    out = io.StringIO()
-    call_command(
-        "backfill_call_tool_calls", "--job", str(job_a.id), "--apply", stdout=out
-    )
-    assert "updated=0" in out.getvalue()
-    assert "unfixable=1" in out.getvalue()
-    call_a.refresh_from_db()
-    assert call_a.provider_call_data["livekit"]["tool_calls"] == [{"name": "existing"}]
-
-
-@pytest.mark.parametrize("newer_mode", ["empty", "foreign_only"])
+@pytest.mark.parametrize("newer_mode", ["empty", "foreign_only", "missing"])
 def test_rerun_newer_empty_or_foreign_tool_trace_never_falls_back_to_older_attempt(
     auth_client, organization, workspace, storage, newer_mode
 ):
@@ -1256,6 +782,13 @@ def test_rerun_newer_empty_or_foreign_tool_trace_never_falls_back_to_older_attem
     }
     call_rerun.save(update_fields=["provider_call_data"])
 
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=2,
+        token_hash=uuid.uuid4().hex,
+        fence_hash=uuid.uuid4().hex,
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
     newer_bytes = (
         b""
         if newer_mode == "empty"
@@ -1269,13 +802,17 @@ def test_rerun_newer_empty_or_foreign_tool_trace_never_falls_back_to_older_attem
             ]
         )
     )
-    newer_trace = _put_artifact(
-        storage,
-        job,
-        scenario_key="rerun-chat",
-        kind="tool_trace",
-        payload_bytes=newer_bytes,
-        content_type="application/x-ndjson",
+    newer_trace = (
+        None
+        if newer_mode == "missing"
+        else _put_artifact(
+            storage,
+            job,
+            scenario_key="rerun-chat",
+            kind="tool_trace",
+            payload_bytes=newer_bytes,
+            content_type="application/x-ndjson",
+        )
     )
     rerun_transcript = _put_artifact(
         storage,
@@ -1296,7 +833,8 @@ def test_rerun_newer_empty_or_foreign_tool_trace_never_falls_back_to_older_attem
     with patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"):
         ingestion._apply_receipt_to_call(
             alloc_rerun,
-            _receipt_body(
+            {"attempt_id": str(attempt.id)}
+            | _receipt_body(
                 started_at="2023-11-14T23:03:20Z",
                 ended_at="2023-11-14T23:03:30Z",
                 transcript_sha256=rerun_transcript.sha256,
@@ -1305,10 +843,13 @@ def test_rerun_newer_empty_or_foreign_tool_trace_never_falls_back_to_older_attem
 
     call_rerun.refresh_from_db()
     assert call_rerun.provider_call_data["livekit"]["tool_calls"] == []
-    assert (
-        call_rerun.call_metadata["hosted_harness_artifacts"]["tool_trace"]["sha256"]
-        == newer_trace.sha256
-    )
+    if newer_trace is None:
+        assert "tool_trace" not in call_rerun.call_metadata["hosted_harness_artifacts"]
+    else:
+        assert (
+            call_rerun.call_metadata["hosted_harness_artifacts"]["tool_trace"]["sha256"]
+            == newer_trace.sha256
+        )
 
     detail = auth_client.get(CALL_DETAIL_URL.format(call_rerun.id)).json()
     assert detail["function_calls"] == []
@@ -1550,199 +1091,3 @@ def test_deduped_tool_trace_uses_upload_manifest_in_single_read_and_bounds_sibli
     assert (call_missing.provider_call_data or {}).get("livekit", {}).get(
         "tool_calls"
     ) is None
-
-
-def test_backfill_call_tool_calls_respects_empty_recorded_trace_on_rerun(
-    organization, workspace, storage
-):
-    _, test_execution, job, attempt, scenario = _make_chat_run(
-        organization, workspace, scenario_count=2
-    )
-    base_dt = datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
-    base_epoch = base_dt.timestamp()
-
-    call_recorded, alloc_recorded = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="bf-rerun-recorded",
-        started_at=base_dt,
-    )
-    call_newest, alloc_newest = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="bf-rerun-newest",
-        started_at=base_dt,
-    )
-
-    older_recorded = _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-rerun-recorded",
-        kind="tool_trace",
-        payload_bytes=_jsonl_bytes(
-            [
-                {
-                    "name": "old_attempt",
-                    "at": base_epoch + 2.0,
-                    "call_execution_id": str(call_recorded.id),
-                }
-            ]
-        ),
-        content_type="application/x-ndjson",
-    )
-    older_newest = _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-rerun-newest",
-        kind="tool_trace",
-        payload_bytes=_jsonl_bytes(
-            [
-                {
-                    "name": "old_attempt_newest",
-                    "at": base_epoch + 2.0,
-                    "call_execution_id": str(call_newest.id),
-                }
-            ]
-        ),
-        content_type="application/x-ndjson",
-    )
-    HostedHarnessArtifact.no_workspace_objects.filter(
-        id__in=[older_recorded.id, older_newest.id]
-    ).update(created_at=timezone.now() - timedelta(minutes=5))
-
-    newer_recorded_empty = _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-rerun-recorded",
-        kind="tool_trace",
-        payload_bytes=b"",
-        content_type="application/x-ndjson",
-    )
-    _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-rerun-newest",
-        kind="tool_trace",
-        payload_bytes=b"\n",
-        content_type="application/x-ndjson",
-    )
-
-    call_recorded.status = CallExecution.CallStatus.COMPLETED
-    call_recorded.provider_call_data = {"livekit": {"tool_calls": []}}
-    call_recorded.call_metadata = {
-        "hosted_harness_artifacts": {
-            "tool_trace": {"sha256": newer_recorded_empty.sha256}
-        }
-    }
-    call_recorded.save(update_fields=["status", "provider_call_data", "call_metadata"])
-
-    call_newest.status = CallExecution.CallStatus.COMPLETED
-    call_newest.provider_call_data = {"livekit": {"tool_calls": []}}
-    call_newest.call_metadata = {}
-    call_newest.save(update_fields=["status", "provider_call_data", "call_metadata"])
-
-    for alloc in (alloc_recorded, alloc_newest):
-        HostedHarnessReceipt.no_workspace_objects.create(
-            job=job,
-            attempt=attempt,
-            scenario=alloc.source_scenario,
-            execution=alloc,
-            attempt_number=1,
-            digest="sha256:" + uuid.uuid4().hex + uuid.uuid4().hex,
-            status="passed",
-            body={"status": "passed", "call": {}},
-        )
-
-    dry_stdout = io.StringIO()
-    call_command("backfill_call_tool_calls", "--job", str(job.id), stdout=dry_stdout)
-    dry_output = dry_stdout.getvalue()
-    assert "DRY RUN:" in dry_output
-    assert "would_change=0" in dry_output
-    assert "unchanged=2" in dry_output
-    assert "unfixable=0" in dry_output
-
-    apply_stdout = io.StringIO()
-    call_command(
-        "backfill_call_tool_calls", "--job", str(job.id), "--apply", stdout=apply_stdout
-    )
-    apply_output = apply_stdout.getvalue()
-    assert "APPLIED:" in apply_output
-    assert "updated=0" in apply_output
-    assert "unchanged=2" in apply_output
-    assert "unfixable=0" in apply_output
-
-    call_recorded.refresh_from_db()
-    call_newest.refresh_from_db()
-    assert call_recorded.provider_call_data["livekit"]["tool_calls"] == []
-    assert call_newest.provider_call_data["livekit"]["tool_calls"] == []
-
-
-def test_backfill_persists_dedicated_execution_key_for_scenario_registration_read(
-    auth_client, organization, workspace, storage
-):
-    _, test_execution, job, attempt, scenario = _make_chat_run(
-        organization, workspace, scenario_count=1
-    )
-    base_dt = datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
-    base_epoch = base_dt.timestamp()
-    call, registration = _allocate_chat_call(
-        job=job,
-        test_execution=test_execution,
-        scenario=scenario,
-        scenario_key="bf-scenario-only",
-        started_at=base_dt,
-        as_scenario_registration=True,
-    )
-    mixed_rows = [
-        {
-            "name": "own_exec_tool",
-            "at": base_epoch + 2.0,
-            "execution_key": "bf-scenario-only",
-        },
-        {
-            "name": "foreign_exec_tool",
-            "at": base_epoch + 3.0,
-            "execution_key": "other-scenario",
-        },
-    ]
-    call.status = CallExecution.CallStatus.COMPLETED
-    call.provider_call_data = {"livekit": {"tool_calls": list(mixed_rows)}}
-    call.call_metadata = {}
-    call.save(update_fields=["status", "provider_call_data", "call_metadata"])
-
-    _put_artifact(
-        storage,
-        job,
-        scenario_key="bf-scenario-only",
-        kind="tool_trace",
-        payload_bytes=_jsonl_bytes(mixed_rows),
-        content_type="application/x-ndjson",
-    )
-    HostedHarnessReceipt.no_workspace_objects.create(
-        job=job,
-        attempt=attempt,
-        scenario=registration,
-        execution=None,
-        attempt_number=1,
-        digest="sha256:" + uuid.uuid4().hex + uuid.uuid4().hex,
-        status="passed",
-        body={"status": "passed", "call": {}},
-    )
-
-    apply_stdout = io.StringIO()
-    call_command(
-        "backfill_call_tool_calls", "--job", str(job.id), "--apply", stdout=apply_stdout
-    )
-    assert "updated=1" in apply_stdout.getvalue()
-
-    call.refresh_from_db()
-    assert "harness_execution_key" not in call.call_metadata
-    assert call.call_metadata[HARNESS_TOOL_TRACE_EXECUTION_KEY] == "bf-scenario-only"
-
-    response = auth_client.get(CALL_DETAIL_URL.format(call.id))
-    assert response.status_code == status.HTTP_200_OK, response.data
-    detail = response.json()
-    assert [item["name"] for item in detail["function_calls"]] == ["own_exec_tool"]
-    assert detail["tool_call_count"] == 1
