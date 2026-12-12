@@ -96,6 +96,10 @@ class MCPSessionDetailView(APIView):
                 status=404,
             )
 
+        # Revoking a session invalidates this session ID (and stops reuse of a
+        # revoked Streamable HTTP session inside its reuse window), not the
+        # underlying MCP connection or credentials. A stdio caller that omits
+        # session_id can still start a new session under normal authorization.
         session.status = "revoked"
         session.ended_at = timezone.now()
         session.save(update_fields=["status", "ended_at"])
