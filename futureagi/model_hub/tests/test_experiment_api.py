@@ -61,6 +61,10 @@ from model_hub.services.experiment_agent_versions import (
 )
 from tfc.middleware.workspace_context import set_workspace_context
 
+# Diagnostic only, not for merge: the whole module is skipped to see whether
+# the CI shard that holds it still loses its runner without it.
+pytestmark = pytest.mark.skip(reason="diagnostic: CI shard isolation run")
+
 
 @pytest.fixture
 def organization(db):
