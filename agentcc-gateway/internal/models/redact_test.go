@@ -310,6 +310,55 @@ func TestRedactSecrets_RemovesAJSONEscapedSecret(t *testing.T) {
 	}
 }
 
+// A secret is also removed in the other JSON escape forms: an escaped slash
+// and \uXXXX escapes for characters such as plus, equals and apostrophe.
+func TestRedactSecrets_OtherJSONEscapeForms(t *testing.T) {
+	secret := "ab+cd=ef'gh/ij-" + strings.Repeat("7", 8)
+	u := `\` + "u"
+	forms := []string{
+		"ab+cd=ef'gh\\/ij-" + strings.Repeat("7", 8),
+		"ab" + u + "002b" + "cd" + u + "003d" + "ef" + u + "0027" + "gh" + u + "002f" + "ij" + u + "002d" + strings.Repeat("7", 8),
+		"ab" + u + "002B" + "cd" + u + "003D" + "ef" + u + "0027" + "gh" + u + "002F" + "ij" + u + "002D" + strings.Repeat("7", 8),
+	}
+	for _, form := range forms {
+		msg := `{"error":"bad key ` + form + `"}`
+		want := `{"error":"bad key ` + redacted + `"}`
+		if got := RedactSecrets(msg, secret); got != want {
+			t.Errorf("RedactSecrets(%q) = %q", msg, got)
+		}
+	}
+}
+
+// A serializer may spell each character its own way, so a secret is removed
+// whatever mix of plain characters, escaped slashes and \uXXXX escapes (in
+// either hex case, a surrogate pair included) a message holds, and a value
+// that only looks like it is kept.
+func TestRedactSecrets_MixedEscapeSpellings(t *testing.T) {
+	secret := "ab+cd=ef'gh/ij-" + strings.Repeat("7", 8)
+	emoji := "emoji-\U0001F600-credential-" + strings.Repeat("7", 8)
+	u := `\` + "u"
+	tail := "-" + strings.Repeat("7", 8)
+	cases := []struct{ secret, form string }{
+		{secret, "ab" + u + "002b" + "cd" + u + "003D" + "ef'gh/ij" + tail},
+		{secret, "ab" + u + "002b" + "cd=ef" + u + "0027" + "gh\\/ij" + tail},
+		{secret, "ab" + u + "002B" + "cd=ef" + u + "0027" + "gh/ij" + tail},
+		{secret, "ab+cd" + u + "003d" + "ef'gh" + u + "002F" + "ij" + u + "002d" + strings.Repeat("7", 8)},
+		{emoji, "emoji" + u + "002d" + u + "d83d" + u + "DE00-credential" + u + "002D" + strings.Repeat("7", 8)},
+	}
+	for _, c := range cases {
+		msg := `{"error":"bad key ` + c.form + `"}`
+		want := `{"error":"bad key ` + redacted + `"}`
+		if got := RedactSecrets(msg, c.secret); got != want {
+			t.Errorf("RedactSecrets(%q) = %q", msg, got)
+		}
+	}
+
+	lookalike := `{"error":"bad key ab` + u + "002bcd=ef'gh/ij-" + strings.Repeat("7", 7) + `6"}`
+	if got := RedactSecrets(lookalike, secret); got != lookalike {
+		t.Errorf("a different value was changed: %q", got)
+	}
+}
+
 // In an upstream's JSON-escaped text a key can follow an escape such as \n,
 // whose letter would otherwise read as part of the key.
 func TestRedactSecrets_KeyAfterAJSONEscape(t *testing.T) {

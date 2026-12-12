@@ -112,6 +112,264 @@ func TestRemoveMisreadUserinfo_SOCKSAndEscapedForms(t *testing.T) {
 	}
 }
 
+// A long chain of "->" is read in time that grows with its length, and its
+// text is kept.
+func TestRemoveMisreadUserinfo_LongArrowChainStaysLinear(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
+	chain := strings.Repeat("a->", 200000) + "a"
+	msg := "lookup " + chain + " then misreadhost"
+	start := time.Now()
+	got := removeMisreadUserinfo(msg, pieces)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("a long \"->\" chain took %s", elapsed)
+	}
+	want := "lookup " + chain + " then " + redacted
+	if got != want {
+		t.Errorf("chain text changed: got %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// A piece as long as a hundred thousand bytes, with a word that holds tens of
+// thousands of "->" and a long run of closing brackets after it, is read in
+// time that grows with the message, not with the square of it.
+func TestRemoveMisreadUserinfo_LongPieceAndTrailingRunStayLinear(t *testing.T) {
+	long := "x->" + strings.Repeat("h", 100000)
+	pieces := map[string]bool{long: true, "misreadhost": true}
+	chain := strings.Repeat("a->", 30000) + "a"
+	run := strings.Repeat(")", 100000)
+	msg := "lookup " + chain + run + " then misreadhost"
+	start := time.Now()
+	got := removeMisreadUserinfo(msg, pieces)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("a long arrow chain with a long piece took %s", elapsed)
+	}
+	if want := "lookup " + chain + run + " then " + redacted; got != want {
+		t.Errorf("text changed: got %d bytes, want %d", len(got), len(want))
+	}
+	if got := removeMisreadUserinfo("see ("+long+") end", pieces); got != "see ("+redacted+") end" {
+		t.Errorf("the long piece was kept: %d bytes", len(got))
+	}
+}
+
+// A host that holds "->" is removed inside markup, and when the '>' of the
+// arrow is written as an HTML entity; the entity is kept where nothing is
+// removed.
+func TestRemoveMisreadUserinfo_ArrowHostInMarkupAndEscapedArrow(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
+	for _, c := range [][2]string{
+		{"said <b>pass->word</b>", "said <b>" + redacted + "</b>"},
+		{"said <b>(pass-&gt;word)</b>", "said <b>(" + redacted + ")</b>"},
+		{"said pass-&gt;word.", "said " + redacted + "."},
+		{"proxy 192.0.2.1:1080-&gt;misreadhost", "proxy 192.0.2.1:1080-&gt;" + redacted},
+		{"other a-&gt;b and c->d", "other a-&gt;b and c->d"},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// A misread host that holds "->", or that sits in markup with punctuation
+// after it, is removed; the text around it is kept.
+func TestRemoveMisreadUserinfo_ArrowHostAndMarkupPunctuation(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
+	for _, c := range [][2]string{
+		{"lookup pass->word: no such host", "lookup " + redacted + ": no such host"},
+		{"said <i>misreadhost,</i> twice", "said <i>" + redacted + ",</i> twice"},
+		{"socks 192.0.2.1:1080->misreadhost", "socks 192.0.2.1:1080->" + redacted},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// assertSameText fails when got is not want, quoting both from a little
+// before the first byte where they differ.
+func assertSameText(t *testing.T, got, want string) {
+	t.Helper()
+	if got == want {
+		return
+	}
+	i := 0
+	for i < len(got) && i < len(want) && got[i] == want[i] {
+		i++
+	}
+	from := max(0, i-20)
+	t.Errorf("got %d bytes, want %d, first differing at byte %d: got %.60q, want %.60q", len(got), len(want), i, got[from:], want[from:])
+}
+
+// shortestOfThree is the shortest time f takes in three calls, which keeps
+// one slow call on a busy runner from deciding a comparison.
+func shortestOfThree(f func()) time.Duration {
+	shortest := time.Duration(-1)
+	for range 3 {
+		start := time.Now()
+		f()
+		if elapsed := time.Since(start); shortest < 0 || elapsed < shortest {
+			shortest = elapsed
+		}
+	}
+	return shortest
+}
+
+// A word of thousands of "->", among thousands of pieces of distinct lengths
+// that end in '-', is read once: no rest of the word is looked up once per
+// segment of it. The same message with a single such piece is the baseline,
+// so the bound holds with the race detector on or a slow runner, while work
+// that grows with the number of piece lengths (about 8e9 bytes read again
+// here) fails it.
+func TestRemoveMisreadUserinfo_ManyArrowPieceLengths(t *testing.T) {
+	const words = 300
+	many := map[string]bool{"misreadhost": true}
+	for n := 4; n <= 9001; n += 3 {
+		many[strings.Repeat("b", n-1)+"-"] = true
+	}
+	one := map[string]bool{"misreadhost": true, "bbb-": true}
+	word := strings.Repeat("a->", 3000) + "a "
+	msg := strings.Repeat(word, words) + "misreadhost"
+	want := strings.Repeat(word, words) + redacted
+	var got string
+	withMany := shortestOfThree(func() { got = removeMisreadUserinfo(msg, many) })
+	assertSameText(t, got, want)
+	withOne := shortestOfThree(func() { got = removeMisreadUserinfo(msg, one) })
+	assertSameText(t, got, want)
+	if withMany > 4*withOne+50*time.Millisecond {
+		t.Fatalf("%d words of 3000 \"->\" took %s among %d pieces, %s with one", words, withMany, len(many), withOne)
+	}
+}
+
+// Hosts in markup found one after another before one far "->" are each
+// replaced, and finding each does not read on to that arrow again.
+func TestRemoveMisreadUserinfo_MarkupHostsBeforeFarArrow(t *testing.T) {
+	const hosts = 200000
+	pieces := map[string]bool{"yy-": true}
+	msg := "lookup " + strings.Repeat("<yy-", hosts) + "->z"
+	start := time.Now()
+	got := removeMisreadUserinfo(msg, pieces)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("%d hosts in markup before one \"->\" took %s", hosts, elapsed)
+	}
+	assertSameText(t, got, "lookup "+strings.Repeat("<"+redacted, hosts)+"->z")
+}
+
+// A run of misreadWrapping that holds one host in markup after another, ahead
+// of one far "->", is read once, not once per host.
+func TestRemoveMisreadUserinfo_WrappingRunAcrossMarkupHosts(t *testing.T) {
+	const hosts = 200000
+	pieces := map[string]bool{"(": true, "a->b": true}
+	msg := "lookup " + strings.Repeat("<(", hosts) + "->z"
+	start := time.Now()
+	got := removeMisreadUserinfo(msg, pieces)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("%d hosts in one run of wrapping took %s", hosts, elapsed)
+	}
+	assertSameText(t, got, "lookup "+strings.Repeat("<"+redacted, hosts)+"->z")
+}
+
+// A word whose tail is shared, thousands of bytes deep, by the tails of a
+// thousand pieces that never match it is walked back once, not once per
+// segment of it. The count of words keeps the call well under its bound with
+// the race detector on.
+func TestRemoveMisreadUserinfo_DeepSharedTail(t *testing.T) {
+	const words = 100
+	word := strings.Repeat("a->", 3000) + "a"
+	pieces := map[string]bool{"misreadhost": true}
+	for n := 4; n <= 3001; n += 3 {
+		pieces["c"+word[len(word)-n+1:]] = true
+	}
+	msg := strings.Repeat(word+" ", words) + "misreadhost"
+	start := time.Now()
+	got := removeMisreadUserinfo(msg, pieces)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("%d words sharing a deep tail with %d pieces took %s", words, len(pieces), elapsed)
+	}
+	assertSameText(t, got, strings.Repeat(word+" ", words)+redacted)
+}
+
+// A "->" whose '>' is the JSON escape encoding/json writes is read as the
+// arrow, and the escape is written back where nothing is replaced.
+func TestRemoveMisreadUserinfo_JSONEscapedArrow(t *testing.T) {
+	enc, err := json.Marshal(">")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(enc) != `"`+jsonGT+`"` {
+		t.Fatalf("jsonGT is %q, encoding/json writes %s", jsonGT, enc)
+	}
+	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
+	for _, c := range [][2]string{
+		{"said pass-" + jsonGT + "word.", "said " + redacted + "."},
+		{"proxy 192.0.2.1:1080-" + jsonGT + "misreadhost", "proxy 192.0.2.1:1080-" + jsonGT + redacted},
+		{"other a-" + jsonGT + "b", "other a-" + jsonGT + "b"},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// The '>' of a "->" spelled as a named entity in any letter case or with no
+// closing ';', as a numeric entity in decimal or hex with leading zeros, or as
+// a JSON escape with an upper case digit, is read as the arrow, and an arrow
+// left alone keeps its spelling. A number of more than eight digits, or of
+// another value, is not read as '>'.
+func TestRemoveMisreadUserinfo_ArrowSpellings(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
+	upperJSON := jsonGT[:len(jsonGT)-1] + "E"
+	for _, spelling := range []string{"&GT;", "&#62;", "&#062;", "&#00000062;", "&#x3e;", "&#X3E;", "&gt", upperJSON} {
+		msg := "said pass-" + spelling + "word. other a-" + spelling + "b"
+		want := "said " + redacted + ". other a-" + spelling + "b"
+		if got := removeMisreadUserinfo(msg, pieces); got != want {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", msg, got, want)
+		}
+	}
+	for _, spelling := range []string{"&#000000062;", "&#621;", "&#x3f;"} {
+		msg := "said pass-" + spelling + "word."
+		if got := removeMisreadUserinfo(msg, pieces); got != msg {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want it unchanged", msg, got)
+		}
+	}
+}
+
+// A piece that holds a "->" spelled as an entity is read the same way as the
+// message, so it is still found.
+func TestRemoveMisreadUserinfo_PieceWithSpelledArrow(t *testing.T) {
+	pieces := map[string]bool{"pass-&gt;word": true, "misreadhost": true}
+	if got, want := removeMisreadUserinfo("said pass-&gt;word.", pieces), "said "+redacted+"."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A host in markup that ends before the arrow is not taken on its own: the
+// segment it sits in is tried whole first, so a piece that holds markup is
+// replaced entirely instead of showing its outer part around a shorter piece.
+func TestRemoveMisreadUserinfo_MarkupHostBeforeArrowLeftToSegment(t *testing.T) {
+	pieces := map[string]bool{"w<b>": true, "b": true, "q->r": true}
+	for _, c := range [][2]string{
+		{"x w<b>->z", "x " + redacted + "->z"},
+		{"x a<b>->z", "x a<" + redacted + ">->z"},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+// When a core that ends in '-' is replaced, the '>' after it is written back
+// as it was spelled, in a word and in markup.
+func TestRemoveMisreadUserinfo_SpellingKeptAfterCore(t *testing.T) {
+	pieces := map[string]bool{"pass-": true}
+	for _, c := range [][2]string{
+		{"said pass-&gt; ok", "said " + redacted + "&gt; ok"},
+		{"said <b>pass-&gt;</b>", "said <b>" + redacted + "&gt;</b>"},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
 // assertNoUserinfo fails when text holds any of fragments.
 func assertNoUserinfo(t *testing.T, where, text string, fragments []string) {
 	t.Helper()
@@ -326,6 +584,29 @@ func TestReadForCallerMarginCoversALongCredential(t *testing.T) {
 		if strings.Contains(got, secret[:n]) {
 			t.Fatalf("the first %d characters of the credential were kept", n)
 		}
+	}
+	if strings.Trim(got, "a") != "" {
+		t.Errorf("kept more than the start of the body: %q", strings.Trim(got, "a"))
+	}
+}
+
+// A credential spelled with \uXXXX escapes is longer than its plain form, and
+// the read margin covers that spelling too: one that starts just before the cut
+// is read whole and removed, not kept as a prefix.
+func TestReadForCallerMarginCoversAnEscapedSpelling(t *testing.T) {
+	secret := "margin-key" + strings.Repeat("+", 1500)
+	AddConfigSecrets(secret)
+	spelled := unicodeEscaped(secret, "%04x")
+	margin := readMargin()
+	if len(secret) >= minReadMargin || margin < len(spelled) {
+		t.Fatalf("margin = %d for a %d byte spelling, want at least its length", margin, len(spelled))
+	}
+
+	keep := margin + 1000
+	body := strings.Repeat("a", keep-10) + spelled + strings.Repeat("b", margin)
+	got := ReadForCaller(strings.NewReader(body), keep)
+	if strings.Contains(got, spelled[:8]) || strings.Contains(got, spelled[:len(spelled)/2]) {
+		t.Errorf("part of the escaped credential was kept: %d bytes", len(got))
 	}
 	if strings.Trim(got, "a") != "" {
 		t.Errorf("kept more than the start of the body: %q", strings.Trim(got, "a"))
