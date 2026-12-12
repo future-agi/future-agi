@@ -35,7 +35,9 @@ LOG_ATTRIBUTION = {
 }
 _REQUEST_LOG_FIELDS = {f.name for f in AgentccRequestLog._meta.get_fields()}
 REQUEST_LOG_ATTRIBUTION = {
-    name: value for name, value in LOG_ATTRIBUTION.items() if name in _REQUEST_LOG_FIELDS
+    name: value
+    for name, value in LOG_ATTRIBUTION.items()
+    if name in _REQUEST_LOG_FIELDS
 }
 ATTRIBUTION_FIELDS = tuple(EVENT_ATTRIBUTION)
 BILLED_MICROS = 1_050
