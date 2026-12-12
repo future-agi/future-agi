@@ -1112,11 +1112,32 @@ export const AGENT_MOVE_COPY = {
   dismiss: "Dismiss",
 };
 
-export const BUILD_STOPPED_COPY = {
+export const FAILURE_ATTRIBUTION_COPY = {
   badge: "Build stopped",
   needsInputBadge: "Needs input",
   agentCodeBadge: "Issue in your agent code",
   agentConfigBadge: "Configuration issue",
+  titles: {
+    outside_scope: "This agent isn't supported yet",
+    user_actionable: "Your repo needs a change",
+    platform_internal: "Something went wrong on our side",
+    canceled: "Build stopped",
+  },
+  fallbacks: {
+    outside_scope:
+      "This agent isn't supported yet. Changing the repo won't fix this today.",
+    user_actionable:
+      "Your repo needs a change before we can build this environment.",
+    platform_internal:
+      "Something went wrong on our side. Retrying usually works.",
+    canceled: "You stopped the build before it finished.",
+  },
+  whatWeSupport: "What we support",
+  whatWeSupportHref:
+    "https://docs.futureagi.com/docs/environments/supported-agents",
+  answerQuestion: "Answer question",
+  copyRef: "Copy reference",
+  copiedRef: "Copied",
   sentence: {
     needsInput:
       "The build paused because required inputs are missing. Earlier steps are saved.",
@@ -1139,6 +1160,7 @@ export const BUILD_STOPPED_COPY = {
   checkConnection: "Check the connection",
   startOver: "Start over from step 1",
   retry: {
+    default: "Try again",
     start: (readsAgent) =>
       readsAgent ? "Try again from the start" : "Try again from the world",
     world: "Resume from world",
@@ -1151,8 +1173,7 @@ export const BUILD_STOPPED_COPY = {
       readsAgent
         ? "Reads the agent and builds again."
         : "Builds again from your approved design.",
-    world:
-      "The agent contract is kept; resumes directly at world generation.",
+    world: "The agent contract is kept; resumes directly at world generation.",
     scenarios:
       "The agent contract and world are kept; resumes directly at scenario generation.",
     validation:
@@ -1174,7 +1195,8 @@ export const BUILD_STOPPED_COPY = {
     uploadFile: "Upload credential file",
     replaceFile: "Replace file",
     uploadedFile: (name) => `Uploaded ${name}`,
-    uploadFailed: "Couldn't upload the credential file. Check the file and try again.",
+    uploadFailed:
+      "Couldn't upload the credential file. Check the file and try again.",
     validationFailed:
       "Please fix the highlighted fields before resuming the build.",
     requestFailed: "Couldn't resume the build. Try again.",
@@ -1194,6 +1216,74 @@ export const BUILD_STOPPED_COPY = {
   showDetails: "Show details",
   hideDetails: "Hide details",
   retryFailed: "Couldn't start the build again. Try again.",
+};
+
+// Backwards-compatible alias for existing callers and tests.
+export const BUILD_STOPPED_COPY = FAILURE_ATTRIBUTION_COPY;
+
+export const BUILD_QUESTION_COPY = {
+  badge: {
+    waiting: "Action needed",
+    parked: "Build paused",
+  },
+  types: {
+    supply_missing_env_var: {
+      title: (name) => `${name} is needed to run your agent`,
+      body: (name, evidence) =>
+        evidence
+          ? `Your code reads ${name} at ${evidence}, but it isn't set. Add it and the build continues from where it stopped.`
+          : `Your code reads ${name}, but it isn't set. Add it and the build continues from where it stopped.`,
+      secretHelper:
+        "Stored encrypted. Never shown to the build agent or in logs.",
+      primarySecret: "Add and continue",
+      primaryNonSecret: "Continue",
+      placeholderSecret: "Paste the secret value",
+      placeholderNonSecret: "Enter value",
+    },
+    choose_entrypoint: {
+      title: "Which file starts your agent?",
+      body: "We found more than one way to start it.",
+      primary: "Continue",
+    },
+    choose_build_override: {
+      python_version: {
+        title: "Pick a Python version",
+        body: "Your project doesn't build on the default version.",
+        primary: "Continue",
+      },
+      node_lockfile: {
+        title: "package-lock.json is out of date",
+        body: "Choose how to install Node dependencies.",
+        primary: "Continue",
+        optionLabels: {
+          use_committed: "Keep the committed lockfile",
+          ignore_and_resolve:
+            "Install from package.json and ignore the lockfile",
+        },
+      },
+      python_extras: {
+        title: "Include optional dependencies?",
+        body: "Select the optional dependencies to include.",
+        primary: "Continue",
+      },
+      fallback: {
+        title: "Choose a build option",
+        body: "Select how the build should continue.",
+        primary: "Continue",
+      },
+    },
+  },
+  warmBanner: (mmss) =>
+    `The build resumes the moment you answer (${mmss} left).`,
+  warmExpiredBanner:
+    "The build is pausing and will resume as soon as you answer.",
+  parkedBanner:
+    "Build paused. Answer any time in the next 7 days; it picks up from where it stopped.",
+  parkedExpires: (dateText) => `Available until ${dateText}.`,
+  stopBuild: "Stop build",
+  composerBuildFrozen: "Chat opens when the build finishes.",
+  buildInProgressNotice:
+    "You can chat again once the build finishes. Answer the question above or stop the build.",
 };
 
 export const TAB_UNAVAILABLE_COPY = {

@@ -91,7 +91,7 @@ import useWorkspaceTab, {
 } from "./helpers/useWorkspaceTab";
 import { gapsByTab, counts } from "./helpers/workspaceGaps";
 import { forkEnvironment as buildFork } from "./helpers/forkEnvironment";
-import { WORKSPACE_COPY } from "./workspace.constants";
+import { BUILD_QUESTION_COPY, WORKSPACE_COPY } from "./workspace.constants";
 import { blockedReason } from "./runBlocked";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import BuildStoppedStrip from "./BuildStoppedStrip";
@@ -203,6 +203,7 @@ export default function EnvironmentWorkspace() {
   const buildPausedOrFailed = buildFailed || buildNeedsInput;
   const [buildLogsOpen, setBuildLogsOpen] = useState(false);
   const [buildLogsFocusLineId, setBuildLogsFocusLineId] = useState(null);
+  const [answerOpenCount, setAnswerOpenCount] = useState(0);
   const buildLogsQuery = useEnvironmentBuildLogs(envId, {
     enabled: Boolean(backed && envId && (buildLogsOpen || buildPausedOrFailed)),
     live: Boolean(building && buildLogsOpen),
@@ -772,7 +773,10 @@ export default function EnvironmentWorkspace() {
   // route shows while its code loads), never a blank page or a flash of
   // "not found". A build's layout also waits for its job, which says whether it
   // is a design.
-  if (!env || (backed && (building || buildPausedOrFailed) && jobQuery.isPending)) {
+  if (
+    !env ||
+    (backed && (building || buildPausedOrFailed) && jobQuery.isPending)
+  ) {
     return <LoadingScreen />;
   }
 
@@ -1249,9 +1253,7 @@ export default function EnvironmentWorkspace() {
       onStartRun={startRunFromTab}
       runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
       runPlan={
-        runDialog
-          ? { keys: runDialog.ids, exclude: runDialog.exclude }
-          : null
+        runDialog ? { keys: runDialog.ids, exclude: runDialog.exclude } : null
       }
       trialsInPlan={planned}
       onRunPlanKeysChange={setRunPlanKeys}
@@ -1353,6 +1355,8 @@ export default function EnvironmentWorkspace() {
         <BuildStoppedStrip
           envId={envId}
           status={jobStatus}
+          publicFailure={jobStatus?.public_failure}
+          onAnswer={() => setAnswerOpenCount((n) => n + 1)}
           step={stopStep}
           counts={{
             tools: backedDetail?.contract?.tools?.length || 0,
@@ -1425,7 +1429,10 @@ export default function EnvironmentWorkspace() {
             busy={
               chat.running || chat.inFlight || chat.waiting || chat.nudgePending
             }
-            openKey={fixChat.activeId}
+            openKey={
+              fixChat.activeId ||
+              (answerOpenCount ? `answer-${answerOpenCount}` : null)
+            }
             chat={({ collapse, open, collapseRef }) => (
               <WorkspaceConsole
                 key={envId}
@@ -1443,8 +1450,18 @@ export default function EnvironmentWorkspace() {
                   !envLive && !designBuilds
                     ? buildPausedOrFailed
                       ? CONSOLE_COPY.stopped
-                      : CONSOLE_COPY.frozen
+                      : BUILD_QUESTION_COPY.composerBuildFrozen
                     : chat.frozenReason
+                }
+                preComposer={
+                  chat.buildInProgressNotice && !envLive ? (
+                    <Alert
+                      severity="info"
+                      data-testid="build-in-progress-notice"
+                    >
+                      {chat.buildInProgressNotice}
+                    </Alert>
+                  ) : undefined
                 }
                 unavailable={chat.unavailable}
                 initialDraft={consoleDraftRef.current.value}
