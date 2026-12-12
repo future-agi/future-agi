@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
@@ -153,7 +155,14 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 
 		data, err := io.ReadAll(audioStream)
 		if err != nil {
-			return models.ErrInternal(fmt.Sprintf("reading speech response: %v", err))
+			switch {
+			case errors.Is(err, context.Canceled):
+				return models.ErrInternal("speech response read canceled")
+			case common.ReadTimedOut(err):
+				return models.ErrGatewayTimeout("speech response read timed out")
+			default:
+				return models.ErrUpstreamProvider(http.StatusBadGateway, "failed to read speech response")
+			}
 		}
 
 		audioData = data
@@ -801,9 +810,12 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 			}
 			// Headers are already sent, so a cut-off clip is reported in-band
 			// instead of being closed out as complete, and recorded as the
-			// upstream failure it is (502), not the read error's 200.
-			slog.Warn("error reading audio stream", "request_id", rc.RequestID, "error", readErr)
-			apiErr := models.ErrUpstreamProvider(0, "reading speech stream: "+readErr.Error())
+			// upstream failure it is (502), not the read error's 200. The
+			// client gets a fixed message; the read error can name the URL
+			// the provider was called with, so only the operator log keeps
+			// it, with its credentials removed.
+			slog.Warn("error reading audio stream", "request_id", rc.RequestID, "error", rc.LoggedError(readErr))
+			apiErr := models.ErrUpstreamProvider(0, "failed to read speech stream")
 			rc.AddError(apiErr)
 			sse.WriteError(apiErr)
 			finalize(false)

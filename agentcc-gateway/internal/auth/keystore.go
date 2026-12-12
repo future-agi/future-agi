@@ -979,7 +979,9 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // comes back: the control plane never re-activates a key, so a set that still
 // lists it was read before the revoke reached it (Django revokes a key here
 // before it drops the key from the set). A set fetched before the last one
-// applied is older than what the store holds and is ignored. Returns the
+// applied is older than what the store holds and is ignored. An empty set loads
+// nothing and keeps the keys in both indexes (it still counts as an applied
+// list); under the 733 latch it drops synced keys without user_id. Returns the
 // number of keys loaded from the incoming set.
 func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	return ks.syncFromList(keys, ks.now())
@@ -1023,11 +1025,30 @@ func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states .
 	}
 	if len(keys) == 0 && !state.authoritative() {
 		// Today's guard: only a store holding synced keys has anything to
-		// keep, so an app with no keys yet is not a WARN on every sync.
-		if ks.holdsSyncedKeyLocked() {
+		// keep, so an app with no keys yet is not a WARN on every sync. A
+		// synced key left only in byID (a later duplicate hash took its byHash
+		// slot) counts as held too.
+		holdsSynced := ks.holdsSyncedKeyLocked()
+		for _, key := range ks.byID {
+			if holdsSynced {
+				break
+			}
+			holdsSynced = key.Source == "sync"
+		}
+		if holdsSynced {
 			slog.Warn("key sync: non-authoritative empty list; keeping unlisted keys")
 		}
 		return 0
+	}
+
+	// One set can list a hash twice: the later entry takes the byHash slot and
+	// the earlier ID stays in byID alone. Drop each synced entry that is no
+	// longer the key at its own hash, so a replacement reusing its ID loads.
+	// Config keys and synced keys still at their hash are handled below.
+	for id, key := range ks.byID {
+		if key.Source == "sync" && ks.byHash[key.KeyHash] != key {
+			delete(ks.byID, id)
+		}
 	}
 
 	// A key Create made is kept only while the set lists neither its hash nor
