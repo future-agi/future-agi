@@ -613,7 +613,13 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
         continue;
       }
       if (key === "skills-e2e-journeys/worker") {
-        assert.equal(actual, "blacksmith-8vcpu-ubuntu-2404", key);
+        // A GitHub-hosted runner by default; only the repository variable
+        // SKILLS_JOURNEY_RUNNER set to 'blacksmith' picks the paid runner.
+        assert.equal(
+          actual,
+          "${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}",
+          key,
+        );
         continue;
       }
       (moved[name] ??= []).push(id);
