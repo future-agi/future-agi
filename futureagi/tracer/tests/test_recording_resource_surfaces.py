@@ -138,7 +138,12 @@ def _bare_span_detail(context: Any, fixtures: list[_Fixture]) -> dict[str, str]:
             spans.append(child)
             if marks := recording_resource_marks(fixture.child_resources):
                 resources[child["id"]] = json.dumps(marks)
-        detail = SimpleNamespace(spans=spans, evals=[], resource_json_by_span=resources)
+        detail = SimpleNamespace(
+            spans=spans,
+            evals=[],
+            resource_json_by_span=resources,
+            has_unserved_span_rows=False,
+        )
         context.monkeypatch.setattr(
             trace_detail_reads, "read_span_detail", lambda _d=detail, **_k: _d
         )
