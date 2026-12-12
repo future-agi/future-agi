@@ -1415,6 +1415,9 @@ class TestStaleRecheckAndDisposition:
         cand_run = HostedHarnessJob.no_workspace_objects.get(
             fix_run=recheck, fix_label=RECHECK_CANDIDATE_LABEL
         )
+        # A re-check still runs each scenario once: verify-change's repeated trials stop there.
+        assert cand_run.scenario_executions.count() == len(KEYS)
+        assert recheck.plan["repeats"] == 1
         assert not HostedHarnessJob.no_workspace_objects.filter(
             fix_run=recheck, fix_label=RECHECK_BASELINE_LABEL
         ).exists()

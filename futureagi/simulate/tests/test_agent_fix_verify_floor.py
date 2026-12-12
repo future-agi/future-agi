@@ -42,6 +42,8 @@ def _scenario(
         name=key,
         passed=passed,
         failing_sub_goals=list(failing_sub_goals or []),
+        # One trial, as the scenario's result.
+        trial_outcomes=[{True: "passed", False: "failed", None: None}[passed]],
     )
 
 
