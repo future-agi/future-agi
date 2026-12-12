@@ -40,6 +40,32 @@ def encrypt_delivery_value(value: str) -> str:
     return f"{ENCRYPTED_DELIVERY_PREFIX}{token}"
 
 
+def encrypt_delivery_credential(value: str | None) -> str | None:
+    if value is None or value == "":
+        return value
+    return encrypt_delivery_value(value)
+
+
+def decrypt_delivery_credential(value: str | None) -> str | None:
+    return decrypt_delivery_value(value)
+
+
+def mask_delivery_credential(value: str | None) -> str | None:
+    """Mask a delivery webhook URL or API token for safe API responses."""
+    from urllib.parse import urlparse
+
+    if value is None or value == "":
+        return value
+    plain = decrypt_delivery_value(value) or ""
+    if not plain:
+        return plain
+    parsed = urlparse(plain)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        tail = plain[-4:] if len(plain) >= 4 else plain
+        return f"{parsed.scheme}://{parsed.netloc}/****{tail}"
+    return f"****{plain[-4:]}" if len(plain) >= 4 else "****"
+
+
 def backfill_encrypted_monitor_webhooks(using: str | None = None) -> int:
     """Idempotently encrypt any plaintext monitor webhook URLs in place.
 
