@@ -1,0 +1,718 @@
+"""ClickHouse statements behind the public runs/traces/threads reads.
+
+``PublicObserveQueryBuilder`` extends the CH25 span-list builder so every
+statement reuses its project predicate, latest-state collapse
+(``argMax(tuple(...), _version)`` over the ReplacingMergeTree key), request
+window parsing, the canonical filter compiler and the single v1->v2 rewrite
+boundary.  What it adds is the one thing the Observe list layer cannot do: a
+keyset page over an allowlisted sort column combined with an arbitrary
+filter.  Every value is a driver-bound parameter; identifiers and sort
+expressions are code constants chosen from :mod:`fields` allowlists.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.v2.query_builders.span_list import (
+    SpanListQueryBuilderV2,
+)
+from tracer.services.public_query.fields import OrderSpec
+
+# Light presentation columns of one span row. Fat payloads (input/output and
+# the attribute maps) are read by ``build_public_content`` for the page only.
+_SPAN_COLUMNS_SQL = (
+    "project_id, id, trace_id, parent_span_id, trace_session_id, name, "
+    "observation_type, service_name, status, status_message, start_time, "
+    "end_time, latency_ms, model, provider, prompt_tokens, completion_tokens, "
+    "total_tokens, cost, tags"
+)
+# Tie-breakers after the requested sort: together with project_id they are the
+# CH25 latest-state identity, so the order is total and a keyset is exact.
+_SPAN_TIEBREAK_SQL = (
+    "toUnixTimestamp64Micro(start_time)",
+    "trace_id",
+    "id",
+    "observation_type",
+    "service_name",
+)
+# A span is non-additive when its usage is a summary of its children.
+_ADDITIVE_SQL = "attrs_string['fi.usage.contribution'] != 'none'"
+
+
+def _epoch_us(value: datetime) -> int:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    delta = value.astimezone(UTC) - datetime(1970, 1, 1, tzinfo=UTC)
+    return (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
+
+
+def _sort_key_sql(order: OrderSpec) -> str:
+    if order.value_kind == "datetime":
+        return f"toUnixTimestamp64Micro({order.expression})"
+    return order.expression
+
+
+def _keyset_sql(
+    columns: tuple[str, ...],
+    keyset: tuple[Any, ...] | None,
+    params: dict[str, Any],
+    *,
+    descending: bool,
+) -> str:
+    if keyset is None:
+        return ""
+    if len(keyset) != len(columns):
+        raise ValueError("public keyset does not match the order tuple")
+    placeholders = []
+    for index, value in enumerate(keyset):
+        name = f"public_keyset_{index}"
+        params[name] = value
+        placeholders.append(f"%({name})s")
+    comparator = "<" if descending else ">"
+    return f"AND ({', '.join(columns)}) {comparator} ({', '.join(placeholders)})"
+
+
+class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
+    """Project-scoped public reads; never constructed in org-wide mode."""
+
+    def __init__(self, *, project_id: str, filters: list[dict] | None = None):
+        if not project_id:
+            raise ValueError("public Observe reads are always project scoped")
+        super().__init__(project_id=str(project_id), filters=filters or [])
+
+    # ------------------------------------------------------------------
+    # shared fragments
+    # ------------------------------------------------------------------
+
+    def _window(self) -> None:
+        start_date, end_date = self.parse_time_range(self.filters)
+        self.params["start_date"] = start_date
+        self.params["end_date"] = end_date
+
+    def _filter_sql(self, *, trace_mode: bool) -> str:
+        fb = self._FILTER_BUILDER_CLS(
+            table=self.TABLE,
+            query_mode=(
+                self._FILTER_BUILDER_CLS.QUERY_MODE_TRACE
+                if trace_mode
+                else self._FILTER_BUILDER_CLS.QUERY_MODE_SPAN
+            ),
+            project_id=self.project_id,
+            span_date_scope=trace_mode,
+        )
+        where, params = fb.translate(self.filters)
+        self.params.update(params)
+        exclusion, exclusion_params = BaseQueryBuilder.bounded_datetime_exclusion_sql(
+            self.filters, column="start_time", param_prefix="public_time_exclusion"
+        )
+        self.params.update(exclusion_params)
+        fragments = [
+            f"AND {where}" if where else "",
+            f"AND {exclusion}" if exclusion else "",
+        ]
+        return "\n          ".join(fragment for fragment in fragments if fragment)
+
+    def _span_page(
+        self,
+        *,
+        order: OrderSpec,
+        keyset: tuple[Any, ...] | None,
+        limit: int,
+        roots_only: bool,
+    ) -> tuple[str, dict[str, Any]]:
+        self._window()
+        filter_sql = self._filter_sql(trace_mode=roots_only)
+        direction = "DESC" if order.descending else "ASC"
+        sort_key = _sort_key_sql(order)
+        order_columns = (sort_key, *_SPAN_TIEBREAK_SQL)
+        keyset_sql = _keyset_sql(
+            order_columns, keyset, self.params, descending=order.descending
+        )
+        self.params["public_limit"] = int(limit)
+        order_sql = ", ".join(f"{column} {direction}" for column in order_columns)
+        if roots_only:
+            # A trace may carry several root spans. Collapse each trace to the
+            # representative ``build_public_trace`` returns (its earliest live
+            # root) BEFORE the window, filter, sort, keyset and LIMIT apply, so
+            # every trace is listed once across all pages, as its detail row.
+            # The trace id is then unique per row and the keyset stays total.
+            from_sql = f"""(
+            SELECT *
+            FROM {{source}}
+            {self.project_where()}
+              AND parent_span_id = ''
+            ORDER BY trace_id ASC, start_time ASC, id ASC
+            LIMIT 1 BY trace_id
+        ) AS public_trace_roots
+        WHERE 1 = 1"""
+        else:
+            from_sql = f"""{{source}}
+        {self.project_where()}"""
+        body = f"""
+        SELECT {_SPAN_COLUMNS_SQL},
+               {sort_key} AS public_sort_key,
+               toUnixTimestamp64Micro(start_time) AS public_start_us
+        FROM {from_sql}
+          {self._NORMAL_TIME_WHERE}
+          {filter_sql}
+          {keyset_sql}
+        ORDER BY {order_sql}
+        LIMIT %(public_limit)s
+        {self._FILTER_READ_SETTINGS}
+        """
+        source = self._normal_span_source_sql(consumer_sql=body)
+        return body.replace("{source}", source, 1), self.params
+
+    # ------------------------------------------------------------------
+    # runs
+    # ------------------------------------------------------------------
+
+    def build_public_runs_page(
+        self, *, order: OrderSpec, keyset: tuple[Any, ...] | None, limit: int
+    ) -> tuple[str, dict[str, Any]]:
+        return self._span_page(
+            order=order, keyset=keyset, limit=limit, roots_only=False
+        )
+
+    def build_public_run(self, span_id: str) -> tuple[str, dict[str, Any]]:
+        params = {"project_id": self.project_id, "public_span_id": str(span_id)}
+        body = f"""
+        SELECT {_SPAN_COLUMNS_SQL},
+               toUnixTimestamp64Micro(start_time) AS public_start_us
+        FROM {{source}}
+        WHERE is_deleted = 0
+        ORDER BY start_time DESC, trace_id DESC
+        LIMIT 1
+        {self._FILTER_READ_SETTINGS}
+        """
+        source = self._latest_state_source_sql(
+            "public_run",
+            scope_sql=f"{self.project_filter_sql()} AND id = %(public_span_id)s",
+            consumer_sql=body,
+        )
+        return body.replace("{source}", source, 1), params
+
+    def build_public_content(
+        self, identities: list[tuple[str, str]]
+    ) -> tuple[str, dict[str, Any]]:
+        """Fat columns for a finite page of ``(trace_id, span_id)`` pairs."""
+
+        pairs = tuple(dict.fromkeys((str(t), str(s)) for t, s in identities))
+        if not pairs:
+            return "", {}
+        params = {
+            "project_id": self.project_id,
+            "public_content_ids": tuple(dict.fromkeys(s for _t, s in pairs)),
+            "public_content_trace_ids": tuple(dict.fromkeys(t for t, _s in pairs)),
+            "public_content_pairs": pairs,
+        }
+        body = f"""
+        SELECT trace_id, id, toUnixTimestamp64Micro(start_time) AS public_start_us,
+               input, output, attrs_string, attrs_number, attrs_bool
+        FROM {{source}}
+        WHERE is_deleted = 0 AND (trace_id, id) IN %(public_content_pairs)s
+        {self._FILTER_READ_SETTINGS}
+        """
+        source = self._latest_state_source_sql(
+            "public_content",
+            scope_sql=(
+                f"{self.project_filter_sql()} AND id IN %(public_content_ids)s "
+                "AND trace_id IN %(public_content_trace_ids)s"
+            ),
+            consumer_sql=body,
+        )
+        return body.replace("{source}", source, 1), params
+
+    # ------------------------------------------------------------------
+    # traces (root spans; filters follow the Observe trace-list semantics)
+    # ------------------------------------------------------------------
+
+    def build_public_traces_page(
+        self, *, order: OrderSpec, keyset: tuple[Any, ...] | None, limit: int
+    ) -> tuple[str, dict[str, Any]]:
+        return self._span_page(order=order, keyset=keyset, limit=limit, roots_only=True)
+
+    def build_public_trace(self, trace_id: str) -> tuple[str, dict[str, Any]]:
+        params = {"project_id": self.project_id, "public_trace_id": str(trace_id)}
+        body = f"""
+        SELECT {_SPAN_COLUMNS_SQL},
+               toUnixTimestamp64Micro(start_time) AS public_start_us
+        FROM {{source}}
+        WHERE is_deleted = 0 AND parent_span_id = ''
+        ORDER BY start_time ASC, id ASC
+        LIMIT 1
+        {self._FILTER_READ_SETTINGS}
+        """
+        source = self._latest_state_source_sql(
+            "public_trace",
+            scope_sql=f"{self.project_filter_sql()} AND trace_id = %(public_trace_id)s",
+            consumer_sql=body,
+        )
+        return body.replace("{source}", source, 1), params
+
+    def build_public_trace_tags(
+        self, trace_ids: list[str]
+    ) -> tuple[str, dict[str, Any]]:
+        """Latest live native trace tags for a finite page of trace ids."""
+
+        ids = tuple(dict.fromkeys(str(value) for value in trace_ids if value))
+        if not ids:
+            return "", {}
+        params = {"project_id": self.project_id, "public_tag_trace_ids": ids}
+        query = """
+        SELECT trace_id, latest.1 AS tags
+        FROM (
+            SELECT toString(id) AS trace_id,
+                   argMax(tuple(tags, is_deleted), _version) AS latest
+            FROM traces
+            WHERE project_id = %(project_id)s
+              AND toString(id) IN %(public_tag_trace_ids)s
+            GROUP BY id
+        )
+        WHERE latest.2 = 0
+        """
+        return query, params
+
+    # ------------------------------------------------------------------
+    # daily metrics (aggregates over the project's traces and their runs)
+    # ------------------------------------------------------------------
+
+    # Each trace is represented by its earliest live root span, exactly like
+    # ``_span_page`` (trace mode) and ``build_public_trace``.
+    _TRACE_ROOTS_FROM_SQL = """(
+            SELECT *
+            FROM {source}
+            {project_where}
+              AND parent_span_id = ''
+            ORDER BY trace_id ASC, start_time ASC, id ASC
+            LIMIT 1 BY trace_id
+        ) AS public_trace_roots
+        WHERE 1 = 1"""
+
+    # The page's own days. Bound as UTC epoch microseconds so the driver can
+    # not shift them to the server zone.
+    _PAGE_BUCKET_SQL = (
+        "AND toUnixTimestamp64Micro(start_time) >= %(public_page_start_us)s "
+        "AND toUnixTimestamp64Micro(start_time) < %(public_page_end_us)s"
+    )
+
+    def _trace_roots_sql(self) -> str:
+        return self._TRACE_ROOTS_FROM_SQL.replace(
+            "{project_where}", self.project_where()
+        )
+
+    def _metrics_scope(self, page_start: datetime, page_end: datetime) -> str:
+        """Bind the full and page windows; return the trace-mode filter.
+
+        The filters carry the FULL requested ``[from, to)``: it is what
+        ``start_date``/``end_date`` bind, so the latest-state source, the root
+        collapse and the trace-scope membership never depend on how the
+        window is paged. Only the page bucket (``_PAGE_BUCKET_SQL``) uses the
+        page's days.
+        """
+
+        self._window()
+        self.params["public_page_start_us"] = _epoch_us(page_start)
+        self.params["public_page_end_us"] = _epoch_us(page_end)
+        return self._filter_sql(trace_mode=True)
+
+    def _matching_traces_sql(self, filter_sql: str) -> str:
+        """Representative roots in the full window that pass the filters."""
+
+        return f"""{self._trace_roots_sql()}
+          {self._NORMAL_TIME_WHERE}
+          {filter_sql}"""
+
+    def _page_source_sql(self, consumer_sql: str) -> str:
+        """Latest-state spans of the page's hours only (bucketing source)."""
+
+        return self._latest_state_source_sql(
+            "latest_page_spans",
+            scope_sql=f"""{self.project_filter_sql()}
+              AND toStartOfHour(start_time) >= toStartOfHour(fromUnixTimestamp64Micro(%(public_page_start_us)s, 'UTC'))
+              AND toStartOfHour(start_time) <= toStartOfHour(fromUnixTimestamp64Micro(%(public_page_end_us)s - 1, 'UTC'))""",
+            consumer_sql=consumer_sql,
+        )
+
+    def build_public_daily_traces(
+        self, *, page_start: datetime, page_end: datetime
+    ) -> tuple[str, dict[str, Any]]:
+        """Per UTC day of the page: matching traces and their root latency.
+
+        A trace is its earliest live root in the full window, and is counted
+        on that root's UTC day. ``quantileExact`` returns the value at rank
+        ``floor(level * n)`` without interpolation (p50 of [1000, 3000] is
+        3000).
+        """
+
+        filter_sql = self._metrics_scope(page_start, page_end)
+        body = f"""
+        SELECT toString(toDate(start_time, 'UTC')) AS day,
+               count() AS trace_count,
+               quantileExact(0.5)(latency_ms) AS latency_p50,
+               quantileExact(0.95)(latency_ms) AS latency_p95
+        FROM {self._matching_traces_sql(filter_sql)}
+          {self._PAGE_BUCKET_SQL}
+        GROUP BY day
+        ORDER BY day DESC
+        {self._FILTER_READ_SETTINGS}
+        """
+        source = self._normal_span_source_sql(consumer_sql=body)
+        return body.replace("{source}", source, 1), self.params
+
+    def build_public_daily_usage(
+        self, *, page_start: datetime, page_end: datetime
+    ) -> tuple[str, dict[str, Any]]:
+        """Per UTC day of the page and model: runs, cost and tokens.
+
+        The population is the runs of the matching traces (filtered or not),
+        so a filter every trace satisfies returns the unfiltered totals. Runs
+        are bucketed by their own start day; their trace is chosen over the
+        full window, so a child past midnight of its root is counted on its
+        own day whatever the page size.
+        """
+
+        filter_sql = self._metrics_scope(page_start, page_end)
+        body = f"""
+        SELECT toString(toDate(start_time, 'UTC')) AS day,
+               ifNull(model, '') AS model_name,
+               count() AS run_count,
+               sumIf(cost, {_ADDITIVE_SQL}) AS usage_cost,
+               sumIf(prompt_tokens, {_ADDITIVE_SQL}) AS usage_input_tokens,
+               sumIf(completion_tokens, {_ADDITIVE_SQL}) AS usage_output_tokens
+        FROM {{page_source}}
+        {self.project_where()}
+          {self._PAGE_BUCKET_SQL}
+          AND trace_id IN (
+              SELECT trace_id
+              FROM {self._matching_traces_sql(filter_sql)}
+          )
+        GROUP BY day, model_name
+        ORDER BY day DESC, usage_cost DESC, model_name ASC
+        {self._FILTER_READ_SETTINGS}
+        """
+        query = body.replace(
+            "{source}", self._normal_span_source_sql(consumer_sql=body)
+        )
+        query = query.replace("{page_source}", self._page_source_sql(body))
+        return query, self.params
+
+    # ------------------------------------------------------------------
+    # metrics with group-by
+    # ------------------------------------------------------------------
+
+    _ZERO_UUID_SQL = "toUUID('00000000-0000-0000-0000-000000000000')"
+    # Each dimension reads the latest-state run and yields a String; an empty
+    # string is "no value" and the service turns it into the null group. The
+    # expressions mirror the dashboard breakdown columns (``_BREAKDOWN_COL_MAP``)
+    # so the public API groups exactly like the in-app charts.
+    _GROUP_SQL = {
+        "model": "toString(ifNull(model, ''))",
+        "environment": "toString(environment)",
+        "release": "toString(release)",
+        "end_user": (
+            f"if(ifNull(end_user_id, {_ZERO_UUID_SQL}) = {_ZERO_UUID_SQL}, '', "
+            "dictGetOrDefault('end_users_dict', 'user_id', "
+            f"ifNull(end_user_id, {_ZERO_UUID_SQL}), "
+            f"toString(ifNull(end_user_id, {_ZERO_UUID_SQL}))))"
+        ),
+        "attribute": (
+            "multiIf("
+            "mapContains(attrs_string, %(public_group_key)s), "
+            "attrs_string[%(public_group_key)s], "
+            "mapContains(attrs_number, %(public_group_key)s), "
+            "toString(attrs_number[%(public_group_key)s]), "
+            "mapContains(attrs_bool, %(public_group_key)s), "
+            "if(attrs_bool[%(public_group_key)s] = 1, 'true', 'false'), "
+            "'')"
+        ),
+    }
+    _GROUP_NONE_SQL = "''"
+    _BUCKET_SQL = {
+        "hour": "toUnixTimestamp(toStartOfHour(start_time, 'UTC'))",
+        "day": "toUnixTimestamp(toStartOfDay(start_time, 'UTC'))",
+        "none": "toUInt32(0)",
+    }
+    # A figure with no run reporting it is NULL, never 0.
+    _METRIC_SQL = {
+        "trace_count": "uniqExact(trace_id)",
+        "span_count": "count()",
+        "error_rate": "countIf(status = 'ERROR') / count()",
+        "total_cost": (
+            "if(countIf(is_additive AND cost > 0) = 0, NULL, sumIf(cost, is_additive))"
+        ),
+        "input_tokens": (
+            "if(countIf(is_additive AND prompt_tokens > 0) = 0, NULL, "
+            "sumIf(prompt_tokens, is_additive))"
+        ),
+        "output_tokens": (
+            "if(countIf(is_additive AND completion_tokens > 0) = 0, NULL, "
+            "sumIf(completion_tokens, is_additive))"
+        ),
+        "p50_latency_ms": "quantileExact(0.5)(latency_ms)",
+        "p95_latency_ms": "quantileExact(0.95)(latency_ms)",
+    }
+
+    # ``environment`` and ``release`` are stored columns of the spans table
+    # (schema 028) that the shared collapse does not know by name. Only the
+    # metrics statement groups by them, so only it carries them in the winner
+    # tuple; every other read of this builder keeps the shared column set.
+    _METRICS_PACKED_COLUMNS = ("environment", "release")
+    _extra_packed_columns: tuple[str, ...] = ()
+
+    def _latest_state_packed_columns(self, consumer_sql):
+        columns = SpanListQueryBuilderV2._latest_state_packed_columns(consumer_sql)
+        extra = tuple(
+            name
+            for name in self._extra_packed_columns
+            if re.search(rf"\b{name}\b", consumer_sql)
+        )
+        return columns + extra
+
+    def build_public_metrics(
+        self,
+        *,
+        start: datetime,
+        end: datetime,
+        interval: str,
+        group: str | None,
+        group_key: str | None,
+        metrics: list[str],
+        groups_limit: int,
+    ) -> tuple[str, dict[str, Any]]:
+        """Series of ``metrics`` per group and bucket over ``[start, end)``.
+
+        The population is the runs of the matching traces (the traces whose
+        root run starts in the window), bucketed by each run's own start,
+        like ``build_public_daily_usage``. Groups are ranked by additive cost
+        (then key) over the whole window and ``groups_limit`` of them are
+        read; the caller asks for one more than it returns to learn whether
+        more exist. The runs are aggregated per group and bucket once and the
+        groups are ranked over those points with window functions, so the
+        latest-state collapse behind ``public_metric_rows`` is read once.
+        Every identifier comes from the allowlists above; the attribute key
+        and the limit are bound parameters.
+        """
+
+        self._extra_packed_columns = self._METRICS_PACKED_COLUMNS
+        filter_sql = self._metrics_scope(start, end)
+        if group is None:
+            group_sql = self._GROUP_NONE_SQL
+        else:
+            group_sql = self._GROUP_SQL[group]
+        if group_key is not None:
+            self.params["public_group_key"] = group_key
+        self.params["public_group_limit"] = int(groups_limit)
+        selected = ",\n                           ".join(
+            f"{self._METRIC_SQL[name]} AS {name}" for name in metrics
+        )
+        carried = "".join(f", {name}" for name in metrics)
+        body = f"""
+        WITH public_metric_rows AS (
+            SELECT {group_sql} AS grp,
+                   {self._BUCKET_SQL[interval]} AS bucket,
+                   trace_id, status, latency_ms, cost, prompt_tokens,
+                   completion_tokens,
+                   {_ADDITIVE_SQL} AS is_additive
+            FROM {{page_source}}
+            {self.project_where()}
+              {self._PAGE_BUCKET_SQL}
+              AND trace_id IN (
+                  SELECT trace_id
+                  FROM {self._matching_traces_sql(filter_sql)}
+              )
+        )
+        SELECT grp, bucket, rank_cost{carried}
+        FROM (
+            SELECT grp, bucket, rank_cost{carried},
+                   dense_rank() OVER (
+                       ORDER BY group_rank_cost DESC, grp ASC
+                   ) AS group_rank
+            FROM (
+                SELECT grp, bucket, rank_cost{carried},
+                       sum(rank_cost) OVER (PARTITION BY grp) AS group_rank_cost
+                FROM (
+                    SELECT grp,
+                           bucket,
+                           ifNull(sumIf(cost, is_additive), 0) AS rank_cost,
+                           {selected}
+                    FROM public_metric_rows
+                    GROUP BY grp, bucket
+                ) AS public_metric_points
+            ) AS public_metric_group_costs
+        ) AS public_metric_ranked
+        WHERE group_rank <= %(public_group_limit)s
+        ORDER BY grp ASC, bucket ASC
+        {self._FILTER_READ_SETTINGS}
+        """
+        query = body.replace(
+            "{source}", self._normal_span_source_sql(consumer_sql=body)
+        )
+        query = query.replace("{page_source}", self._page_source_sql(body))
+        return query, self.params
+
+    # ------------------------------------------------------------------
+    # threads (sessions aggregated from their spans)
+    # ------------------------------------------------------------------
+
+    _THREAD_AGGREGATES_SQL = f"""
+            toString(trace_session_id) AS session_id,
+            min(start_time) AS session_start,
+            max(ifNull(end_time, start_time)) AS session_end,
+            intDiv(dateDiff('microsecond', session_start, session_end), 1000)
+                AS agg_latency_ms,
+            uniqExact(trace_id) AS trace_count,
+            count() AS run_count,
+            countIf(status = 'ERROR') AS error_count,
+            sumIf(prompt_tokens, {_ADDITIVE_SQL}) AS agg_prompt_tokens,
+            sumIf(completion_tokens, {_ADDITIVE_SQL}) AS agg_completion_tokens,
+            sumIf(total_tokens, {_ADDITIVE_SQL}) AS agg_total_tokens,
+            sumIf(cost, {_ADDITIVE_SQL}) AS agg_cost"""
+    # Canonical session filter columns (SessionListQueryBuilder.SESSION_FILTER_MAP)
+    # -> aggregate alias above.
+    _THREAD_HAVING_COLUMNS = {
+        # Public thread latency is whole milliseconds: filter on the same
+        # aggregate the response and the latency order return.
+        "duration": "agg_latency_ms",
+        "total_cost": "agg_cost",
+        "total_tokens": "agg_total_tokens",
+        "traces_count": "trace_count",
+    }
+    _THREAD_ORDER_ALIASES = {
+        "session_start": "session_start",
+        "session_end": "session_end",
+        "latency_ms": "agg_latency_ms",
+        "cost": "agg_cost",
+        "total_tokens": "agg_total_tokens",
+        "trace_count": "trace_count",
+    }
+    _OP_SQL = {
+        "equals": "=",
+        "not_equals": "!=",
+        "greater_than": ">",
+        "greater_than_or_equal": ">=",
+        "less_than": "<",
+        "less_than_or_equal": "<=",
+    }
+
+    def _thread_predicates(self) -> tuple[str, str]:
+        """(WHERE, HAVING) fragments for the validated canonical session leaves."""
+
+        where: list[str] = []
+        having: list[str] = []
+        for index, item in enumerate(self.filters):
+            column = item["column_id"]
+            config = item["filter_config"]
+            op = config["filter_op"]
+            value = config.get("filter_value")
+            if BaseQueryBuilder.is_datetime_filter(item):
+                continue  # the request window / exclusion below
+            name = f"public_thread_{index}"
+            if column == "session_id":
+                values = value if isinstance(value, list) else [value]
+                self.params[name] = tuple(str(v) for v in values)
+                negate = "NOT " if op in {"not_equals", "not_in"} else ""
+                where.append(f"AND toString(trace_session_id) {negate}IN %({name})s")
+                continue
+            alias = self._THREAD_HAVING_COLUMNS.get(column)
+            if alias is None or op not in self._OP_SQL:
+                raise ValueError(f"unsupported public thread filter {column!r}")
+            self.params[name] = value
+            having.append(f"AND {alias} {self._OP_SQL[op]} %({name})s")
+        exclusion, exclusion_params = BaseQueryBuilder.bounded_datetime_exclusion_sql(
+            self.filters, column="start_time", param_prefix="public_time_exclusion"
+        )
+        self.params.update(exclusion_params)
+        if exclusion:
+            where.append(f"AND {exclusion}")
+        return "\n          ".join(where), "\n          ".join(having)
+
+    def build_public_threads_page(
+        self, *, order: OrderSpec, keyset: tuple[Any, ...] | None, limit: int
+    ) -> tuple[str, dict[str, Any]]:
+        self._window()
+        where_sql, having_sql = self._thread_predicates()
+        alias = self._THREAD_ORDER_ALIASES[order.expression]
+        sort_key = (
+            f"toUnixTimestamp64Micro({alias})"
+            if order.value_kind == "datetime"
+            else alias
+        )
+        order_columns = (sort_key, "session_id")
+        keyset_sql = _keyset_sql(
+            order_columns, keyset, self.params, descending=order.descending
+        )
+        self.params["public_limit"] = int(limit)
+        direction = "DESC" if order.descending else "ASC"
+        body = f"""
+        SELECT {self._THREAD_AGGREGATES_SQL},
+               {sort_key} AS public_sort_key
+        FROM {{source}}
+        {self.project_where()}
+          {self._NORMAL_TIME_WHERE}
+          AND trace_session_id IS NOT NULL
+          {where_sql}
+        GROUP BY trace_session_id
+        HAVING 1 = 1
+          {having_sql}
+          {keyset_sql}
+        ORDER BY {sort_key} {direction}, session_id {direction}
+        LIMIT %(public_limit)s
+        {self._FILTER_READ_SETTINGS}
+        """
+        source = self._normal_span_source_sql(consumer_sql=body)
+        return body.replace("{source}", source, 1), self.params
+
+    def build_public_thread(self, session_id: str) -> tuple[str, dict[str, Any]]:
+        params = {"project_id": self.project_id, "public_session_id": str(session_id)}
+        # trace_session_id is mutable row state, so it may not narrow the
+        # latest-state collapse itself. Discover the (immutable) trace ids that
+        # ever carried the session, collapse exactly those traces, then apply
+        # the session predicate to the latest state.
+        body = f"""
+        SELECT {self._THREAD_AGGREGATES_SQL}
+        FROM {{source}}
+        WHERE is_deleted = 0
+          AND trace_session_id = toUUID(%(public_session_id)s)
+        GROUP BY trace_session_id
+        {self._FILTER_READ_SETTINGS}
+        """
+        source = self._latest_state_source_sql(
+            "public_thread",
+            scope_sql=f"""{self.project_filter_sql()}
+              AND trace_id IN (
+                  SELECT DISTINCT trace_id FROM {self.TABLE}
+                  WHERE {self.project_filter_sql()}
+                    AND trace_session_id = toUUID(%(public_session_id)s)
+              )""",
+            consumer_sql=body,
+        )
+        return body.replace("{source}", source, 1), params
+
+    def build_public_thread_names(
+        self, session_ids: list[str]
+    ) -> tuple[str, dict[str, Any]]:
+        ids = tuple(dict.fromkeys(str(value) for value in session_ids if value))
+        if not ids:
+            return "", {}
+        params = {"project_id": self.project_id, "public_name_session_ids": ids}
+        query = """
+        SELECT session_id, latest.1 AS name
+        FROM (
+            SELECT toString(trace_session_id) AS session_id,
+                   argMax(tuple(external_session_id, is_deleted), version) AS latest
+            FROM trace_sessions
+            WHERE project_id = %(project_id)s
+              AND toString(trace_session_id) IN %(public_name_session_ids)s
+            GROUP BY trace_session_id
+        )
+        WHERE latest.2 = 0
+        """
+        return query, params
+
+
+__all__ = ["PublicObserveQueryBuilder"]

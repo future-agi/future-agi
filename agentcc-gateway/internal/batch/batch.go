@@ -2,9 +2,9 @@ package batch
 
 import (
 	"context"
-	"fmt"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"math"
 	"strconv"
 	"sync"
@@ -305,11 +305,48 @@ func (p *Processor) SubmitForWithKey(requests []*models.ChatCompletionRequest, m
 
 	leased := p.clock.Now()
 	if p.shared != nil {
-		if err := p.createShared(b); err != nil {
-			cancel()
-			return nil, err
+		if idempotencyKey != "" {
+			if cs, ok := p.shared.(ConditionalSharedStore); ok {
+				created, err := p.createSharedIfAbsent(cs, b)
+				if err != nil {
+					cancel()
+					return nil, err
+				}
+				if !created {
+					cancel()
+					loadCtx, loadCancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+					stored, found, loadErr := p.shared.Load(loadCtx, id)
+					loadCancel()
+					if loadErr != nil {
+						return nil, fmt.Errorf("%w: %w", ErrStateUnavailable, loadErr)
+					}
+					if !found {
+						return nil, ErrStateUnavailable
+					}
+					rec, decErr := decodeRecord(stored.Record)
+					if decErr != nil {
+						return nil, decErr
+					}
+					if rec.OrgID != caller.OrgID || rec.KeyID != caller.KeyID || rec.RequestHash != hash {
+						return nil, ErrIdempotencyKeyReused
+					}
+					return decodeSharedBatch(stored)
+				}
+				b.finished = make(chan struct{})
+			} else {
+				if err := p.createShared(b); err != nil {
+					cancel()
+					return nil, err
+				}
+				b.finished = make(chan struct{})
+			}
+		} else {
+			if err := p.createShared(b); err != nil {
+				cancel()
+				return nil, err
+			}
+			b.finished = make(chan struct{})
 		}
-		b.finished = make(chan struct{})
 	}
 
 	p.batches.Store(b.ID, b)

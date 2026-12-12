@@ -120,7 +120,7 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const orgID = "org-float-quota"
 			store := fakeRedisHook{
-				"quota:" + orgID + ":gateway_requests":           tc.quotaVal,
+				"quota:" + orgID + ":gateway_requests":          tc.quotaVal,
 				"usage:" + orgID + ":gateway_requests:lifetime": tc.usageVal,
 			}
 			p := New(newFakeRedis(t, store), true)
@@ -138,7 +138,6 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 		})
 	}
 }
-
 
 func TestQuotaPlugin_DeveloperLifetimeCapDoesNotResetOnMonthRollover(t *testing.T) {
 	const orgID = "org-dev-lifetime"
@@ -172,5 +171,23 @@ func TestQuotaPlugin_DeveloperLifetimeUnderLimitAllows(t *testing.T) {
 	}
 	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
 		t.Fatalf("expected request under lifetime cap to pass, got %+v", res.Error)
+	}
+}
+
+func TestQuotaPlugin_MonthlyFallbackEnforcesExistingOrgBeforeLifetimeBackfill(t *testing.T) {
+	const orgID = "org-dev-upgrade-carryover"
+	period := time.Now().UTC().Format("2006-01")
+	// Existing Developer org before lifetime counter backfill: only monthly key exists.
+	store := fakeRedisHook{
+		"quota:" + orgID + ":gateway_requests":           "100000",
+		"usage:" + orgID + ":gateway_requests:" + period: "100000",
+	}
+	p := New(newFakeRedis(t, store), true)
+	rc := &models.RequestContext{
+		Metadata: map[string]string{tenant.MetadataKeyOrgID: orgID},
+	}
+	res := p.ProcessRequest(context.Background(), rc)
+	if res.Error == nil || res.Error.Status != http.StatusTooManyRequests || res.Error.Code != "quota_exceeded" {
+		t.Fatalf("expected 429 quota_exceeded from monthly carryover counter, got %+v", res.Error)
 	}
 }

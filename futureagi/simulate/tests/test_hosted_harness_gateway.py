@@ -1692,18 +1692,6 @@ def test_source_scan_ignores_a_provider_named_in_prose_or_data(files):
         ("livekit", "docker-compose.yml", "environment:\n  - LIVEKIT_API_SECRET\n"),
         ("livekit", "requirements.txt", "livekit==1.0.12\n"),
         ("retell", "requirements-dev.txt", "Retell-SDK==4.0.0\n"),
-        (
-            "livekit",
-            "uv.lock",
-            '[[package]]\nname = "livekit-agents"\nversion = "1.0.0"\n',
-        ),
-        ("vapi", "yarn.lock", '"@vapi-ai/web@^2.0.0":\n  version "2.0.0"\n'),
-        (
-            "retell",
-            "package-lock.json",
-            '{"packages": {"node_modules/retell-sdk": {"version": "4.0.0"}}}',
-        ),
-        ("livekit", "pnpm-lock.yaml", "packages:\n  '@livekit/agents@1.0.0':\n"),
         ("vapi", "app.tsx", 'import Vapi from "@vapi-ai/web";\n'),
         (
             "retell",
@@ -1721,6 +1709,26 @@ def test_source_scan_detects_a_connector_by_its_sdk_host_env_or_config(
     )
 
     assert connectors == [connector]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("uv.lock", '[[package]]\nname = "livekit-agents"\nversion = "1.0.0"\n'),
+        ("yarn.lock", '"@vapi-ai/web@^2.0.0":\n  version "2.0.0"\n'),
+        (
+            "package-lock.json",
+            '{"packages": {"node_modules/retell-sdk": {"version": "4.0.0"}}}',
+        ),
+        ("pnpm-lock.yaml", "packages:\n  '@livekit/agents@1.0.0':\n"),
+    ],
+)
+def test_source_scan_does_not_detect_a_connector_from_a_lock_file(name, text):
+    connectors, _required, _scanned = detect_source_credentials(
+        _source_tarball({name: text})
+    )
+
+    assert connectors == []
 
 
 @pytest.mark.parametrize("token", ["ab-", " -"])
@@ -1949,6 +1957,761 @@ def test_source_scan_requires_a_nullable_read_passed_straight_to_a_key_argument(
         ],
         [],
     )
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "agent.py": (
+                    "import os\n"
+                    "from langchain_openai import ChatOpenAI\n"
+                    'llm = ChatOpenAI(openai_api_key=os.getenv("LLM_KEY"))\n'
+                )
+            },
+            id="prefixed-api-key-keyword",
+        ),
+        pytest.param(
+            {
+                "agent.py": (
+                    "import os\n"
+                    "from langchain_anthropic import ChatAnthropic\n"
+                    'llm = ChatAnthropic(anthropic_api_key=os.environ["CLAUDE_KEY"])\n'
+                )
+            },
+            id="anthropic-prefixed-keyword",
+        ),
+        pytest.param(
+            {
+                "agent.py": (
+                    "import os\n"
+                    "import httpx\n"
+                    "from openai import OpenAI\n"
+                    "client = OpenAI(\n"
+                    "    http_client=httpx.Client(),\n"
+                    '    api_key=os.environ["MY_KEY"],\n'
+                    ")\n"
+                )
+            },
+            id="key-after-a-nested-call",
+        ),
+        pytest.param(
+            {"agent.py": "from openai import OpenAI\nclient = OpenAI(**cfg)\n"},
+            id="python-kwargs-spread",
+        ),
+        pytest.param(
+            {"agent.ts": "const client = new OpenAI({ ...options });\n"},
+            id="js-object-spread",
+        ),
+        pytest.param(
+            {
+                "agent.ts": (
+                    "const client = new Anthropic({\n"
+                    "  baseURL: url(region()),\n"
+                    "  apiKey: process.env.LLM_KEY,\n"
+                    "});\n"
+                )
+            },
+            id="js-api-key-option",
+        ),
+    ],
+)
+def test_source_scan_implies_no_sdk_key_when_the_call_passes_its_own(files):
+    assert detect_source_api_key_reads(_source_tarball(files)) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "agent.py": (
+                    "from anthropic import Anthropic\n"
+                    "from openai import OpenAI\n"
+                    "llm = OpenAI()\n"
+                    "judge = Anthropic()\n"
+                )
+            },
+            id="python",
+        ),
+        pytest.param(
+            {"agent.ts": "const llm = new OpenAI();\nconst judge = new Anthropic();\n"},
+            id="js",
+        ),
+    ],
+)
+def test_source_scan_requires_the_key_of_each_sdk_client_built_without_one(files):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    required, optional, nullable_required = detect_source_api_key_reads(
+        _source_tarball(files)
+    )
+
+    assert (required, optional, nullable_required) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        [],
+    )
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert readiness["missing"] == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert readiness["report"]["credential_choices"] == []
+
+
+def test_source_scan_requires_the_gemini_key_of_a_bare_genai_client():
+    archive = _source_tarball(
+        {"agent.py": "from google import genai\nclient = genai.Client()\n"}
+    )
+
+    assert detect_source_api_key_reads(archive) == (
+        ["GEMINI_API_KEY"],
+        ["GOOGLE_API_KEY"],
+        [],
+    )
+
+
+def test_source_scan_keeps_a_google_key_optional_when_vertex_is_switched_off():
+    archive = _source_tarball(
+        {
+            "agent.py": 'import os\nkey = os.getenv("GOOGLE_API_KEY")\n',
+            ".env.example": "GOOGLE_GENAI_USE_VERTEXAI=FALSE\n",
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == ([], ["GOOGLE_API_KEY"], [])
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        pytest.param(
+            'openai_api_key: str = Field(..., env="LLM_KEY")',
+            ([], [], []),
+            id="env-renames-the-key",
+        ),
+        pytest.param(
+            'llm: str = Field(..., env="DEEPGRAM_API_KEY")',
+            (["DEEPGRAM_API_KEY"], [], []),
+            id="env-names-a-key",
+        ),
+        pytest.param(
+            'openai_api_key: str = Field(..., env=["LLM_KEY", "OPENAI_API_KEY"])',
+            ([], [], []),
+            id="env-list-is-skipped",
+        ),
+        pytest.param(
+            "openai_api_key: str = Field(\n"
+            '        validation_alias=AliasChoices("OPENAI_API_KEY", "LLM_API_KEY")\n'
+            "    )",
+            ([], [], []),
+            id="alias-choices-are-skipped",
+        ),
+    ],
+)
+def test_source_scan_reads_settings_fields_by_their_env_name(field, expected):
+    archive = _source_tarball(
+        {
+            "settings.py": (
+                "from pydantic import AliasChoices, BaseSettings, Field\n"
+                "\n"
+                "class Settings(BaseSettings):\n"
+                f"    {field}\n"
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == expected
+
+
+@pytest.mark.parametrize(
+    "settings_code",
+    [
+        pytest.param(
+            "class Settings(BaseSettings):\n"
+            '    model_config = SettingsConfigDict(env_prefix="APP_")\n'
+            "    openai_api_key: str\n",
+            id="own-prefix",
+        ),
+        pytest.param(
+            "class Base(BaseSettings):\n"
+            '    model_config = SettingsConfigDict(env_prefix="APP_")\n'
+            "\n"
+            "class Settings(Base):\n"
+            "    openai_api_key: str\n",
+            id="inherited-prefix",
+        ),
+    ],
+)
+def test_source_scan_reads_a_settings_key_under_its_env_prefix(settings_code):
+    archive = _source_tarball(
+        {
+            "settings.py": (
+                "from pydantic_settings import BaseSettings, SettingsConfigDict\n"
+                "\n" + settings_code
+            )
+        }
+    )
+
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+
+    assert "OPENAI_API_KEY" not in {*required, *optional, *nullable_required}
+    assert required == ["APP_OPENAI_API_KEY"]
+
+
+@pytest.mark.parametrize(
+    ("code", "key"),
+    [
+        pytest.param(
+            "if (!process.env.DEEPGRAM_API_KEY) {\n"
+            '  console.error("DEEPGRAM_API_KEY is required");\n'
+            "  process.exit(1);\n"
+            "}\n",
+            "DEEPGRAM_API_KEY",
+            id="log-then-exit",
+        ),
+        pytest.param(
+            "if (!process.env.CARTESIA_API_KEY) {\n"
+            '  logger.error("missing");\n'
+            '  throw new Error("missing");\n'
+            "}\n"
+            "start();\n",
+            "CARTESIA_API_KEY",
+            id="log-then-throw",
+        ),
+        pytest.param(
+            "const key = process.env.DEEPGRAM_API_KEY;\n"
+            "if (!key) {\n"
+            '  console.error("missing");\n'
+            "  process.exit(1);\n"
+            "}\n",
+            "DEEPGRAM_API_KEY",
+            id="bound-name-log-then-exit",
+        ),
+    ],
+)
+def test_source_scan_requires_a_js_key_whose_guard_logs_before_exiting(code, key):
+    archive = _source_tarball({"agent.ts": code})
+
+    assert detect_source_api_key_reads(archive) == ([key], [], [])
+
+
+def test_source_scan_keeps_a_js_key_optional_when_its_guard_only_logs():
+    archive = _source_tarball(
+        {
+            "agent.ts": (
+                "if (!process.env.DEEPGRAM_API_KEY) {\n"
+                '  console.warn("speech-to-text is off");\n'
+                "}\n"
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == ([], ["DEEPGRAM_API_KEY"], [])
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        pytest.param(
+            "const key = globalThis.process.env.DEEPGRAM_API_KEY;\n",
+            (["DEEPGRAM_API_KEY"], [], ["DEEPGRAM_API_KEY"]),
+            id="globalThis",
+        ),
+        pytest.param(
+            "const key = global.process.env.DEEPGRAM_API_KEY;\n",
+            (["DEEPGRAM_API_KEY"], [], ["DEEPGRAM_API_KEY"]),
+            id="global",
+        ),
+        pytest.param(
+            "const key = config.process.env.DEEPGRAM_API_KEY;\n",
+            ([], [], []),
+            id="other-object",
+        ),
+    ],
+)
+def test_source_scan_reads_process_env_through_the_global_object(code, expected):
+    archive = _source_tarball({"agent.ts": code})
+
+    assert detect_source_api_key_reads(archive) == expected
+
+
+def test_source_scan_reads_an_agent_in_a_build_named_subfolder():
+    archive = _source_tarball(
+        {"build/agent/main.py": 'import os\nkey = os.environ["DEEPGRAM_API_KEY"]\n'}
+    )
+
+    assert detect_source_api_key_reads(archive, subfolder="build/agent") == (
+        ["DEEPGRAM_API_KEY"],
+        [],
+        [],
+    )
+
+
+def test_source_scan_does_not_count_an_environ_assignment_as_a_read():
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                'os.environ["OPENAI_API_KEY"] = "set-by-the-agent"\n'
+                'os.environ["ANTHROPIC_API_KEY"] = os.getenv("LLM_KEY", "")\n'
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    "settings_code",
+    [
+        pytest.param(
+            "class AppSettings(BaseSettings):\n"
+            f'    model_config = SettingsConfigDict(env_prefix="{"A" * 10_000}_")\n'
+            + "".join(f"    f{index}_api_key: str\n" for index in range(500)),
+            id="own-prefix",
+        ),
+        pytest.param(
+            "class ParentSettings(BaseSettings):\n"
+            "    class Config:\n"
+            f'        env_prefix = "{"B" * 10_000}_"\n'
+            "\n"
+            "class ChildSettings(ParentSettings):\n"
+            + "".join(f"    k{index}_api_key: str\n" for index in range(200)),
+            id="inherited-prefix",
+        ),
+    ],
+)
+def test_source_scan_skips_a_settings_class_whose_env_prefix_is_too_long(
+    settings_code,
+):
+    archive = _source_tarball(
+        {
+            "config.py": (
+                "from pydantic_settings import BaseSettings, SettingsConfigDict\n"
+                "\n" + settings_code
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == ([], [], [])
+
+
+def test_source_scan_reads_a_reversed_settings_chain_in_linear_time():
+    depth = 4_000
+    lines = [
+        "from pydantic_settings import BaseSettings",
+        f"class C{depth}(C{depth - 1}):",
+        "    openai_api_key: str",
+        *[f"class C{index}(C{index - 1}): 0" for index in range(depth - 1, 0, -1)],
+        "class C0(BaseSettings): 0",
+    ]
+    archive = _source_tarball({"config.py": "\n".join(lines) + "\n"})
+
+    started = time.perf_counter()
+    reads = detect_source_api_key_reads(archive)
+
+    assert time.perf_counter() - started < 1.5
+    assert reads == (["OPENAI_API_KEY"], [], [])
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        pytest.param(
+            "openai_api_key: str = Field(..., alias=None)",
+            (["OPENAI_API_KEY"], [], []),
+            id="alias-none",
+        ),
+        pytest.param(
+            "openai_api_key: str = Field(..., validation_alias=None)",
+            (["OPENAI_API_KEY"], [], []),
+            id="validation-alias-none",
+        ),
+        pytest.param(
+            "other_api_key: str = Field(..., validation_alias=AliasPath('a', 0))\n"
+            "    openai_api_key: str",
+            (["OPENAI_API_KEY"], [], []),
+            id="alias-path-beside-a-plain-field",
+        ),
+    ],
+)
+def test_source_scan_skips_only_the_settings_field_it_cannot_name(field, expected):
+    archive = _source_tarball(
+        {
+            "settings.py": (
+                "from pydantic import AliasPath, Field\n"
+                "from pydantic_settings import BaseSettings\n"
+                "\n"
+                "class Settings(BaseSettings):\n"
+                f"    {field}\n"
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == expected
+
+
+def test_source_scan_reads_many_js_env_aliases_in_linear_time():
+    binds = "".join(f"a{index}=Bun.env;" for index in range(4_000))
+    tail = "const k = a0.OPENAI_API_KEY;\n"
+    code = binds + "a " * ((512 * 1024 - len(binds) - len(tail)) // 2) + tail
+    archive = _source_tarball({"agent.js": code})
+
+    started = time.perf_counter()
+    reads = detect_source_api_key_reads(archive)
+
+    assert time.perf_counter() - started < 1.0
+    assert reads == (["OPENAI_API_KEY"], [], ["OPENAI_API_KEY"])
+
+
+def test_source_scan_checks_js_key_guards_without_a_regex_per_name():
+    import re
+
+    code = "".join(
+        f"const k{index} = process.env.OPENAI_API_KEY;\n" for index in range(600)
+    ) + ('if (!k599) { throw new Error("missing"); }\n')
+    archive = _source_tarball({"agent.ts": code})
+    patterns: set[str] = set()
+    search = re.search
+
+    def tracking_search(pattern, string, flags=0):
+        if isinstance(pattern, str):
+            patterns.add(pattern)
+        return search(pattern, string, flags)
+
+    with patch.object(re, "search", side_effect=tracking_search):
+        reads = detect_source_api_key_reads(archive)
+
+    assert reads == (["OPENAI_API_KEY"], [], [])
+    assert patterns == set()
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {".env.example": "GOOGLE_GENAI_USE_ENTERPRISE=true\n"}, id="enterprise"
+        ),
+        pytest.param(
+            {"agent.ts": "const ai = new GoogleGenAI({ vertexai: true, project });\n"},
+            id="js-vertexai-option",
+        ),
+        pytest.param(
+            {"config.json": '{"GOOGLE_GENAI_USE_VERTEXAI": "true"}\n'}, id="json-flag"
+        ),
+    ],
+)
+def test_source_scan_asks_for_the_vertex_file_wherever_it_drops_google_keys(files):
+    archive = _source_tarball(
+        {**files, "agent.py": 'import os\nkey = os.getenv("GEMINI_API_KEY")\n'}
+    )
+
+    _connectors, required_files, _scanned = detect_source_credentials(archive)
+
+    assert required_files == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
+    assert detect_source_api_key_reads(archive) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param(
+            "if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {\n"
+            '  throw new Error("Set OPENAI_API_KEY or ANTHROPIC_API_KEY");\n'
+            "}\n",
+            id="combined-negated-guard",
+        ),
+        pytest.param(
+            'if (provider === "openai" && !process.env.OPENAI_API_KEY) {\n'
+            '  throw new Error("OPENAI_API_KEY required");\n'
+            "}\n"
+            'if (provider === "anthropic" && !process.env.ANTHROPIC_API_KEY) {\n'
+            '  throw new Error("ANTHROPIC_API_KEY required");\n'
+            "}\n",
+            id="provider-gated-guards",
+        ),
+        pytest.param(
+            "const openaiKey = process.env.OPENAI_API_KEY;\n"
+            "const anthropicKey = process.env.ANTHROPIC_API_KEY;\n"
+            "if (!openaiKey && !anthropicKey) {\n"
+            '  throw new Error("Set OPENAI_API_KEY or ANTHROPIC_API_KEY");\n'
+            "}\n",
+            id="bound-names-combined-guard",
+        ),
+    ],
+)
+def test_source_scan_keeps_a_js_compound_key_guard_one_choice(code):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    required, optional, nullable_required = detect_source_api_key_reads(
+        _source_tarball({"agent.ts": code})
+    )
+
+    assert nullable_required == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    readiness = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "archive",
+                "archive_artifact_id": "src-1",
+                "environment_values": {"ANTHROPIC_API_KEY": "sk-ant-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert readiness["missing"] == []
+    assert readiness["report"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        pytest.param(
+            {
+                "agent.ts": (
+                    "const key = process.env.DEEPGRAM_API_KEY\n"
+                    "  ? process.env.DEEPGRAM_API_KEY\n"
+                    '  : "demo";\n'
+                )
+            },
+            ([], ["DEEPGRAM_API_KEY"], []),
+            id="ternary-fallback",
+        ),
+        pytest.param(
+            {
+                "agent.ts": (
+                    "if (process.env.DEEPGRAM_API_KEY) {\n"
+                    "  startSpeech(process.env.DEEPGRAM_API_KEY);\n"
+                    "}\n"
+                    "const tts = process.env.CARTESIA_API_KEY;\n"
+                )
+            },
+            (["CARTESIA_API_KEY"], ["DEEPGRAM_API_KEY"], ["CARTESIA_API_KEY"]),
+            id="presence-guarded-block",
+        ),
+        pytest.param(
+            {
+                "env.ts": (
+                    'import { z } from "zod";\n'
+                    "const envSchema = z.object({\n"
+                    "  DEEPGRAM_API_KEY: z.string()\n"
+                    "    .min(1)\n"
+                    "    .optional(),\n"
+                    "  ANTHROPIC_API_KEY: z.string()\n"
+                    '    .default(""),\n'
+                    "  OPENAI_API_KEY: z.string().min(1),\n"
+                    "});\n"
+                    "export const env = envSchema.parse(process.env);\n"
+                )
+            },
+            (["OPENAI_API_KEY"], ["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY"], []),
+            id="multi-line-zod-chain",
+        ),
+        pytest.param(
+            {
+                "schema.ts": (
+                    'import { z } from "zod";\n'
+                    "export const Body = z.object({\n"
+                    "  OPENAI_API_KEY: z.string(),\n"
+                    "});\n"
+                    "const port = process.env.PORT;\n"
+                )
+            },
+            ([], [], []),
+            id="zod-schema-not-parsed-from-env",
+        ),
+    ],
+)
+def test_source_scan_keeps_a_js_key_optional_where_the_code_can_go_without(
+    files, expected
+):
+    assert detect_source_api_key_reads(_source_tarball(files)) == expected
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "agent.py": (
+                    "import os\n"
+                    "from langchain_openai import ChatOpenAI\n"
+                    "llm = ChatOpenAI(\n"
+                    '    model="gpt-4o",\n'
+                    '    default_headers={"X-Note": "v1)"},\n'
+                    '    api_key=os.environ["CUSTOM_KEY"],\n'
+                    ")\n"
+                )
+            },
+            id="python-paren-in-a-string",
+        ),
+        pytest.param(
+            {
+                "agent.ts": (
+                    "const client = new OpenAI({\n"
+                    '  defaultHeaders: { "X-Title": "1) first 2) second" },\n'
+                    "  apiKey: process.env.CUSTOM_KEY,\n"
+                    "});\n"
+                )
+            },
+            id="js-parens-in-a-string",
+        ),
+        pytest.param(
+            {"agent.py": 'PROMPT = "Do not build OpenAI() yourself; call the tool."\n'},
+            id="sdk-name-in-a-string",
+        ),
+        pytest.param(
+            {"providers.py": "class Groq(BaseProvider):\n    pass\n"},
+            id="class-named-after-an-sdk",
+        ),
+        pytest.param(
+            {"providers.py": "def Mistral(model):\n    return model\n"},
+            id="function-named-after-an-sdk",
+        ),
+        pytest.param(
+            {
+                "agent.ts": (
+                    'import { GoogleGenerativeAI } from "@google/generative-ai";\n'
+                    "export function makeClient(key: string) {\n"
+                    "  return new GoogleGenerativeAI(key);\n"
+                    "}\n"
+                )
+            },
+            id="positional-google-key",
+        ),
+    ],
+)
+def test_source_scan_implies_no_sdk_key_from_strings_definitions_or_positional_keys(
+    files,
+):
+    assert detect_source_api_key_reads(_source_tarball(files)) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        pytest.param(
+            {
+                "agent.py": "from google import genai\nclient = genai.Client(vertexai=False)\n"
+            },
+            (["GEMINI_API_KEY"], ["GOOGLE_API_KEY"], []),
+            id="vertexai-false",
+        ),
+        pytest.param(
+            {"agent.py": "client = OpenAI(api_key=None)\n"},
+            (["OPENAI_API_KEY"], [], []),
+            id="api-key-none",
+        ),
+        pytest.param(
+            {"agent.py": "client = OpenAI(timeout=2**3)\n"},
+            (["OPENAI_API_KEY"], [], []),
+            id="exponent-not-kwargs",
+        ),
+        pytest.param(
+            {"agent.ts": "const google = createGoogleGenerativeAI();\n"},
+            (["GOOGLE_GENERATIVE_AI_API_KEY"], [], []),
+            id="vercel-google-provider",
+        ),
+        pytest.param(
+            {
+                "agent.py": (
+                    "from google import genai\n"
+                    "client = genai.Client()\n"
+                    'llm = ChatGoogleGenerativeAI(model="gemini-2.0-flash")\n'
+                )
+            },
+            (["GEMINI_API_KEY", "GOOGLE_API_KEY"], [], []),
+            id="genai-client-beside-langchain-google",
+        ),
+    ],
+)
+def test_source_scan_implies_the_key_an_sdk_call_does_not_pass(files, expected):
+    assert detect_source_api_key_reads(_source_tarball(files)) == expected
+
+
+def test_sdk_key_scan_reads_only_the_call_arguments():
+    from simulate.services.hosted_harness_gateway import (
+        _JS_CALL_KEY_ARG_PASSED,
+        _JS_SDK_IMPLIED_KEY_PATTERNS,
+        _sdk_implied_keys,
+    )
+
+    with_key = "const c = new OpenAI({ apiKey: k });\n" + "()" * 240_000
+    without_key = "const c = new OpenAI({ baseURL: url(region()) });\n" + "()" * 240_000
+    patterns = _JS_SDK_IMPLIED_KEY_PATTERNS[:1]
+
+    tracemalloc.start()
+    try:
+        passed = _sdk_implied_keys(with_key, patterns, _JS_CALL_KEY_ARG_PASSED)
+        missing = _sdk_implied_keys(without_key, patterns, _JS_CALL_KEY_ARG_PASSED)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert passed == (set(), set())
+    assert missing == ({"OPENAI_API_KEY"}, set())
+    assert peak < 2_000_000
+
+
+def test_source_scan_reads_many_sdk_calls_in_linear_time():
+    archive = _source_tarball({"agent.py": ("Groq(" * 199 + "api_key=k") * 500})
+
+    started = time.perf_counter()
+    reads = detect_source_api_key_reads(archive)
+
+    assert time.perf_counter() - started < 0.5
+    assert reads == ([], [], [])
+
+
+def test_source_scan_does_not_extract_test_files():
+    archive = _source_tarball(
+        {
+            "agent.py": 'import os\nkey = os.environ["OPENAI_API_KEY"]\n',
+            "test_agent.py": 'import os\nkey = os.environ["ANTHROPIC_API_KEY"]\n',
+            "web/agent.spec.ts": "const k = process.env.GROQ_API_KEY;\n",
+        }
+    )
+    extracted: list[str] = []
+    extract = tarfile.TarFile.extractfile
+
+    def tracking_extract(self, member):
+        extracted.append(member.name)
+        return extract(self, member)
+
+    with patch.object(tarfile.TarFile, "extractfile", tracking_extract):
+        reads = detect_source_api_key_reads(archive)
+
+    assert reads == (["OPENAI_API_KEY"], [], [])
+    assert extracted == ["source/agent.py"]
+
+
+def test_source_scans_return_nothing_when_the_archive_breaks_mid_file():
+    archive = _source_tarball({"agent.py": 'key = os.environ["OPENAI_API_KEY"]\n'})
+
+    class _Broken:
+        def read(self):
+            raise zlib.error("invalid stored block lengths")
+
+    with patch.object(tarfile.TarFile, "extractfile", return_value=_Broken()):
+        assert detect_source_api_key_reads(archive) == ([], [], [])
+        assert detect_source_credentials(archive) == ([], [], 0)
 
 
 _LIVEKIT_GOOGLE_AGENT = (

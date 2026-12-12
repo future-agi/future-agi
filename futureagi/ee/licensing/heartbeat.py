@@ -111,7 +111,6 @@ def send_heartbeat() -> bool:
         if not _configured_license_key():
             return False
 
-        from ee.licensing.activation_client import _get_configured_license_key
         from ee.licensing.state import get_snapshot
         from ee.licensing.validator import derive_heartbeat_key
         from tfc.deployment_telemetry.config import detect_deployment_type, get_version
@@ -126,9 +125,8 @@ def send_heartbeat() -> bool:
         if not snapshot.license_id:
             return False
 
-        license_key = _get_configured_license_key()
+        license_key = _configured_license_key()
         if not license_key:
-            logger.debug("enterprise_heartbeat_skipped_no_license_key")
             return False
         heartbeat_secret = derive_heartbeat_key(license_key)
 
@@ -141,8 +139,9 @@ def send_heartbeat() -> bool:
         )
 
         # The lookups and usage collection above can block; a key removed
-        # meanwhile must stop the check-in.
-        license_key = _get_configured_license_key()
+        # meanwhile must stop the check-in. A blank key counts as removed, and
+        # the skip is logged as it is before any DB work.
+        license_key = _configured_license_key()
         if not license_key:
             return False
         heartbeat_secret = derive_heartbeat_key(license_key)

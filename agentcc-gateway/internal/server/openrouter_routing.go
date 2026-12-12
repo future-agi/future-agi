@@ -137,29 +137,34 @@ func callerFallbackEligible(err error) bool {
 // resolveModelTimeoutFor returns the per-model timeout configured for model
 // (org routing model_timeouts > config.yaml model_timeouts), clamped to
 // h.maxTimeout, along with whether a model-specific timeout was configured.
-func (h *Handlers) resolveModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
+func (h *Handlers) modelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
 	if model == "" {
 		return 0, false
 	}
 	if orgCfg != nil && orgCfg.Routing != nil && len(orgCfg.Routing.ModelTimeouts) > 0 {
 		if raw, ok := orgCfg.Routing.ModelTimeouts[model]; ok && raw != "" {
 			if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-				if h.maxTimeout > 0 && d > h.maxTimeout {
-					d = h.maxTimeout
-				}
 				return d, true
 			}
 		}
 	}
 	if mt := h.modelTimeouts.Load(); mt != nil {
 		if d, ok := (*mt)[model]; ok && d > 0 {
-			if h.maxTimeout > 0 && d > h.maxTimeout {
-				d = h.maxTimeout
-			}
 			return d, true
 		}
 	}
 	return 0, false
+}
+
+func (h *Handlers) resolveModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
+	d, ok := h.modelTimeoutFor(orgCfg, model)
+	if !ok {
+		return 0, false
+	}
+	if h.maxTimeout > 0 && d > h.maxTimeout {
+		d = h.maxTimeout
+	}
+	return d, true
 }
 
 // resolveOuterRequestTimeout returns the deadline for the overall request
@@ -192,7 +197,7 @@ func (h *Handlers) withModelAttemptTimeout(parentCtx context.Context, rc *models
 			return parentCtx, func() {}, false
 		}
 	}
-	d, ok := h.resolveModelTimeoutFor(orgCfg, model)
+	d, ok := h.modelTimeoutFor(orgCfg, model)
 	if !ok || d <= 0 {
 		return parentCtx, func() {}, false
 	}

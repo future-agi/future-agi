@@ -77,7 +77,7 @@ func TestQuota_ARefusedOrgIsRefusedBeforeTheChecksReadTheRequest(t *testing.T) {
 	}{
 		{"paused (budget limit reached)", quotaValues{"pause:" + cacheOrderOrg + ":gateway_requests": "1"}, "usage_paused"},
 		{"over the free-tier request limit", quotaValues{
-			"quota:" + cacheOrderOrg + ":gateway_requests":           "10",
+			"quota:" + cacheOrderOrg + ":gateway_requests":          "10",
 			"usage:" + cacheOrderOrg + ":gateway_requests:lifetime": "10",
 		}, "quota_exceeded"},
 	} {
@@ -115,7 +115,7 @@ func TestQuota_ARefusedOrgIsRefusedBeforeTheChecksReadTheRequest(t *testing.T) {
 	// by its checks; one they block gets their 403, one they pass is served.
 	t.Run("an org the quota lets through", func(t *testing.T) {
 		g := newCacheOrderGateway(t, cacheOrderSetup{checks: cacheOrderCheck, quota: newQuotaRedis(t, quotaValues{
-			"quota:" + cacheOrderOrg + ":gateway_requests":           "10",
+			"quota:" + cacheOrderOrg + ":gateway_requests":          "10",
 			"usage:" + cacheOrderOrg + ":gateway_requests:lifetime": "9",
 		})})
 		if c := g.chat(t, cacheOrderKey, benign, nil); c.status != http.StatusOK || c.content != "upstream answer 1" {

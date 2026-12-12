@@ -57,6 +57,13 @@ type SharedStore interface {
 	ListAll(ctx context.Context) ([]StoredBatch, error)
 }
 
+// ConditionalSharedStore is optionally implemented by SharedStore backends that
+// support atomic create-if-absent (SET NX) for idempotency-keyed batch IDs so
+// concurrent submissions across replicas never execute the same batch twice.
+type ConditionalSharedStore interface {
+	CreateIfAbsent(ctx context.Context, id, orgID, owner string, record []byte, lease, ttl time.Duration) (created bool, err error)
+}
+
 // Write is one write of a batch to a SharedStore by the replica that runs it.
 type Write struct {
 	ID, OrgID, Owner string
@@ -329,7 +336,10 @@ func issuedBatchID(id string) bool {
 // batch, from the shared store.
 func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 	if p.replicated != nil {
-		return p.Lookup(context.Background(), orgID, batchID)
+		b, err := p.Lookup(context.Background(), orgID, batchID)
+		if err == nil || !errors.Is(err, ErrNotFound) || p.shared == nil {
+			return b, err
+		}
 	}
 	if p.shared != nil && !issuedBatchID(batchID) {
 		return nil, ErrNotFound
@@ -367,7 +377,10 @@ func (p *Processor) GetFor(batchID, orgID string) (*Batch, error) {
 // found, and keeps running with no request left.
 func (p *Processor) CancelFor(batchID, orgID string) (*Batch, error) {
 	if p.replicated != nil {
-		return p.CancelByID(context.Background(), orgID, batchID)
+		b, err := p.CancelByID(context.Background(), orgID, batchID)
+		if err == nil || !errors.Is(err, ErrNotFound) || p.shared == nil {
+			return b, err
+		}
 	}
 	if p.shared != nil && !issuedBatchID(batchID) {
 		return nil, ErrNotFound
@@ -559,6 +572,23 @@ func (p *Processor) createShared(b *Batch) error {
 	return nil
 }
 
+func (p *Processor) createSharedIfAbsent(cs ConditionalSharedStore, b *Batch) (bool, error) {
+	w, err := b.write(p.owner, p.retention)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sharedStoreTimeout)
+	defer cancel()
+	created, err := cs.CreateIfAbsent(ctx, b.ID, b.OrgID, p.owner, w.Record, p.lease, p.retention)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrStateUnavailable, err)
+	}
+	if created {
+		b.stored(w.Status)
+	}
+	return created, nil
+}
+
 // publish writes b's record and results to the shared store, one write at a
 // time per batch, and nothing once its final write has been stored; a final
 // write takes every result and ends this replica's lease. When the store
@@ -678,7 +708,6 @@ func (p *Processor) renew(b *Batch) (held, cancelRequested bool, err error) {
 	defer cancel()
 	return p.shared.Renew(ctx, b.ID, b.OrgID, p.owner, p.lease, p.retention)
 }
-
 
 // decodeSharedBatch reconstructs a read-only Batch snapshot from a StoredBatch.
 func decodeSharedBatch(stored StoredBatch) (*Batch, error) {
