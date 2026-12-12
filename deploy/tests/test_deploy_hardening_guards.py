@@ -30,3 +30,29 @@ def test_env_examples_keep_telemetry_disabled_by_default():
     assert "FUTURE_AGI_TELEMETRY_DISABLED=false" not in prod_env
     assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in app_env
     assert "FUTURE_AGI_TELEMETRY_DISABLED=false" not in app_env
+
+
+def test_helm_defaults_opt_in_telemetry_and_fail_closed_public_url_gates():
+    values_text = (ROOT / "deploy" / "helm" / "futureagi" / "values.yaml").read_text(
+        encoding="utf-8"
+    )
+    env_tpl = (
+        ROOT / "deploy" / "helm" / "futureagi" / "templates" / "_env.tpl"
+    ).read_text(encoding="utf-8")
+    validate_tpl = (
+        ROOT / "deploy" / "helm" / "futureagi" / "templates" / "validate.yaml"
+    ).read_text(encoding="utf-8")
+
+    assert "\n  telemetry: false\n" in values_text
+    assert '"FUTURE_AGI_ANALYTICS"' in env_tpl
+    assert '"FUTURE_AGI_TELEMETRY_DISABLED"' in env_tpl
+    assert "config.allowedHosts cannot be '*'" in validate_tpl
+    assert "config.corsAllowedOrigins cannot be '*'" in validate_tpl
+    assert (
+        "production install with external postgres requires a public API URL"
+        in validate_tpl
+    )
+    assert (
+        "production install with external postgres requires a public UI URL"
+        in validate_tpl
+    )

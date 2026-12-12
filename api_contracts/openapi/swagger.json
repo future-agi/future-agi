@@ -13120,6 +13120,13 @@
                         "minLength": 1
                     },
                     {
+                        "name": "metadata_error",
+                        "in": "query",
+                        "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -15513,6 +15520,51 @@
                     "api"
                 ],
                 "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/api/public/projects": {
+            "get": {
+                "operationId": "api_public_projects_list",
+                "summary": "Langfuse-compatible ``GET /api/public/projects``.",
+                "description": "The Langfuse Python and JS SDKs call ``GET /api/public/projects`` from\n``auth_check()`` to verify credentials before emitting traces. Returns\nthe authenticated caller's observe projects scoped to their organization\n(and workspace when bound by the credential).",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/LangfuseProjectsResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiDetailErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "api"
+                ],
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -19514,8 +19566,41 @@
                 "description": "``BaseModel.delete()`` flips ``deleted=True`` instead of removing\nthe row. Attached automation rules go dormant (the scheduler\nfilters ``queue__deleted=False``), items stay invisible but\nrecoverable, label bindings preserved.\n\nFor truly destructive removal, use the ``hard-delete`` action\nbelow.",
                 "parameters": [],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -130888,6 +130973,15 @@
                     "title": "Metadata",
                     "type": "object"
                 },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ]
+                },
                 "last_used_at": {
                     "title": "Last used at",
                     "type": "string",
@@ -130985,6 +131079,16 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ],
+                    "default": "off"
                 },
                 "expires_at": {
                     "title": "Expires at",
@@ -144255,6 +144359,11 @@
                 "timestamp": {
                     "title": "Timestamp",
                     "type": "string"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -144269,6 +144378,11 @@
                     "items": {
                         "$ref": "#/definitions/LangfuseIngestionEvent"
                     }
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -144331,6 +144445,39 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/LangfuseIngestionError"
+                    }
+                }
+            }
+        },
+        "LangfuseProjectItem": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "LangfuseProjectsResponse": {
+            "required": [
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/LangfuseProjectItem"
                     }
                 }
             }
@@ -149675,6 +149822,22 @@
                 }
             }
         },
+        "QueueStatusResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/AnnotationQueue"
+                }
+            }
+        },
         "QueueLabelRequest": {
             "required": [
                 "label_id"
@@ -150526,22 +150689,6 @@
             "type": "object",
             "properties": {},
             "additionalProperties": false
-        },
-        "QueueStatusResponse": {
-            "required": [
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": true
-                },
-                "result": {
-                    "$ref": "#/definitions/AnnotationQueue"
-                }
-            }
         },
         "QueueStatusRequest": {
             "required": [
@@ -155413,7 +155560,8 @@
                 },
                 "avg_time": {
                     "title": "Avg time",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prompts": {
                     "type": "array",
@@ -210296,7 +210444,8 @@
             "required": [
                 "world",
                 "agent",
-                "kind"
+                "kind",
+                "missing_fields"
             ],
             "type": "object",
             "properties": {
@@ -210319,6 +210468,14 @@
                         "mapped",
                         "missing"
                     ]
+                },
+                "missing_fields": {
+                    "description": "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -210343,6 +210500,7 @@
         },
         "HarnessReleaseFitResponse": {
             "required": [
+                "requires_mapping_review",
                 "split_coverage",
                 "agent",
                 "agent_tools",
@@ -210353,6 +210511,11 @@
             ],
             "type": "object",
             "properties": {
+                "requires_mapping_review": {
+                    "title": "Requires mapping review",
+                    "description": "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+                    "type": "boolean"
+                },
                 "split_coverage": {
                     "$ref": "#/definitions/HarnessReleaseSplitCoverage"
                 },
@@ -236759,6 +236922,11 @@
                     "title": "Agent version id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "retry_reading": {
+                    "title": "Retry reading",
+                    "type": "boolean",
+                    "default": false
                 },
                 "pairing": {
                     "title": "Pairing",

@@ -7312,6 +7312,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
               minLength: 1,
             },
           },
+          metadata_error: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
           page: {
             required: false,
             schema: {
@@ -8834,6 +8840,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           403: {
             $ref: "#/definitions/ApiDetailErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/api/public/projects": {
+      get: {
+        operationId: "api_public_projects_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/LangfuseProjectsResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiDetailErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiDetailErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -11129,6 +11161,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          200: {
+            $ref: "#/definitions/QueueStatusResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -75924,6 +75974,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Metadata",
           type: "object",
         },
+        metadata_enforcement: {
+          title: "Metadata enforcement",
+          type: "string",
+          enum: ["off", "log_only", "reject"],
+        },
         last_used_at: {
           title: "Last used at",
           type: "string",
@@ -97927,6 +97982,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
+        retry_reading: {
+          title: "Retry reading",
+          type: "boolean",
+          default: false,
+        },
         pairing: {
           title: "Pairing",
           type: "object",
@@ -97940,6 +98000,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseFitResponse: {
       required: [
+        "requires_mapping_review",
         "split_coverage",
         "agent",
         "agent_tools",
@@ -97950,6 +98011,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        requires_mapping_review: {
+          title: "Requires mapping review",
+          description:
+            "A paired route lacks required inputs. Review or change the mapping before running; these cases cannot be silently excluded.",
+          type: "boolean",
+        },
         split_coverage: {
           $ref: "#/definitions/HarnessReleaseSplitCoverage",
         },
@@ -104934,6 +105001,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/LangfuseIngestionEvent",
           },
         },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          "x-nullable": true,
+        },
       },
     },
     LangfuseIngestionResponse: {
@@ -104950,6 +105022,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/LangfuseIngestionError",
+          },
+        },
+      },
+    },
+    LangfuseProjectsResponse: {
+      required: ["data"],
+      type: "object",
+      properties: {
+        data: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/LangfuseProjectItem",
           },
         },
       },
@@ -131888,6 +131972,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "x-nullable": true,
           },
         },
+        metadata_enforcement: {
+          title: "Metadata enforcement",
+          type: "string",
+          enum: ["off", "log_only", "reject"],
+          default: "off",
+        },
         expires_at: {
           title: "Expires at",
           type: "string",
@@ -142441,6 +142531,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         avg_time: {
           title: "Avg time",
           type: "number",
+          "x-nullable": true,
         },
         prompts: {
           type: "array",
@@ -156107,7 +156198,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseFitRow: {
-      required: ["world", "agent", "kind"],
+      required: ["world", "agent", "kind", "missing_fields"],
       type: "object",
       properties: {
         world: {
@@ -156125,6 +156216,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Kind",
           type: "string",
           enum: ["matched", "mapped", "missing"],
+        },
+        missing_fields: {
+          description:
+            "Required fields with no corresponding declared agent argument. Pairing alone is not proof of compatibility.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },
@@ -160183,6 +160283,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Timestamp",
           type: "string",
         },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          "x-nullable": true,
+        },
       },
     },
     LangfuseIngestionError: {
@@ -160217,6 +160322,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "integer",
+        },
+      },
+    },
+    LangfuseProjectItem: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
         },
       },
     },

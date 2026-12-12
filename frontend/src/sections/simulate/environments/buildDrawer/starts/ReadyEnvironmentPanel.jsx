@@ -655,7 +655,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     }
   };
 
-  const { verdict, none, measurable } =
+  const { verdict, none, measurable, requiresMappingReview } =
     fit && fitQuery.counted ? fitVerdict(fit) : {};
   // An agent with no tools of its own has nothing to pair when the world requires tools.
   // Locked public benchmarks bind canonical world tools directly on the backend, so zero-tool
@@ -676,27 +676,31 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         ? { loading: "Reading the agent's versions" }
         : !version
           ? { text: "This agent has no version to use yet" }
-          : fitQuery.error
-            ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-            : !fit
-              ? { loading: "Reading your agent's tools" }
-              : null;
-  const waiting =
-    !fit ||
-    !fitQuery.counted ||
-    fitQuery.isFetching ||
-    Boolean(blocked) ||
-    submitting;
+          : fitQuery.reading
+            ? {
+                loading:
+                  "Preparing agent. Reading its tools; you can come back later.",
+              }
+            : fitQuery.error
+              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
+              : !fit
+                ? { loading: "Reading your agent's tools" }
+                : null;
+  // A background refresh can reuse a counted fit for this selection. A changed pairing
+  // still waits: its placeholder rows have not been counted yet.
+  const waiting = !fit || !fitQuery.counted || Boolean(blocked) || submitting;
   // Fewer than half the cases measurable: Run stays the primary action; its tooltip says how few count.
   const fewMeasurable =
     verdict === "partial" && Boolean(fit) && measurable * 2 < fit.total;
   const runTip = isLockedBenchmark
     ? ""
-    : none
-      ? "Nothing can be measured yet. Pair a world tool, or choose another world."
-      : fewMeasurable
-        ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
-        : "";
+    : requiresMappingReview
+      ? "Required tool inputs are missing. Adapt to review the mapping, or change the pairing or agent before running."
+      : none
+        ? "Nothing can be measured yet. Pair a world tool, or choose another world."
+        : fewMeasurable
+          ? `Only ${measurable} of ${plural(fit.total, "case")} can be measured.`
+          : "";
 
   return (
     <>
@@ -779,7 +783,12 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               </Typography>
             )}
             {blocked?.loading && (
-              <ContentSkeleton rows={3} label={blocked.loading} />
+              <Stack spacing={1}>
+                <Typography sx={{ ...T12, color: "text.secondary" }}>
+                  {blocked.loading}
+                </Typography>
+                <ContentSkeleton rows={3} label={blocked.loading} />
+              </Stack>
             )}
             {blocked?.error && (
               <Alert
@@ -878,12 +887,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               />
             )}
           </Stack>
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1.5}
-            sx={footSx}
-          >
+          <Stack direction="row" alignItems="center" spacing={1.5} sx={footSx}>
             <Typography sx={{ ...T12, color: "text.secondary" }}>
               <Box
                 component="span"
@@ -976,7 +980,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                     color="primary"
                     disabled={
                       waiting ||
-                      (!isLockedBenchmark && none) ||
+                      (!isLockedBenchmark && (none || requiresMappingReview)) ||
                       !canEdit ||
                       !canRun
                     }
@@ -986,7 +990,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                   >
                     {isLockedBenchmark
                       ? "Connect and run"
-                      : verdict === "partial"
+                      : !requiresMappingReview && verdict === "partial"
                         ? `Run the ${plural(measurable, "measurable case")}`
                         : "Run the same cases"}
                   </Button>

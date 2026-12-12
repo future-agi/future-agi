@@ -376,6 +376,7 @@ _POLL_RESULT_FIELDS = (
     "model_name",
     "output_type",
     "value",
+    "data",
     "error_message",
     "metadata",
     "error_localizer_enabled",
@@ -462,6 +463,8 @@ class StandaloneEvalView_v2(APIView):
                     "error_localizer_enabled": evaluation.error_localizer_enabled,
                 },
             }
+            if isinstance(evaluation.data, dict) and "children" in evaluation.data:
+                response_data["result"]["data"] = evaluation.data
 
             if evaluation.error_localizer_enabled and evaluation.error_localizer:
                 response_data["result"]["error_localizer"] = {

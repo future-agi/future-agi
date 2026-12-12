@@ -248,10 +248,11 @@ def _run_composite_eval(
     *,
     organization=None,
 ):
-    """Execute a composite EvalTemplate via the shared composite runner.
+    """Execute a composite eval template via the shared synchronous composite runner.
 
-    Returns the same dict shape as ``_run_eval`` so both sync and async SDK
-    evaluation paths work uniformly.
+    Children are metered and billed individually inside ``execute_composite_children_sync``
+    while the parent writes no duplicate parent charge. Returns the same dict shape as
+    ``_run_eval`` so both sync and async SDK evaluation paths work uniformly.
     """
     from model_hub.models.evals_metric import CompositeEvalChild
     from model_hub.utils.composite_execution import (
@@ -266,20 +267,26 @@ def _run_composite_eval(
         .order_by("order")
     )
     if not child_links:
-        raise StandaloneEvaluationError("Composite eval has no children.")
+        raise StandaloneEvalRequestError(
+            400,
+            "composite_eval_empty",
+            "Composite eval has no children.",
+        )
 
     prepared_children = {
         str(link.child_id): prepare_composite_child(link, org=organization)
         for link in child_links
     }
-    _params = (eval_config or {}).get("params") or {}
-    if isinstance(_params, dict) and _params:
-        _engine_runtime_config = {
-            **(eval_config or {}),
-            **{k: v for k, v in _params.items() if k not in ("params",)},
-        }
-    else:
-        _engine_runtime_config = eval_config or {}
+    _engine_runtime_config: dict[str, Any] = {}
+    if isinstance(eval_config, dict):
+        _params = eval_config.get("params") or {}
+        if isinstance(_params, dict) and _params:
+            _engine_runtime_config = {
+                **eval_config,
+                **{k: v for k, v in _params.items() if k != "params"},
+            }
+        else:
+            _engine_runtime_config = dict(eval_config)
 
     start_time = time.time()
     try:
@@ -669,6 +676,9 @@ def _format_standalone_eval_result(
         "output_type": eval_result.get("output", ""),
         "eval_id": eval_id,
     }
+    data = eval_result.get("data")
+    if isinstance(data, dict) and "children" in data:
+        result["data"] = data
     if skipped_step is not None:
         result[SKIPPED_STEP_KEY] = skipped_step
 

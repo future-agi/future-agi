@@ -653,4 +653,25 @@ describe("PricingPage", () => {
     expect(drawerBody).not.toHaveTextContent("Seat fee");
     expect(drawerBody).not.toHaveTextContent("Free Only Meter");
   });
+
+  it("does not advertise unshipped SCIM provisioning in add-on copy or comparison matrix", async () => {
+    const { ADDON_DESCRIPTIONS, getFeatureGroups } = await import(
+      "../constants"
+    );
+
+    const allAddonItems = Object.values(ADDON_DESCRIPTIONS).flat();
+    expect(
+      allAddonItems.some((item) => item.toLowerCase().includes("scim")),
+    ).toBe(false);
+
+    const allMatrixFeatures = getFeatureGroups((v) => String(v)).flatMap(
+      (g) => g.features,
+    );
+    expect(allMatrixFeatures.some((f) => f.key === "has_scim")).toBe(false);
+    expect(
+      allMatrixFeatures.some((f) =>
+        (f.label || "").toLowerCase().includes("scim"),
+      ),
+    ).toBe(false);
+  });
 });
