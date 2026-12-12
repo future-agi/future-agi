@@ -13,26 +13,31 @@ def provider_dns():
     IP literals resolve to themselves, the names in ``answers`` to their
     addresses, and ``*.invalid`` fails. Any other name fails as well, unless
     ``passthrough`` sends it to the real resolver, for request tests that
-    also reach localhost and the test services. Returns a mock of the
-    lookups the stub answered, which leaves out the ones passed on.
+    also reach localhost and the test services. Lookups for ``localhost``
+    with an explicit port (such as Postgres connections opened during
+    fixture setup) always pass through so stubbing ``socket.getaddrinfo``
+    does not break local test services. Returns a mock of the lookups the
+    stub answered, which leaves out the ones passed on.
     """
     real_getaddrinfo = socket.getaddrinfo
     answered = MagicMock()
 
     def install(answers, *, passthrough=False):
-        def fake_getaddrinfo(host, *args, **kwargs):
+        def fake_getaddrinfo(host, port=None, *args, **kwargs):
+            if host == "localhost" and port is not None:
+                return real_getaddrinfo(host, port, *args, **kwargs)
             try:
                 addrs = [str(ipaddress.ip_address(host))]
             except ValueError:
                 known = isinstance(host, str) and host in answers
                 invalid = isinstance(host, str) and host.endswith(".invalid")
                 if passthrough and not known and not invalid:
-                    return real_getaddrinfo(host, *args, **kwargs)
+                    return real_getaddrinfo(host, port, *args, **kwargs)
                 if not known:
-                    answered(host, *args, **kwargs)
+                    answered(host, port, *args, **kwargs)
                     raise socket.gaierror(socket.EAI_NONAME, "no such host") from None
                 addrs = answers[host]
-            answered(host, *args, **kwargs)
+            answered(host, port, *args, **kwargs)
             return [
                 (
                     socket.AF_INET6 if ":" in addr else socket.AF_INET,
