@@ -496,6 +496,121 @@ class TestProvisionRunTest:
             "Customer A",
         ]
 
+    @pytest.mark.parametrize(
+        "personas",
+        [
+            [{"name": "Sam", "scenario_name": f"case-{case}"} for case in "ab"],
+            [
+                {"name": "Sam", "scenario_name": "Late refund"},
+                {"name": "Avery", "scenario_name": "Duplicate charge"},
+            ],
+        ],
+        ids=["by-name", "by-persona"],
+    )
+    def test_grouped_start_binds_no_selector_to_another_row(
+        self, auth_client, personas
+    ):
+        resp = self._provision(auth_client, name="refund-suite", personas=personas)
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": f"case-{case}", "persona_name": persona["name"]}
+            for case, persona in zip("ab", personas, strict=True)
+        ]
+        # The selectors arrive in the reverse of the provisioned order.
+        first_id, first_calls = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors[::-1],
+        )
+        assert [CallExecution.objects.get(id=cid).row_id for cid in first_calls] == [
+            rows[1].id,
+            rows[0].id,
+        ]
+        first = run_test.executions.get(id=first_id)
+        assert "alk_grouped_binding" not in first.execution_metadata
+
+        _, (call_id,) = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[0]]
+        )
+        assert CallExecution.objects.get(id=call_id).row_id == rows[0].id
+
+    def test_grouped_start_after_a_row_deletion_binds_no_shifted_row(self, auth_client):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": name, "scenario_name": f"Refund {name}"}
+                for name in ("Sam", "Avery", "Lee")
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        run_test.scenarios.get().dataset.row_set.get(order=1).delete()
+
+        # Two selectors now match the row count, but the second names a
+        # persona that is not on the second remaining row.
+        start = auth_client.post(
+            f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
+            {
+                "scenario_ids": result["scenario_ids"],
+                "scenario_selectors": [
+                    {"scenario_key": "case-a", "persona_name": "Sam"},
+                    {"scenario_key": "case-b", "persona_name": "Avery"},
+                ],
+            },
+            format="json",
+        )
+        assert start.status_code == 400, start.content
+        assert not run_test.executions.exists()
+
+    def test_grouped_rerun_selects_a_row_appended_after_the_binding(self, auth_client):
+        from simulate.services.alk_simulate_ingestion import append_alk_sim_scenarios
+
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": "Sam", "scenario_name": f"Refund {case}"} for case in "AB"
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        selectors = [
+            {"scenario_key": f"case-{case}", "persona_name": "Sam"} for case in "ABC"
+        ]
+        _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors[:2],
+        )
+        _scenario, (appended,) = append_alk_sim_scenarios(
+            run_test, [{"name": "Sam", "scenario_name": "Refund C"}]
+        )
+
+        _, call_ids = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[2], selectors[0]]
+        )
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        assert [CallExecution.objects.get(id=cid).row_id for cid in call_ids] == [
+            appended.id,
+            rows[0].id,
+        ]
+
+        # A bound row answers only to its own key, not to its display name.
+        start = auth_client.post(
+            f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
+            {"scenario_selectors": [{"scenario_key": "Refund A"}]},
+            format="json",
+        )
+        assert start.status_code == 400, start.content
+
     def test_provision_records_the_scenario_dataset_column_order(self, auth_client):
         """`scenario_columns.situation.value` resolves only through `column_order`."""
         from model_hub.models.develop_dataset import Column

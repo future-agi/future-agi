@@ -959,6 +959,30 @@ def _grouped_persona_rows(scenario: Scenarios) -> dict[str, set[str]]:
     return rows_by_name
 
 
+def _selectors_fit_rows(
+    rows: dict[str, Any],
+    persona_rows: dict[str, set[str]],
+    keys: list[str],
+    selectors: list[dict[str, str]],
+) -> bool:
+    """Whether every selector can be the row in its position.
+
+    Unless a key is its row's name, it must not be another row's name, and a
+    selector's persona name must equal its row's persona name when both exist.
+    """
+    names = {name for name in rows.values() if name}
+    row_personas = {row: name for name, ids in persona_rows.items() for row in ids}
+    for (row_id, name), key, selector in zip(
+        rows.items(), keys, selectors, strict=True
+    ):
+        persona = str(selector.get("persona_name") or "").strip()
+        if key == name:
+            continue
+        if key in names or (persona and row_personas.get(row_id, persona) != persona):
+            return False
+    return True
+
+
 def _grouped_selector_metadata(
     run_test: RunTest,
     scenario: Scenarios,
@@ -966,7 +990,10 @@ def _grouped_selector_metadata(
     *,
     with_ids: bool,
 ) -> dict[str, Any]:
-    """Bind the provisioned order once; reruns may reorder or omit rows."""
+    """Bind the provisioned order once; reruns may reorder or omit rows.
+
+    Rows added after the binding was saved are matched by name or persona.
+    """
     from model_hub.models.develop_dataset import Row
 
     scenario_id = str(scenario.id)
@@ -986,24 +1013,30 @@ def _grouped_selector_metadata(
         .first()
     )
     metadata: dict[str, Any] = {"alk_grouped_manifest": True}
-    # Only the full start immediately after provision supplies a positional map.
-    if with_ids and not saved and len(keys) == len(rows) and all(keys):
+    by_persona = _grouped_persona_rows(scenario)
+    # Only the full start immediately after provision supplies a positional map,
+    # and only when no selector names a different row than the one in its place.
+    if (
+        with_ids
+        and not saved
+        and len(keys) == len(rows)
+        and all(keys)
+        and _selectors_fit_rows(rows, by_persona, keys, selectors)
+    ):
         if len(set(keys)) != len(keys):
             raise ALKSimulateIngestionError("Grouped scenario keys must be unique")
         selected = list(rows)
         metadata["alk_grouped_binding"] = True
     else:
+        bound = {
+            entry["scenario_key"]: entry["dataset_row_id"] for entry in saved or []
+        }
+        held = set(bound.values())
         by_key: dict[str, set[str]] = defaultdict(set)
-        by_persona = (
-            _grouped_persona_rows(scenario) if not saved or not all(keys) else {}
-        )
-        if saved:
-            for entry in saved:
-                by_key[entry["scenario_key"]].add(entry["dataset_row_id"])
-        else:
-            for row_id, name in rows.items():
-                if name:
-                    by_key[str(name)].add(row_id)
+        for row_id, name in rows.items():
+            if name:
+                by_key[str(name)].add(row_id)
+        if not saved:
             # A single-case suite may have the name only on the parent persona.
             if len(rows) == 1 and scenario.metadata.get("persona_count") == 1:
                 persona = scenario.metadata.get("persona") or {}
@@ -1014,9 +1047,11 @@ def _grouped_selector_metadata(
         selected = []
         for key, selector in zip(keys, selectors, strict=True):
             persona_name = str(selector.get("persona_name") or "").strip()
-            matches = by_key.get(key, set())
-            if persona_name and (not saved or not key):
-                persona_matches = by_persona.get(persona_name, set())
+            # A key the binding lacks can name only a row the binding does not hold.
+            taken = held if key else set()
+            matches = {bound[key]} if key in bound else by_key.get(key, set()) - taken
+            if persona_name and key not in bound:
+                persona_matches = by_persona.get(persona_name, set()) - taken
                 if matches and persona_matches and matches.isdisjoint(persona_matches):
                     raise ALKSimulateIngestionError(
                         "Scenario name and persona match different rows"
