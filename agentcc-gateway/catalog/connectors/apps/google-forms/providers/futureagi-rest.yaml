@@ -1,0 +1,71 @@
+schema: "connector-manifest/v1#provider"
+app: "google-forms"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/google-forms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Google Forms OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth"
+    tokenUrl: "https://oauth2.googleapis.com/token"
+    scopes:
+      - "https://www.googleapis.com/auth/forms.body"
+      - "https://www.googleapis.com/auth/forms.responses.readonly"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "get_form"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.google.com/forms/api/reference/rest"
+    format: "openapi-3"
+    sha256: "b54960d3eb368c489704b388eff1a59e4b0dda606e527014e71f7f28f7c679da"
+    licence: "Vendor API specification at googleapis.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.google.com/forms/api/reference/rest"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://developers.google.com/forms/api/reference/rest"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://developers.google.com/forms/api/reference/rest"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://developers.google.com/forms/api/reference/rest"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

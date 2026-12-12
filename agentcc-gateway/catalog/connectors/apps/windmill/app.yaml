@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "windmill"
+version: "1.0.0"
+name: "Windmill"
+description: "Developer workflow engine turning Python, TypeScript, and SQL scripts into flows."
+vendor:
+  name: "Windmill Labs"
+  domains:
+    - "windmill.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-workflows"
+  - "internal-tools"
+  - "script-runner"
+tags:
+  - "windmill"
+  - "scripts"
+  - "flows"
+  - "schedules"
+docsUrl: "https://www.windmill.dev/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.windmill.dev/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

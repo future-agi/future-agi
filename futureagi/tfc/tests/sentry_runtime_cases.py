@@ -412,6 +412,7 @@ def test_feed_wsgi(monkeypatch):
     monkeypatch.setattr(queries, "_cluster_member_keys", lambda _: [])
     monkeypatch.setattr(queries, "_fetch_latest_trace_id_batch", lambda _: {})
     monkeypatch.setattr(queries, "voice_project_ids", lambda _: set())
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
     monkeypatch.setattr(feed, "monotonic_ns", count(step=1_000_000).__next__)
     expected = {

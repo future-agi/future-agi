@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tipalti"
+version: "1.0.0"
+name: "Tipalti"
+description: "Global payables automation for supplier onboarding, W-8/W-9 tax checks, PO match, and wires."
+vendor:
+  name: "Tipalti"
+  domains:
+    - "tipalti.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ap-automation"
+  - "payouts"
+  - "procurement"
+tags:
+  - "tipalti"
+  - "global-ap"
+  - "tax-forms"
+  - "mass-pay"
+docsUrl: "https://documentation.tipalti.com/reference/rest-api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.tipalti.com/reference/rest-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

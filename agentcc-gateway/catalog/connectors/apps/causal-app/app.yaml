@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "causal-app"
+version: "1.0.0"
+name: "Causal"
+description: "Interactive financial and operational scenario modeling with live warehouse sync."
+vendor:
+  name: "Lucanet"
+  domains:
+    - "causal.app"
+eeCategory: "data"
+group: "other"
+categories:
+  - "scenario-modeling"
+  - "bi"
+  - "forecasting"
+tags:
+  - "causal"
+  - "models"
+  - "scenarios"
+  - "forecasting"
+docsUrl: "https://docs.causal.app"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.causal.app"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

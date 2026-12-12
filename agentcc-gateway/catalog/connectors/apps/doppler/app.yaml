@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "doppler"
+version: "1.0.0"
+name: "Doppler"
+description: "Developer secrets manager syncing environment variables across cloud providers and CI pipelines."
+vendor:
+  name: "Doppler"
+  domains:
+    - "doppler.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "secrets"
+  - "devops"
+  - "security"
+tags:
+  - "doppler"
+  - "env-vars"
+  - "secret-ops"
+docsUrl: "https://docs.doppler.com/reference/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.doppler.com/reference/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

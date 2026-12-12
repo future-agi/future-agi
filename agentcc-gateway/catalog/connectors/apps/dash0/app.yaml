@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dash0"
+version: "1.0.0"
+name: "Dash0"
+description: "Manage Dash0 OpenTelemetry-native check rules, synthetic checks, views, and Prometheus queries."
+vendor:
+  name: "Dash0"
+  domains:
+    - "dash0.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "opentelemetry"
+  - "observability"
+  - "metrics"
+tags:
+  - "dash0"
+  - "otel"
+  - "promql"
+  - "check-rules"
+docsUrl: "https://www.dash0.com/documentation/dash0/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.dash0.com/documentation/dash0/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

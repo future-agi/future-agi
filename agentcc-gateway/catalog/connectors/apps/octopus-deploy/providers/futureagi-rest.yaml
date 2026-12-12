@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "octopus-deploy"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/octopus-deploy/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Octopus-ApiKey"
+      secret: true
+      label: "Octopus Deploy API key"
+      help: "API credential from your Octopus Deploy developer settings."
+      helpUrl: "https://octopus.com/docs/octopus-rest-api"
+  verify:
+    tool: "list_octo_releases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://octopus.com/docs/octopus-rest-api"
+    format: "openapi-3"
+    sha256: "97c0f13a18479508e35fa746f6ff5da93d0da508b9606d9cb1147826570fd047"
+    licence: "Vendor API specification at octopus.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://octopus.com/docs/octopus-rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

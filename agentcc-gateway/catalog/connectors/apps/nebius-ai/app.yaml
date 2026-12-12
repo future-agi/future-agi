@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "nebius-ai"
+version: "1.0.0"
+name: "Nebius AI Studio"
+description: "High-throughput European AI Studio serving open-weight LLMs, LoRAs, and embeddings."
+vendor:
+  name: "Nebius"
+  domains:
+    - "nebius.com"
+    - "nebius.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "llm-inference"
+  - "fine-tuning"
+  - "embeddings"
+tags:
+  - "nebius"
+  - "open-models"
+  - "inference"
+  - "fine-tuning"
+docsUrl: "https://docs.nebius.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nebius.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "oh-dear"
+version: "1.0.0"
+name: "Oh Dear"
+description: "Monitor sites with Oh Dear uptime checks, cron checks, broken link crawls, and status pages."
+vendor:
+  name: "Oh Dear"
+  domains:
+    - "ohdear.app"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "uptime-monitoring"
+  - "synthetic-monitoring"
+  - "observability"
+tags:
+  - "oh-dear"
+  - "uptime"
+  - "broken-links"
+  - "cron"
+docsUrl: "https://ohdear.app/docs/integrations/the-oh-dear-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ohdear.app/docs/integrations/the-oh-dear-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

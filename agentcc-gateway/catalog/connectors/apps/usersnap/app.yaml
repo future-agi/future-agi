@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "usersnap"
+version: "1.0.0"
+name: "Usersnap"
+description: "Visual customer feedback and screenshot bug-reporting platform for support and product teams."
+vendor:
+  name: "Usersnap"
+  domains:
+    - "usersnap.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "visual-feedback"
+  - "bug-reporting"
+  - "cx"
+tags:
+  - "screenshots"
+  - "feedback-widget"
+  - "cx"
+  - "triage"
+docsUrl: "https://docs.usersnap.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.usersnap.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

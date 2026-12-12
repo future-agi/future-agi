@@ -134,7 +134,7 @@ func TestRedisTasks_CrossReplicaReadCancelAndRestart(t *testing.T) {
 		CardConfig{Name: "replica-a2"},
 		NewRegistry(nil),
 		WithPipeline(pipeline.NewEngine(), &providers.Registry{}),
-		WithChatCompletionExecutor(func(ctx context.Context, _ Caller, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+		WithChatCompletionExecutor(func(ctx context.Context, _ string, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 			close(started)
 			select {
 			case <-ctx.Done():
@@ -154,7 +154,7 @@ func TestRedisTasks_CrossReplicaReadCancelAndRestart(t *testing.T) {
 	// Give pub/sub subscriber a moment to register.
 	time.Sleep(30 * time.Millisecond)
 
-	sent := sendReturnImmediately(t, replicaA2, `{"model":"gpt-4o"}`)
+	sent := sendReturnImmediately(t, replicaA2)
 	<-started
 
 	// Replica B sees working state before cancellation.

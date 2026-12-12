@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: productive
+version: 1.0.0
+name: Productive
+description: "Manage projects, tasks, time and resources in Productive, the agency management platform."
+vendor:
+  name: Productive
+  domains: [productive.io]
+eeCategory: productivity
+group: other
+categories: [productivity, project-management]
+tags: [projects, tasks, agency, resourcing]
+docsUrl: https://help.productive.io/en/articles/14817386-mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://help.productive.io/en/articles/14817386-mcp-server
+    fetchedAt: 2026-11-21

@@ -342,7 +342,12 @@ class AutoAnnotation:
                         )
                         payload["few_shot"] = processed_few_shots
 
-                    agent = DeterministicAgent()
+                    org_ref = org.id if org is not None else dataset.organization_id
+                    ws_ref = dataset.workspace_id
+                    agent = DeterministicAgent(
+                        organization_id=str(org_ref) if org_ref else None,
+                        workspace_id=str(ws_ref) if ws_ref else None,
+                    )
                     self.run_model(agent, payload, row)
 
                     # Emit cost-based usage event after agent completes

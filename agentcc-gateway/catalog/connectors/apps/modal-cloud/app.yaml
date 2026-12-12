@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "modal-cloud"
+version: "1.0.0"
+name: "Modal"
+description: "Run serverless GPU apps, isolated code sandboxes, network volumes, and cron schedules on Modal."
+vendor:
+  name: "Modal Labs"
+  domains:
+    - "modal.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "serverless"
+  - "gpu-cloud"
+  - "containers"
+tags:
+  - "modal"
+  - "serverless-gpu"
+  - "sandboxes"
+  - "volumes"
+docsUrl: "https://modal.com/docs/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://modal.com/docs/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

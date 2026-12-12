@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "whereby"
+version: "1.0.0"
+name: "Whereby Embedded"
+description: "Embedded browser video meetings API generating instant rooms, host URLs, and recordings."
+vendor:
+  name: "Whereby"
+  domains:
+    - "whereby.com"
+    - "whereby.dev"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "embedded-video"
+  - "telehealth-video"
+  - "meetings"
+tags:
+  - "video-meetings"
+  - "embedded"
+  - "rooms"
+  - "recordings"
+docsUrl: "https://docs.whereby.com/reference/rest-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.whereby.com/reference/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

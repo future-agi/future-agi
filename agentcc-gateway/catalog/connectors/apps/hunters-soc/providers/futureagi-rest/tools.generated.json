@@ -1,0 +1,710 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.hunters.security/docs/api-overview",
+    "sha256": "62cc5fc5d68471d9a1409b46b776814847d96f3bbd2c314a23cb7647c52bac03"
+  },
+  "tools": [
+    {
+      "name": "list_hunters_leads",
+      "title": "List Hunters SOC Platform hunters leads",
+      "description": "Retrieve a paginated list of hunters leads from Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "Filter by risk level"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hunters leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hunters_lead",
+      "title": "Get Hunters SOC Platform hunters lead",
+      "description": "Fetch full details for one Hunters SOC Platform hunters lead by hunters_lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leads/{hunters_lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "Filter by risk level"
+          },
+          "hunters_lead_id": {
+            "type": "string",
+            "description": "Hunters SOC Platform hunters lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "hunters_lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hunters_lead",
+      "title": "Create Hunters SOC Platform hunters lead",
+      "description": "Create a new hunters lead record in Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "Filter by risk level"
+          },
+          "status": {
+            "type": "string",
+            "description": "Lead investigation status"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "SOC analyst email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hunters_lead",
+      "title": "Update Hunters SOC Platform hunters lead",
+      "description": "Update fields on an existing Hunters SOC Platform hunters lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leads/{hunters_lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "Filter by risk level"
+          },
+          "hunters_lead_id": {
+            "type": "string",
+            "description": "Hunters SOC Platform hunters lead identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Lead investigation status"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "SOC analyst email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "hunters_lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hunters_stories",
+      "title": "List Hunters SOC Platform hunters stories",
+      "description": "Retrieve a paginated list of hunters stories from Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hunters stories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hunters_story",
+      "title": "Get Hunters SOC Platform hunters story",
+      "description": "Fetch full details for one Hunters SOC Platform hunters story by hunters_story_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stories/{hunters_story_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "hunters_story_id": {
+            "type": "string",
+            "description": "Hunters SOC Platform hunters story identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "hunters_story_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hunters_story",
+      "title": "Create Hunters SOC Platform hunters story",
+      "description": "Create a new hunters story record in Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "status": {
+            "type": "string",
+            "description": "Attack story status"
+          },
+          "verdict": {
+            "type": "string",
+            "description": "Malicious or Benign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hunters_story",
+      "title": "Update Hunters SOC Platform hunters story",
+      "description": "Update fields on an existing Hunters SOC Platform hunters story.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/stories/{hunters_story_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "Filter by severity"
+          },
+          "hunters_story_id": {
+            "type": "string",
+            "description": "Hunters SOC Platform hunters story identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Attack story status"
+          },
+          "verdict": {
+            "type": "string",
+            "description": "Malicious or Benign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "hunters_story_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hunters_detectors",
+      "title": "List Hunters SOC Platform hunters detectors",
+      "description": "Retrieve a paginated list of hunters detectors from Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/detectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_type": {
+            "type": "string",
+            "description": "Filter by telemetry type"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hunters detectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hunters_detector",
+      "title": "Get Hunters SOC Platform hunters detector",
+      "description": "Fetch full details for one Hunters SOC Platform hunters detector by hunters_detector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/detectors/{hunters_detector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_type": {
+            "type": "string",
+            "description": "Filter by telemetry type"
+          },
+          "hunters_detector_id": {
+            "type": "string",
+            "description": "Hunters SOC Platform hunters detector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "hunters_detector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hunters_detector",
+      "title": "Create Hunters SOC Platform hunters detector",
+      "description": "Create a new hunters detector record in Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/detectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_type": {
+            "type": "string",
+            "description": "Filter by telemetry type"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom detector name"
+          },
+          "sql_logic": {
+            "type": "string",
+            "description": "Detector query logic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "name",
+          "sql_logic"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hunters_detector",
+      "title": "Update Hunters SOC Platform hunters detector",
+      "description": "Update fields on an existing Hunters SOC Platform hunters detector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/detectors/{hunters_detector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_type": {
+            "type": "string",
+            "description": "Filter by telemetry type"
+          },
+          "hunters_detector_id": {
+            "type": "string",
+            "description": "Hunters SOC Platform hunters detector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom detector name"
+          },
+          "sql_logic": {
+            "type": "string",
+            "description": "Detector query logic"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "hunters_detector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hunters_data_flows",
+      "title": "List Hunters SOC Platform hunters data flows",
+      "description": "Retrieve a paginated list of hunters data flows from Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by pipeline health"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hunters data flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hunters_data_flow",
+      "title": "Get Hunters SOC Platform hunters data flow",
+      "description": "Fetch full details for one Hunters SOC Platform hunters data flow by hunters_data_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data-flows/{hunters_data_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by pipeline health"
+          },
+          "hunters_data_flow_id": {
+            "type": "string",
+            "description": "Hunters SOC Platform hunters data flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "hunters_data_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hunters_data_flow",
+      "title": "Create Hunters SOC Platform hunters data flow",
+      "description": "Create a new hunters data flow record in Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/data-flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by pipeline health"
+          },
+          "flow_name": {
+            "type": "string",
+            "description": "Ingestion flow name"
+          },
+          "vendor": {
+            "type": "string",
+            "description": "Telemetry vendor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "flow_name",
+          "vendor"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hunters_data_flow",
+      "title": "Delete Hunters SOC Platform hunters data flow",
+      "description": "Permanently delete a hunters data flow from Hunters SOC Platform.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/data-flows/{hunters_data_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by pipeline health"
+          },
+          "hunters_data_flow_id": {
+            "type": "string",
+            "description": "Hunters SOC Platform hunters data flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "hunters_data_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enrich_hunters_entity",
+      "title": "Enrich Entity in Hunters",
+      "description": "Retrieve correlated graph context for an IP, user, or host.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities/{entity_id}/context"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "description": "Entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dismiss_hunters_story",
+      "title": "Dismiss Hunters Attack Story",
+      "description": "Mark a triaged Hunters attack story as a false positive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/stories/{story_id}/dismiss"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "story_id": {
+            "type": "string",
+            "description": "Attack story ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Dismissal rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hunters.security",
+        "required": [
+          "story_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

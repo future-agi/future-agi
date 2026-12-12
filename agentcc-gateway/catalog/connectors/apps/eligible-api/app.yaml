@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "eligible-api"
+version: "1.0.0"
+name: "Eligible"
+description: "Verify commercial and Medicare patient insurance deductibles, copays, and cost-sharing via Eligible."
+vendor:
+  name: "Eligible"
+  domains:
+    - "eligible.com"
+    - "eligibleapi.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "rcm"
+  - "insurance"
+tags:
+  - "eligible"
+  - "medicare"
+  - "copay"
+  - "deductible"
+docsUrl: "https://eligible.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://eligible.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

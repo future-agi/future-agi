@@ -1,0 +1,50 @@
+# Schematic's hosted MCP server with a secret API key as the bearer, the
+# documented method for clients that do not run MCP OAuth. A key belongs to one
+# Schematic environment, and a read-only key reaches only the read tools.
+schema: "connector-manifest/v1#provider"
+app: schematic
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.schematichq.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Secret API key
+      help: "A secret API key from Settings > API Keys in the Schematic app, not a publishable key. Each key works in one environment; a read-only key can use only the read tools."
+      helpUrl: https://docs.schematichq.com/building-with-ai
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  source: https://schematichq.com/pricing
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.schematichq.com/building-with-ai
+    fetchedAt: 2026-11-18
+  - fact: transport.variant
+    url: https://docs.schematichq.com/building-with-ai
+    fetchedAt: 2026-11-18
+  - fact: auth.kind
+    url: https://docs.schematichq.com/building-with-ai
+    fetchedAt: 2026-11-18
+  - fact: auth.credentialParts
+    url: https://docs.schematichq.com/building-with-ai
+    fetchedAt: 2026-11-18
+  - fact: auth.credentialParts
+    url: https://docs.schematichq.com/quickstart/account-setup
+    fetchedAt: 2026-11-18

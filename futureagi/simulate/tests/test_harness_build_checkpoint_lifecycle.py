@@ -98,6 +98,7 @@ def _stub_job(
         assembled_bundle_id=None,
         run_test_id=None,
         test_execution_id=None,
+        environment_version_id=None,
         state=state,
         current_stage=stage,
         scenario_count=scenario_count,

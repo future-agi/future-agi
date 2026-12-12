@@ -1,0 +1,867 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.agora.io/en/video-calling/reference/restful-api",
+    "sha256": "00d4529616f92812554adc8725a53abf1b729cf6ff112ed6506a315145bd32af"
+  },
+  "tools": [
+    {
+      "name": "list_rtc_channels",
+      "title": "List Agora rtc channels",
+      "description": "Retrieve a paginated list of rtc channels from Agora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/dev/v1/channel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rtc channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rtc_channel",
+      "title": "Get Agora rtc channel",
+      "description": "Fetch full details for one Agora rtc channel by channel_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/dev/v1/channel/{channel_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Agora rtc channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rtc_channels",
+      "title": "Search Agora rtc channels",
+      "description": "Search and filter Agora rtc channels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/dev/v1/channel/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rtc channels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rtc_channel",
+      "title": "Update Agora rtc channel",
+      "description": "Update fields on an existing Agora rtc channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/apps/{app_id}/dev/v1/channel/{channel_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Active RTC room name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloud_recordings",
+      "title": "List Agora cloud recordings",
+      "description": "Retrieve a paginated list of cloud recordings from Agora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/cloud_recording/resourceid/{resource_id}/sid/{sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Agora sid parameter"
+          },
+          "resource_id": {
+            "type": "string",
+            "description": "Agora resource id parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloud recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "sid",
+          "resource_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloud_recording",
+      "title": "Get Agora cloud recording",
+      "description": "Fetch full details for one Agora cloud recording by sid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/cloud_recording/resourceid/{resource_id}/sid/{sid}/{sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Agora resource id parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "sid": {
+            "type": "string",
+            "description": "Agora cloud recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "resource_id",
+          "app_id",
+          "sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloud_recording",
+      "title": "Create Agora cloud recording",
+      "description": "Create a new cloud recording record in Agora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/cloud_recording/resourceid/{resource_id}/sid/{sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sid": {
+            "type": "string",
+            "description": "Agora sid parameter"
+          },
+          "resource_id": {
+            "type": "string",
+            "description": "Agora resource id parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "cname": {
+            "type": "string",
+            "description": "Channel name"
+          },
+          "uid": {
+            "type": "string",
+            "description": "Recorder UID"
+          },
+          "mode": {
+            "type": "string",
+            "description": "mix or individual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "sid",
+          "resource_id",
+          "app_id",
+          "cname",
+          "uid",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloud_recording",
+      "title": "Update Agora cloud recording",
+      "description": "Update fields on an existing Agora cloud recording.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/apps/{app_id}/cloud_recording/resourceid/{resource_id}/sid/{sid}/{sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Agora resource id parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "sid": {
+            "type": "string",
+            "description": "Agora cloud recording identifier"
+          },
+          "cname": {
+            "type": "string",
+            "description": "Channel name"
+          },
+          "uid": {
+            "type": "string",
+            "description": "Recorder UID"
+          },
+          "mode": {
+            "type": "string",
+            "description": "mix or individual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "resource_id",
+          "app_id",
+          "sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloud_recording",
+      "title": "Delete Agora cloud recording",
+      "description": "Permanently delete a cloud recording from Agora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/apps/{app_id}/cloud_recording/resourceid/{resource_id}/sid/{sid}/{sid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Agora resource id parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "sid": {
+            "type": "string",
+            "description": "Agora cloud recording identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "resource_id",
+          "app_id",
+          "sid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kicking_rules",
+      "title": "List Agora kicking rules",
+      "description": "Retrieve a paginated list of kicking rules from Agora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/dev/v1/kicking-rule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kicking rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kicking_rule",
+      "title": "Get Agora kicking rule",
+      "description": "Fetch full details for one Agora kicking rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/dev/v1/kicking-rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Agora kicking rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kicking_rule",
+      "title": "Create Agora kicking rule",
+      "description": "Create a new kicking rule record in Agora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/dev/v1/kicking-rule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "cname": {
+            "type": "string",
+            "description": "Channel name"
+          },
+          "uid": {
+            "type": "integer",
+            "description": "Target user UID"
+          },
+          "time": {
+            "type": "integer",
+            "description": "Ban duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "cname",
+          "uid",
+          "time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kicking_rule",
+      "title": "Update Agora kicking rule",
+      "description": "Update fields on an existing Agora kicking rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/apps/{app_id}/dev/v1/kicking-rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Agora kicking rule identifier"
+          },
+          "cname": {
+            "type": "string",
+            "description": "Channel name"
+          },
+          "uid": {
+            "type": "integer",
+            "description": "Target user UID"
+          },
+          "time": {
+            "type": "integer",
+            "description": "Ban duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kicking_rule",
+      "title": "Delete Agora kicking rule",
+      "description": "Permanently delete a kicking rule from Agora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/apps/{app_id}/dev/v1/kicking-rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Agora kicking rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rtmp_converters",
+      "title": "List Agora rtmp converters",
+      "description": "Retrieve a paginated list of rtmp converters from Agora.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/rtmp-converters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rtmp converters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rtmp_converter",
+      "title": "Get Agora rtmp converter",
+      "description": "Fetch full details for one Agora rtmp converter by converter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/rtmp-converters/{converter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "converter_id": {
+            "type": "string",
+            "description": "Agora rtmp converter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "converter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rtmp_converter",
+      "title": "Create Agora rtmp converter",
+      "description": "Create a new rtmp converter record in Agora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/rtmp-converters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Media Push CDN bridge name"
+          },
+          "rtc_channel": {
+            "type": "string",
+            "description": "Source RTC channel"
+          },
+          "rtmp_url": {
+            "type": "string",
+            "description": "Destination CDN RTMP URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "name",
+          "rtc_channel",
+          "rtmp_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rtmp_converter",
+      "title": "Delete Agora rtmp converter",
+      "description": "Permanently delete a rtmp converter from Agora.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/apps/{app_id}/rtmp-converters/{converter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "converter_id": {
+            "type": "string",
+            "description": "Agora rtmp converter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "converter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "acquire_agora_recording",
+      "title": "Acquire Agora cloud recording resource",
+      "description": "Reserve an Agora cloud recording resource ID prior to recording an RTC call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/apps/{app_id}/cloud_recording/acquire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora app id parameter"
+          },
+          "cname": {
+            "type": "string",
+            "description": "Channel name"
+          },
+          "uid": {
+            "type": "string",
+            "description": "Recorder bot UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "cname",
+          "uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agora_channel_users",
+      "title": "List active Agora channel participants",
+      "description": "Inspect broadcasters, audience count, and active UIDs inside an RTC channel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{app_id}/dev/v1/channel/user/{app_id}/{channel_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Agora App ID"
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Channel name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.agora.io",
+        "required": [
+          "app_id",
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tldraw-mcp"
+version: "1.0.0"
+name: "tldraw MCP"
+description: "Programmatically manipulate infinite canvas shapes, bindings, and frames in tldraw MCP."
+vendor:
+  name: "tldraw"
+  domains:
+    - "tldraw.com"
+    - "tldraw.dev"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "whiteboard"
+  - "canvas"
+  - "mcp"
+tags:
+  - "tldraw"
+  - "infinite-canvas"
+  - "shapes"
+  - "mcp"
+docsUrl: "https://tldraw.dev/docs/introduction"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tldraw.dev/docs/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudsmith"
+version: "1.0.0"
+name: "Cloudsmith"
+description: "Distribute universal packages, customer entitlement tokens, upstream proxies, and repos."
+vendor:
+  name: "Cloudsmith"
+  domains:
+    - "cloudsmith.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "artifact-registry"
+  - "packages"
+  - "devops"
+tags:
+  - "cloudsmith"
+  - "packages"
+  - "entitlements"
+  - "sbom"
+docsUrl: "https://help.cloudsmith.io/reference/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.cloudsmith.io/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

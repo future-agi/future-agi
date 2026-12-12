@@ -75,8 +75,8 @@ func TestProcessReturnsAResponseSideBlock(t *testing.T) {
 			if err != nil || errorsSeenAfter != -1 {
 				t.Errorf("stream: err = %v, response side ran = %v; want nil and not run", err, errorsSeenAfter != -1)
 			}
-		} else if err != block || errorsSeenAfter != 1 {
-			t.Errorf("non-streamed: err = %v, errors seen after the block = %d; want the block and 1", err, errorsSeenAfter)
+		} else if err != nil || errorsSeenAfter != 1 || len(rc.Errors) != 1 || rc.Errors[0] != block {
+			t.Errorf("non-streamed: err = %v, errors seen after the block = %d, rc.Errors = %v; want nil err and block recorded", err, errorsSeenAfter, rc.Errors)
 		}
 		rc.Release()
 	}

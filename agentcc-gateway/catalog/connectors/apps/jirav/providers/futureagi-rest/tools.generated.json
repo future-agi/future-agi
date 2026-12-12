@@ -1,0 +1,657 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.jirav.com/",
+    "sha256": "c3eb92b0a76a32c1ec905924cf08cca166c67665d3fe6cabf1c92f74550a48a2"
+  },
+  "tools": [
+    {
+      "name": "list_jirav_plans",
+      "title": "List Jirav jirav plans",
+      "description": "Retrieve a paginated list of jirav plans from Jirav.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active plan"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jirav plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jirav_plan",
+      "title": "Get Jirav jirav plan",
+      "description": "Fetch full details for one Jirav jirav plan by jirav_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans/{jirav_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active plan"
+          },
+          "jirav_plan_id": {
+            "type": "string",
+            "description": "Jirav jirav plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "jirav_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jirav_plan",
+      "title": "Create Jirav jirav plan",
+      "description": "Create a new jirav plan record in Jirav.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active plan"
+          },
+          "name": {
+            "type": "string",
+            "description": "Forecast plan name"
+          },
+          "plan_type": {
+            "type": "string",
+            "description": "Forecast or Budget"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "name",
+          "plan_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jirav_plan",
+      "title": "Delete Jirav jirav plan",
+      "description": "Permanently delete a jirav plan from Jirav.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/plans/{jirav_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active plan"
+          },
+          "jirav_plan_id": {
+            "type": "string",
+            "description": "Jirav jirav plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "jirav_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jirav_drivers",
+      "title": "List Jirav jirav drivers",
+      "description": "Retrieve a paginated list of jirav drivers from Jirav.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jirav drivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jirav_driver",
+      "title": "Get Jirav jirav driver",
+      "description": "Fetch full details for one Jirav jirav driver by jirav_driver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/drivers/{jirav_driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jirav_driver_id": {
+            "type": "string",
+            "description": "Jirav jirav driver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "jirav_driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jirav_driver",
+      "title": "Create Jirav jirav driver",
+      "description": "Create a new jirav driver record in Jirav.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Plan UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Operational driver title"
+          },
+          "target_account": {
+            "type": "string",
+            "description": "Mapped GL account"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "plan_id",
+          "name",
+          "target_account"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jirav_driver",
+      "title": "Delete Jirav jirav driver",
+      "description": "Permanently delete a jirav driver from Jirav.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/drivers/{jirav_driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jirav_driver_id": {
+            "type": "string",
+            "description": "Jirav jirav driver identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "jirav_driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jirav_staff_plans",
+      "title": "List Jirav jirav staff plans",
+      "description": "Retrieve a paginated list of jirav staff plans from Jirav.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workforce/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Filter by department"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jirav staff plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jirav_staff_plan",
+      "title": "Get Jirav jirav staff plan",
+      "description": "Fetch full details for one Jirav jirav staff plan by jirav_staff_plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workforce/roles/{jirav_staff_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Filter by department"
+          },
+          "jirav_staff_plan_id": {
+            "type": "string",
+            "description": "Jirav jirav staff plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "jirav_staff_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jirav_staff_plan",
+      "title": "Create Jirav jirav staff plan",
+      "description": "Create a new jirav staff plan record in Jirav.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workforce/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Filter by department"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Plan UUID"
+          },
+          "role_title": {
+            "type": "string",
+            "description": "Planned role name"
+          },
+          "annual_salary": {
+            "type": "number",
+            "description": "Base compensation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "plan_id",
+          "role_title",
+          "annual_salary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jirav_staff_plan",
+      "title": "Update Jirav jirav staff plan",
+      "description": "Update fields on an existing Jirav jirav staff plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workforce/roles/{jirav_staff_plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "department": {
+            "type": "string",
+            "description": "Filter by department"
+          },
+          "jirav_staff_plan_id": {
+            "type": "string",
+            "description": "Jirav jirav staff plan identifier"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Plan UUID"
+          },
+          "role_title": {
+            "type": "string",
+            "description": "Planned role name"
+          },
+          "annual_salary": {
+            "type": "number",
+            "description": "Base compensation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "jirav_staff_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jirav_kpis",
+      "title": "List Jirav jirav kpis",
+      "description": "Retrieve a paginated list of jirav kpis from Jirav.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kpis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Plan UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jirav kpis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jirav_kpi",
+      "title": "Get Jirav jirav kpi",
+      "description": "Fetch full details for one Jirav jirav kpi by jirav_kpi_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kpis/{jirav_kpi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Plan UUID"
+          },
+          "jirav_kpi_id": {
+            "type": "string",
+            "description": "Jirav jirav kpi identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "jirav_kpi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jirav_kpis",
+      "title": "Search Jirav jirav kpis",
+      "description": "Search and filter Jirav jirav kpis by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kpis/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Plan UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for jirav kpis"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_jirav_three_stmt",
+      "title": "Fetch Jirav 3-Statement Model",
+      "description": "Retrieve integrated Income Statement, Balance Sheet, and Cash Flow forecast.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/plans/{plan_id}/statements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Plan UUID"
+          },
+          "statement": {
+            "type": "string",
+            "description": "income/balance/cashflow"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "plan_id",
+          "statement"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "import_jirav_actuals",
+      "title": "Import Jirav Actuals Snapshot",
+      "description": "Trigger accounting actuals import for a Jirav company workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/actuals/import"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Company UUID"
+          },
+          "through_month": {
+            "type": "string",
+            "description": "Cutoff YYYY-MM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.jirav.com",
+        "required": [
+          "company_id",
+          "through_month"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

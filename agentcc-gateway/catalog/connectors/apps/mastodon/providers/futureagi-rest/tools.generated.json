@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.joinmastodon.org/api/",
+    "sha256": "5e54110af16239fc044e1dcb0b97f375ea130e8a1b9ed5a08079066828ae717e"
+  },
+  "tools": [
+    {
+      "name": "list_masto_statuses",
+      "title": "List Mastodon masto statuses",
+      "description": "Retrieve a paginated list of masto statuses from Mastodon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/statuses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum masto statuses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_masto_status",
+      "title": "Get Mastodon masto status",
+      "description": "Fetch full details for one Mastodon masto status by status_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/statuses/{status_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "Mastodon masto status identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_masto_status",
+      "title": "Create Mastodon masto status",
+      "description": "Create a new masto status record in Mastodon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/statuses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Post body text"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public, unlisted, private, or direct"
+          },
+          "spoiler_text": {
+            "type": "string",
+            "description": "Content warning text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_masto_status",
+      "title": "Update Mastodon masto status",
+      "description": "Update fields on an existing Mastodon masto status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/statuses/{status_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "Mastodon masto status identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Post body text"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public, unlisted, private, or direct"
+          },
+          "spoiler_text": {
+            "type": "string",
+            "description": "Content warning text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_masto_status",
+      "title": "Delete Mastodon masto status",
+      "description": "Permanently delete a masto status from Mastodon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/statuses/{status_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "Mastodon masto status identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_masto_lists",
+      "title": "List Mastodon masto lists",
+      "description": "Retrieve a paginated list of masto lists from Mastodon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum masto lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_masto_list",
+      "title": "Get Mastodon masto list",
+      "description": "Fetch full details for one Mastodon masto list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Mastodon masto list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_masto_list",
+      "title": "Create Mastodon masto list",
+      "description": "Create a new masto list record in Mastodon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Curated timeline list title"
+          },
+          "replies_policy": {
+            "type": "string",
+            "description": "followed, list, or none"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_masto_list",
+      "title": "Update Mastodon masto list",
+      "description": "Update fields on an existing Mastodon masto list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Mastodon masto list identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Curated timeline list title"
+          },
+          "replies_policy": {
+            "type": "string",
+            "description": "followed, list, or none"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_masto_list",
+      "title": "Delete Mastodon masto list",
+      "description": "Permanently delete a masto list from Mastodon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Mastodon masto list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_masto_filters",
+      "title": "List Mastodon masto filters",
+      "description": "Retrieve a paginated list of masto filters from Mastodon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/filters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum masto filters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_masto_filter",
+      "title": "Get Mastodon masto filter",
+      "description": "Fetch full details for one Mastodon masto filter by filter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/filters/{filter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_id": {
+            "type": "string",
+            "description": "Mastodon masto filter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "filter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_masto_filter",
+      "title": "Create Mastodon masto filter",
+      "description": "Create a new masto filter record in Mastodon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/filters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Timeline mute filter title"
+          },
+          "context": {
+            "type": "array",
+            "description": "home, notifications, or public",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "title",
+          "context"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_masto_filter",
+      "title": "Delete Mastodon masto filter",
+      "description": "Permanently delete a masto filter from Mastodon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/filters/{filter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_id": {
+            "type": "string",
+            "description": "Mastodon masto filter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "filter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scheduled_statuses",
+      "title": "List Mastodon scheduled statuses",
+      "description": "Retrieve a paginated list of scheduled statuses from Mastodon.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scheduled_statuses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scheduled statuses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scheduled_status",
+      "title": "Get Mastodon scheduled status",
+      "description": "Fetch full details for one Mastodon scheduled status by scheduled_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scheduled_statuses/{scheduled_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduled_id": {
+            "type": "string",
+            "description": "Mastodon scheduled status identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "scheduled_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scheduled_status",
+      "title": "Update Mastodon scheduled status",
+      "description": "Update fields on an existing Mastodon scheduled status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/scheduled_statuses/{scheduled_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduled_id": {
+            "type": "string",
+            "description": "Mastodon scheduled status identifier"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "ISO publish datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "scheduled_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scheduled_status",
+      "title": "Delete Mastodon scheduled status",
+      "description": "Permanently delete a scheduled status from Mastodon.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/scheduled_statuses/{scheduled_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scheduled_id": {
+            "type": "string",
+            "description": "Mastodon scheduled status identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "scheduled_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "boost_mastodon_status",
+      "title": "Boost Mastodon status",
+      "description": "Reblog a public Mastodon status to your followers' federated timeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/statuses/{status_id}/reblog"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "Status ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mastodon_fediverse",
+      "title": "Search Mastodon accounts and hashtags",
+      "description": "Search accounts, hashtags, and indexed posts across the Mastodon instance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/v2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "type": {
+            "type": "string",
+            "description": "accounts, hashtags, or statuses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mastodon.social",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

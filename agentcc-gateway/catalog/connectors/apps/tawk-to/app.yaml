@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tawk-to"
+version: "1.0.0"
+name: "tawk.to"
+description: "Live chat, ticketing, and knowledge base messaging platform for multi-property websites."
+vendor:
+  name: "tawk.to"
+  domains:
+    - "tawk.to"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "live-chat"
+  - "ticketing"
+  - "knowledge-base"
+tags:
+  - "live-chat"
+  - "properties"
+  - "widgets"
+  - "support"
+docsUrl: "https://developer.tawk.to/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.tawk.to/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
