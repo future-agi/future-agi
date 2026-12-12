@@ -571,10 +571,13 @@ A move settles early only as `regressed`, which needs at least 30 traces from on
 side. `SKILLS-E2E-154` sends that evidence as OTLP `skill.load` spans and then starts the
 registered schedule with the operator command
 (`python manage.py register_temporal_schedules --trigger record-skill-label-consequences`) in the
-backend container. It repeats the trigger on each attempt of its bounded poll, and the worker runs
-the real activity. Before moving the label, the flow waits out any scheduled run due within
-150 s. A run that read the move before its after-move traces existed would not look at it again
-for an hour.
+backend container, and the worker runs the real activity. The flow triggers once per attempt, at
+most twice, and between triggers only reads the move's consequence row. A run that reads the move
+before its after-move traces are readable parks it for an hour. To avoid that, the flow moves the
+label and sends those traces inside one gap between scheduled runs: at least 120 s after a slot,
+with 90 s left before the next. Each side's sends and reads must finish within 90 s. Before the
+first trigger the flow checks that no run has read the move yet. If a run parks the move, the flow
+fails at once and names the time of its next attempt.
 
 ### Harness self-tests
 
