@@ -108,6 +108,7 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
 
     await drawer.getByRole('button', { name: 'Try again' }).click();
     await expect(drawer.getByText(`${changeCount} of ${changeCount} decided`)).toBeVisible({ timeout: UI_READY });
+    await page.waitForLoadState('networkidle');
     expect(decisionPosts).toBe(1);
     await page.unroute(decisionsPattern);
   });
@@ -131,10 +132,16 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
     await expect(drawer).toBeVisible({ timeout: UI_READY });
 
     const acceptAll = drawer.getByRole('button', { name: 'Accept all' });
+    const firstResponse = page.waitForResponse(
+      (res) => res.url().includes('/drafts/review/decisions/') && res.request().method() === 'POST',
+    );
     await acceptAll.dblclick();
     await expect(drawer.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
     releaseFirst?.();
+    await firstResponse;
     await expect(drawer.getByText(`${changeCount} of ${changeCount} decided`)).toBeVisible({ timeout: UI_READY });
+    // Wait for any queued second mutation in the TanStack scope to flush before asserting count.
+    await page.waitForLoadState('networkidle');
     expect(decisionPosts).toBe(1);
     await page.unroute(decisionsPattern);
   });

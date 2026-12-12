@@ -656,4 +656,65 @@ describe("ReviewChangesDrawer", () => {
       screen.getByRole("button", { name: "Validate" }),
     ).not.toHaveAttribute("aria-disabled");
   });
+
+  it("shows the server message rather than network copy for HTTP refusals that carry axios transportCode", () => {
+    decideState.isError = true;
+    decideState.error = {
+      statusCode: 503,
+      transportCode: "ERR_BAD_RESPONSE",
+      error: "version_storage_unavailable",
+      message: "Couldn't read this version from storage. Try again in a moment.",
+    };
+    setFlow([change()]);
+    renderDrawer();
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Couldn't read this version from storage. Try again in a moment.",
+    );
+    expect(alert).not.toHaveTextContent("Couldn't reach the server");
+  });
+
+  it("disables decision and retry controls while Retry is refetching the review", async () => {
+    const user = userEvent.setup();
+    decideState.isError = true;
+    decideState.error = {
+      transportCode: "ERR_NETWORK",
+      message: "Network Error",
+    };
+    decideState.variables = {
+      decisions: [{ remaining: true, decision: "accepted" }],
+    };
+    let resolveRefetch;
+    const refetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveRefetch = resolve;
+        }),
+    );
+    setFlow([change()], {
+      reviewQuery: { isLoading: false, isError: false, refetch },
+    });
+    renderDrawer();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(screen.getByRole("button", { name: "Accepting…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Accepting…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(decide).not.toHaveBeenCalled();
+
+    resolveRefetch({
+      data: {
+        drafts: { environment: { id: "d1", revision: 3 } },
+        changes: [change({ decision: "accepted" })],
+        counts: { total: 1, accepted: 1, rejected: 0, undecided: 0 },
+      },
+    });
+    await vi.waitFor(() => expect(decideReset).toHaveBeenCalled());
+  });
 });

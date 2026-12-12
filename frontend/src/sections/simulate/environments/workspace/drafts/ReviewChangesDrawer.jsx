@@ -54,7 +54,9 @@ const cardSx = {
 function decideErrorText(error) {
   const known = error?.error && DRAFTS_COPY.errors[error.error];
   if (known) return known;
-  if (error?.transportCode || error?.statusCode == null) {
+  // Axios sets transportCode (ERR_BAD_REQUEST / ERR_BAD_RESPONSE) on HTTP responses too,
+  // so absence of statusCode is what distinguishes an unreachable server from an API refusal.
+  if (error?.statusCode == null) {
     return DRAFTS_COPY.decideNetworkError;
   }
   return refusalText(error, DRAFTS_COPY.decideError);
@@ -103,6 +105,7 @@ export default function ReviewChangesDrawer({
   const [discarding, setDiscarding] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [announced, setAnnounced] = useState("");
+  const deciding = decide.isPending || retrying;
   const saveRef = useRef(null);
   const focusSave = useRef(false);
 
@@ -180,7 +183,7 @@ export default function ReviewChangesDrawer({
 
   const retryDecisions = async () => {
     const decisions = decide.variables?.decisions;
-    if (!reviewQuery?.refetch) return;
+    if (retrying || !reviewQuery?.refetch) return;
     setRetrying(true);
     try {
       // Check what the server holds first: a write may have committed even if its reply was lost.
@@ -360,7 +363,7 @@ export default function ReviewChangesDrawer({
                       size="small"
                       disabled={
                         flow.validating ||
-                        decide.isPending ||
+                        deciding ||
                         sourceFiles.every((file) => file.decision === decision)
                       }
                       onClick={() =>
@@ -391,7 +394,7 @@ export default function ReviewChangesDrawer({
                   change={change}
                   changes={changes}
                   canEdit={canEdit && !flow.validating}
-                  disabled={decide.isPending}
+                  disabled={deciding}
                   onDecide={(decision) => decideChange(change, decision)}
                   onOpen={(link) =>
                     openLink(
@@ -425,7 +428,7 @@ export default function ReviewChangesDrawer({
       <Button
         size="small"
         color="inherit"
-        disabled={decide.isPending || retrying}
+        disabled={deciding}
         onClick={
           showDecideError ? retryDecisions : () => reviewQuery?.refetch()
         }
@@ -537,17 +540,17 @@ export default function ReviewChangesDrawer({
                   <Button
                     size="small"
                     color="inherit"
-                    disabled={decide.isPending}
-                    aria-busy={decide.isPending || undefined}
+                    disabled={deciding}
+                    aria-busy={deciding || undefined}
                     startIcon={
-                      decide.isPending ? (
+                      deciding ? (
                         <CircularProgress size={12} color="inherit" />
                       ) : undefined
                     }
                     onClick={acceptRemaining}
                     sx={{ color: "text.secondary" }}
                   >
-                    {decide.isPending
+                    {deciding
                       ? COPY.accepting
                       : counts.undecided === counts.total
                         ? COPY.acceptAll

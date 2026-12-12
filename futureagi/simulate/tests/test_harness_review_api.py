@@ -670,3 +670,33 @@ def test_storage_unreachable_is_a_typed_503(
     response = auth_client.get(f"{BASE}/{environment.id}/drafts/review/")
     assert response.status_code == 503, response.content
     assert response.json()["error"] == "version_storage_unavailable"
+
+
+def test_a_non_lock_database_error_is_not_masked_as_draft_busy(
+    user, workspace, storage, auth_client, monkeypatch
+):
+    from django.db import OperationalError
+
+    from simulate.services.harness_versioning import review as review_service
+
+    environment = _with_many_changes(user, workspace, "review-non-lock-db-err", storage)
+    current = _review(auth_client, environment)
+    revisions = {piece: draft["revision"] for piece, draft in current["drafts"].items()}
+    real_open = review_service.open_draft
+
+    def fail_on_lock(env, piece, *, lock=False):
+        if lock:
+            raise OperationalError("connection lost") from RuntimeError(
+                "connection lost"
+            )
+        return real_open(env, piece, lock=lock)
+
+    monkeypatch.setattr(review_service, "open_draft", fail_on_lock)
+
+    with pytest.raises(OperationalError, match="connection lost"):
+        review_service.record_decisions(
+            environment,
+            [{"remaining": True, "decision": "accepted"}],
+            expected_revisions=revisions,
+            user=user,
+        )

@@ -40,9 +40,11 @@ from simulate.services.harness_versioning.review_items import (
 from simulate.services.hosted_harness import HostedHarnessError
 
 DECISIONS = ("accepted", "rejected")
-# Bound how long record_decisions waits on draft row locks so contention fails fast
-# with 409 draft_busy instead of blocking until the front proxy times out.
+# Bound how long record_decisions waits on draft row locks (and its DB-only merge
+# transaction) so contention fails fast with 409 draft_busy instead of blocking until
+# the front proxy times out.
 DECISION_LOCK_TIMEOUT_MS = 5_000
+DECISION_STATEMENT_TIMEOUT_MS = 10_000
 
 
 class RecordedDecision(TypedDict):
@@ -510,7 +512,10 @@ def record_decisions(
         try:
             with (
                 transaction.atomic(),
-                local_limits(statement_ms=0, lock_ms=DECISION_LOCK_TIMEOUT_MS),
+                local_limits(
+                    statement_ms=DECISION_STATEMENT_TIMEOUT_MS,
+                    lock_ms=DECISION_LOCK_TIMEOUT_MS,
+                ),
             ):
                 locked = {
                     piece: draft
