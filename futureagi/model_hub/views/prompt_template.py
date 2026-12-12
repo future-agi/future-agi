@@ -900,7 +900,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             response.data["error_message"] = error_message
             return response
 
-        except PermissionDenied:
+        except (PermissionDenied, Http404):
             raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")
@@ -3653,16 +3653,32 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     MixpanelEvents.SDK_PROMPT_GENERATE.value, properties
                 )
 
+            from model_hub.utils.prompt_generate_llm import (
+                PromptGenerateCredentialsError,
+                configure_prompt_generator_llm,
+            )
+
+            org_id = str(
+                (getattr(request, "organization", None) or request.user.organization).id
+            )
+            ws_id = (
+                str(request.workspace.id)
+                if getattr(request, "workspace", None) is not None
+                else None
+            )
             prompt_generator = PromptGenerator()
+            try:
+                configure_prompt_generator_llm(
+                    prompt_generator,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
+            except PromptGenerateCredentialsError as exc:
+                return self._gm.bad_request(str(exc))
 
             generation_payload = {
                 "description": statement,
-                "organization_id": str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
+                "organization_id": org_id,
                 "generation_id": f"generate_{uuid.uuid4()}",
                 "mixpanel_uid": uid,
                 "user_id": str(request.user.id),
@@ -3783,7 +3799,28 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             except Exception:
                 pass  # Metering failure must not break the action
 
+            from model_hub.utils.prompt_generate_llm import (
+                PromptGenerateCredentialsError,
+                configure_prompt_generator_llm,
+            )
+
+            org_id = str(
+                (getattr(request, "organization", None) or request.user.organization).id
+            )
+            ws_id = (
+                str(request.workspace.id)
+                if getattr(request, "workspace", None) is not None
+                else None
+            )
             prompt_improvement_agent = PromptGenerator()
+            try:
+                configure_prompt_generator_llm(
+                    prompt_improvement_agent,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
+            except PromptGenerateCredentialsError as exc:
+                return self._gm.bad_request(str(exc))
             uid = None
             if request.headers.get("X-Api-Key") is not None:
                 uid = str(uuid.uuid4())
@@ -3798,12 +3835,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "original_prompt": existing_prompt,
                 "improvement_suggestions": improvement_requirements,
                 "improve_id": f"improve_{uuid.uuid4()}",
-                "organization_id": str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
+                "organization_id": org_id,
                 "user_id": str(request.user.id),
                 "mixpanel_uid": uid,
             }
@@ -3979,7 +4011,29 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             payload = {"prompt": prompt, "example": example, "feedback": explanation}
 
+            from model_hub.utils.prompt_generate_llm import (
+                PromptGenerateCredentialsError,
+                configure_prompt_generator_llm,
+            )
+
+            org_obj = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            org_id = str(org_obj.id) if org_obj is not None else None
+            ws_id = (
+                str(request.workspace.id)
+                if getattr(request, "workspace", None) is not None
+                else None
+            )
             prompt_agent = PromptSuggestionGenerator()
+            try:
+                configure_prompt_generator_llm(
+                    prompt_agent,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
+            except PromptGenerateCredentialsError as exc:
+                return self._gm.bad_request(str(exc))
             optimized_suggestion = prompt_agent._prompt_suggestion(payload=payload)
 
             # Return the analysis results
