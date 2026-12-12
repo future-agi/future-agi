@@ -7,6 +7,9 @@ _prepare_futureagi_config(), _resolve_version(), _apply_version_overrides().
 These functions take explicit parameters instead of reading from `self`.
 """
 
+import functools
+from typing import Any
+
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -314,6 +317,135 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
         criteria = config.pop("criteria")
 
     return config, criteria
+
+
+def _normalize_code_source(code: str) -> str:
+    return code.replace("\r\n", "\n").strip()
+
+
+@functools.lru_cache(maxsize=1)
+def _system_yaml_code_sources() -> frozenset[str]:
+    """Normalized code bodies shipped under model_hub/system_evals/."""
+    from model_hub.management.commands.seed_system_evals import load_yaml_evals
+
+    codes: set[str] = set()
+    for item in load_yaml_evals():
+        cfg = item.get("config")
+        if isinstance(cfg, dict):
+            body = cfg.get("code")
+            if isinstance(body, str) and body.strip():
+                codes.add(_normalize_code_source(body))
+    return frozenset(codes)
+
+
+def _matches_db_system_code(eval_template: Any, normalized_code: str) -> bool | None:
+    """Return True if any live SYSTEM EvalTemplate holds ``normalized_code``,
+    False if confirmed absent, or None if the DB lookup could not complete."""
+    from django.db import DatabaseError
+
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+
+    if not isinstance(eval_template, EvalTemplate):
+        return False
+    try:
+        configs = EvalTemplate.no_workspace_objects.filter(
+            owner=OwnerChoices.SYSTEM.value,
+            deleted=False,
+            config__eval_type_id="CustomCodeEval",
+        ).values_list("config", flat=True)
+        for cfg in configs:
+            if isinstance(cfg, dict):
+                body = cfg.get("code")
+                if (
+                    isinstance(body, str)
+                    and _normalize_code_source(body) == normalized_code
+                ):
+                    return True
+        return False
+    except (DatabaseError, RuntimeError):
+        return None
+
+
+def resolve_custom_code_spec(
+    eval_template: Any,
+    caller_config: dict[str, Any] | None = None,
+) -> tuple[str, str | None, str]:
+    """Resolve ``(code, language, provenance)`` for a ``CustomCodeEval`` run.
+
+    Provenance follows the selected code body, not template ownership alone:
+    - System templates with template code stay ``system``.
+    - USER rows carrying copied or migrated system code stay ``system``.
+    - Caller-supplied override code (e.g. a system shell template with no code)
+      is ``user`` unless it matches system code.
+    - Empty or ambiguous inputs stay ``unknown`` so consumers keep ERROR logs.
+    """
+    from agentic_eval.core_evals.fi_utils.sandbox import (
+        CODE_PROVENANCE_SYSTEM,
+        CODE_PROVENANCE_UNKNOWN,
+        CODE_PROVENANCE_USER,
+    )
+    from model_hub.models.choices import OwnerChoices
+
+    raw_template_config = getattr(eval_template, "config", None)
+    template_config = (
+        raw_template_config if isinstance(raw_template_config, dict) else {}
+    )
+    override_config = caller_config if isinstance(caller_config, dict) else {}
+
+    template_code = template_config.get("code")
+    if isinstance(template_code, str) and template_code:
+        selected_code = template_code
+        code_source = "template"
+        raw_lang = (
+            template_config.get("language")
+            or template_config.get("code_language")
+            or override_config.get("language")
+            or override_config.get("code_language")
+        )
+    else:
+        override_code = override_config.get("code", "")
+        selected_code = override_code if isinstance(override_code, str) else ""
+        code_source = "override"
+        raw_lang = (
+            override_config.get("language")
+            or override_config.get("code_language")
+            or template_config.get("language")
+            or template_config.get("code_language")
+        )
+
+    selected_language = (
+        raw_lang.strip().lower()
+        if isinstance(raw_lang, str) and raw_lang.strip()
+        else None
+    )
+
+    if not selected_code.strip():
+        return selected_code, selected_language, CODE_PROVENANCE_UNKNOWN
+
+    normalized = _normalize_code_source(selected_code)
+    owner = getattr(eval_template, "owner", None)
+
+    if code_source == "template":
+        if owner == OwnerChoices.SYSTEM.value:
+            return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+        if owner != OwnerChoices.USER.value:
+            return selected_code, selected_language, CODE_PROVENANCE_UNKNOWN
+        if template_config.get("function_eval") is True or bool(
+            template_config.get("original_eval_type_id")
+        ):
+            return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+
+    if normalized in _system_yaml_code_sources():
+        return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+
+    db_match = _matches_db_system_code(eval_template, normalized)
+    if db_match is True:
+        return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+    if db_match is None:
+        return selected_code, selected_language, CODE_PROVENANCE_UNKNOWN
+
+    return selected_code, selected_language, CODE_PROVENANCE_USER
 
 
 def prepare_eval_config(
@@ -774,6 +906,7 @@ def create_eval_instance(
         model = "turing_large"
 
     # Prepare config based on eval type
+    caller_config_snapshot = dict(config) if isinstance(config, dict) else {}
     config, criteria = prepare_eval_config(
         eval_template=effective_template,
         config=config,
@@ -858,11 +991,26 @@ def create_eval_instance(
     elif config:
         config.pop("template_format", None)
 
-    # CustomCodeEval takes only its code. A model or prompt stored on the
-    # template version (or a knowledge base) is for LLM evaluators and would
-    # fail the constructor before the user's code runs.
+    # CustomCodeEval takes only its code (plus optional explicit language and
+    # selected-code provenance). A model or prompt stored on the template
+    # version (or a knowledge base) is for LLM evaluators and would fail the
+    # constructor before the user's code runs.
     if eval_type_id == "CustomCodeEval":
-        config = {"code": (config or {}).get("code", "")}
+        from agentic_eval.core_evals.fi_evals.function.wrapper import CustomCodeEval
+
+        code, code_language, code_provenance = resolve_custom_code_spec(
+            effective_template, caller_config_snapshot
+        )
+        if isinstance(eval_class, type) and issubclass(eval_class, CustomCodeEval):
+            return (
+                eval_class(
+                    code=code,
+                    language=code_language,
+                    code_provenance=code_provenance,
+                ),
+                criteria,
+            )
+        config = {"code": code}
 
     if isinstance(config, dict):
         refuse_decision_model(config.get("model"))

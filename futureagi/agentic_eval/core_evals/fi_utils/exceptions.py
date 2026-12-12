@@ -43,3 +43,34 @@ class CodeEvalSetupError(ValueError):
     executor, or no Node.js for a JavaScript eval. Its message is always one of
     the backend's own texts (sandbox.SETUP_ERROR_MESSAGES), never one an eval
     script returned, so callers may show it to users."""
+
+
+CODE_EVAL_USER_SCRIPT_PUBLIC_MESSAGE = "Custom code evaluation failed in user script."
+CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE = "Custom code evaluation returned no result."
+CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE = (
+    "Custom code evaluation returned an unsupported result shape."
+)
+
+
+class CodeEvalUserScriptError(ValueError):
+    """Raised when a confirmed user-authored custom-code eval fails in user
+    code (compilation, missing entry point, runtime exception, empty/None skip
+    return, or unsupported return shape).
+
+    ``fault_category`` is produced by the execution supervisor (never by child
+    stdout) and ``public_message`` is always a narrow fixed backend string so
+    callers never leak raw script output or payloads.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        fault_category: str = "script",
+        language: str | None = None,
+        public_message: str = CODE_EVAL_USER_SCRIPT_PUBLIC_MESSAGE,
+    ) -> None:
+        super().__init__(message)
+        self.fault_category = fault_category
+        self.language = language
+        self.public_message = public_message

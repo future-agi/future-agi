@@ -11,7 +11,10 @@ from django.db import OperationalError, close_old_connections
 from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalSetupError,
+    CodeEvalUserScriptError,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -101,6 +104,8 @@ def failed_evaluation_reason(error: BaseException) -> str:
     jev_message = jev_error_message(error)
     if jev_message is not None:
         return jev_message
+    if isinstance(error, CodeEvalUserScriptError):
+        return error.public_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
     if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
@@ -789,6 +794,13 @@ def run_eval_func(
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
             )
+        elif isinstance(e, CodeEvalUserScriptError):
+            logger.warning(
+                "evaluation_user_code_failed",
+                error_type=type(e).__name__,
+                fault_category=e.fault_category,
+                language=e.language,
+            )
         else:
             logger.error(
                 "evaluation_run_failed",
@@ -966,11 +978,19 @@ def process_eval_for_single_row(
             api_call_log_row.save()
         except Exception:
             pass
-        logger.error(
-            "evaluation_row_run_failed",
-            error_type=type(e).__name__,
-            exception_traceback=sanitized_exception_traceback(e),
-        )
+        if isinstance(e, CodeEvalUserScriptError):
+            logger.warning(
+                "evaluation_row_user_code_failed",
+                error_type=type(e).__name__,
+                fault_category=e.fault_category,
+                language=e.language,
+            )
+        else:
+            logger.error(
+                "evaluation_row_run_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
         return {"reason": reason, "output_type": "reason"}
     finally:
         close_old_connections()
@@ -1071,6 +1091,13 @@ def run_eval_func_task(
     except EvaluationDenied as denial:
         logger.warning("feedback_evaluation_denied", code=denial.code)
         return {"status": "denied", "denial": denial.as_dict(), "output": None}
+    except CodeEvalUserScriptError as e:
+        logger.warning(
+            "feedback_evaluation_user_code_failed",
+            error_type=type(e).__name__,
+            fault_category=e.fault_category,
+            language=e.language,
+        )
     except Exception as e:
         if log_lookup_failed:
             raise

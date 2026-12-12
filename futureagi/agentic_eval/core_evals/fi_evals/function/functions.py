@@ -14,15 +14,22 @@ from jinja2.sandbox import SandboxedEnvironment
 
 from agentic_eval.core_evals.fi_evals.grounded.similarity import CosineSimilarity
 from agentic_eval.core_evals.fi_utils.exceptions import (
+    CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
+    CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
     CodeEvalSetupError,
+    CodeEvalUserScriptError,
     NoOpenAiApiKeyException,
 )
 from agentic_eval.core_evals.fi_utils.fi_code_execution import CodeExecution
 from agentic_eval.core_evals.fi_utils.json import extract_json_path, validate_json
 from agentic_eval.core_evals.fi_utils.logging import logger
 from agentic_eval.core_evals.fi_utils.sandbox import (
+    CODE_PROVENANCE_USER,
     EXECUTOR_TIMEOUT_MESSAGE,
+    FAULT_CATEGORY_NONE,
+    FAULT_CATEGORY_SCRIPT,
     SETUP_ERROR_MESSAGES,
+    SandboxResponse,
 )
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
@@ -1985,7 +1992,15 @@ def _bandit_check(code: str) -> str | None:
         os.remove(temp_file_path)
     return None
 
-def custom_code_eval(code, language=None, **kwargs):
+
+def custom_code_eval(
+    code,
+    language=None,
+    *,
+    _code_provenance: str | None = None,
+    _input_data: dict[str, Any] | None = None,
+    **kwargs,
+):
     """
     Run custom code provided by the user in a sandboxed environment.
 
@@ -2005,12 +2020,43 @@ def custom_code_eval(code, language=None, **kwargs):
     Returns:
         dict: {"result": float, "reason": str}
     """
+    exec_inputs = dict(_input_data) if _input_data is not None else kwargs
     code_execution = CodeExecution(code=code, language=language)
-    result = code_execution.execute(kwargs)
+    result = code_execution.execute(exec_inputs)
+    if not isinstance(result, dict):
+        raise ValueError("Code eval returned a malformed result")
+
+    fault_category = (
+        result.fault_category if isinstance(result, SandboxResponse) else None
+    )
+    actual_language = (
+        result.actual_language
+        if isinstance(result, SandboxResponse) and result.actual_language
+        else code_execution.language
+    )
+    is_confirmed_user_code = _code_provenance == CODE_PROVENANCE_USER
+
+    def _raise_bad_return(message: str):
+        if is_confirmed_user_code and fault_category == FAULT_CATEGORY_NONE:
+            raise CodeEvalUserScriptError(
+                message,
+                fault_category=FAULT_CATEGORY_SCRIPT,
+                language=actual_language,
+                public_message=CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
+            )
+        raise ValueError(message)
 
     status = result.get("status")
     if status == "skip":
-        raise ValueError("Code eval function returned None (no result produced)")
+        message = "Code eval function returned None (no result produced)"
+        if is_confirmed_user_code and fault_category == FAULT_CATEGORY_SCRIPT:
+            raise CodeEvalUserScriptError(
+                message,
+                fault_category=FAULT_CATEGORY_SCRIPT,
+                language=actual_language,
+                public_message=CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
+            )
+        raise ValueError(message)
     if status != "success":
         error_msg = result.get("data", "Unknown error in code eval")
         # Only the sandbox's own texts: an eval script can print any result.
@@ -2021,9 +2067,19 @@ def custom_code_eval(code, language=None, **kwargs):
                 "Code eval timed out: the code executor did not answer in "
                 "time. This can be retried."
             )
-        raise ValueError(f"Code eval input validation failed: {error_msg}")
+        message = f"Code eval input validation failed: {error_msg}"
+        if is_confirmed_user_code and fault_category == FAULT_CATEGORY_SCRIPT:
+            raise CodeEvalUserScriptError(
+                message,
+                fault_category=FAULT_CATEGORY_SCRIPT,
+                language=actual_language,
+            )
+        raise ValueError(message)
 
-    data = result.get("data")
+    if "data" not in result:
+        raise ValueError("Code eval returned a malformed result")
+
+    data = result["data"]
 
     # Handle dict return: {"result": ..., "reason": ...} or {"score": ..., ...}
     if isinstance(data, dict):
@@ -2032,14 +2088,16 @@ def custom_code_eval(code, language=None, **kwargs):
         elif "score" in data:
             result_val = data["score"]
         else:
-            raise ValueError("Code eval dict return must include a 'result' or 'score' key")
+            _raise_bad_return(
+                "Code eval dict return must include a 'result' or 'score' key"
+            )
         reason = data.get("reason", "Custom code eval completed")
         if isinstance(result_val, bool):
             return {"result": float(result_val), "reason": reason}
         elif isinstance(result_val, (int, float)):
             return {"result": float(min(max(result_val, 0), 1)), "reason": reason}
         else:
-            raise ValueError("Code eval result must be a boolean or number")
+            _raise_bad_return("Code eval result must be a boolean or number")
 
     # Handle float/int return (score 0-1)
     if isinstance(data, (int, float)) and not isinstance(data, bool):
@@ -2053,7 +2111,7 @@ def custom_code_eval(code, language=None, **kwargs):
             "reason": f"Custom code eval {'passed' if data else 'failed'}",
         }
 
-    raise ValueError("Code eval must return a boolean, number, or dict result")
+    _raise_bad_return("Code eval must return a boolean, number, or dict result")
 
 
 def _load_json(json_data: dict | str) -> dict:

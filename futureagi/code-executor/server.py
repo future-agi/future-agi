@@ -39,7 +39,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import falcon
 
@@ -73,6 +74,205 @@ DEFAULT_TIMEOUT = 30
 MAX_TIMEOUT = 60
 MB = 1024 * 1024
 MAX_OUTPUT_BYTES = 1 * MB
+MAX_STATUS_BYTES = 1024
+
+# Supervisor-owned fault category contract (mirrored in
+# agentic_eval/core_evals/fi_utils/sandbox.py).
+FAULT_CATEGORY_HEADER = "X-Code-Executor-Fault-Category"
+FAULT_LANGUAGE_HEADER = "X-Code-Executor-Language"
+FAULT_CATEGORY_NONE = "none"
+FAULT_CATEGORY_SCRIPT = "script"
+FAULT_CATEGORY_WRAPPER = "wrapper"
+FAULT_CATEGORY_TIMEOUT = "timeout"
+FAULT_CATEGORY_RESOURCE = "resource"
+FAULT_CATEGORY_MALFORMED = "malformed"
+FAULT_CATEGORY_SETUP = "setup"
+
+_SUPPORTED_LANGUAGES = frozenset({"python", "javascript"})
+_VALID_CHILD_OUTCOMES = frozenset(
+    {"success", "skip", "script_error", "wrapper_error", "resource_error"}
+)
+
+
+class ExecutorResult(dict):
+    """Dict-compatible executor result carrying supervisor-owned fault metadata
+    as attributes, independent of child stdout JSON keys."""
+
+    def __init__(self, payload: dict, *, fault_category: str = "") -> None:
+        super().__init__(payload)
+        self.fault_category = fault_category
+
+
+def _read_status_fd(fd: int) -> str:
+    # The child has exited. Drain only what it already wrote, even if
+    # another writer still has an open descriptor.
+    os.set_blocking(fd, False)
+    chunks: list[bytes] = []
+    remaining = MAX_STATUS_BYTES + 1
+    while remaining > 0:
+        try:
+            data = os.read(fd, remaining)
+        except BlockingIOError:
+            break
+        if not data:
+            break
+        chunks.append(data)
+        remaining -= len(data)
+    return b"".join(chunks).decode(errors="replace").strip()
+
+
+def _parse_child_outcome(status_raw: str) -> tuple[str | None, bool]:
+    if not status_raw:
+        return None, False
+    if len(status_raw) > MAX_STATUS_BYTES:
+        return None, True
+    try:
+        parsed = json.loads(status_raw)
+    except ValueError:
+        return None, True
+    if not isinstance(parsed, dict) or set(parsed) != {"outcome"}:
+        return None, True
+    outcome = parsed.get("outcome")
+    if not isinstance(outcome, str) or outcome not in _VALID_CHILD_OUTCOMES:
+        return None, True
+    return outcome, False
+
+
+def _classify_nonzero_exit(
+    returncode: int, stderr: str, timeout: int
+) -> ExecutorResult:
+    if returncode in (-signal.SIGKILL, 128 + signal.SIGKILL):
+        detail = f"Process killed (exit {returncode}). {stderr}".strip()
+        return ExecutorResult(
+            {"status": "error", "data": detail},
+            fault_category=FAULT_CATEGORY_RESOURCE,
+        )
+    if returncode in (-signal.SIGXCPU, 128 + signal.SIGXCPU):
+        return ExecutorResult(
+            {"status": "error", "data": f"CPU time limit exceeded ({timeout}s)"},
+            fault_category=FAULT_CATEGORY_TIMEOUT,
+        )
+    detail = f"No output. Exit: {returncode}. {stderr}".strip()
+    return ExecutorResult(
+        {"status": "error", "data": detail},
+        fault_category=FAULT_CATEGORY_RESOURCE,
+    )
+
+
+def _finalize_child_result(
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    status_raw: str,
+    timeout: int,
+) -> ExecutorResult:
+    # Process/resource status wins over any JSON envelope written to stdout.
+    if returncode != 0:
+        return _classify_nonzero_exit(returncode, stderr, timeout)
+
+    if len(stdout) > MAX_OUTPUT_BYTES:
+        return ExecutorResult(
+            {"status": "error", "data": f"Output too large ({len(stdout)} bytes)"},
+            fault_category=FAULT_CATEGORY_RESOURCE,
+        )
+
+    outcome, corrupt = _parse_child_outcome(status_raw)
+    if corrupt:
+        return ExecutorResult(
+            {"status": "error", "data": "Malformed supervisor status"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
+
+    if not stdout:
+        if outcome == "wrapper_error":
+            detail = f"Wrapper error. {stderr}".strip()
+            return ExecutorResult(
+                {"status": "error", "data": detail},
+                fault_category=FAULT_CATEGORY_WRAPPER,
+            )
+        if outcome == "resource_error":
+            detail = f"Resource limit exceeded. {stderr}".strip()
+            return ExecutorResult(
+                {"status": "error", "data": detail},
+                fault_category=FAULT_CATEGORY_RESOURCE,
+            )
+        return ExecutorResult(
+            {"status": "error", "data": f"No output. Exit: {returncode}. {stderr}"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
+
+    try:
+        parsed = json.loads(stdout)
+    except json.JSONDecodeError:
+        return ExecutorResult(
+            {"status": "error", "data": f"Invalid JSON: {stdout[:200]}"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
+
+    if not isinstance(parsed, dict) or parsed.get("status") not in (
+        "success",
+        "error",
+        "skip",
+    ):
+        return ExecutorResult(
+            {"status": "error", "data": "Invalid result"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
+
+    # Child stdout must never supply supervisor-owned flags.
+    parsed.pop("fault_category", None)
+    parsed.pop("setup_error", None)
+
+    if outcome == "wrapper_error":
+        payload = (
+            parsed
+            if parsed["status"] == "error"
+            else {"status": "error", "data": "Wrapper error"}
+        )
+        return ExecutorResult(payload, fault_category=FAULT_CATEGORY_WRAPPER)
+
+    if outcome == "resource_error":
+        payload = (
+            parsed
+            if parsed["status"] == "error"
+            else {"status": "error", "data": "Resource limit exceeded"}
+        )
+        return ExecutorResult(payload, fault_category=FAULT_CATEGORY_RESOURCE)
+
+    if parsed["status"] == "success":
+        if "data" not in parsed:
+            return ExecutorResult(
+                {"status": "error", "data": "Invalid result"},
+                fault_category=FAULT_CATEGORY_MALFORMED,
+            )
+        if outcome == "success":
+            return ExecutorResult(parsed, fault_category=FAULT_CATEGORY_NONE)
+        if outcome is None:
+            # No supervisor confirmation (e.g. mocked subprocess in tests).
+            return ExecutorResult(parsed, fault_category="")
+        return ExecutorResult(
+            {"status": "error", "data": "Invalid result"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
+
+    if parsed["status"] == "skip":
+        if outcome == "skip":
+            return ExecutorResult(parsed, fault_category=FAULT_CATEGORY_SCRIPT)
+        return ExecutorResult(
+            {"status": "error", "data": "Invalid result"},
+            fault_category=FAULT_CATEGORY_MALFORMED,
+        )
+
+    if outcome == "script_error":
+        return ExecutorResult(parsed, fault_category=FAULT_CATEGORY_SCRIPT)
+    return ExecutorResult(parsed, fault_category=FAULT_CATEGORY_MALFORMED)
+
+
+def _set_response_header(resp: Any, name: str, value: str) -> None:
+    setter = getattr(resp, "set_header", None)
+    if callable(setter):
+        setter(name, value)
+
 
 # Fallback (no nsjail) limits, the same budget the nsjail flags below set.
 # RLIMIT_NPROC counts every process and thread of this uid (the server's own
@@ -235,9 +435,10 @@ def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
 
 def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
     """Execute Python code inside nsjail sandbox."""
-    script = _build_python_script(code, input_data)
-
+    status_r, status_w = os.pipe()
+    status_w_open = True
     try:
+        script = _build_python_script(code, input_data, status_fd=status_w)
         with _private_run_dir() as run_dir:
             cmd = _nsjail_command(
                 run_dir,
@@ -252,40 +453,47 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
                     "64",  # Max open files (needs more for network)
                     "--time_limit",
                     str(timeout),  # Wall clock limit
+                    "--pass_fd",
+                    str(status_w),
                 ],
                 [PYTHON_PATH, "-I", _write_script(run_dir, "eval.py", script)],
             )
 
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout + 5,  # nsjail has its own timeout
-            )
+            try:
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout + 5,  # nsjail has its own timeout
+                    pass_fds=(status_w,),
+                )
+            finally:
+                os.close(status_w)
+                status_w_open = False
 
-        stdout = result.stdout.strip()
-        if not stdout:
-            stderr = result.stderr.strip()[:500]
-            return {
-                "status": "error",
-                "data": f"No output. Exit code: {result.returncode}. {stderr}",
-            }
-
-        if len(stdout) > MAX_OUTPUT_BYTES:
-            return {
-                "status": "error",
-                "data": f"Output too large ({len(stdout)} bytes)",
-            }
-
-        try:
-            return json.loads(stdout)
-        except json.JSONDecodeError:
-            return {"status": "error", "data": f"Invalid JSON: {stdout[:200]}"}
+        status_raw = _read_status_fd(status_r)
+        return _finalize_child_result(
+            result.returncode,
+            result.stdout.strip(),
+            result.stderr.strip()[:500],
+            status_raw,
+            timeout,
+        )
 
     except subprocess.TimeoutExpired:
-        return {"status": "error", "data": f"Execution timed out ({timeout}s)"}
+        return ExecutorResult(
+            {"status": "error", "data": f"Execution timed out ({timeout}s)"},
+            fault_category=FAULT_CATEGORY_TIMEOUT,
+        )
     except Exception as e:
-        return {"status": "error", "data": f"Sandbox error: {e}"}
+        return ExecutorResult(
+            {"status": "error", "data": f"Sandbox error: {e}"},
+            fault_category=FAULT_CATEGORY_WRAPPER,
+        )
+    finally:
+        if status_w_open:
+            os.close(status_w)
+        os.close(status_r)
 
 
 def _kill_session(pid: int) -> None:
@@ -298,11 +506,15 @@ def _kill_session(pid: int) -> None:
 
 def _read_capped(stream, limit: int) -> str:
     stream.seek(0)
-    return stream.read(limit).decode("utf-8", errors="replace")
+    return stream.read(limit).decode(errors="replace")
 
 
 def _run_contained(
-    argv: list, script: str, suffix: str, timeout: int, address_space_mb: int
+    argv: list,
+    script: str | Callable[[int], str],
+    suffix: str,
+    timeout: int,
+    address_space_mb: int,
 ) -> dict:
     """Run one eval without nsjail and return its parsed JSON result.
 
@@ -312,10 +524,13 @@ def _run_contained(
     cannot swap them for something else.
     """
     run_dir = tempfile.mkdtemp(prefix="eval-")
+    status_r, status_w = os.pipe()
+    status_w_open = True
     try:
+        rendered = script(status_w) if callable(script) else script
         script_path = os.path.join(run_dir, f"eval{suffix}")
         with open(script_path, "w") as f:
-            f.write(script)
+            f.write(rendered)
         limits = [
             timeout,  # RLIMIT_CPU, seconds
             address_space_mb * MB,  # RLIMIT_AS
@@ -344,33 +559,36 @@ def _run_contained(
                 cwd=run_dir,
                 env={**FALLBACK_ENV, "HOME": run_dir, "TMPDIR": run_dir},
                 close_fds=True,
+                pass_fds=(status_w,),
                 start_new_session=True,
             )
+            os.close(status_w)
+            status_w_open = False
             try:
-                proc.wait(timeout=timeout)
+                returncode = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                return {"status": "error", "data": f"Timed out ({timeout}s)"}
+                return ExecutorResult(
+                    {"status": "error", "data": f"Timed out ({timeout}s)"},
+                    fault_category=FAULT_CATEGORY_TIMEOUT,
+                )
             finally:
                 # Also on success: nothing the run started may outlive it.
                 _kill_session(proc.pid)
                 proc.wait()
             stdout = _read_capped(out, MAX_OUTPUT_BYTES + 1).strip()
             stderr = _read_capped(err, 4096).strip()[:500]
+            status_raw = _read_status_fd(status_r)
 
-        if not stdout:
-            return {
-                "status": "error",
-                "data": f"No output. Exit: {proc.returncode}. {stderr}",
-            }
-        if len(stdout) > MAX_OUTPUT_BYTES:
-            return {"status": "error", "data": "Output too large"}
-        try:
-            return json.loads(stdout)
-        except json.JSONDecodeError:
-            return {"status": "error", "data": f"Invalid JSON: {stdout[:200]}"}
+        return _finalize_child_result(returncode, stdout, stderr, status_raw, timeout)
     except Exception as e:
-        return {"status": "error", "data": f"Error: {e}"}
+        return ExecutorResult(
+            {"status": "error", "data": f"Error: {e}"},
+            fault_category=FAULT_CATEGORY_WRAPPER,
+        )
     finally:
+        if status_w_open:
+            os.close(status_w)
+        os.close(status_r)
         shutil.rmtree(run_dir, ignore_errors=True)
 
 
@@ -378,7 +596,7 @@ def _execute_python_fallback(code: str, input_data: dict, timeout: int) -> dict:
     """Fallback: execute Python code in a contained subprocess without nsjail."""
     return _run_contained(
         [PYTHON_PATH, "-I"],
-        _build_python_script(code, input_data),
+        lambda fd: _build_python_script(code, input_data, status_fd=fd),
         ".py",
         timeout,
         FALLBACK_PYTHON_AS_MB,
@@ -390,19 +608,24 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
     if not NODE_PATH:
         # The backend shows users this exact text, which it keeps a copy of
         # (sandbox.EXECUTOR_NO_NODE_MESSAGE, compared in the tests).
-        return {"status": "error", "data": NO_NODE_MESSAGE, "setup_error": True}
+        return ExecutorResult(
+            {"status": "error", "data": NO_NODE_MESSAGE, "setup_error": True},
+            fault_category=FAULT_CATEGORY_SETUP,
+        )
 
-    script = _build_js_script(code, input_data)
     if not NSJAIL_AVAILABLE:
         return _run_contained(
             [NODE_PATH, "--max-old-space-size=64"],
-            script,
+            lambda fd: _build_js_script(code, input_data, status_fd=fd),
             ".js",
             timeout,
             FALLBACK_NODE_AS_MB,
         )
 
+    status_r, status_w = os.pipe()
+    status_w_open = True
     try:
+        script = _build_js_script(code, input_data, status_fd=status_w)
         with _private_run_dir() as run_dir:
             cmd = _nsjail_command(
                 run_dir,
@@ -415,6 +638,8 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
                     "64",
                     "--time_limit",
                     str(timeout),
+                    "--pass_fd",
+                    str(status_w),
                 ],
                 [
                     NODE_PATH,
@@ -423,73 +648,120 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
                 ],
             )
 
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout + 5,
-                cwd="/tmp",
-            )
+            try:
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout + 5,
+                    cwd="/tmp",
+                    pass_fds=(status_w,),
+                )
+            finally:
+                os.close(status_w)
+                status_w_open = False
 
-        stdout = result.stdout.strip()
-        if not stdout:
-            stderr = result.stderr.strip()[:500]
-            return {
-                "status": "error",
-                "data": f"No output. Exit: {result.returncode}. {stderr}",
-            }
-
-        try:
-            return json.loads(stdout)
-        except json.JSONDecodeError:
-            return {"status": "error", "data": f"Invalid JSON: {stdout[:200]}"}
+        status_raw = _read_status_fd(status_r)
+        return _finalize_child_result(
+            result.returncode,
+            result.stdout.strip(),
+            result.stderr.strip()[:500],
+            status_raw,
+            timeout,
+        )
 
     except subprocess.TimeoutExpired:
-        return {"status": "error", "data": f"Timed out ({timeout}s)"}
+        return ExecutorResult(
+            {"status": "error", "data": f"Timed out ({timeout}s)"},
+            fault_category=FAULT_CATEGORY_TIMEOUT,
+        )
     except Exception as e:
-        return {"status": "error", "data": f"Error: {e}"}
+        return ExecutorResult(
+            {"status": "error", "data": f"Error: {e}"},
+            fault_category=FAULT_CATEGORY_WRAPPER,
+        )
+    finally:
+        if status_w_open:
+            os.close(status_w)
+        os.close(status_r)
 
 
-def _build_python_script(code: str, input_data: dict) -> str:
+def _build_python_script(
+    code: str, input_data: dict, status_fd: int | None = None
+) -> str:
     """Build self-contained Python eval script."""
     input_json = json.dumps(input_data, default=str)
     return f"""
-import json, sys, inspect
+import inspect
+import json
+import os
+import sys
+
+def _make_status_reporter(fd):
+    sent = False
+    def report(outcome):
+        nonlocal sent
+        if sent or fd is None:
+            return
+        sent = True
+        try:
+            os.write(fd, json.dumps({{"outcome": outcome}}).encode())
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    return report
 
 def main():
-    input_data = json.loads({repr(input_json)})
+    report_status = _make_status_reporter({status_fd!r})
+    try:
+        input_data = json.loads({repr(input_json)})
+        import typing, math, re, collections, datetime, itertools, functools
+        exec_globals = {{
+            "__builtins__": __builtins__,
+            **vars(typing),
+            "math": math,
+            "re": re,
+            "collections": collections,
+            "datetime": datetime,
+            "itertools": itertools,
+            "functools": functools,
+        }}
+    except Exception as e:
+        report_status("wrapper_error")
+        print(json.dumps({{"status": "error", "data": f"Wrapper error: {{e}}"}}))
+        return
 
-    # User code
-    # Pre-import common modules so user code can reference them
-    import typing, math, re, collections, datetime, itertools, functools
-    exec_globals = {{
-        "__builtins__": __builtins__,
-        **vars(typing),
-        "math": math,
-        "re": re,
-        "collections": collections,
-        "datetime": datetime,
-        "itertools": itertools,
-        "functools": functools,
-    }}
     user_code = {repr(code)}
 
     try:
         exec(user_code, exec_globals)
+    except MemoryError as e:
+        report_status("resource_error")
+        print(json.dumps({{"status": "error", "data": f"Runtime error: {{e}}"}}))
+        return
     except Exception as e:
+        report_status("script_error")
         print(json.dumps({{"status": "error", "data": f"Compilation error: {{e}}"}}))
         return
 
     fn = exec_globals.get("evaluate") or exec_globals.get("main")
     if not callable(fn):
+        report_status("script_error")
         print(json.dumps({{"status": "error", "data": "Must define evaluate() or main()"}}))
         return
 
     try:
-        # Auto-provide standard eval args
         sig = inspect.signature(fn)
         params = list(sig.parameters.keys())
-        std = {{"input": None, "output": None, "expected": None, "context": {{"row": dict(input_data)}}}}
+        std = {{
+            "input": None,
+            "output": None,
+            "expected": None,
+            "context": {{"row": dict(input_data)}},
+        }}
         call_args = {{}}
         for p in params:
             if p == "kwargs" or p.startswith("**"):
@@ -498,59 +770,158 @@ def main():
         for k, v in input_data.items():
             if k not in call_args:
                 call_args[k] = v
-
-        result = fn(**call_args)
-
-        if isinstance(result, dict):
-            if "score" in result:
-                result["result"] = result.pop("score")
-            print(json.dumps({{"status": "success", "data": result}}, default=str))
-        elif isinstance(result, bool):
-            print(json.dumps({{"status": "success", "data": {{"result": float(result), "reason": "bool"}}}}))
-        elif isinstance(result, (int, float)):
-            print(json.dumps({{"status": "success", "data": {{"result": float(min(max(result, 0), 1)), "reason": "numeric"}}}}))
-        elif result is None:
-            print(json.dumps({{"status": "skip", "data": None}}))
-        else:
-            print(json.dumps({{"status": "success", "data": {{"result": float(bool(result)), "reason": str(result)[:200]}}}}))
     except Exception as e:
+        report_status("wrapper_error")
+        print(json.dumps({{"status": "error", "data": f"Preparation error: {{e}}"}}))
+        return
+
+    try:
+        result = fn(**call_args)
+    except MemoryError as e:
+        report_status("resource_error")
         print(json.dumps({{"status": "error", "data": f"Runtime error: {{e}}"}}))
+        return
+    except Exception as e:
+        report_status("script_error")
+        print(json.dumps({{"status": "error", "data": f"Runtime error: {{e}}"}}))
+        return
+
+    try:
+        if isinstance(result, dict):
+            normalized = dict(result)
+            if "score" in normalized:
+                normalized["result"] = normalized.pop("score")
+            envelope = json.dumps({{"status": "success", "data": normalized}}, default=str)
+            report_status("success")
+            print(envelope)
+        elif isinstance(result, bool):
+            envelope = json.dumps(
+                {{"status": "success", "data": {{"result": float(result), "reason": "bool"}}}}
+            )
+            report_status("success")
+            print(envelope)
+        elif isinstance(result, (int, float)):
+            envelope = json.dumps(
+                {{
+                    "status": "success",
+                    "data": {{"result": float(min(max(result, 0), 1)), "reason": "numeric"}},
+                }}
+            )
+            report_status("success")
+            print(envelope)
+        elif result is None:
+            envelope = json.dumps({{"status": "skip", "data": None}})
+            report_status("skip")
+            print(envelope)
+        else:
+            envelope = json.dumps(
+                {{
+                    "status": "success",
+                    "data": {{"result": float(bool(result)), "reason": str(result)[:200]}},
+                }}
+            )
+            report_status("success")
+            print(envelope)
+    except MemoryError as e:
+        report_status("resource_error")
+        print(json.dumps({{"status": "error", "data": f"Runtime error: {{e}}"}}))
+    except Exception as e:
+        report_status("wrapper_error")
+        print(json.dumps({{"status": "error", "data": f"Serialization error: {{e}}"}}))
 
 if __name__ == "__main__":
     main()
 """
 
 
-def _build_js_script(code: str, input_data: dict) -> str:
+def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) -> str:
     """Build JS eval script."""
     input_json = json.dumps(input_data, default=str)
-    escaped = (
-        code.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-    )
+    code_json = json.dumps(code)
+    status_fd_js = "null" if status_fd is None else str(int(status_fd))
 
     return f"""'use strict';
-const inputData = {input_json};
+(() => {{
+    const _fs = require('fs');
+    const _write = process.stdout.write.bind(process.stdout);
+    const _stringify = JSON.stringify;
+    const _statusFd = {status_fd_js};
+    let _statusSent = false;
+    const _reportStatus = (outcome) => {{
+        if (_statusSent || _statusFd === null) return;
+        _statusSent = true;
+        try {{
+            _fs.writeSync(_statusFd, _stringify({{outcome}}));
+        }} catch (e) {{}}
+        try {{
+            _fs.closeSync(_statusFd);
+        }} catch (e) {{}}
+    }};
 
-{code}
-
-try {{
-    let result;
-    if (typeof evaluate === 'function') result = evaluate(inputData);
-    else if (typeof main === 'function') result = main(inputData);
-    else {{ console.log(JSON.stringify({{status: "error", data: "Must define evaluate() or main()"}})); process.exit(0); }}
-
-    if (result !== undefined && result !== null) {{
-        if (typeof result === 'object' && 'score' in result) {{ result.result = result.score; delete result.score; }}
-        console.log(JSON.stringify({{status: "success", data: result}}));
-    }} else {{
-        console.log(JSON.stringify({{status: "skip", data: null}}));
+    let inputData;
+    try {{
+        inputData = JSON.parse({json.dumps(input_json)});
+    }} catch (e) {{
+        _reportStatus("wrapper_error");
+        _write(_stringify({{status: "error", data: "Preparation error: " + (e && e.message ? e.message : String(e))}}) + "\\n");
+        return;
     }}
-}} catch (e) {{
-    console.log(JSON.stringify({{status: "error", data: "Runtime error: " + e.message}}));
-}}
+
+    const _userCode = {code_json};
+    let _runner;
+    try {{
+        _runner = new Function(
+            'inputData',
+            '__marker',
+            _userCode
+                + '\\n;if (typeof evaluate === "function") return {{ [__marker]: true, found: true, value: evaluate(inputData) }};'
+                + '\\nif (typeof main === "function") return {{ [__marker]: true, found: true, value: main(inputData) }};'
+                + '\\nreturn {{ [__marker]: true, found: false }};'
+        );
+    }} catch (e) {{
+        _reportStatus("script_error");
+        _write(_stringify({{status: "error", data: "Compilation error: " + (e && e.message ? e.message : String(e))}}) + "\\n");
+        return;
+    }}
+
+    const _MARKER = Symbol('eval_outcome');
+    let _outcome;
+    try {{
+        _outcome = _runner(inputData, _MARKER);
+    }} catch (e) {{
+        _reportStatus("script_error");
+        _write(_stringify({{status: "error", data: "Runtime error: " + (e && e.message ? e.message : String(e))}}) + "\\n");
+        return;
+    }}
+
+    if (!_outcome || _outcome[_MARKER] !== true || !_outcome.found) {{
+        _reportStatus("script_error");
+        _write(_stringify({{status: "error", data: "Must define evaluate() or main()"}}) + "\\n");
+        return;
+    }}
+
+    try {{
+        const result = _outcome.value;
+        if (result === undefined || result === null) {{
+            const env = _stringify({{status: "skip", data: null}});
+            _reportStatus("skip");
+            _write(env + "\\n");
+            return;
+        }}
+        let normalized = result;
+        if (typeof result === 'object' && !Array.isArray(result) && 'score' in result) {{
+            normalized = Object.assign({{}}, result);
+            normalized.result = normalized.score;
+            delete normalized.score;
+        }}
+        const env = _stringify({{status: "success", data: normalized}});
+        _reportStatus("success");
+        _write(env + "\\n");
+    }} catch (e) {{
+        _reportStatus("wrapper_error");
+        _write(_stringify({{status: "error", data: "Serialization error: " + (e && e.message ? e.message : String(e))}}) + "\\n");
+    }}
+}})();
 """
 
 
@@ -565,12 +936,15 @@ class ExecuteResource:
             if not isinstance(data, dict):
                 raise ValueError("expected a JSON object")
         except (json.JSONDecodeError, Exception) as e:
+            _set_response_header(resp, FAULT_CATEGORY_HEADER, FAULT_CATEGORY_WRAPPER)
             resp.media = {"status": "error", "data": f"Invalid request: {e}"}
             return
 
         code = data.get("code") or ""
-        input_data = data.get("input_data") or {}
-        language = data.get("language", "python")
+        raw_input = data.get("input_data")
+        input_data = {} if raw_input is None else raw_input
+        raw_language = data.get("language", "python")
+        language = raw_language.strip().lower() if isinstance(raw_language, str) else ""
         try:
             timeout = int(data.get("timeout") or DEFAULT_TIMEOUT)
         except (TypeError, ValueError):
@@ -578,25 +952,59 @@ class ExecuteResource:
         timeout = max(1, min(timeout, MAX_TIMEOUT))
 
         if not isinstance(code, str) or not code.strip():
+            _set_response_header(resp, FAULT_CATEGORY_HEADER, FAULT_CATEGORY_WRAPPER)
             resp.media = {"status": "error", "data": "No code provided"}
+            return
+
+        if not isinstance(input_data, dict):
+            _set_response_header(resp, FAULT_CATEGORY_HEADER, FAULT_CATEGORY_WRAPPER)
+            resp.media = {
+                "status": "error",
+                "data": "Invalid request: input_data must be an object",
+            }
+            return
+
+        if language not in _SUPPORTED_LANGUAGES:
+            _set_response_header(resp, FAULT_CATEGORY_HEADER, FAULT_CATEGORY_WRAPPER)
+            resp.media = {
+                "status": "error",
+                "data": f"Unsupported language: {raw_language}",
+            }
             return
 
         start = time.time()
 
+        result: object
         if language == "javascript":
             result = _execute_javascript(code, input_data, timeout)
         elif NSJAIL_AVAILABLE:
             result = _execute_python_nsjail(code, input_data, timeout)
         else:
             result = _execute_python_fallback(code, input_data, timeout)
-        if not isinstance(result, dict):
+
+        if isinstance(result, ExecutorResult):
+            fault_category = result.fault_category
+            payload = dict(result)
+        elif isinstance(result, dict):
+            payload = dict(result)
+            payload.pop("fault_category", None)
+            fault_category = (
+                "" if payload.get("status") == "success" else FAULT_CATEGORY_MALFORMED
+            )
+        else:
             # The run's stdout parsed as JSON, but not as a result object.
-            result = {"status": "error", "data": "Invalid result"}
+            payload = {"status": "error", "data": "Invalid result"}
+            fault_category = FAULT_CATEGORY_MALFORMED
+
+        payload.pop("fault_category", None)
+        if fault_category:
+            _set_response_header(resp, FAULT_CATEGORY_HEADER, fault_category)
+        _set_response_header(resp, FAULT_LANGUAGE_HEADER, language)
 
         elapsed = time.time() - start
-        result["execution_time"] = round(elapsed, 3)
+        payload["execution_time"] = round(elapsed, 3)
 
-        resp.media = result
+        resp.media = payload
 
 
 class HealthResource:
