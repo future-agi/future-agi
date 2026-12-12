@@ -544,13 +544,20 @@ browsers.
 
 On S3 and S3-compatible services, the app creates the bucket on the first
 upload with a policy that lets anyone read an object by its URL, except what
-the app reads only with its own keys: agent code under `agent-fix/`,
-`harness-sources/`, `code-archives/`, `harness-conversations/` and
-`agent-contracts/`, and the harness archives and records under
-`harness-environments/`, `harness-suites/`, `harness-authoring/`,
-`harness-sealed/`, `harness-assembled/`, `harness-bundles/`,
-`harness-releases/` and `harness-diagnostics/`. Those stay private to the
-app's own credentials. Nobody can list or write without the app's keys.
+the app reads only with its own keys or serves through short-lived signed
+links: agent code under `agent-fix/`, `harness-sources/`, `code-archives/`,
+`harness-conversations/` and `agent-contracts/`; Falcon attachments under
+`falcon-ai/`; the harness archives and records under `harness-environments/`,
+`harness-suites/`, `harness-authoring/`, `harness-sealed/`,
+`harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`,
+`harness-releases/` and `harness-diagnostics/`; environment source files and
+design documents under `environment-source-imports/`,
+`environment-source-snapshots/` and `harness-design-documents/`; trial
+screenshots and replay videos under `harness-trial-media/`; and knowledge base
+files under `knowledge-base/`. Those stay private to the app's own
+credentials: models read knowledge base files through short-lived signed
+links, and users download them through the app. Nobody can list or write
+without the app's keys.
 
 With `objectStorage.mode=bundled`, the app also keeps the policy of an
 existing bucket current. Each backend and worker process checks it once, on
@@ -574,6 +581,7 @@ with your bucket's name in place of `futureagi`. If it already has a
     "arn:aws:s3:::futureagi/harness-sources/*",
     "arn:aws:s3:::futureagi/code-archives/*",
     "arn:aws:s3:::futureagi/harness-conversations/*",
+    "arn:aws:s3:::futureagi/falcon-ai/*",
     "arn:aws:s3:::futureagi/agent-contracts/*",
     "arn:aws:s3:::futureagi/harness-environments/*",
     "arn:aws:s3:::futureagi/harness-suites/*",
@@ -581,8 +589,14 @@ with your bucket's name in place of `futureagi`. If it already has a
     "arn:aws:s3:::futureagi/harness-sealed/*",
     "arn:aws:s3:::futureagi/harness-assembled/*",
     "arn:aws:s3:::futureagi/harness-bundles/*",
+    "arn:aws:s3:::futureagi/harness-bundle-uploads/*",
     "arn:aws:s3:::futureagi/harness-releases/*",
-    "arn:aws:s3:::futureagi/harness-diagnostics/*"
+    "arn:aws:s3:::futureagi/harness-diagnostics/*",
+    "arn:aws:s3:::futureagi/environment-source-imports/*",
+    "arn:aws:s3:::futureagi/environment-source-snapshots/*",
+    "arn:aws:s3:::futureagi/harness-design-documents/*",
+    "arn:aws:s3:::futureagi/harness-trial-media/*",
+    "arn:aws:s3:::futureagi/knowledge-base/*"
   ],
   "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
 }
@@ -1928,7 +1942,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `gatewayApi.timeouts.request` | `"300s"` | Route timeout of API requests (Gateway API duration, e.g. `300s`). Empty: the Gateway's default, often 15 s, which cuts long requests. |
 | `gatewayApi.timeouts.websocket` | `"24h"` | Route timeout of the WebSocket paths (`/ws/`). `0s` disables it where the Gateway supports that; some also need a backend or client traffic policy for idle connections (README). |
 | `gatewayApi.gke.healthChecks.enabled` | `false` | GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its configured Pod admin port, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs). |
-| `networkPolicy.enabled` | `false` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. |
+| `networkPolicy.enabled` | `true` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. |
 | `networkPolicy.ingressFrom` | `[]` | Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source. |
 | `serviceAccount.create` | `true` | Create a ServiceAccount for the application pods. |
 | `serviceAccount.name` | `""` | Name. Empty: <fullname> when created, else the namespace default. |

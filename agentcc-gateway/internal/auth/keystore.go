@@ -70,6 +70,12 @@ type APIKey struct {
 	// CreatedAt cannot serve: sync rebuilds keys and stamps its own time.
 	// Guarded by KeyStore.mu.
 	mintedAt time.Time
+
+	// createdExpiresAt is the expiry the admin API set when it created this
+	// key (CreateExpiring); nil for other keys. A key sync that rebuilds the
+	// key keeps it: a list that carries no expiry for the key, or a later
+	// one, never lengthens the key's life past it. Guarded by KeyStore.mu.
+	createdExpiresAt *time.Time
 }
 
 // MCPToolLists returns the allow and deny lists the MCP path applies: the
@@ -527,6 +533,22 @@ func (ks *KeyStore) SetSyncGrace(d time.Duration) {
 
 // Create adds a new key. Returns the APIKey and the raw key value.
 func (ks *KeyStore) Create(name, owner string, models, providers []string, metadata map[string]string, enforcement ...string) (*APIKey, string) {
+	enforcementMode := ""
+	if len(enforcement) > 0 {
+		enforcementMode = enforcement[0]
+	}
+	return ks.create(name, owner, models, providers, metadata, enforcementMode, nil)
+}
+
+// CreateExpiring is Create for a key that authenticates only until expiresAt
+// (nil: no expiry). The key is stored with its expiry already set, so it is
+// never usable without it, and a later key sync keeps that expiry (see
+// APIKey.createdExpiresAt). The caller checks that expiresAt is in the future.
+func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []string, metadata map[string]string, enforcement string, expiresAt *time.Time) (*APIKey, string) {
+	return ks.create(name, owner, models, providers, metadata, enforcement, expiresAt)
+}
+
+func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time) (*APIKey, string) {
 	if ks.controlPlane && !personMetadata(metadata) {
 		return nil, ""
 	}
@@ -536,10 +558,6 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		ownedMetadata[name] = value
 	}
 	metadata = ownedMetadata
-	enforcementMode := ""
-	if len(enforcement) > 0 {
-		enforcementMode = enforcement[0]
-	}
 	rawKey := generateKey()
 	hash := HashKey(rawKey)
 	prefix := keyPrefix(rawKey)
@@ -567,6 +585,11 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		CreatedAt:        now,
 		UpdatedAt:        now,
 		mintedAt:         now, // a sync that misses it inside the grace window keeps it
+	}
+	if expiresAt != nil {
+		expires := *expiresAt
+		key.ExpiresAt = &expires
+		key.createdExpiresAt = &expires
 	}
 
 	key.MetadataEnforcement = metadataEnforcementOrOff(enforcementMode)
@@ -979,8 +1002,10 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // Django may not list it as ACTIVE yet. A revoked key stays revoked when its hash
 // comes back: the control plane never re-activates a key, so a set that still
 // lists it was read before the revoke reached it (Django revokes a key here
-// before it drops the key from the set). A set fetched before the last one
-// applied is older than what the store holds and is ignored. An empty set loads
+// before it drops the key from the set). A key the admin API created with an
+// expiry keeps that expiry when the set lists it with none or a later one. A
+// set fetched before the last one applied is older than what the store holds
+// and is ignored. An empty set loads
 // nothing and keeps the keys in both indexes (it still counts as an applied
 // list); under the 733 latch it drops synced keys without user_id. Returns the
 // number of keys loaded from the incoming set.
@@ -1069,12 +1094,18 @@ func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states .
 	// Revoke ends a key's grace window, so a kept key is never a revoked one.
 	revoked := make(map[string]bool)
 	prevCreatedAt := make(map[string]time.Time)
+	// The expiry the admin API set on a key it created: the reloaded key keeps
+	// it whatever the list says (see APIKey.createdExpiresAt).
+	createdExpiry := make(map[string]time.Time)
 	for hash, key := range ks.byHash {
 		if key.Source != "sync" {
 			continue
 		}
 		if !key.CreatedAt.IsZero() {
 			prevCreatedAt[hash] = key.CreatedAt
+		}
+		if key.createdExpiresAt != nil {
+			createdExpiry[hash] = *key.createdExpiresAt
 		}
 		if !key.mintedAt.IsZero() && !listedHash[hash] && !listedID[key.ID] {
 			age := fetchedAt.Sub(key.mintedAt)
@@ -1121,6 +1152,12 @@ func (ks *KeyStore) syncFromList(keys []SyncedKey, fetchedAt time.Time, states .
 		key := syncedKeyToAPIKey(sk, id)
 		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
 			key.CreatedAt = prevCreatedAt[sk.KeyHash]
+		}
+		if expires, held := createdExpiry[sk.KeyHash]; held {
+			key.createdExpiresAt = &expires
+			if key.ExpiresAt == nil || expires.Before(*key.ExpiresAt) {
+				key.ExpiresAt = &expires
+			}
 		}
 		if revoked[sk.KeyHash] || ks.blockedHashes[sk.KeyHash] {
 			key.Status = "revoked"

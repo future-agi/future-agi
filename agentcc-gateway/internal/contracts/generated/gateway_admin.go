@@ -1250,6 +1250,7 @@ type CreateKeyRequest struct {
 	Models              []string          `json:"models,omitempty"`
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
+	ExpiresAt           *string           `json:"expires_at,omitempty"`
 }
 
 type UpdateKeyRequest struct {
@@ -1278,6 +1279,7 @@ type KeyResponse struct {
 	UpdatedAt        *string           `json:"updated_at,omitempty"`
 	LastUsedAt       *string           `json:"last_used_at,omitempty"`
 	CreditBalance    *float64          `json:"credit_balance,omitempty"`
+	ExpiresAt        *string           `json:"expires_at,omitempty"`
 }
 
 type KeyListResponse struct {

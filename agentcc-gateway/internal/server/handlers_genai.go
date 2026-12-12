@@ -418,11 +418,13 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
 		h.recordAccountPoolOutcome(rc, err)
-		writeGenAIErrorFromError(w, providerFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		writeGenAIErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
 
-	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolOutcome(rc, failure)
 		h.setAgentccHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
@@ -504,7 +506,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
 		h.recordAccountPoolOutcome(rc, err)
-		writeGenAIErrorFromError(w, nativeStreamProviderFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		writeGenAIErrorFromError(w, nativeStreamProviderFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
 
@@ -545,12 +549,15 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		h.recordAccountPoolOutcome(rc, outcomeErr)
 	}
 
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
-	if statusCode >= 400 {
+	// If upstream answered with a status of 300 or above, an error status or a
+	// redirect the provider did not follow, read the body and answer it as the
+	// provider's failure with that status (nativeStreamOpenFailure); no stream
+	// is started. Still finalised: the non-streaming path records a 4xx through
+	// Process, and a streamed one that skipped it would be missing from the log
+	// and the trace.
+	if statusCode >= http.StatusMultipleChoices {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
-		failure := nativeProviderFailure(rc, statusCode, errBody)
+		failure := nativeStreamOpenFailure(rc, statusCode, errBody)
 		if failure != nil {
 			rc.AddError(failure)
 		}
@@ -612,11 +619,14 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// chunk, it would hide that chunk from the client's parser.
-			// The upstream's read error can name the keyed URL it read
-			// from, so the log records it the way every request error is.
-			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, readErr))
+			// The operator log records the read error the way every request
+			// error is recorded, with its credentials removed. The chunk the
+			// client gets names the kind of failure only: a read error's own
+			// text names the connection's addresses.
+			relayErr := relayStreamReadError(readErr, "genai stream")
+			slog.Warn("error reading genai stream", "request_id", rc.RequestID, "error", rc.LoggedError(operatorReadError(readErr)))
 			nativeReason = capbudget.NativeProviderDisconnected
-			fail(readErr)
+			fail(relayErr)
 			return
 		}
 		if len(ev.Raw) > 0 {
@@ -738,7 +748,10 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 
 // handleGenAINativeOnly serves countTokens and embedContent. They have no
 // canonical form, but still go through the pipeline: without it the key is
-// never authenticated, and the call is neither rate-limited nor logged.
+// never authenticated, and the call is neither rate-limited nor logged. An
+// error status gets the provider's failure for it (withheldNativeFailure),
+// with the fixed message in place of an error body that quotes a credential;
+// so does any other status outside 2xx whose body quotes one.
 func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, call func(context.Context) ([]byte, int, error)) {
 	op := "genai.embed_content"
 	reason := "embeddings return numeric vectors, not text output"
@@ -762,10 +775,12 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 		return callErr
 	}); err != nil {
 		h.recordAccountPoolOutcome(rc, err)
-		writeGenAIErrorFromError(w, providerFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		writeGenAIErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
-	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolOutcome(rc, failure)
 		h.setAgentccHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)

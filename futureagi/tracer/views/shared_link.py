@@ -740,7 +740,14 @@ def _resolve_shared_error_issue(link):
         return None
     cluster_id, project_ids, _ = scope
 
-    detail = feed_service.get_feed_detail(cluster_id, project_ids)
+    # The issue's traces are served under their recording gate in the link's
+    # organization, whoever opens the link, and with no URL at all where it
+    # is unknown; its RCA is always served with no URL at all. Where the gate
+    # reaches no verdict, nothing it gates is served: the link answers as for
+    # any read it cannot complete, and a tab is left empty.
+    detail = feed_service.get_feed_detail(
+        cluster_id, project_ids, organization=link.organization
+    )
     if detail is None:
         return None
 
@@ -763,6 +770,7 @@ def _resolve_shared_error_issue(link):
             OverviewResponseSerializer,
             feed_service.get_overview_tab,
             rep_limit=20,
+            organization=link.organization,
         ),
         "traces": _tab(
             "traces",
@@ -771,6 +779,7 @@ def _resolve_shared_error_issue(link):
             # Same page size the issue page's Traces tab asks for.
             limit=200,
             offset=0,
+            organization=link.organization,
         ),
         "trends": _tab(
             "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14

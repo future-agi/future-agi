@@ -310,6 +310,11 @@ def test_default_workspace_run_uses_organization_wide_agent(
     RunTest.no_workspace_objects.filter(id=scope.run_test.id).update(
         workspace=workspace
     )
+    # The run test's attached scenario moves with it: a run loads only
+    # scenarios inside its run test's workspace scope.
+    Scenarios.no_workspace_objects.filter(id=scope.scenario.id).update(
+        workspace=workspace
+    )
     agent = _organization_wide_agent(scope)
 
     response = _execute(scope, simulator_id=str(agent.id))

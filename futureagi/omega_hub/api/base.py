@@ -38,10 +38,10 @@ except ImportError:
             return None
         raise HubError("OMEGA_HUB_NOT_FOUND", 404)
 
-    def check_checker_request(request, view=None):
+    def check_checker_request(view, request=None) -> None:
         return _fail_closed_without_rollout()
 
-    def check_hub_request(request, view=None):
+    def check_hub_request(request, view) -> None:
         return _fail_closed_without_rollout()
 
 
@@ -112,7 +112,7 @@ class CheckerView(APIView):
         # it counts while the Hub is paused too, because the checker is still there.
         checker_presence.record_seen(self.checker_id(request))
         # A paused Hub drains its checks (READINESS 3.13).
-        check_checker_request(request, self)
+        check_checker_request(self, request)
 
     def checker_id(self, request) -> str:
         return (request.headers.get("X-Omega-Hub-Checker-Id") or "checker")[:120]
