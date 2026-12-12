@@ -7,12 +7,15 @@ network I/O or model weight downloads).
 
 import asyncio
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
 import numpy as np
 import pytest
 from app.servable_models.base import ModelServing
+from app.utils import load_model, request_params
 from app.utils.request_params import RequestParamsError
 from app.v1 import endpoints
 from fastapi import FastAPI
@@ -127,6 +130,135 @@ def test_slow_download_in_preprocess_does_not_stall_concurrent_requests(monkeypa
             assert slow_resp.json()["embeddings"] == [[0.4, 0.6]]
             assert worker_threads == [worker_threads[0]]
             assert worker_threads[0] != loop_thread
+
+    asyncio.run(scenario())
+
+
+def test_distinct_cold_loads_share_the_last_request_slot(monkeypatch):
+    loader = endpoints.ModelLoader
+    monkeypatch.setattr(loader, "_models", {"embedding": object()})
+    monkeypatch.setattr(loader, "_model_last_used", {})
+    monkeypatch.setattr(loader, "_loading_locks", {})
+    constructing = threading.Event()
+    second_decided = threading.Event()
+
+    def construct(*, model):
+        if model == "first":
+            constructing.set()
+            assert second_decided.wait(10)
+        elif model == "second":
+            second_decided.set()
+        return object()
+
+    constructors = load_model.MODEL_NAME_TO_CLASS_MAPPING
+    monkeypatch.setitem(constructors, "huggingface", construct)
+    cap = request_params.MAX_REQUEST_INSTANCES
+    for i in range(cap - 1):
+        loader.get_model("huggingface", model=f"prior-{i}")
+
+    # Keep the first constructor paused until the second either contends
+    # for its lock or reaches its own constructor after checking capacity.
+    get_lock = loader._get_or_create_lock
+
+    @contextmanager
+    def observe_lock(key):
+        lock = get_lock(key)
+        if not lock.acquire(blocking=False):
+            second_decided.set()
+            lock.acquire()
+        try:
+            yield
+        finally:
+            lock.release()
+
+    monkeypatch.setattr(loader, "_get_or_create_lock", staticmethod(observe_lock))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(loader.get_model, "huggingface", model="first")
+        assert constructing.wait(10)
+        second = pool.submit(loader.get_model, "huggingface", model="second")
+        assert first.result(timeout=10) is not second.result(timeout=10)
+
+    loaded = loader.get_loaded_models()
+    assert "embedding" in loaded
+    assert sum(map(request_params.is_request_instance, loaded)) == cap
+    assert set(loader._model_last_used) == set(loaded) - {"embedding"}
+
+
+def test_status_takes_one_snapshot_during_publication(monkeypatch):
+    class PublishingKey(str):
+        def startswith(self, *args, **kwargs):
+            # Simulate publication exactly while status inspects the first key.
+            models["text_embedding"] = object()
+            return super().startswith(*args, **kwargs)
+
+    models: dict[str, object] = {PublishingKey("huggingface#abc"): object()}
+    monkeypatch.setattr(endpoints.ModelLoader, "_models", models)
+    status = endpoints.ModelLoader.get_model_status()
+    assert status["huggingface"]
+    assert not status["text_embedding"]
+    assert endpoints.ModelLoader.get_model_status()["text_embedding"]
+
+
+def test_cancelled_caller_does_not_free_an_active_inference_slot(monkeypatch):
+    names = ("huggingface", "text_embedding")
+    entered = {name: threading.Event() for name in names}
+    release = threading.Event()
+    loaded = []
+
+    def get_model(model_name, **kwargs):
+        loaded.append(model_name)
+
+        def forward(data):
+            if model_name in entered:
+                entered[model_name].set()
+                assert release.wait(10)
+            return [0.25]
+
+        return _StubModel(on_forward=forward)
+
+    monkeypatch.setattr(endpoints.ModelLoader, "get_model", get_model)
+
+    async def scenario():
+        submitted = []
+        queued = asyncio.Event()
+        submit = endpoints._infer_pool.submit
+
+        def observe_submit(*args, **kwargs):
+            job = submit(*args, **kwargs)
+            submitted.append(job)
+            if len(submitted) == 3:
+                queued.set()
+            return job
+
+        monkeypatch.setattr(endpoints._infer_pool, "submit", observe_submit)
+
+        def request(name):
+            payload: dict[str, Any] = {"text": "hello"}
+            if name == "huggingface":
+                payload["model_params"] = {"model": "example"}
+            url = f"/model/v1/infer/{name}"
+            return asyncio.create_task(cli.post(url, json=payload))
+
+        async with _make_client(_make_app()) as cli:
+            first, second = (request(name) for name in names)
+            try:
+                for event in entered.values():
+                    assert await _wait_for_event(event, timeout=5)
+                first.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+                guard = endpoints.ModelLoader.request_instance_lock
+                if guard.acquire(blocking=False):
+                    guard.release()
+                    pytest.fail("active request instance became evictable")
+                third = request("embedding")
+                await asyncio.wait_for(queued.wait(), timeout=5)
+                assert not submitted[2].running() and not submitted[2].done()
+                assert "embedding" not in loaded
+                assert (await cli.get("/model/v1/health")).status_code == 200
+            finally:
+                release.set()
+            assert (await second).status_code == (await third).status_code == 200
 
     asyncio.run(scenario())
 

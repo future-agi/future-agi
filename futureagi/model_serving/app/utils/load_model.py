@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import threading
 import time
 
@@ -16,6 +18,7 @@ class ModelLoader:
 
     _models: dict[str, object] = {}
     _loading_locks: dict[str, threading.Lock] = {}
+    request_instance_lock = threading.RLock()
     _global_lock = threading.Lock()
     _model_last_used: dict[str, float] = {}  # Track when each model was last used
     _cleanup_interval = 30 * 60  # 30 minutes in seconds
@@ -23,8 +26,11 @@ class ModelLoader:
     _stop_cleanup = threading.Event()
 
     @classmethod
-    def _get_or_create_lock(cls, model_name: str) -> threading.Lock:
-        """Get or create a lock for a specific model."""
+    def _get_or_create_lock(cls, model_name: str) -> threading.Lock | threading.RLock:
+        # Request keys share a single eviction budget. Use the same lock for
+        # lookup, eviction, construction and publication, even across keys.
+        if request_params.is_request_instance(model_name):
+            return cls.request_instance_lock
         if model_name not in cls._loading_locks:
             with cls._global_lock:
                 if model_name not in cls._loading_locks:
@@ -37,13 +43,15 @@ class ModelLoader:
         current_time = time.time()
         models_to_remove = []
 
-        for model_key, last_used in cls._model_last_used.items():
+        for model_key, last_used in list(cls._model_last_used.items()):
             if current_time - last_used > cls._cleanup_interval:
                 models_to_remove.append(model_key)
 
         for model_key in models_to_remove:
             with cls._get_or_create_lock(model_key):
-                if model_key in cls._models:
+                # The instance may have been reused while we waited for its lock.
+                last_used = cls._model_last_used.get(model_key, current_time)
+                if current_time - last_used > cls._cleanup_interval:
                     del cls._models[model_key]
                     del cls._model_last_used[model_key]
                     logger.info(f"Auto-removed idle model: {model_key}")
@@ -72,7 +80,9 @@ class ModelLoader:
     def _make_room_for_request_instance(cls):
         """Unload the least recently used instances built from request
         arguments until one more fits under the cap."""
-        last_used = {key: cls._model_last_used.get(key, 0.0) for key in cls._models}
+        last_used = {
+            key: cls._model_last_used.get(key, 0.0) for key in list(cls._models)
+        }
         for key in request_params.keys_to_unload(last_used):
             cls._models.pop(key, None)
             cls._model_last_used.pop(key, None)
@@ -116,20 +126,12 @@ class ModelLoader:
         request_params.check_request_params(model_name, kwargs)
         instance_key = request_params.instance_key(model_name, kwargs)
 
-        # Return cached model if already loaded
-        if instance_key in cls._models:
-            logger.debug(f"Returning cached model: {instance_key}")
-            cls._update_model_usage(instance_key)  # Update usage timestamp
-            return cls._models[instance_key]
-
-        # Load model with thread safety
-        model_lock = cls._get_or_create_lock(instance_key)
-        with model_lock:
-            # Double-check after acquiring lock
-            if instance_key in cls._models:
-                logger.debug(f"Returning cached model (double-check): {instance_key}")
-                cls._update_model_usage(instance_key)  # Update usage timestamp
-                return cls._models[instance_key]
+        with cls._get_or_create_lock(instance_key):
+            cached = cls._models.get(instance_key)
+            if cached is not None:
+                logger.debug(f"Returning cached model: {instance_key}")
+                cls._update_model_usage(instance_key)
+                return cached
 
             try:
                 logger.info(f"Loading model: {model_name} with key: {instance_key}")
@@ -173,7 +175,8 @@ class ModelLoader:
         """
         # Note: This simple implementation unloads all instances of a model type.
         # A more advanced implementation might handle specific instances.
-        keys_to_unload = [key for key in cls._models if key.startswith(model_name)]
+        keys = list(cls._models)
+        keys_to_unload = [key for key in keys if key.startswith(model_name)]
         if not keys_to_unload:
             return False
 
@@ -204,12 +207,15 @@ class ModelLoader:
         Checks if any instance of each model type is loaded, accounting for
         instance keys that include parameters (e.g., 'text_embedding_model=foo').
         """
+        # Health probes must not wait on a cold load or iterate a changing dict.
+        loaded_keys = tuple(cls._models)
         status = {}
         for model in SUPPORTED_MODELS:
             # Check if any loaded model key starts with this model name
             # This handles both exact matches and parameterized instances
             is_loaded = any(
-                key == model or key.startswith(f"{model}_") for key in cls._models
+                key == model or key.startswith((f"{model}_", f"{model}#"))
+                for key in loaded_keys
             )
             status[model] = is_loaded
         return status
@@ -220,7 +226,7 @@ class ModelLoader:
         current_time = time.time()
         usage_info = {}
 
-        for model_key, last_used in cls._model_last_used.items():
+        for model_key, last_used in list(cls._model_last_used.items()):
             idle_time = current_time - last_used
             usage_info[model_key] = {
                 "loaded": model_key in cls._models,

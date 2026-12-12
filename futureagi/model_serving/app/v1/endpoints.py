@@ -1,6 +1,10 @@
 import asyncio
 import os
+import threading
 import traceback
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from contextvars import copy_context
 from typing import Any
 
 import structlog
@@ -23,6 +27,17 @@ router = APIRouter(prefix="/v1")
 # Cap concurrent audio inferences to bound per-pod memory.
 _AUDIO_INFER_CONCURRENCY = int(os.getenv("AUDIO_INFER_CONCURRENCY", "10"))
 _audio_infer_sem = asyncio.Semaphore(_AUDIO_INFER_CONCURRENCY)
+
+# Bound the entire load-to-result lifetime per worker. Queued requests don't
+# hold model references and cancelling a caller can't free a running slot.
+_infer_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="model-infer")
+
+# Serialize shared encoders that can reconfigure tokenizer or device state.
+# Audio uses request-local tensors in torch.inference_mode(). Media downloads
+# can overlap independently of these locks.
+_encoder_locks = {
+    name: threading.Lock() for name in SUPPORTED_MODELS if name != "audio_embedding"
+}
 
 
 @router.get("/models")
@@ -85,13 +100,14 @@ def _load_model(model_name: str, model_params: dict[str, Any]) -> Any:
     return model
 
 
-def _run_model_pipeline(model: ModelServing, input_data: Any) -> Any:
+def _run_model_pipeline(model_name: str, model: ModelServing, input_data: Any) -> Any:
     """Run synchronous download/preprocess, inference, and postprocess off-loop."""
     logger.debug("Preprocessing input data")
     preprocessed_data = model.preprocess(input_data)
 
     logger.debug("Performing model inference")
-    model_output = model.forward(preprocessed_data)
+    with _encoder_locks.get(model_name, nullcontext()):
+        model_output = model.forward(preprocessed_data)
 
     logger.debug("Postprocessing model output")
     final_output = model.postprocess(model_output)
@@ -117,6 +133,20 @@ async def infer(model_name: str, data: InferModelRequest) -> dict[str, Any]:
     Raises:
         HTTPException: If the model is not found or if inference fails.
     """
+    return await asyncio.get_running_loop().run_in_executor(
+        _infer_pool, copy_context().run, _infer_sync, model_name, data
+    )
+
+
+def _infer_sync(model_name: str, data: InferModelRequest) -> dict[str, Any]:
+    # Keep a parameterized instance in the cache budget while in use. A second
+    # cold load must not evict it and allocate its replacement during forward.
+    guard = ModelLoader.request_instance_lock if data.model_params else nullcontext()
+    with guard:
+        return _infer_once(model_name, data)
+
+
+def _infer_once(model_name: str, data: InferModelRequest) -> dict[str, Any]:
     try:
         logger.info(f"Starting inference with model: {model_name}")
 
@@ -132,9 +162,7 @@ async def infer(model_name: str, data: InferModelRequest) -> dict[str, Any]:
         try:
             # ✅ IMPROVED: Pass model_params to the model loader
             model_params = data.model_params or {}
-            model: ModelServing = await asyncio.to_thread(
-                _load_model, model_name, model_params
-            )
+            model: ModelServing = _load_model(model_name, model_params)
         except RequestParamsError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
         except ValueError as e:
@@ -181,7 +209,7 @@ async def infer(model_name: str, data: InferModelRequest) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="No input data provided")
 
         # ✅ IMPROVED: Process data through the proper pipeline off the event loop
-        final_output = await asyncio.to_thread(_run_model_pipeline, model, input_data)
+        final_output = _run_model_pipeline(model_name, model, input_data)
 
         logger.info("Model inference completed successfully")
 
