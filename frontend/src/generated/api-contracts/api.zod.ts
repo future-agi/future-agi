@@ -59401,6 +59401,19 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
     .union([zod.string().datetime({ offset: true }), zod.null()])
     .optional(),
   environments_count: zod.number().optional(),
+  reading_environment: zod
+    .union([
+      zod
+        .object({
+          id: zod.string().min(1).optional(),
+          name: zod.string().min(1).optional(),
+        })
+        .describe(
+          "The environment still reading this version; nothing is built from it until the read finishes.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
   source: zod
     .union([
       zod.object({
@@ -59736,6 +59749,19 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
         .union([zod.string().datetime({ offset: true }), zod.null()])
         .optional(),
       environments_count: zod.number().optional(),
+      reading_environment: zod
+        .union([
+          zod
+            .object({
+              id: zod.string().min(1).optional(),
+              name: zod.string().min(1).optional(),
+            })
+            .describe(
+              "The environment still reading this version; nothing is built from it until the read finishes.",
+            ),
+          zod.null(),
+        ])
+        .optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
     })
@@ -59981,6 +60007,19 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
     .union([zod.string().datetime({ offset: true }), zod.null()])
     .optional(),
   environments_count: zod.number().optional(),
+  reading_environment: zod
+    .union([
+      zod
+        .object({
+          id: zod.string().min(1).optional(),
+          name: zod.string().min(1).optional(),
+        })
+        .describe(
+          "The environment still reading this version; nothing is built from it until the read finishes.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   participants: zod
@@ -60181,6 +60220,19 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
           .union([zod.string().datetime({ offset: true }), zod.null()])
           .optional(),
         environments_count: zod.number().optional(),
+        reading_environment: zod
+          .union([
+            zod
+              .object({
+                id: zod.string().min(1).optional(),
+                name: zod.string().min(1).optional(),
+              })
+              .describe(
+                "The environment still reading this version; nothing is built from it until the read finishes.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
         created_at: zod.string().datetime({ offset: true }).optional(),
         updated_at: zod.string().datetime({ offset: true }).optional(),
       })
@@ -61289,6 +61341,19 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
           .union([zod.string().datetime({ offset: true }), zod.null()])
           .optional(),
         environments_count: zod.number().optional(),
+        reading_environment: zod
+          .union([
+            zod
+              .object({
+                id: zod.string().min(1).optional(),
+                name: zod.string().min(1).optional(),
+              })
+              .describe(
+                "The environment still reading this version; nothing is built from it until the read finishes.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
         created_at: zod.string().datetime({ offset: true }).optional(),
         updated_at: zod.string().datetime({ offset: true }).optional(),
       })
@@ -61468,6 +61533,19 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
           .union([zod.string().datetime({ offset: true }), zod.null()])
           .optional(),
         environments_count: zod.number().optional(),
+        reading_environment: zod
+          .union([
+            zod
+              .object({
+                id: zod.string().min(1).optional(),
+                name: zod.string().min(1).optional(),
+              })
+              .describe(
+                "The environment still reading this version; nothing is built from it until the read finishes.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
         created_at: zod.string().datetime({ offset: true }).optional(),
         updated_at: zod.string().datetime({ offset: true }).optional(),
       })
@@ -99896,6 +99974,12 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         ),
     })
     .optional(),
+  hold_until_checked: zod
+    .boolean()
+    .optional()
+    .describe(
+      "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+    ),
   schema_version: zod
     .enum(["futureagi.harness-job.v1"])
     .default(simulateApiHarnessJobsCreateBodySchemaVersionDefault),

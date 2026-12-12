@@ -4212,7 +4212,8 @@ def delete_environment(
     job: HostedHarnessJob, *, reason: str = DELETE_CANCEL_REASON
 ) -> None:
     """Hide an environment and request cleanup for every live hosted sandbox. One still
-    waiting for its design to be approved never started, so it is closed in place."""
+    waiting for its design to be approved, or held for its version's check, never
+    started, so it is closed in place."""
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
     jobs_to_cancel = []
@@ -4312,8 +4313,11 @@ def _close_build_source_review(job: HostedHarnessJob) -> None:
 
 def _never_started(job: HostedHarnessJob) -> bool:
     from simulate.services.harness_design_review import design_review_pending
+    from simulate.services.harness_held_builds import is_held
 
-    return job.state == HostedHarnessJob.State.RECEIVED and design_review_pending(job)
+    return job.state == HostedHarnessJob.State.RECEIVED and (
+        design_review_pending(job) or is_held(job)
+    )
 
 
 def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
@@ -4321,10 +4325,13 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
         clear_build_checkpoint_on_commit,
     )
     from simulate.services.harness_design_review import close_open_review
+    from simulate.services.harness_held_builds import is_held, unheld_payload
 
     validate_cancellation_reason(reason)
     if close_open_review(job):
         _close_build_source_review(job)
+    if is_held(job):
+        job.payload = unheld_payload(job)
     clear_build_checkpoint_on_commit(job)
     now = timezone.now()
     job.state = HostedHarnessJob.State.CANCELED
@@ -4432,10 +4439,31 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
         }:
             return locked
         from simulate.services.harness_design_review import close_open_review
+        from simulate.services.harness_held_builds import is_held
 
         closed_review = close_open_review(locked)
         if closed_review:
             _close_build_source_review(locked)
+        if is_held(locked):
+            # A held build has no sandbox or workflow to stop: it ends here.
+            now = timezone.now()
+            locked.cancel_requested_at = now
+            locked.cancel_reason = reason
+            locked.state = HostedHarnessJob.State.CANCELED
+            locked.current_stage = HostedHarnessJob.State.CANCELED
+            locked.terminal_at = now
+            locked.save(
+                update_fields=[
+                    "cancel_requested_at",
+                    "cancel_reason",
+                    "state",
+                    "current_stage",
+                    "terminal_at",
+                    "updated_at",
+                    *(["payload"] if closed_review else []),
+                ]
+            )
+            return locked
         cleared_parked = False
         if locked.state == HostedHarnessJob.State.PARKED:
             from simulate.models import HostedHarnessConversation
