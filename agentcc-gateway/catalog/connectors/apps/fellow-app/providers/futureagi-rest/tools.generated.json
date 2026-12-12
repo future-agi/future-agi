@@ -1,0 +1,651 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.fellow.app",
+    "sha256": "040f853292ce888d9c3f4777f20bc63b55fb0c86df415966913d04af4039a929"
+  },
+  "tools": [
+    {
+      "name": "list_fellow_notes",
+      "title": "List Fellow fellow notes",
+      "description": "Retrieve a paginated list of fellow notes from Fellow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fellow notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fellow_note",
+      "title": "Get Fellow fellow note",
+      "description": "Fetch full details for one Fellow fellow note by fellow_note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/notes/{fellow_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fellow_note_id": {
+            "type": "string",
+            "description": "Fellow fellow note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "fellow_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fellow_note",
+      "title": "Create Fellow fellow note",
+      "description": "Create a new fellow note record in Fellow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Meeting note title"
+          },
+          "event_guid": {
+            "type": "string",
+            "description": "Linked calendar event ID"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Agenda markdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fellow_note",
+      "title": "Update Fellow fellow note",
+      "description": "Update fields on an existing Fellow fellow note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/notes/{fellow_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fellow_note_id": {
+            "type": "string",
+            "description": "Fellow fellow note identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Meeting note title"
+          },
+          "event_guid": {
+            "type": "string",
+            "description": "Linked calendar event ID"
+          },
+          "markdown": {
+            "type": "string",
+            "description": "Agenda markdown"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "fellow_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fellow_note",
+      "title": "Delete Fellow fellow note",
+      "description": "Permanently delete a fellow note from Fellow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/notes/{fellow_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fellow_note_id": {
+            "type": "string",
+            "description": "Fellow fellow note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "fellow_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_action_items",
+      "title": "List Fellow action items",
+      "description": "Retrieve a paginated list of action items from Fellow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/action_items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum action items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_action_item",
+      "title": "Get Fellow action item",
+      "description": "Fetch full details for one Fellow action item by action_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/action_items/{action_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_item_id": {
+            "type": "string",
+            "description": "Fellow action item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "action_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_action_item",
+      "title": "Create Fellow action item",
+      "description": "Create a new action item record in Fellow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/action_items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Action item text"
+          },
+          "assignee_email": {
+            "type": "string",
+            "description": "Owner email"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_action_item",
+      "title": "Update Fellow action item",
+      "description": "Update fields on an existing Fellow action item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/action_items/{action_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_item_id": {
+            "type": "string",
+            "description": "Fellow action item identifier"
+          },
+          "text": {
+            "type": "string",
+            "description": "Action item text"
+          },
+          "assignee_email": {
+            "type": "string",
+            "description": "Owner email"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "action_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_action_item",
+      "title": "Delete Fellow action item",
+      "description": "Permanently delete a action item from Fellow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/action_items/{action_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_item_id": {
+            "type": "string",
+            "description": "Fellow action item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "action_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fellow_recordings",
+      "title": "List Fellow fellow recordings",
+      "description": "Retrieve a paginated list of fellow recordings from Fellow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/recordings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Meeting note ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fellow recordings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fellow_recording",
+      "title": "Get Fellow fellow recording",
+      "description": "Fetch full details for one Fellow fellow recording by fellow_recording_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/recordings/{fellow_recording_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Meeting note ID"
+          },
+          "fellow_recording_id": {
+            "type": "string",
+            "description": "Fellow fellow recording identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "fellow_recording_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fellow_recordings",
+      "title": "Search Fellow fellow recordings",
+      "description": "Search and filter Fellow fellow recordings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/recordings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Meeting note ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fellow recordings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fellow_streams",
+      "title": "List Fellow fellow streams",
+      "description": "Retrieve a paginated list of fellow streams from Fellow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fellow streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fellow_stream",
+      "title": "Get Fellow fellow stream",
+      "description": "Fetch full details for one Fellow fellow stream by fellow_stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/streams/{fellow_stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fellow_stream_id": {
+            "type": "string",
+            "description": "Fellow fellow stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "fellow_stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fellow_stream",
+      "title": "Create Fellow fellow stream",
+      "description": "Create a new fellow stream record in Fellow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Team note stream name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_action_item",
+      "title": "Complete Fellow action item",
+      "description": "Mark an assigned meeting follow-up action item as completed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/action_items/{action_item_id}/complete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_item_id": {
+            "type": "string",
+            "description": "Action item ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "action_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_meeting_recap",
+      "title": "Fetch Fellow AI meeting recap",
+      "description": "Retrieve structured AI summary, decisions, and transcript excerpts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/notes/{note_id}/recap"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Note ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fellow.app",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

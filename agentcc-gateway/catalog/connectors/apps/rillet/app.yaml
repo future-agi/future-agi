@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rillet"
+version: "1.0.0"
+name: "Rillet"
+description: "SaaS general ledger ERP integrating CRM and billing for real-time revrec and ARR."
+vendor:
+  name: "Rillet"
+  domains:
+    - "rillet.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "saas"
+tags:
+  - "rillet"
+  - "saas-erp"
+  - "revrec"
+  - "arr-metrics"
+docsUrl: "https://docs.rillet.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rillet.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

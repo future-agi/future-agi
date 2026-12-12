@@ -162,7 +162,7 @@ Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
 `create_user` and `omega_rollout` instead (no direct SQL needed):
 
 ```bash
-# 1. Create an active superuser approver and a staff operator account:
+# 1. Create an active superuser approver and a rollout operator account:
 printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
   --email approver@example.com --name "Approver" --superuser
 printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
@@ -177,6 +177,8 @@ docker compose exec -T app python manage.py omega_rollout status
 docker compose exec -T app python manage.py omega_rollout allow all \
   --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
 ```
+
+> **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
 
 ### Reset a password
 
@@ -287,6 +289,23 @@ under emulation (Rosetta 2 on Docker Desktop 4.16+; `qemu-user-static` on
 Linux). That works, but it is slower and the first boot can take 20+ minutes.
 `bin/install` warns when this happens. `./bin/install --from-source` always
 builds native images.
+
+### Hosted Simulate / RL environments
+
+Running, customizing, or designing hosted Simulate RL environments requires a
+sandbox-reachable public `https://` callback URL so isolated sandboxes can report
+results back to the platform:
+
+- Set `HARNESS_PUBLIC_BASE_URL=https://api.your-domain.example` in `.env` (or, on
+  self-hosted installs without `CLOUD_DEPLOYMENT`, configure a public `https://`
+  `FI_API_PUBLIC_URL` or `BASE_URL`, which Simulate automatically uses as a
+  trusted fallback).
+- For local development without a public hostname, point
+  `HARNESS_PUBLIC_BASE_URL` at an HTTPS tunnel forwarding to the backend API.
+- While no public `https://` callback URL is configured, environment run-plan
+  preflight checks report the environment as not runnable (`public_base_url_missing`
+  or `public_base_url_invalid`) and launch endpoints return HTTP `400` with
+  configuration guidance instead of failing at runtime.
 
 ### Download size
 

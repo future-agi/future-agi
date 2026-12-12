@@ -104,7 +104,7 @@ const WorkspaceSuccess = ({ workspaceData, onClose }) => {
             borderRadius: "4px",
           }}
         >
-          Workspace Name: {workspaceData?.workspace?.name}
+          Workspace name: {workspaceData?.workspace?.name}
         </Typography>
 
         <ShowComponent condition={addedUsers.length > 0}>
@@ -132,7 +132,7 @@ const WorkspaceSuccess = ({ workspaceData, onClose }) => {
             color="primary"
             onClick={() => {
               if (!workspaceData?.workspace?.id) {
-                enqueueSnackbar("something went wrong, please try again", {
+                enqueueSnackbar("Something went wrong. Try again.", {
                   variant: "error",
                 });
                 return;

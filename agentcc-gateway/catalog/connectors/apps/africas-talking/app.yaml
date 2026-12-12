@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "africas-talking"
+version: "1.0.0"
+name: "Africa's Talking"
+description: "Pan-African telecom API for programmable SMS, Voice, USSD interactive sessions, and Airtime."
+vendor:
+  name: "Africa's Talking"
+  domains:
+    - "africastalking.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cpaas"
+  - "telecom"
+  - "emerging-markets"
+tags:
+  - "africa-telecom"
+  - "sms"
+  - "ussd"
+  - "voice"
+docsUrl: "https://developers.africastalking.com/docs/sms/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.africastalking.com/docs/sms/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "twenty-crm"
+version: "1.0.0"
+name: "Twenty"
+description: "Open-source modern CRM with extensible custom objects, companies, and opportunities."
+vendor:
+  name: "Twenty"
+  domains:
+    - "twenty.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "open-source"
+  - "sales"
+tags:
+  - "crm"
+  - "open-source"
+  - "objects"
+  - "pipelines"
+docsUrl: "https://twenty.com/developers/section/rest-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://twenty.com/developers/section/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

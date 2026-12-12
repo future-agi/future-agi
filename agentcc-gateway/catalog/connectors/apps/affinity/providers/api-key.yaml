@@ -1,0 +1,46 @@
+# Affinity's hosted MCP server. The vendor's docs say it accepts an Affinity API
+# key as "Authorization: Bearer <key>". MCP access needs a Scale, Advanced or
+# Enterprise plan. The docs do not name the transport, so era stays auto.
+schema: "connector-manifest/v1#provider"
+app: affinity
+id: api-key
+version: 1.0.1
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.affinity.co/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "An Affinity API key from Settings, Manage Apps. Needs an Affinity Scale, Advanced or Enterprise plan."
+      helpUrl: https://developer.affinity.co/pages/mcp/authentication
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  source: https://www.affinity.co/pricing
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.affinity.co/pages/mcp/other-clients
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://developer.affinity.co/pages/mcp/introduction
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developer.affinity.co/pages/mcp/authentication
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://developer.affinity.co/pages/mcp/other-clients
+    fetchedAt: 2026-11-19

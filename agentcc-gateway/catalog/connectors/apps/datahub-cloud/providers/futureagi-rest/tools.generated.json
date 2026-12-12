@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://datahubproject.io/docs",
+    "sha256": "94d73960ae67d170b59979584b65957390196f580cbb94f856a90751c03eccf6"
+  },
+  "tools": [
+    {
+      "name": "list_dataset_urns",
+      "title": "List DataHub Cloud dataset urns",
+      "description": "Retrieve a paginated list of dataset urns from DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openapi/v3/entities/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dataset urns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dataset_urn",
+      "title": "Get DataHub Cloud dataset urn",
+      "description": "Fetch full details for one DataHub Cloud dataset urn by dataset_urn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openapi/v3/entities/datasets/{dataset_urn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_urn_id": {
+            "type": "string",
+            "description": "DataHub Cloud dataset urn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "dataset_urn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dataset_urn",
+      "title": "Create DataHub Cloud dataset urn",
+      "description": "Create a new dataset urn record in DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openapi/v3/entities/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "urn": {
+            "type": "string",
+            "description": "DataHub dataset URN"
+          },
+          "platform": {
+            "type": "string",
+            "description": "Data platform name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Dataset documentation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "urn",
+          "platform"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dataset_urn",
+      "title": "Update DataHub Cloud dataset urn",
+      "description": "Update fields on an existing DataHub Cloud dataset urn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/openapi/v3/entities/datasets/{dataset_urn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_urn_id": {
+            "type": "string",
+            "description": "DataHub Cloud dataset urn identifier"
+          },
+          "urn": {
+            "type": "string",
+            "description": "DataHub dataset URN"
+          },
+          "platform": {
+            "type": "string",
+            "description": "Data platform name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Dataset documentation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "dataset_urn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dataset_urn",
+      "title": "Delete DataHub Cloud dataset urn",
+      "description": "Permanently delete a dataset urn from DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/openapi/v3/entities/datasets/{dataset_urn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_urn_id": {
+            "type": "string",
+            "description": "DataHub Cloud dataset urn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "dataset_urn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_contracts",
+      "title": "List DataHub Cloud data contracts",
+      "description": "Retrieve a paginated list of data contracts from DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openapi/v3/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data contracts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_contract",
+      "title": "Get DataHub Cloud data contract",
+      "description": "Fetch full details for one DataHub Cloud data contract by data_contract_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openapi/v3/contracts/{data_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_contract_id": {
+            "type": "string",
+            "description": "DataHub Cloud data contract identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "data_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_contract",
+      "title": "Create DataHub Cloud data contract",
+      "description": "Create a new data contract record in DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openapi/v3/contracts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_urn": {
+            "type": "string",
+            "description": "Target dataset URN"
+          },
+          "schema_assertions": {
+            "type": "array",
+            "description": "Schema assertion URNs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "entity_urn",
+          "schema_assertions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_data_contract",
+      "title": "Update DataHub Cloud data contract",
+      "description": "Update fields on an existing DataHub Cloud data contract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/openapi/v3/contracts/{data_contract_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_contract_id": {
+            "type": "string",
+            "description": "DataHub Cloud data contract identifier"
+          },
+          "entity_urn": {
+            "type": "string",
+            "description": "Target dataset URN"
+          },
+          "schema_assertions": {
+            "type": "array",
+            "description": "Schema assertion URNs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "data_contract_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_metadata_assertions",
+      "title": "List DataHub Cloud metadata assertions",
+      "description": "Retrieve a paginated list of metadata assertions from DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openapi/v3/assertions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum metadata assertions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metadata_assertion",
+      "title": "Get DataHub Cloud metadata assertion",
+      "description": "Fetch full details for one DataHub Cloud metadata assertion by metadata_assertion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openapi/v3/assertions/{metadata_assertion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata_assertion_id": {
+            "type": "string",
+            "description": "DataHub Cloud metadata assertion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "metadata_assertion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_metadata_assertion",
+      "title": "Create DataHub Cloud metadata assertion",
+      "description": "Create a new metadata assertion record in DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openapi/v3/assertions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_urn": {
+            "type": "string",
+            "description": "Monitored dataset URN"
+          },
+          "assertion_type": {
+            "type": "string",
+            "description": "FRESHNESS, VOLUME, or SQL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "entity_urn",
+          "assertion_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_metadata_assertion",
+      "title": "Update DataHub Cloud metadata assertion",
+      "description": "Update fields on an existing DataHub Cloud metadata assertion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/openapi/v3/assertions/{metadata_assertion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata_assertion_id": {
+            "type": "string",
+            "description": "DataHub Cloud metadata assertion identifier"
+          },
+          "entity_urn": {
+            "type": "string",
+            "description": "Monitored dataset URN"
+          },
+          "assertion_type": {
+            "type": "string",
+            "description": "FRESHNESS, VOLUME, or SQL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "metadata_assertion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ingestion_recipes",
+      "title": "List DataHub Cloud ingestion recipes",
+      "description": "Retrieve a paginated list of ingestion recipes from DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openapi/v3/ingestion/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ingestion recipes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ingestion_recipe",
+      "title": "Get DataHub Cloud ingestion recipe",
+      "description": "Fetch full details for one DataHub Cloud ingestion recipe by ingestion_recipe_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/openapi/v3/ingestion/sources/{ingestion_recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingestion_recipe_id": {
+            "type": "string",
+            "description": "DataHub Cloud ingestion recipe identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "ingestion_recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ingestion_recipe",
+      "title": "Create DataHub Cloud ingestion recipe",
+      "description": "Create a new ingestion recipe record in DataHub Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openapi/v3/ingestion/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ingestion source name"
+          },
+          "recipe_yaml": {
+            "type": "string",
+            "description": "Metadata recipe YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "name",
+          "recipe_yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "emit_metadata_aspect",
+      "title": "Emit DataHub metadata aspect",
+      "description": "Publish a typed metadata change proposal for any DataHub URN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openapi/v3/aspects/emit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_urn": {
+            "type": "string",
+            "description": "Entity URN"
+          },
+          "aspect_name": {
+            "type": "string",
+            "description": "Aspect name"
+          },
+          "aspect_payload": {
+            "type": "object",
+            "description": "Aspect JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "entity_urn",
+          "aspect_name",
+          "aspect_payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_metadata_ingestion",
+      "title": "Trigger DataHub ingestion",
+      "description": "Run a managed metadata ingestion source recipe immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/openapi/v3/ingestion/sources/{source_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Ingestion source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.acryldata.io",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

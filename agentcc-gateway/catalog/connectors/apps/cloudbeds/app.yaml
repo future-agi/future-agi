@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudbeds"
+version: "1.0.0"
+name: "Cloudbeds"
+description: "Manage hotel PMS reservations, guest folios, room assignments, and housekeeping in Cloudbeds."
+vendor:
+  name: "Cloudbeds"
+  domains:
+    - "cloudbeds.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hospitality"
+  - "hotel-pms"
+  - "travel"
+tags:
+  - "cloudbeds"
+  - "pms"
+  - "folios"
+  - "housekeeping"
+docsUrl: "https://hotels.cloudbeds.com/api/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://hotels.cloudbeds.com/api/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

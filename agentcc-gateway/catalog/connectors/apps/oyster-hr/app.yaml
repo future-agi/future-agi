@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "oyster-hr"
+version: "1.0.0"
+name: "Oyster"
+description: "Distributed employment platform managing global EOR engagements and bonuses."
+vendor:
+  name: "Oyster HR"
+  domains:
+    - "oysterhr.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "eor"
+  - "global-payroll"
+  - "distributed-hr"
+tags:
+  - "oyster"
+  - "eor"
+  - "engagements"
+  - "global-hr"
+docsUrl: "https://docs.oysterhr.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.oysterhr.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

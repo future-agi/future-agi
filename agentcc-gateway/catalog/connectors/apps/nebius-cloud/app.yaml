@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "nebius-cloud"
+version: "1.0.0"
+name: "Nebius AI Cloud"
+description: "Operate Nebius AI Cloud H200 GPU instances, Managed Kubernetes clusters, NVMe disks, and VPCs."
+vendor:
+  name: "Nebius"
+  domains:
+    - "nebius.com"
+    - "nebius.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "gpu-cloud"
+  - "kubernetes"
+  - "european-cloud"
+tags:
+  - "nebius"
+  - "gpu"
+  - "mk8s"
+  - "infiniband"
+docsUrl: "https://docs.nebius.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nebius.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

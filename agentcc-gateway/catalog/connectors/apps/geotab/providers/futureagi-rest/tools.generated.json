@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.geotab.com/myGeotab/introduction/",
+    "sha256": "d281b34863b4ad887fff3f5e64fb699397ef0a9f474cb3438eeb39e6b39507c9"
+  },
+  "tools": [
+    {
+      "name": "list_go_devices",
+      "title": "List Geotab go devices",
+      "description": "Retrieve a paginated list of go devices from Geotab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/Device"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum go devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_go_device",
+      "title": "Get Geotab go device",
+      "description": "Fetch full details for one Geotab go device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/Device/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Geotab go device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_go_device",
+      "title": "Create Geotab go device",
+      "description": "Create a new go device record in Geotab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apiv1/Device"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "serial_number": {
+            "type": "string",
+            "description": "Geotab GO9 serial number"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vehicle label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "serial_number",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_go_device",
+      "title": "Update Geotab go device",
+      "description": "Update fields on an existing Geotab go device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apiv1/Device/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Geotab go device identifier"
+          },
+          "serial_number": {
+            "type": "string",
+            "description": "Geotab GO9 serial number"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vehicle label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_go_device",
+      "title": "Delete Geotab go device",
+      "description": "Permanently delete a go device from Geotab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apiv1/Device/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Geotab go device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_geotab_zones",
+      "title": "List Geotab geotab zones",
+      "description": "Retrieve a paginated list of geotab zones from Geotab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/Zone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum geotab zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_geotab_zone",
+      "title": "Get Geotab geotab zone",
+      "description": "Fetch full details for one Geotab geotab zone by zone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/Zone/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "Geotab geotab zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_geotab_zone",
+      "title": "Create Geotab geotab zone",
+      "description": "Create a new geotab zone record in Geotab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apiv1/Zone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer or depot geofence name"
+          },
+          "points": {
+            "type": "array",
+            "description": "Polygon lat/lng vertices",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "name",
+          "points"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_geotab_zone",
+      "title": "Update Geotab geotab zone",
+      "description": "Update fields on an existing Geotab geotab zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apiv1/Zone/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "Geotab geotab zone identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer or depot geofence name"
+          },
+          "points": {
+            "type": "array",
+            "description": "Polygon lat/lng vertices",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_geotab_zone",
+      "title": "Delete Geotab geotab zone",
+      "description": "Permanently delete a geotab zone from Geotab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apiv1/Zone/{zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_id": {
+            "type": "string",
+            "description": "Geotab geotab zone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exception_rules",
+      "title": "List Geotab exception rules",
+      "description": "Retrieve a paginated list of exception rules from Geotab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/Rule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exception rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exception_rule",
+      "title": "Get Geotab exception rule",
+      "description": "Fetch full details for one Geotab exception rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/Rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Geotab exception rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exception_rule",
+      "title": "Create Geotab exception rule",
+      "description": "Create a new exception rule record in Geotab.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apiv1/Rule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Fleet safety or idling rule name"
+          },
+          "condition": {
+            "type": "object",
+            "description": "Rule trigger expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "name",
+          "condition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exception_rule",
+      "title": "Update Geotab exception rule",
+      "description": "Update fields on an existing Geotab exception rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apiv1/Rule/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Geotab exception rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fleet safety or idling rule name"
+          },
+          "condition": {
+            "type": "object",
+            "description": "Rule trigger expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fault_diagnostics",
+      "title": "List Geotab fault diagnostics",
+      "description": "Retrieve a paginated list of fault diagnostics from Geotab.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/FaultData"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fault diagnostics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fault_diagnostic",
+      "title": "Get Geotab fault diagnostic",
+      "description": "Fetch full details for one Geotab fault diagnostic by fault_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/FaultData/{fault_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fault_id": {
+            "type": "string",
+            "description": "Geotab fault diagnostic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "fault_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fault_diagnostics",
+      "title": "Search Geotab fault diagnostics",
+      "description": "Search and filter Geotab fault diagnostics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apiv1/FaultData/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fault diagnostics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ev_battery_status",
+      "title": "Fetch Geotab EV charge telemetry",
+      "description": "Query state-of-charge percentage, charging status, and kWh range for EVs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/apiv1/StatusData/ev-battery"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_ids": {
+            "type": "array",
+            "description": "EV fleet device IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "device_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_garmin_dispatch",
+      "title": "Send Geotab in-cab text message",
+      "description": "Transmit a route stop or dispatch text alert to a vehicle cab terminal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apiv1/TextMessage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Target GO device ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Dispatcher text message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://my.geotab.com",
+        "required": [
+          "device_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -105,16 +105,24 @@ class DeterministicAgent:
         return normalized
 
     @staticmethod
+    def _is_blocked_storage_uri(value: Any) -> bool:
+        """Return True for raw cloud storage URIs (gs://, s3://) that must never reach a judge provider."""
+        if not isinstance(value, str):
+            return False
+        text = value.strip().lower()
+        return text.startswith("gs://") or text.startswith("s3://")
+
+    @staticmethod
     def _is_url_like(value: Any) -> bool:
-        # Accept remote object references and already-encoded data URIs.
+        # Accept remote http(s) references and already-encoded data URIs.
+        # Raw cloud storage URIs (gs://, s3://) are explicitly rejected before
+        # reaching any judge provider.
         if not isinstance(value, str):
             return False
         text = value.strip().lower()
         return (
             text.startswith("http://")
             or text.startswith("https://")
-            or text.startswith("s3://")
-            or text.startswith("gs://")
             or text.startswith("data:")
         )
 
@@ -480,6 +488,11 @@ class DeterministicAgent:
 
             image_blocks: list[dict[str, Any]] = []
             for image_number, img in enumerate(image_inputs, start=1):
+                if self._is_blocked_storage_uri(img):
+                    raise ValueError(
+                        "Unsupported cloud storage media URI (gs:// or s3://); "
+                        "provide a validated HTTPS URL or data URI instead."
+                    )
                 img_str = img.strip() if isinstance(img, str) else ""
                 if img_str.startswith(("http://", "https://")):
                     # Pre-download through the SSRF guard so LiteLLM provider
@@ -518,6 +531,11 @@ class DeterministicAgent:
                     variable_index=idx + 1,
                 )
 
+            if self._is_blocked_storage_uri(input_val):
+                raise ValueError(
+                    "Unsupported cloud storage media URI (gs:// or s3://); "
+                    "provide a validated HTTPS URL or data URI instead."
+                )
             val_str = input_val.strip() if isinstance(input_val, str) else ""
             if val_str.startswith(("http://", "https://")):
                 try:
@@ -551,6 +569,11 @@ class DeterministicAgent:
                     variable_index=idx + 1,
                 )
 
+            if self._is_blocked_storage_uri(input_val):
+                raise ValueError(
+                    "Unsupported cloud storage media URI (gs:// or s3://); "
+                    "provide a validated HTTPS URL or data URI instead."
+                )
             val_str = input_val.strip() if isinstance(input_val, str) else ""
             if val_str.startswith(("http://", "https://")):
                 try:

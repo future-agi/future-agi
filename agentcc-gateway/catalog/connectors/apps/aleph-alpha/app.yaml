@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aleph-alpha"
+version: "1.0.0"
+name: "Aleph Alpha"
+description: "Sovereign European enterprise AI platform with explainable PhariaOS workflows."
+vendor:
+  name: "Aleph Alpha"
+  domains:
+    - "aleph-alpha.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "sovereign-ai"
+  - "llm-inference"
+  - "explainability"
+tags:
+  - "aleph-alpha"
+  - "pharia"
+  - "sovereign-llm"
+  - "eu-ai"
+docsUrl: "https://docs.aleph-alpha.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aleph-alpha.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

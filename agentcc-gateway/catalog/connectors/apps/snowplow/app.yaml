@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "snowplow"
+version: "1.0.0"
+name: "Snowplow"
+description: "Behavioral data creation platform managing Iglu schemas, pipelines, and models."
+vendor:
+  name: "Snowplow Analytics"
+  domains:
+    - "snowplow.io"
+    - "snowplowanalytics.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "behavioral-data"
+  - "event-tracking"
+  - "schemas"
+tags:
+  - "snowplow"
+  - "iglu"
+  - "enrichments"
+  - "events"
+docsUrl: "https://docs.snowplow.io"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.snowplow.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

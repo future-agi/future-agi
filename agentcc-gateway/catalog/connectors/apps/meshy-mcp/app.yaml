@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "meshy-mcp"
+version: "1.0.0"
+name: "Meshy 3D MCP"
+description: "Generate textured glTF/FBX 3D assets and rigged game meshes from prompts via Meshy MCP."
+vendor:
+  name: "Meshy"
+  domains:
+    - "meshy.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "generative-3d"
+  - "game-art"
+  - "mcp"
+tags:
+  - "meshy"
+  - "text-to-3d"
+  - "pbr"
+  - "mcp"
+docsUrl: "https://docs.meshy.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.meshy.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

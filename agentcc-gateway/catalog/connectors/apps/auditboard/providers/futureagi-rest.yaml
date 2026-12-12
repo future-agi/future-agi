@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "auditboard"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/auditboard/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "AuditBoard API key"
+      help: "API credential from your AuditBoard developer settings."
+      helpUrl: "https://help.auditboard.com/"
+  verify:
+    tool: "list_ab_controls"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.auditboard.com/"
+    format: "openapi-3"
+    sha256: "fdeba5d68a056e6cbbae2715fd8b50b6d4ecc7fd7fa6802e4b630c7e97239779"
+    licence: "Vendor API specification at auditboard.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.auditboard.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

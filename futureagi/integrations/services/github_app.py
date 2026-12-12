@@ -782,7 +782,7 @@ def disconnect_org_github_connections(organization: Organization) -> int:
                 if iid
             )
         )
-        changed = connections.update(deleted=True, deleted_at=now, updated_at=now)
+        changed = connections.update(deleted=True, deleted_at=now, updated_at=now, encrypted_credentials=b"")
     for installation_id in installation_ids:
         forget_repositories(installation_id)
         release_installation(installation_id)
