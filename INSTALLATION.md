@@ -147,6 +147,14 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py create_u
 
 On Helm: `kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user`.
 
+### Controlling public sign-up on self-hosted installs
+
+Once the first administrator account exists, self-hosted OSS closes public sign-up by default (`POST /accounts/signup/` returns `403` with `SIGNUP_CLOSED`) so only invited users can join. To keep public sign-up open on a self-hosted instance, set one of these environment variables in `.env` (or Helm `config.extraEnv`) and restart the backend:
+
+- `SIGNUP_MODE=open` (default: closed once the first account exists; any value other than `open`, such as `closed` or `invite_only`, keeps sign-up closed)
+- `OSS_ALLOW_PUBLIC_SIGNUP=true` (legacy boolean fallback used only when `SIGNUP_MODE` is unset; accepts `true`, `1`, or `yes`)
+
+When open mode is enabled outside `ENV_TYPE=local`, public sign-ups return a uniform response for known and unknown emails and remain subject to per-IP and per-domain daily caps (`SIGNUP_MAX_PER_IP_PER_DAY`, `SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY`).
 #### Bootstrap a rollout operator without SQL or `manage.py shell`
 
 Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
