@@ -187,6 +187,49 @@ class TestSearchOwnership:
         assert not result.is_error, result.content
         assert result.data["total"] == 0
 
+    def test_default_workspace_caller_does_not_see_private_workspace_rows(
+        self, tool_context
+    ):
+        from model_hub.models.experiments import ExperimentsTable
+        from tracer.models.trace import Trace
+
+        # Experiments and traces have no workspace column, so their managers do
+        # not filter by workspace; only the search's own filter hides these.
+        private = _context_in_private_workspace(tool_context, "Private Workspace")
+        own_rows = _seed(tool_context, "Default")
+        private_rows = _seed(private, "Private")
+        assert ExperimentsTable.objects.filter(pk=private_rows["experiment"]).exists()
+        assert Trace.objects.filter(pk=private_rows["trace"]).exists()
+
+        _assert_sees_only(_search(tool_context), own_rows, private_rows)
+
+    def test_context_without_organization_skips_rows_without_organization(
+        self, tool_context
+    ):
+        from model_hub.models.run_prompt import PromptTemplate
+        from model_hub.utils.workspace_scope import workspace_filter
+
+        # PromptTemplate is the only searched model whose organization may be
+        # empty, so only it can hold a row an empty organization would match.
+        row = make_prompt_template(tool_context, name=SHARED_NAME, organization=None)
+        row.refresh_from_db()
+        assert row.organization_id is None
+        assert row.workspace_id == tool_context.workspace.id
+        context = ToolContext(
+            user=tool_context.user,
+            organization=None,
+            workspace=tool_context.workspace,
+        )
+        assert PromptTemplate.objects.filter(
+            workspace_filter(context.workspace), organization=None, pk=row.pk
+        ).exists()
+
+        result = _search_entity(context, "prompt_templates")
+
+        assert not result.is_error, result.content
+        assert result.data == {"query": SHARED_NAME, "total": 0, "results": {}}
+        assert str(row.id) not in result.content
+
     @pytest.mark.parametrize("entity_type", OTHER_ENTITY_TYPES)
     def test_other_handler_scopes_results_to_caller(self, two_callers, entity_type):
         first, second = two_callers
