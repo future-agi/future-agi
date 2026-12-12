@@ -119,8 +119,15 @@ def test_session_of_other_org_is_refused_like_an_unknown_session(preview):
     assert unknown_response.status_code == 400
     assert other_org_response.data == unknown_response.data
     assert f"Session {SESSION_ID} not found" in str(other_org_response.data)
-    preview.project_filter.assert_any_call(
-        id=OTHER_PROJECT_ID, organization=preview.org
+    assert all(
+        c.kwargs == {"organization": preview.org}
+        for c in preview.project_filter.call_args_list
+    )
+    assert len(preview.resolve.call_args_list) == 2
+    assert all(
+        c.args == ([UUID(SESSION_ID)],)
+        and c.kwargs == {"project_ids": [OWN_PROJECT_ID]}
+        for c in preview.resolve.call_args_list
     )
     preview.process_mapping.assert_not_called()
     preview.run_eval.assert_not_called()
@@ -156,7 +163,7 @@ def test_org_without_projects_is_refused_like_an_unknown_session(preview):
 
     assert response.status_code == 400
     assert f"Session {SESSION_ID} not found" in str(response.data)
-    assert all("project_ids" not in c.kwargs for c in preview.resolve.call_args_list)
+    preview.resolve.assert_not_called()
     preview.process_mapping.assert_not_called()
     preview.run_eval.assert_not_called()
 
@@ -165,9 +172,10 @@ def test_own_org_session_reaches_mapping_with_its_project(preview):
     response = preview.post()
 
     assert response.status_code == 200, response.data
-    preview.resolve.assert_any_call([UUID(SESSION_ID)])
-    preview.resolve.assert_any_call([UUID(SESSION_ID)], project_ids=[OWN_PROJECT_ID])
-    preview.project_filter.assert_any_call(id=OWN_PROJECT_ID, organization=preview.org)
+    preview.resolve.assert_called_once_with(
+        [UUID(SESSION_ID)], project_ids=[OWN_PROJECT_ID]
+    )
+    preview.project_filter.assert_called_once_with(organization=preview.org)
     preview.process_mapping.assert_called_once()
     paths, session, template_id = preview.process_mapping.call_args.args
     assert paths == MAPPING_PATHS

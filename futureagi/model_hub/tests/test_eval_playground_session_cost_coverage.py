@@ -104,7 +104,12 @@ def preview(monkeypatch):
         "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
         resolve,
     )
-    project_filter = Mock(return_value=SimpleNamespace(exists=lambda: True))
+    project_filter = Mock(
+        return_value=SimpleNamespace(
+            exists=lambda: True,
+            values_list=lambda *_args, **_kwargs: [PROJECT_ID],
+        )
+    )
     monkeypatch.setattr(Project.objects, "filter", project_filter)
     trace_filter = Mock(return_value=_TraceQuery())
     monkeypatch.setattr(Trace.objects, "filter", trace_filter)
@@ -273,10 +278,10 @@ def test_preview_dispatches_coverage_aware_session_context(
     if unknown:
         assert "NOT a complete total" in context["cost_note"][:60]
         assert "Unknown price is not free" in context["cost_note"]
-    preview.resolve.assert_called_once_with([UUID(SESSION_ID)])
-    preview.project_filter.assert_called_once_with(
-        id=PROJECT_ID, organization=preview.org
+    preview.resolve.assert_called_once_with(
+        [UUID(SESSION_ID)], project_ids=[PROJECT_ID]
     )
+    preview.project_filter.assert_called_once_with(organization=preview.org)
     preview.reader._resolve_session_ids_to_canonical.assert_called_once_with(
         [SESSION_ID]
     )
@@ -317,7 +322,7 @@ def test_preview_never_reads_session_usage_without_verified_project(
     if unavailable == "missing":
         preview.resolve.return_value = {}
     elif unavailable == "foreign-project":
-        preview.project_filter.return_value.exists = lambda: False
+        preview.fields["project_id"] = str(uuid4())
     else:
         preview.project_filter.side_effect = RuntimeError("project lookup unavailable")
     assert preview.post().status_code == 200
