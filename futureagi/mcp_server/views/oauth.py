@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 import structlog
 from django.db import DatabaseError
+from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import AuthenticationFailed
@@ -678,9 +679,7 @@ class MCPOAuthTokenView(APIView):
                 reason="refresh_grant_scope_missing",
                 error_description="Authorize again to renew this grant",
             )
-        clear_invalid_token_attempts(request)
-
-        # Generate new access token
+        # Generate replacement tokens before claiming the presented refresh token.
         access_token, expires_at = generate_oauth_token(
             user_id=user_id,
             org_id=org_id,
@@ -690,13 +689,38 @@ class MCPOAuthTokenView(APIView):
             client_id=client_id,
             scope=scope,
         )
-
-        # Update stored token
-        connection.oauth_token_encrypted = access_token
-        connection.oauth_token_expires_at = expires_at
-        connection.save(
-            update_fields=["oauth_token_encrypted", "oauth_token_expires_at"]
+        new_refresh_token = generate_refresh_token(
+            user_id=user_id,
+            org_id=org_id,
+            client_id=client_id,
+            scope=scope,
         )
+
+        # Atomically rotate the stored refresh token so a presented token can
+        # be exchanged at most once, even under concurrent refresh requests.
+        rotated = MCPConnection.no_workspace_objects.filter(
+            pk=connection.pk,
+            oauth_refresh_token_encrypted=refresh_token,
+            deleted=False,
+        ).update(
+            oauth_token_encrypted=access_token,
+            oauth_refresh_token_encrypted=new_refresh_token,
+            oauth_token_expires_at=expires_at,
+            updated_at=timezone.now(),
+        )
+        if not rotated:
+            logger.warning(
+                "oauth_refresh_token_replay_rejected",
+                client_id=client_id,
+                user_id=user_id,
+            )
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_token_already_used",
+            )
+        clear_invalid_token_attempts(request)
 
         logger.info(
             "oauth_token_refreshed",
@@ -710,6 +734,7 @@ class MCPOAuthTokenView(APIView):
                 "access_token": access_token,
                 "token_type": "Bearer",
                 "expires_in": 3600,
+                "refresh_token": new_refresh_token,
                 "scope": ",".join(scope),
             }
         )
