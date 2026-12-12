@@ -140,7 +140,15 @@ Thinking.propTypes = {
   hint: PropTypes.bool,
 };
 
-function Answer({ turn, refs, reading, hint, onFollowUp, onRetry, disabled }) {
+export function Answer({
+  turn,
+  refs,
+  reading,
+  hint,
+  onFollowUp,
+  onRetry,
+  disabled,
+}) {
   const report = useReport();
   return (
     <Box component="li" data-turn sx={{ py: 1.5 }}>

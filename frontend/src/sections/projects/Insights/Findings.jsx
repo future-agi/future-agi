@@ -56,7 +56,7 @@ SeverityDot.propTypes = { severity: PropTypes.string };
 
 const MAX_CHIPS = 2;
 
-function Finding({ finding, index }) {
+function Finding({ finding, index, renderActions }) {
   const report = useReport();
   const categories = categoriesFor(finding.categoryIds, report.categoriesById);
   // Past four citations, the rest fold into one "+N".
@@ -173,6 +173,7 @@ function Finding({ finding, index }) {
             </Typography>
           </Tooltip>
         )}
+        {renderActions?.(finding)}
       </Stack>
     </Box>
   );
@@ -181,10 +182,15 @@ function Finding({ finding, index }) {
 Finding.propTypes = {
   finding: PropTypes.object.isRequired,
   index: PropTypes.number.isRequired,
+  renderActions: PropTypes.func,
 };
 
-/** The executive summary: numbered, scannable findings with their citations. */
-export default function Findings({ summary }) {
+/**
+ * The executive summary: numbered, scannable findings with their citations.
+ * `renderActions(finding)`, when given, adds a finding's next steps under its
+ * categories (the simulation run page's Improve agent and Debug).
+ */
+export default function Findings({ summary, renderActions }) {
   if (!summary || summary.error)
     return (
       <Typography variant="body2" color="text.secondary">
@@ -206,7 +212,12 @@ export default function Findings({ summary }) {
     <Box component="section" aria-label="Findings">
       <Box component="ol" sx={{ m: 0, p: 0, listStyle: "none" }}>
         {findings.map((finding, index) => (
-          <Finding key={index} finding={finding} index={index} />
+          <Finding
+            key={index}
+            finding={finding}
+            index={index}
+            renderActions={renderActions}
+          />
         ))}
       </Box>
       <Stack
@@ -237,4 +248,7 @@ export default function Findings({ summary }) {
   );
 }
 
-Findings.propTypes = { summary: PropTypes.object };
+Findings.propTypes = {
+  summary: PropTypes.object,
+  renderActions: PropTypes.func,
+};
