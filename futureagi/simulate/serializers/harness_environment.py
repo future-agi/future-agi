@@ -2230,7 +2230,13 @@ _RELEASE_RESULTS = ("passed", "failed", "pending")
 
 class HarnessReleaseCheckResultsSerializer(serializers.Serializer):
     starts = serializers.ChoiceField(choices=_RELEASE_RESULTS)
-    resets = serializers.ChoiceField(choices=_RELEASE_RESULTS)
+    resets = serializers.ChoiceField(
+        choices=(*_RELEASE_RESULTS, "not_applicable"),
+        help_text=(
+            "not_applicable when the world's reset cannot be checked"
+            " (compose and external-provider worlds); counts as passed for status."
+        ),
+    )
     reference_passes = serializers.ChoiceField(choices=_RELEASE_RESULTS)
     wrong_answer_fails = serializers.ChoiceField(choices=_RELEASE_RESULTS)
     hidden_checks_kept = serializers.ChoiceField(choices=_RELEASE_RESULTS)
@@ -2239,7 +2245,10 @@ class HarnessReleaseCheckResultsSerializer(serializers.Serializer):
 class HarnessReleaseChecksSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=("ready", "checks_pending", "failed"),
-        help_text="checks_pending until every release check has passed.",
+        help_text=(
+            "checks_pending until every release check has passed"
+            " (a not-applicable reset counts)."
+        ),
     )
     checks = HarnessReleaseCheckResultsSerializer()
 
@@ -2337,7 +2346,8 @@ class HarnessVersionSerializer(serializers.Serializer):
         required=False,
         help_text=(
             "An environment version's five release checks; null for other versions."
-            " Ready only once all five passed; a pairing still needs its own readiness."
+            " Ready only once all five passed (resets may be not_applicable);"
+            " a pairing still needs its own readiness."
         ),
     )
     candidate_state = serializers.ChoiceField(

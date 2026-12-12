@@ -3999,6 +3999,13 @@ class TestReleaseChecks:
             recorded=passed,
         )
         assert release_checks(no_reset)["status"] == "checks_pending"
+        na_reset = self._version(
+            environment,
+            checks={**PASSED, "reset_equivalence": "not_applicable"},
+            recorded=passed,
+        )
+        assert release_checks(na_reset)["checks"]["resets"] == "not_applicable"
+        assert release_checks(na_reset)["status"] == "ready"
 
     def test_the_version_list_carries_them_on_environment_versions_only(
         self, user, workspace, storage, auth_client
