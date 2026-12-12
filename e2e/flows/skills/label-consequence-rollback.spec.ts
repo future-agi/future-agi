@@ -14,15 +14,22 @@ const SKILLS = '/model-hub/skills/';
 // tfc/temporal/schedules/model_hub.py: interval 900 s, epoch-aligned (ScheduleConfig has no offset or jitter).
 const SCHEDULE = 'record-skill-label-consequences';
 const SCHEDULE_INTERVAL_MS = 900_000;
-// A pass takes its clock when its activity starts. A pass that reads the move before the v2 traces are
-// readable records "watching" and parks the move for an hour (consequences.OPEN_RECHECK), and no trigger
-// can undo that. So the move and the v2 traces run inside one gap between 900 s slots. They start at least
-// SLOT_SETTLE_MS after a slot: a pass that starts on its slot has ended by then, because its activity
-// limit is 120 s. They also need SEED_BUDGET_MS left before the next slot. Each side's sends and reads must
-// finish within SEED_BUDGET_MS. A pass whose start lags its slot by more than SLOT_SETTLE_MS is not
-// prevented; the consequence row shows it (moveState), and the flow stops with its parked time.
+// A pass takes its clock when its activity starts and reads only moves written by then
+// (consequences.due_moves), so how long a pass runs does not matter; when it starts does. A pass that
+// reads the move before the v2 traces are readable records "watching" and parks the move for an hour
+// (consequences.OPEN_RECHECK), and no trigger can undo that. So the move and the v2 traces run inside one
+// gap between 900 s slots. They start at least SLOT_SETTLE_MS after a slot, which covers a scheduled pass
+// that starts up to 120 s after its slot. Each side's sends and reads must finish within SEED_BUDGET_MS,
+// and the v2 side's deadline must still leave SLOT_GUARD_MS before the next slot, so the gap must have
+// SEED_BUDGET_MS + SLOT_GUARD_MS = 95 s left when it starts. A pass whose start lags its slot by more than
+// SLOT_SETTLE_MS is not prevented; the consequence row shows it (moveState). If that pass parked the move
+// or recorded another outcome, the flow stops with the row's state; if it read the move once the v2 traces
+// were readable and recorded the expected regression, the flow accepts it.
 const SLOT_SETTLE_MS = 120_000;
 const SEED_BUDGET_MS = 90_000;
+const SLOT_GUARD_MS = 5_000;
+// Span reads skip spans that started before the test, less this allowance for clock skew.
+const SPAN_CLOCK_SKEW_MS = 60_000;
 // runtime_usage.MIN_TRACES: an agent below it on either side adds no change, so no early outcome.
 const TRACES_PER_SIDE = 30;
 // Each attempt starts the schedule once, then only reads the move's consequence row. The schedule skips a
@@ -81,14 +88,14 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
       'publish v1 with production, turn production protection off and push v2 through the public Skills API as the owner',
       'send 30 OTLP traces from one agent whose skill.load spans load v1 and whose roots succeed',
       'move production from v1 to v2 with a note, then send 30 traces from the same agent loading v2 whose roots fail',
-      'trigger the registered record-skill-label-consequences schedule until the move shows its consequence in label history',
+      'trigger the registered record-skill-label-consequences schedule at most twice, reading only the move\'s consequence row until a pass settles it (no trigger if a scheduled pass has already recorded the regression), then read the move in label history',
       'open the rollback preview as the owner and as a workspace viewer, and send the viewer\'s rollback',
       'roll production back with an operation key, then read the label, resolve the skill and read the rollback receipt',
       'send the same rollback again under a new operation key',
     ],
     backendChecks: [
       'the project ingestion created is in the owner\'s workspace, and ClickHouse holds exactly the 30 seeded traces per version, with OK roots before the move and ERROR roots after it',
-      'the v1→v2 move is enrolled when it is written (one consequence row, due at the move, no outcome) and label history hides it while it is pending',
+      'label history lists the v1→v2 move with a null consequence right after the move; once the v2 traces are readable and before any trigger, the skill\'s one consequence row is still as the move enrolled it (due at the move, no attempts, no outcome) unless a scheduled pass has already recorded regressed, and a row parked or settled with another outcome fails the flow with its state',
       'the scheduled job records regressed / worse_so_far on failed requests for 1 agent from 30 traces on each side; label history, the rollback preview and Postgres hold that same consequence',
       'the viewer\'s preview reports permission_denied, and its rollback is a 403 permission_denied that writes no label event',
       'the rollback writes one v2→v1 event by the owner with its note; labels, resolve and the Postgres pointer serve v1 again, and one label_rollback receipt binds the key to both events',
@@ -96,8 +103,10 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
     ],
   }),
 }, async ({ scopeActors, request, scopeProbe: probe }, testInfo) => {
-  // Fixture setup 60 s + v1 seed ≤ 90 s + wait for a slot gap ≤ 210 s + v2 seed ≤ 90 s
-  // + schedule step ≤ 2 × (60 + 125) + 30 = 400 s + API steps 60 s = 910 s, plus margin.
+  // Taken once, when the test starts: the lower bound on start_time for every span read below.
+  const spansFrom = Date.now() - SPAN_CLOCK_SKEW_MS;
+  // Fixture setup 60 s + v1 seed ≤ 90 s + wait for a slot gap ≤ 95 + 120 = 215 s + v2 seed ≤ 90 s
+  // + schedule step ≤ 2 × (60 + 125) + 30 = 400 s + API steps 60 s = 915 s, plus margin.
   test.setTimeout(960_000);
   const owner = scopeActors.ownerA;
   const viewer = scopeActors.viewer;
@@ -151,17 +160,20 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
   };
   // The live root span of every trace with a live skill.load child that loaded this version for this
   // agent. Both reads use FINAL, so each span is its latest revision, and both drop a deleted winner with
-  // is_deleted = 0. Children are matched to roots on project and trace.
+  // is_deleted = 0. Children are matched to roots on project and trace. Both reads skip spans that started
+  // before spansFrom, so FINAL does not scan the whole spans table (start_time is in its partition key).
   const roots = (version: Version) => probe.ch<Root>(`
     SELECT project_id, trace_id, status AS root_status
     FROM spans FINAL
     WHERE is_deleted = 0 AND ifNull(parent_span_id, '') = ''
+      AND start_time >= fromUnixTimestamp64Milli({spans_from:Int64})
       AND (project_id, trace_id) IN (
         SELECT project_id, trace_id FROM spans FINAL
         WHERE is_deleted = 0 AND name = 'skill.load'
+          AND start_time >= fromUnixTimestamp64Milli({spans_from:Int64})
           AND attrs_string['fi.skill.version_id'] = {v:String}
           AND attrs_string['gen_ai.agent.name'] = {a:String})
-    ORDER BY trace_id`, { v: version.id, a: agent });
+    ORDER BY trace_id`, { v: version.id, a: agent, spans_from: spansFrom });
   const readable = async (version: Version, traceIds: string[], status: 'OK' | 'ERROR',
     deadline: number): Promise<string[]> => {
     const late = `the v${version.number} traces were not readable within the ${SEED_BUDGET_MS} ms seed deadline`;
@@ -176,15 +188,17 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
     expect([...new Set(rows.map(row => row.root_status))]).toEqual([status]);
     return [...new Set(rows.map(row => row.project_id))];
   };
-  // Returns at a point at least SLOT_SETTLE_MS after the last slot with SEED_BUDGET_MS left before the next:
-  // inside the settle margin it waits out the margin, and too near the next slot it waits past that slot's.
+  // Returns a time at least SLOT_SETTLE_MS after the last slot with SEED_BUDGET_MS + SLOT_GUARD_MS left
+  // before the next, so a deadline SEED_BUDGET_MS after it ends at least SLOT_GUARD_MS before that slot.
+  // Inside the settle margin it waits out the margin, and too near the next slot it waits past that slot's.
+  // The time it returns is the one it checked.
   const betweenSlots = async (): Promise<number> => {
-    for (let since = Date.now() % SCHEDULE_INTERVAL_MS;
-      since < SLOT_SETTLE_MS || SCHEDULE_INTERVAL_MS - since < SEED_BUDGET_MS;
-      since = Date.now() % SCHEDULE_INTERVAL_MS) {
+    for (;;) {
+      const now = Date.now();
+      const since = now % SCHEDULE_INTERVAL_MS;
+      if (since >= SLOT_SETTLE_MS && SCHEDULE_INTERVAL_MS - since >= SEED_BUDGET_MS + SLOT_GUARD_MS) return now;
       await sleep((since < SLOT_SETTLE_MS ? 0 : SCHEDULE_INTERVAL_MS) + SLOT_SETTLE_MS - since);
     }
-    return Date.now();
   };
   const history = async () =>
     (await read<{ results: LabelEvent[] }>(`${SKILLS}${id}/labels/history/`, { label: 'production' })).results;
@@ -255,8 +269,9 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
     Object.assign(observed, { projectId, v1Traces });
 
     const revision = (await read<{ release_revision: number }>(`${SKILLS}${id}/`)).release_revision;
-    // The move and the v2 traces fit in one gap between slots, under one deadline that ends before the
-    // next slot. Past it the flow stops rather than leave the move for a pass to read too early.
+    // The move and the v2 traces fit in one gap between slots, under one deadline that ends at least
+    // SLOT_GUARD_MS before the next slot. Past it the flow stops rather than leave the move for a pass to
+    // read too early.
     const windowStart = await betweenSlots();
     const v2Deadline = windowStart + SEED_BUDGET_MS;
     observed.moveWindow = { start: new Date(windowStart).toISOString(), deadline: new Date(v2Deadline).toISOString() };
@@ -274,13 +289,18 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
     const v2Traces = await seed(v2, true, v2Deadline);
     expect(await readable(v2, v2Traces, 'ERROR', v2Deadline)).toEqual([projectId]);
     Object.assign(observed, { moveEventId: move.event_id, movedAt: move.created_at, v2Traces });
-    // No pass has read the move yet: its row is still exactly as the move enrolled it.
+    // A scheduled pass that read the move once the v2 traces were readable may already have recorded the
+    // expected regression; then no trigger is needed, and the checks after the schedule step verify it in
+    // full. Otherwise no pass has read the move yet: its row is still exactly as the move enrolled it. A row
+    // settled with any other outcome, or parked, fails here with its state.
     const enrolled = await moveState();
-    expect(phase(enrolled), moveMessage(enrolled, 'the v1→v2 move is due')).toBe('due');
-    expect(await consequences()).toEqual([{
-      event_id: move.event_id, outcome: null, verdict: '', window_complete: false, trigger: null, evidence: {},
-      attempts: 0, due_at_move: true, closed: false, evaluated: false,
-    }]);
+    if (enrolled?.outcome !== 'regressed') {
+      expect(phase(enrolled), moveMessage(enrolled, 'the v1→v2 move is due')).toBe('due');
+      expect(await consequences()).toEqual([{
+        event_id: move.event_id, outcome: null, verdict: '', window_complete: false, trigger: null, evidence: {},
+        attempts: 0, due_at_move: true, closed: false, evaluated: false,
+      }]);
+    }
 
     // Distributed `backend` or Standalone `app`, resolved from the stack E2E_PG_URL points at. The operator
     // command asks Temporal to start the registered schedule now; the worker runs the real activity.
@@ -289,9 +309,17 @@ test('SKILLS-E2E-154: roll production back after its recorded regression; a repe
     let state = enrolled;
     await test.step('Run the registered consequence schedule until the move settles', async () => {
       for (let attempt = 0; attempt < TRIGGER_ATTEMPTS && phase(state) === 'due'; attempt++) {
-        execFileSync('docker', ['exec', container, 'sh', '-c',
-          `cd /app/backend && python manage.py register_temporal_schedules --trigger ${SCHEDULE}`],
-        { encoding: 'utf8', timeout: TRIGGER_EXEC_MS });
+        try {
+          execFileSync('docker', ['exec', container, 'sh', '-c',
+            `cd /app/backend && python manage.py register_temporal_schedules --trigger ${SCHEDULE}`],
+          { encoding: 'utf8', timeout: TRIGGER_EXEC_MS });
+        } catch (error) {
+          // Rethrown with the move's row as it stands now (the last read if this one fails), chained as cause.
+          const current = await moveState().catch(() => state);
+          const failure = error instanceof Error ? error.message : String(error);
+          throw new Error(`${SCHEDULE} trigger ${attempt + 1} of ${TRIGGER_ATTEMPTS} failed: ${failure}\n`
+            + moveMessage(current, 'the v1→v2 move is still due'), { cause: error });
+        }
         triggers += 1;
         // Read-only until the row leaves "due": settled, or parked (which no later trigger can undo).
         const until = Date.now() + ATTEMPT_MS;

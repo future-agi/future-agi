@@ -575,9 +575,12 @@ backend container, and the worker runs the real activity. The flow triggers once
 most twice, and between triggers only reads the move's consequence row. A run that reads the move
 before its after-move traces are readable parks it for an hour. To avoid that, the flow moves the
 label and sends those traces inside one gap between scheduled runs: at least 120 s after a slot,
-with 90 s left before the next. Each side's sends and reads must finish within 90 s. Before the
-first trigger the flow checks that no run has read the move yet. If a run parks the move, the flow
-fails at once and names the time of its next attempt.
+which covers a run that starts up to 120 s late, and with 95 s left before the next. Each side's
+sends and reads must finish within 90 s, so the after-move deadline ends at least 5 s before the
+next slot. Before the first trigger the flow checks that no run has read the move yet, unless a
+scheduled run has already recorded the expected regression, in which case it does not trigger. If
+a run parks the move, or settles it with any other outcome, the flow fails at once with its state;
+for a parked move that includes the time of its next attempt.
 
 ### Harness self-tests
 
