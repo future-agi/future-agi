@@ -2186,6 +2186,9 @@ def test_pathb_run_list_leaves_out_expired_trials(lock, user, workspace):
         diagnostics_captured_at=timezone.now()
         - timedelta(days=sandbox_logs.DEFAULT_KEPT_DAYS + 1)
     )
+    CallExecution.objects.filter(id=ex.call_execution_id).update(
+        status=CallExecution.CallStatus.COMPLETED
+    )
     reloaded = HostedHarnessExecution.no_workspace_objects.select_related(
         "source_scenario", "call_execution"
     ).get(id=ex.id)
