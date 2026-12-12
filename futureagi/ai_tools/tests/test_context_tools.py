@@ -212,6 +212,9 @@ class TestSearchOwnership:
         # PromptTemplate is the only searched model whose organization may be
         # empty, so only it can hold a row an empty organization would match.
         row = make_prompt_template(tool_context, name=SHARED_NAME, organization=None)
+        # save() fills a missing organization from the active context; keep it
+        # empty, as the row this case is about.
+        PromptTemplate._base_manager.filter(pk=row.pk).update(organization=None)
         row.refresh_from_db()
         assert row.organization_id is None
         assert row.workspace_id == tool_context.workspace.id
