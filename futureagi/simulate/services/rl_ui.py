@@ -424,8 +424,8 @@ def support(
             known = rl_built.unserved_known(target.lock)
             raw_unserved = rl_built.unserved(target.lock) if known else {}
             items = [
-                {"scenario": key, "why": why}
-                for key, why in sorted(raw_unserved.items())
+                {"scenario": key, "reason": reason}
+                for key, reason in sorted(raw_unserved.items())
             ]
         else:
             known = False

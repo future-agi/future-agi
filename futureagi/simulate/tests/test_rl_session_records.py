@@ -542,6 +542,106 @@ class TestRlAccessScreen:
             body["lock"]["base_url"],
         )
 
+    def test_the_lock_names_itself_and_the_trainer_key_is_shown_masked(
+        self, lock, user, workspace
+    ):
+        environment = lock.environment
+        client = _Client()
+        client.force_authenticate(user=user)
+
+        def read():
+            body = client.get(
+                f"/simulate/api/rl-access/{environment.id}/",
+                HTTP_X_WORKSPACE_ID=str(environment.workspace_id),
+            ).json()
+            return body.get("result", body)
+
+        def trainer_key(name, **fields):
+            key = _key(workspace.organization, workspace, user, "rl_trainer")
+            OrgApiKey.no_workspace_objects.filter(id=key.id).update(name=name, **fields)
+            key.refresh_from_db()
+            return key
+
+        body = read()
+        assert body["lock"]["id"] == str(lock.id)
+        assert body["lock"]["locked_at"] == lock.locked_at.isoformat()
+        # A person's own key is not a trainer key.
+        _key(workspace.organization, workspace, user, "user")
+        assert body["trainer_key"] is None and read()["trainer_key"] is None
+
+        # Keys that cannot train here: switched off, expired, deleted, bound to another
+        # environment, of another workspace, or of no workspace at all.
+        other_ws = Workspace.objects.create(
+            organization=workspace.organization,
+            name="Other WS",
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        trainer_key("off", enabled=False)
+        trainer_key("expired", expires_at=timezone.now() - timedelta(minutes=1))
+        trainer_key("deleted", deleted=True)
+        trainer_key("elsewhere", simulation_environment_id=uuid.uuid4())
+        trainer_key("other-workspace", workspace=other_ws)
+        trainer_key("no-workspace", workspace=None)
+        assert read()["trainer_key"] is None
+
+        # A key for every environment of the workspace, then one bound to this environment,
+        # which is shown first even though the workspace key is newer.
+        bound = trainer_key("bound", simulation_environment_id=environment.id)
+        assert read()["trainer_key"]["scope"] == "environment"
+        whole_workspace = trainer_key(
+            "whole-workspace", expires_at=timezone.now() + timedelta(days=1)
+        )
+        shown = read()["trainer_key"]
+        assert shown == {
+            "id": str(bound.id),
+            "name": "bound",
+            "api_key": f"{bound.api_key[:4]}**********{bound.api_key[-4:]}",
+            "scope": "environment",
+            "created_at": bound.created_at.isoformat(),
+            "expires_at": None,
+        }
+        OrgApiKey.no_workspace_objects.filter(id=bound.id).update(enabled=False)
+        shown = read()["trainer_key"]
+        assert (shown["id"], shown["scope"]) == (str(whole_workspace.id), "workspace")
+        assert shown["expires_at"] == whole_workspace.expires_at.isoformat()
+        # Never the key itself or its secret, for any key of the organization.
+        text = json.dumps(read())
+        for key in OrgApiKey.no_workspace_objects.filter(
+            organization=workspace.organization
+        ):
+            assert key.api_key not in text and key.secret_key not in text
+
+        # Unlocked, the card still says whether a trainer key is ready.
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            unlocked_at=timezone.now()
+        )
+        unlocked = read()
+        assert unlocked["lock"] is None
+        assert unlocked["trainer_key"]["id"] == str(whole_workspace.id)
+
+    def test_a_key_of_no_workspace_never_reaches_an_environment_of_no_workspace(
+        self, lock, user, workspace
+    ):
+        from simulate.models import HostedHarnessJob
+
+        environment = lock.environment
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            workspace=None
+        )
+        environment.refresh_from_db()
+        assert environment.workspace_id is None
+        key = _key(workspace.organization, workspace, user, "rl_trainer")
+        OrgApiKey.no_workspace_objects.filter(id=key.id).update(workspace=None)
+        assert rl_sessions.trainer_key_of(environment) is None
+        # A key bound to the environment itself still reaches it.
+        OrgApiKey.no_workspace_objects.filter(id=key.id).update(
+            simulation_environment_id=environment.id
+        )
+        shown = rl_sessions.trainer_key_of(environment)
+        assert (shown["id"], shown["scope"]) == (str(key.id), "environment")
+
     def test_another_organizations_user_gets_not_found(self, lock):
         from accounts.models import User
 

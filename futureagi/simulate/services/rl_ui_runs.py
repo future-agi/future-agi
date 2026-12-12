@@ -25,6 +25,7 @@ from simulate.models.hosted_harness import (
     TaskSplit,
 )
 from simulate.selectors import rl_ready
+from simulate.selectors.agent_environments import LISTED
 from simulate.services import (
     rl_credits,
     rl_evaluations,
@@ -104,6 +105,29 @@ class UiTarget:
     ready_sessions: Any = None
 
 
+def _environment_target(
+    environment: HostedHarnessJob,
+    lock: HarnessLockedVersion | None,
+    *,
+    playable: Any = None,
+) -> UiTarget:
+    """An authored environment's target. Its keys are the same whoever builds it; ``playable``
+    (the lock's roster and public name) is only needed by pages that show scenarios."""
+    return UiTarget(
+        organization=environment.organization,
+        workspace=environment.workspace,
+        environment=environment,
+        lock=lock,
+        suite_release=None,
+        env_name=(playable.public_name if playable is not None else None)
+        or environment_name(environment),
+        target_key=f"lock:{lock.id}" if lock is not None else f"env:{environment.id}",
+        run_target_key=f"env:{environment.id}",
+        roster=dict(playable.roster) if playable is not None else {},
+        playable=playable,
+    )
+
+
 def resolve_ui_target(
     request,
     *,
@@ -114,7 +138,7 @@ def resolve_ui_target(
     """Resolve and scope an authored environment or ready catalogue release."""
     if environment_id is not None:
         environment = (
-            rl_sessions._rl_environments(request).filter(id=environment_id).first()
+            rl_sessions.rl_environments(request).filter(id=environment_id).first()
         )
         if environment is None:
             raise _refuse("environment_not_found", "No such environment.", 404)
@@ -127,30 +151,9 @@ def resolve_ui_target(
         if lock is None:
             if require_lock:
                 raise _refuse("not_locked", "This environment has no active lock.", 409)
-            return UiTarget(
-                organization=environment.organization,
-                workspace=environment.workspace,
-                environment=environment,
-                lock=None,
-                suite_release=None,
-                env_name=environment_name(environment),
-                target_key=f"env:{environment.id}",
-                run_target_key=f"env:{environment.id}",
-                roster={},
-                playable=None,
-            )
-        playable = rl_sessions.Playable.of(lock)
-        return UiTarget(
-            organization=environment.organization,
-            workspace=environment.workspace,
-            environment=environment,
-            lock=lock,
-            suite_release=None,
-            env_name=playable.public_name or environment_name(environment),
-            target_key=f"lock:{lock.id}",
-            run_target_key=f"env:{environment.id}",
-            roster=dict(playable.roster),
-            playable=playable,
+            return _environment_target(environment, None)
+        return _environment_target(
+            environment, lock, playable=rl_sessions.Playable.of(lock)
         )
 
     if suite_release_id is not None:
@@ -357,10 +360,17 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
     return points
 
 
+def _eval_lock_id(ev: RlEvaluation) -> str | None:
+    """The lock a held-out result was measured on, so a run's results from several locks
+    say which is which."""
+    return str(ev.locked_version_id) if ev.locked_version_id else None
+
+
 def _eval_summary(ev: RlEvaluation) -> dict[str, Any]:
     view = rl_evaluations.evaluation_view(ev)
     return {
         "evaluation_id": str(ev.id),
+        "lock": _eval_lock_id(ev),
         "state": _eval_ui_state(ev.state),
         "checkpoint": ev.checkpoint_id,
         "pass_rate": view["pass_rate"],
@@ -416,6 +426,7 @@ def held_out_view(ev: RlEvaluation, *, run_ref: str | None = None) -> dict[str, 
     trains = "agent" if ev.mode == RlEvaluation.Mode.HOSTED_AGENT else "model"
     return {
         "evaluation_id": str(ev.id),
+        "lock": _eval_lock_id(ev),
         "checkpoint": ev.checkpoint_id,
         "trains": trains,
         "run_ref": resolved_ref,
@@ -465,22 +476,57 @@ def _by_round_points(points: list[_AttemptPoint]) -> list[dict[str, Any]]:
     return rows
 
 
+def lock_ref(lock: HarnessLockedVersion | None) -> dict[str, Any] | None:
+    """What a screen shows to name one lock: its id, label and the dates it was active."""
+    if lock is None:
+        return None
+    return {
+        "id": str(lock.id),
+        "label": lock.label,
+        "locked_at": lock.locked_at.isoformat(),
+        "unlocked_at": lock.unlocked_at.isoformat() if lock.unlocked_at else None,
+    }
+
+
 def _build_run_entries(
     target: UiTarget,
+    *,
+    lock: HarnessLockedVersion | None = None,
+    all_locks: bool = False,
 ) -> list[dict[str, Any]]:
-    sessions = list(
-        _target_sessions_qs(target)
-        .select_related("training_run")
-        .order_by("created_at")
+    """The target's runs, newest first. ``lock`` keeps only the attempts played on that
+    lock, the runs that have any, and that lock's held-out evaluations. ``all_locks`` (pages
+    that show a run's history) keeps each run's held-out results from every lock the
+    environment has had; otherwise only the target's own lock counts, as comparisons need."""
+    sessions_qs = _target_sessions_qs(target).select_related(
+        "training_run", "locked_version"
     )
-    jobs = list(_target_hosted_jobs_qs(target).order_by("created_at"))
+    jobs_qs = _target_hosted_jobs_qs(target).select_related("locked_version")
+    if lock is not None:
+        sessions_qs = sessions_qs.filter(locked_version=lock)
+        jobs_qs = jobs_qs.filter(locked_version=lock)
+    sessions = list(sessions_qs.order_by("created_at"))
+    jobs = list(jobs_qs.order_by("created_at"))
     tr_qs = RlTrainingRun.no_workspace_objects.filter(
         organization=target.organization,
         target_key=target.run_target_key,
     )
+    if lock is not None:
+        eval_keys = [f"lock:{lock.id}"]
+    elif all_locks and target.environment is not None:
+        # Held-out results are stored per lock. A run's page keeps its results after an
+        # unlock or a newer lock, so match every lock the environment has had.
+        eval_keys = [f"env:{target.environment.id}"] + [
+            f"lock:{lock_id}"
+            for lock_id in HarnessLockedVersion.no_workspace_objects.filter(
+                environment=target.environment
+            ).values_list("id", flat=True)
+        ]
+    else:
+        eval_keys = [target.target_key]
     eval_qs = RlEvaluation.no_workspace_objects.filter(
         organization=target.organization,
-        target_key=target.target_key,
+        target_key__in=eval_keys,
     )
     if target.environment is None:
         if target.workspace is None:
@@ -528,6 +574,13 @@ def _build_run_entries(
     for tr in training_runs:
         tr_sessions = sessions_by_tr.get(tr.id, [])
         tr_jobs = jobs_by_tr.get(tr.id, [])
+        if lock is not None and not (tr_sessions or tr_jobs):
+            continue
+        # The lock its first attempt was played on, session or hosted job; none before any attempt.
+        first_attempt = min(
+            [*tr_sessions, *tr_jobs], key=lambda a: a.created_at, default=None
+        )
+        first_lock = first_attempt.locked_version if first_attempt else None
         points = [_session_point(s) for s in tr_sessions]
         for j in tr_jobs:
             points.extend(_job_points(j))
@@ -551,6 +604,7 @@ def _build_run_entries(
                 "trains": tr.trains,
                 "name": tr.name,
                 "state": tr.state,
+                "lock": lock_ref(first_lock),
                 "last_checkpoint": tr.last_checkpoint or None,
                 "points": points,
                 "credits": credits_str,
@@ -581,6 +635,7 @@ def _build_run_entries(
                 "trains": "agent",
                 "name": f"run {str(j.id)[:4]}",
                 "state": _job_ui_state(j.state),
+                "lock": lock_ref(j.locked_version),
                 "last_checkpoint": metadata.get("checkpoint") or None,
                 "points": points,
                 "credits": credits_str,
@@ -613,6 +668,7 @@ def _build_run_entries(
                 "trains": "model",
                 "name": "Untagged attempts",
                 "state": "running" if any_live else "finished",
+                "lock": lock_ref(untagged_sessions[0].locked_version),
                 "last_checkpoint": None,
                 "points": points,
                 "credits": credits_str,
@@ -655,39 +711,130 @@ def _build_run_entries(
     return entries
 
 
-def list_runs(
-    request, target: UiTarget, *, page: int = 1, page_size: int = 50
-) -> dict[str, Any]:
-    entries = _build_run_entries(target)
-    paged = paginate_items(entries, page, page_size)
+def _run_row(e: dict[str, Any]) -> dict[str, Any]:
     return {
-        "count": paged["count"],
-        "page": paged["page"],
-        "page_size": paged["page_size"],
-        "results": [
-            {
-                "run_ref": e["run_ref"],
-                "kind": e["kind"],
-                "trains": e["trains"],
-                "name": e["name"],
-                "state": e["state"],
-                "rounds": e["rounds"],
-                "last_checkpoint": e["last_checkpoint"],
-                "attempts": e["attempts"],
-                "scored": e["scored"],
-                "passed": e["passed"],
-                "not_scored": e["not_scored"],
-                "training_pass_rate": e["training_pass_rate"],
-                "trend": e["trend"],
-                "credits": e["credits"],
-                "credits_partial": e["credits_partial"],
-                "held_out": e["held_out_latest"],
-                "started_at": e["started_at"].isoformat(),
-                "ended_at": e["ended_at"].isoformat() if e["ended_at"] else None,
-            }
-            for e in paged["results"]
-        ],
+        "run_ref": e["run_ref"],
+        "kind": e["kind"],
+        "trains": e["trains"],
+        "name": e["name"],
+        "state": e["state"],
+        "lock": e["lock"],
+        "rounds": e["rounds"],
+        "last_checkpoint": e["last_checkpoint"],
+        "attempts": e["attempts"],
+        "scored": e["scored"],
+        "passed": e["passed"],
+        "not_scored": e["not_scored"],
+        "training_pass_rate": e["training_pass_rate"],
+        "trend": e["trend"],
+        "credits": e["credits"],
+        "credits_partial": e["credits_partial"],
+        "held_out": e["held_out_latest"],
+        "started_at": e["started_at"].isoformat(),
+        "ended_at": e["ended_at"].isoformat() if e["ended_at"] else None,
     }
+
+
+def list_runs(
+    request,
+    target: UiTarget,
+    *,
+    lock_id: uuid.UUID | None = None,
+    page: int = 1,
+    page_size: int = 50,
+) -> dict[str, Any]:
+    lock = None
+    if lock_id is not None:
+        if target.environment is not None:
+            lock = HarnessLockedVersion.no_workspace_objects.filter(
+                id=lock_id, environment=target.environment
+            ).first()
+        if lock is None:
+            raise _refuse("lock_not_found", "No such lock on this environment.", 404)
+    paged = paginate_items(
+        _build_run_entries(target, lock=lock, all_locks=lock is None), page, page_size
+    )
+    paged["results"] = [_run_row(e) for e in paged["results"]]
+    return paged
+
+
+def list_locks(request, environment_id: uuid.UUID) -> dict[str, Any]:
+    """Every lock the environment has had, newest first: each one's runs are
+    ``runs/?lock=<id>``."""
+    environment = rl_sessions.rl_environments(request).filter(id=environment_id).first()
+    if environment is None:
+        raise _refuse("environment_not_found", "No such environment.", 404)
+    locks = HarnessLockedVersion.no_workspace_objects.filter(
+        environment=environment
+    ).order_by("-locked_at")
+    return {"results": [lock_ref(lock) for lock in locks]}
+
+
+def list_workspace_runs(
+    request, *, page: int = 1, page_size: int = 50
+) -> dict[str, Any]:
+    """The runs of every built environment of the caller's workspace, newest first. An
+    environment with no run yet is one row with ``run`` null, dated by its latest lock, or by
+    its creation when it was never locked (``active_lock`` null too).
+
+    Cost: every page reads each ever-locked environment's runs (about eight queries per
+    environment), then sorts and pages in memory; a never-locked one costs no query of its
+    own, since a run needs a lock. Batching across environments is a follow-up."""
+    locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
+        list
+    )
+    for lock in (
+        HarnessLockedVersion.no_workspace_objects.filter(
+            environment__in=rl_sessions.rl_environments(request)
+        )
+        .select_related(
+            "environment",
+            "environment__organization",
+            "environment__workspace",
+        )
+        .order_by("-locked_at")
+    ):
+        locks_by_environment[lock.environment_id].append(lock)
+
+    dated_rows: list[tuple[datetime, dict[str, Any]]] = []
+    for locks in locks_by_environment.values():
+        environment = locks[0].environment
+        active = next((lock for lock in locks if lock.unlocked_at is None), None)
+        # Reading runs needs the target's keys only, not the lock's roster.
+        target = _environment_target(environment, active)
+        shown = {
+            "environment_id": str(environment.id),
+            "environment_name": target.env_name,
+            "active_lock": lock_ref(active),
+        }
+        # The same rows as the environment's own runs list.
+        entries = _build_run_entries(target, all_locks=True)
+        for e in entries:
+            dated_rows.append((e["started_at"], {**shown, "run": _run_row(e)}))
+        if not entries:
+            dated_rows.append((locks[0].locked_at, {**shown, "run": None}))
+
+    # Never-locked rows follow the Environments list, so benchmark jobs and finished
+    # adaptations stay hidden here too.
+    for environment in (
+        rl_sessions.rl_environments(request)
+        .filter(LISTED, environment_version__isnull=False)
+        .exclude(id__in=locks_by_environment.keys())
+    ):
+        dated_rows.append(
+            (
+                environment.created_at,
+                {
+                    "environment_id": str(environment.id),
+                    "environment_name": environment_name(environment),
+                    "active_lock": None,
+                    "run": None,
+                },
+            )
+        )
+
+    dated_rows.sort(key=lambda dated: dated[0], reverse=True)
+    return paginate_items([row for _, row in dated_rows], page, page_size)
 
 
 def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:
@@ -698,7 +845,7 @@ def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:
 
 
 def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
-    entries = _build_run_entries(target)
+    entries = _build_run_entries(target, all_locks=True)
     e = _find_entry(entries, run_ref)
     return {
         "run_ref": e["run_ref"],
@@ -706,6 +853,7 @@ def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
         "trains": e["trains"],
         "name": e["name"],
         "state": e["state"],
+        "lock": e["lock"],
         "tiles": {
             "training_pass_rate": e["training_pass_rate"],
             "attempts": e["attempts"],
@@ -717,6 +865,7 @@ def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
         "held_out": [
             {
                 "evaluation_id": str(ev.id),
+                "lock": _eval_lock_id(ev),
                 "checkpoint": ev.checkpoint_id,
                 "state": _eval_ui_state(ev.state),
                 "pass_rate": view["pass_rate"],
@@ -1099,7 +1248,9 @@ __all__ = [
     "get_run",
     "held_out_view",
     "list_held_out",
+    "list_locks",
     "list_runs",
+    "list_workspace_runs",
     "resolve_ui_target",
     "start_held_out",
 ]

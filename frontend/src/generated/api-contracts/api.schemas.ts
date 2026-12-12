@@ -2908,6 +2908,35 @@ export interface AgentccBlocklistApi {
   readonly updated_at?: string;
 }
 
+export type ConnectorCatalogListResponseApiResultsItem = {
+  [key: string]: string;
+};
+
+export interface ConnectorCatalogMetaApi {
+  version: string;
+  sha256: string;
+  source_commit: string;
+}
+
+export interface ConnectorCatalogListResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  total_pages: number;
+  current_page: number;
+  results: ConnectorCatalogListResponseApiResultsItem[];
+  catalog: ConnectorCatalogMetaApi;
+}
+
+export type ConnectorCatalogAppResponseApiResult = { [key: string]: string };
+
+export interface ConnectorCatalogAppResponseApi {
+  status: boolean;
+  result: ConnectorCatalogAppResponseApiResult;
+}
+
 export type AgentccCustomPropertySchemaApiPropertyType =
   (typeof AgentccCustomPropertySchemaApiPropertyType)[keyof typeof AgentccCustomPropertySchemaApiPropertyType];
 
@@ -3719,6 +3748,157 @@ export interface AgentccGuardrailPolicyApi {
   readonly updated_at?: string;
 }
 
+export type MCPRegistryEntryApiSource =
+  (typeof MCPRegistryEntryApiSource)[keyof typeof MCPRegistryEntryApiSource];
+
+export const MCPRegistryEntryApiSource = {
+  official: "official",
+  org: "org",
+  futureagi: "futureagi",
+} as const;
+
+export type MCPRegistryEntryApiReviewStatus =
+  (typeof MCPRegistryEntryApiReviewStatus)[keyof typeof MCPRegistryEntryApiReviewStatus];
+
+export const MCPRegistryEntryApiReviewStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+} as const;
+
+export type MCPRegistryEntryApiServerJson = { [key: string]: unknown };
+
+export type MCPRegistryEntryApiProbe = { [key: string]: unknown };
+
+export interface MCPRegistryEntryApi {
+  id: number;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  version: string;
+  description: string;
+  remote_url: string;
+  /** @minLength 1 */
+  transport: string;
+  source: MCPRegistryEntryApiSource;
+  review_status: MCPRegistryEntryApiReviewStatus;
+  mirror: boolean;
+  editable: boolean;
+  server_json: MCPRegistryEntryApiServerJson;
+  probe: MCPRegistryEntryApiProbe;
+  reviewed_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MCPRegistryListResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  total_pages: number;
+  current_page: number;
+  results: MCPRegistryEntryApi[];
+}
+
+export type MCPRegistryCreateRequestApiTransport =
+  (typeof MCPRegistryCreateRequestApiTransport)[keyof typeof MCPRegistryCreateRequestApiTransport];
+
+export const MCPRegistryCreateRequestApiTransport = {
+  "streamable-http": "streamable-http",
+  sse: "sse",
+} as const;
+
+export type MCPRegistryCreateRequestApiReviewStatus =
+  (typeof MCPRegistryCreateRequestApiReviewStatus)[keyof typeof MCPRegistryCreateRequestApiReviewStatus];
+
+export const MCPRegistryCreateRequestApiReviewStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+} as const;
+
+export interface MCPRegistryCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\n)
+   */
+  name: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\n)
+   */
+  version: string;
+  /** @maxLength 1000 */
+  description?: string;
+  /**
+   * Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.
+   * @maxLength 2048
+   */
+  remote_url?: string;
+  transport?: MCPRegistryCreateRequestApiTransport;
+  review_status?: MCPRegistryCreateRequestApiReviewStatus;
+}
+
+export interface MCPRegistryResponseApi {
+  status: boolean;
+  result: MCPRegistryEntryApi;
+}
+
+export type MCPRegistryPatchRequestApiTransport =
+  (typeof MCPRegistryPatchRequestApiTransport)[keyof typeof MCPRegistryPatchRequestApiTransport];
+
+export const MCPRegistryPatchRequestApiTransport = {
+  "streamable-http": "streamable-http",
+  sse: "sse",
+} as const;
+
+export type MCPRegistryPatchRequestApiReviewStatus =
+  (typeof MCPRegistryPatchRequestApiReviewStatus)[keyof typeof MCPRegistryPatchRequestApiReviewStatus];
+
+export const MCPRegistryPatchRequestApiReviewStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+} as const;
+
+export interface MCPRegistryPatchRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\n)
+   */
+  name?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\n)
+   */
+  version?: string;
+  /** @maxLength 1000 */
+  description?: string;
+  /**
+   * Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.
+   * @maxLength 2048
+   */
+  remote_url?: string;
+  transport?: MCPRegistryPatchRequestApiTransport;
+  review_status?: MCPRegistryPatchRequestApiReviewStatus;
+}
+
+export interface MCPRegistryDeleteResultApi {
+  deleted: boolean;
+  id: number;
+}
+
+export interface MCPRegistryDeleteResponseApi {
+  status: boolean;
+  result: MCPRegistryDeleteResultApi;
+}
+
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiRouting = { [key: string]: unknown };
@@ -4445,8 +4625,8 @@ export interface DeploymentInfoResultApi {
   budget_notices_delivered: boolean;
   host_update_status: boolean;
   sdk_urls: SdkUrlsApi | null;
-  account_exists?: boolean | null;
   public_signup_open?: boolean | null;
+  account_exists?: boolean | null;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -6125,6 +6305,9 @@ export interface MCPConnectorCreateApi {
   /** @maxLength 100 */
   auth_header_name?: string;
   auth_header_value?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  oauth_client_secret?: string;
 }
 
 export type MCPConnectorDetailApiTransport =
@@ -6165,6 +6348,9 @@ export interface MCPConnectorDetailApi {
   auth_type?: MCPConnectorDetailApiAuthType;
   /** @maxLength 100 */
   auth_header_name?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  readonly has_oauth_client_secret?: boolean;
   is_active?: boolean;
   is_verified?: boolean;
   discovered_tools?: MCPConnectorDetailApiDiscoveredTools;
@@ -6208,6 +6394,9 @@ export interface MCPConnectorUpdateRequestApi {
   /** @maxLength 100 */
   auth_header_name?: string;
   auth_header_value?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  oauth_client_secret?: string;
   is_active?: boolean;
 }
 
@@ -9051,6 +9240,17 @@ export interface UpdateAnnotationCellsRequestApi {
   response_field_values?: AnnotationResponseFieldUpdateApi[];
 }
 
+/**
+ * Origin of the provider key entry ('model_hub' or 'gateway').
+ */
+export type ApiKeyResponseApiSource =
+  (typeof ApiKeyResponseApiSource)[keyof typeof ApiKeyResponseApiSource];
+
+export const ApiKeyResponseApiSource = {
+  model_hub: "model_hub",
+  gateway: "gateway",
+} as const;
+
 export type ApiKeyResponseApiMaskedActualKey = { [key: string]: unknown };
 
 export interface ApiKeyResponseApi {
@@ -9069,6 +9269,8 @@ export interface ApiKeyResponseApi {
    * @minLength 1
    */
   auth_error_class?: string;
+  /** Origin of the provider key entry ('model_hub' or 'gateway'). */
+  source?: ApiKeyResponseApiSource;
 }
 
 export interface ApiKeyListResponseApi {
@@ -44618,6 +44820,7 @@ export interface RlUiCompareApi {
 
 export interface RlUiHeldOutApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   checkpoint: string;
   /** @minLength 1 */
@@ -44703,8 +44906,20 @@ export interface RlUiPassRuleListApi {
   results: RlUiPassRuleRowApi[];
 }
 
+/**
+ * The lock the run's first attempt was played on; null before any attempt.
+ */
+export interface RlUiLockRefApi {
+  id: string;
+  /** @minLength 1 */
+  label: string;
+  locked_at: string;
+  unlocked_at: string;
+}
+
 export interface RlUiHeldOutSummaryApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   state: string;
   /** @minLength 1 */
@@ -44725,6 +44940,7 @@ export interface RlUiRunRowApi {
   name: string;
   /** @minLength 1 */
   state: string;
+  lock: RlUiLockRefApi;
   rounds: number;
   /** @minLength 1 */
   last_checkpoint: string;
@@ -44772,6 +44988,7 @@ export interface RlUiByRoundApi {
 
 export interface RlUiRunHeldOutItemApi {
   evaluation_id: string;
+  lock: string;
   /** @minLength 1 */
   checkpoint: string;
   /** @minLength 1 */
@@ -44792,6 +45009,7 @@ export interface RlUiRunDetailApi {
   name: string;
   /** @minLength 1 */
   state: string;
+  lock: RlUiLockRefApi;
   tiles: RlUiRunTilesApi;
   by_round: RlUiByRoundApi[];
   held_out: RlUiRunHeldOutItemApi[];
@@ -44900,6 +45118,25 @@ export interface RlUiSupportApi {
   outside_agent: RlUiOutsideAgentSupportApi;
   hosted_agent: RlUiHostedAgentSupportApi;
   held_out: RlUiHeldOutSupportApi;
+}
+
+export interface RlUiWorkspaceRunRowApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  active_lock: RlUiLockRefApi;
+  run: RlUiRunRowApi;
+}
+
+export interface RlUiWorkspaceRunListApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: RlUiWorkspaceRunRowApi[];
+}
+
+export interface RlUiLockListApi {
+  results: RlUiLockRefApi[];
 }
 
 export type RlEvaluationRequestApiMode =
@@ -62633,6 +62870,10 @@ export interface UserAlertMonitorApi {
   name: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62671,11 +62912,7 @@ export interface UserAlertMonitorApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
   slack_notes?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorApiFilters;
   readonly logs?: readonly UserAlertMonitorApiLogsItem[];
@@ -62916,6 +63153,10 @@ export interface UserAlertMonitorPreviewGraphApi {
   name?: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62954,11 +63195,7 @@ export interface UserAlertMonitorPreviewGraphApi {
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
   slack_notes?: string;
-  /** @maxLength 200 */
-  webhook_url?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorPreviewGraphApiFilters;
   readonly logs?: readonly UserAlertMonitorPreviewGraphApiLogsItem[];
@@ -66118,6 +66355,47 @@ export type AgentccBlocklistsList200 = {
   results: AgentccBlocklistApi[];
 };
 
+export type AgentccConnectorsCatalogListParams = {
+  /**
+   * @minLength 1
+   * @pattern ^[a-z][a-z0-9-]{0,31}$
+   */
+  category?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  q?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  kind?: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  tier?: string;
+  connected?: AgentccConnectorsCatalogListConnected;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
+
+export type AgentccConnectorsCatalogListConnected =
+  (typeof AgentccConnectorsCatalogListConnected)[keyof typeof AgentccConnectorsCatalogListConnected];
+
+export const AgentccConnectorsCatalogListConnected = {
+  true: "true",
+  false: "false",
+} as const;
+
 export type AgentccCustomPropertiesListParams = {
   /**
    * A page number within the paginated result set.
@@ -66230,6 +66508,18 @@ export type AgentccGuardrailPoliciesList200 = {
   results: AgentccGuardrailPolicyApi[];
 };
 
+export type AgentccMcpRegistryListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
+
 export type AgentccOrgConfigsListParams = {
   /**
    * A page number within the paginated result set.
@@ -66309,6 +66599,10 @@ export type AgentccRequestLogsListParams = {
    * @maxLength 255
    */
   api_key_id?: string;
+  /**
+   * Comma-separated connected account pool IDs.
+   */
+  account_pool_id?: string;
   request_id?: string;
   /**
    * Comma-separated model names.
@@ -71055,6 +71349,10 @@ export type SimulateApiRlUiReadyRunsListParams = {
    * @maximum 200
    */
   page_size?: number;
+  /**
+   * Keep only the attempts played on this lock and the runs that have any.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiReadyRunsLogsListParams = {
@@ -71081,6 +71379,18 @@ export type SimulateApiRlUiReadyScenariosListParams = {
   page_size?: number;
   run?: string;
   checkpoint?: string;
+};
+
+export type SimulateApiRlUiWorkspaceRunsListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  page_size?: number;
 };
 
 export type SimulateApiRlUiAttemptsListParams = {
@@ -71133,6 +71443,10 @@ export type SimulateApiRlUiRunsListParams = {
    * @maximum 200
    */
   page_size?: number;
+  /**
+   * Keep only the attempts played on this lock and the runs that have any.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiRunsLogsListParams = {

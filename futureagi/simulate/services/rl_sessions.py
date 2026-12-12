@@ -188,7 +188,7 @@ def rl_scope(request, queryset, environment: str):
     return scoped
 
 
-def _rl_environments(request):
+def rl_environments(request):
     """The environments (not their copies) the caller may train on."""
     return rl_scope(
         request,
@@ -409,7 +409,7 @@ def active_locks(request):
     """Active locks of environments the caller may see, latest first. A key bound to one
     environment sees only that environment's."""
     return HarnessLockedVersion.no_workspace_objects.filter(
-        unlocked_at__isnull=True, environment__in=_rl_environments(request)
+        unlocked_at__isnull=True, environment__in=rl_environments(request)
     ).order_by("-locked_at")
 
 
@@ -836,7 +836,7 @@ def _was_unlocked(request, env_name: str) -> bool:
         environment_version__hash__in=_named_releases(request)
         .filter(name=env_name)
         .values("digest"),
-        environment__in=_rl_environments(request),
+        environment__in=rl_environments(request),
     )
     return unlocked.exists()
 
@@ -3598,6 +3598,43 @@ def rl_api_base_url(request: HttpRequest) -> str:
     return request.build_absolute_uri("/simulate/api/rl/v1")
 
 
+def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:
+    """The active RL trainer key a trainer can use on ``environment``, masked, or None so the
+    screen offers to make one. A key bound to this environment comes before one that reaches
+    every environment of its workspace; the newest of each first. A key with no workspace is
+    left out: which workspace it reaches is decided per call."""
+    from accounts.models import OrgApiKey
+    from model_hub.models.api_key import mask_key
+
+    reaches = Q(simulation_environment_id=environment.id)
+    if environment.workspace_id is not None:
+        reaches |= Q(
+            simulation_environment_id__isnull=True,
+            workspace=environment.workspace_id,
+        )
+    key = (
+        OrgApiKey.no_workspace_objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+            reaches,
+            organization=environment.organization_id,
+            type="rl_trainer",
+            enabled=True,
+        )
+        .order_by(F("simulation_environment_id").desc(nulls_last=True), "-created_at")
+        .first()
+    )
+    if key is None:
+        return None
+    return {
+        "id": str(key.id),
+        "name": key.name,
+        "api_key": mask_key(key.api_key),
+        "scope": "environment" if key.simulation_environment_id else "workspace",
+        "created_at": key.created_at.isoformat(),
+        "expires_at": key.expires_at.isoformat() if key.expires_at else None,
+    }
+
+
 def rl_access(
     request,
     environment_id,
@@ -3614,7 +3651,7 @@ def rl_access(
     )
     from simulate.services.harness_environment import environment_name
 
-    environment = _rl_environments(request).filter(id=environment_id).first()
+    environment = rl_environments(request).filter(id=environment_id).first()
     if environment is None:
         return None
     from simulate.services.hosted_harness import (
@@ -3641,6 +3678,7 @@ def rl_access(
         "locked": lock is not None,
         "lock": None,
         "surface": env_surface,
+        "trainer_key": trainer_key_of(environment),
         "sessions": [],
     }
     if lock is None:
@@ -3654,7 +3692,9 @@ def rl_access(
         and rl_built.cua_rl_refusal(environment) is None
     )
     body["lock"] = {
+        "id": str(lock.id),
         "label": lock.label,
+        "locked_at": lock.locked_at.isoformat(),
         "train_tasks": splits.count("train"),
         "test_tasks": splits.count("test"),
         "servable_train_tasks": len(train_tasks),
