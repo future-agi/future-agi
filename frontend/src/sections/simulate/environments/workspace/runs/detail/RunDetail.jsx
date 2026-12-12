@@ -662,7 +662,7 @@ export default function RunDetail({
             {showRunCost && (
               <Tooltip
                 arrow
-                title="Credits used at list rates, before your monthly free tier. Click to view breakdown."
+                title="Credits used at standard rates, before included plan allowances. Click to view breakdown."
               >
                 <ButtonBase
                   data-testid="run-header-cost"

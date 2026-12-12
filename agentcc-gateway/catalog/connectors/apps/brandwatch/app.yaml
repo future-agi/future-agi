@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "brandwatch"
+version: "1.0.0"
+name: "Brandwatch"
+description: "Consumer intelligence and social listening suite analyzing brand mentions, rules, and sentiment."
+vendor:
+  name: "Cision"
+  domains:
+    - "brandwatch.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-listening"
+  - "consumer-intelligence"
+  - "social-media"
+tags:
+  - "consumer-research"
+  - "mentions"
+  - "sentiment"
+  - "queries"
+docsUrl: "https://developers.brandwatch.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.brandwatch.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

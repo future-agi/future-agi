@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: jumpcloud
+version: 1.0.0
+name: JumpCloud
+description: "Manage users, devices, alerts and assets in your JumpCloud organization."
+vendor:
+  name: JumpCloud
+  domains: [jumpcloud.com]
+eeCategory: developer
+group: other
+categories: [developer, security]
+tags: [identity, directory, it-admin]
+docsUrl: https://jumpcloud.com/support/get-started-jumpcloud-mcp-server
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://jumpcloud.com/support/get-started-jumpcloud-mcp-server
+    fetchedAt: 2026-11-19

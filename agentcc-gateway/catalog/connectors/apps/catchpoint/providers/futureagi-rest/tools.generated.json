@@ -1,0 +1,632 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.catchpoint.com/docs/rest-api-v2-overview",
+    "sha256": "3b5fdf9e7a8f783656c609791e407cc721a5146b4f1ca2fb2f1fc8f512ff3c09"
+  },
+  "tools": [
+    {
+      "name": "list_cp_tests",
+      "title": "List Catchpoint cp tests",
+      "description": "Retrieve a paginated list of cp tests from Catchpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cp tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cp_test",
+      "title": "Get Catchpoint cp test",
+      "description": "Fetch full details for one Catchpoint cp test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Catchpoint cp test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cp_test",
+      "title": "Create Catchpoint cp test",
+      "description": "Create a new cp test record in Catchpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Synthetic test name"
+          },
+          "testType": {
+            "type": "object",
+            "description": "Web, API, or DNS test type"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "name",
+          "testType",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cp_test",
+      "title": "Update Catchpoint cp test",
+      "description": "Update fields on an existing Catchpoint cp test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Catchpoint cp test identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Synthetic test name"
+          },
+          "testType": {
+            "type": "object",
+            "description": "Web, API, or DNS test type"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cp_test",
+      "title": "Delete Catchpoint cp test",
+      "description": "Permanently delete a cp test from Catchpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Catchpoint cp test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cp_nodes",
+      "title": "List Catchpoint cp nodes",
+      "description": "Retrieve a paginated list of cp nodes from Catchpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/nodes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cp nodes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cp_node",
+      "title": "Get Catchpoint cp node",
+      "description": "Fetch full details for one Catchpoint cp node by node_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/nodes/{node_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "description": "Catchpoint cp node identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "node_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cp_products",
+      "title": "List Catchpoint cp products",
+      "description": "Retrieve a paginated list of cp products from Catchpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cp products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cp_product",
+      "title": "Get Catchpoint cp product",
+      "description": "Fetch full details for one Catchpoint cp product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Catchpoint cp product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cp_product",
+      "title": "Create Catchpoint cp product",
+      "description": "Create a new cp product record in Catchpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product container name"
+          },
+          "divisionId": {
+            "type": "integer",
+            "description": "Division ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "name",
+          "divisionId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cp_product",
+      "title": "Update Catchpoint cp product",
+      "description": "Update fields on an existing Catchpoint cp product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Catchpoint cp product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product container name"
+          },
+          "divisionId": {
+            "type": "integer",
+            "description": "Division ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cp_product",
+      "title": "Delete Catchpoint cp product",
+      "description": "Permanently delete a cp product from Catchpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Catchpoint cp product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cp_alerts",
+      "title": "List Catchpoint cp alerts",
+      "description": "Retrieve a paginated list of cp alerts from Catchpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cp alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cp_alert",
+      "title": "Get Catchpoint cp alert",
+      "description": "Fetch full details for one Catchpoint cp alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Catchpoint cp alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cp_instant_test",
+      "title": "Run Catchpoint instant probe",
+      "description": "Execute an ad-hoc synthetic test from specified global Catchpoint nodes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tests/instant"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Target URL"
+          },
+          "nodes": {
+            "type": "array",
+            "description": "Node IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "testType": {
+            "type": "integer",
+            "description": "Web/API type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "url",
+          "nodes",
+          "testType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cp_raw_data",
+      "title": "Fetch Catchpoint raw test metrics",
+      "description": "Retrieve raw synthetic waterfall timing and error data for a test.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tests/explorer/raw"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testIds": {
+            "type": "string",
+            "description": "Comma-separated test IDs"
+          },
+          "startTime": {
+            "type": "string",
+            "description": "UTC start time"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "UTC end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "testIds",
+          "startTime",
+          "endTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_cp_tests",
+      "title": "Pause Catchpoint synthetic tests",
+      "description": "Suspend scheduled probe execution for one or more Catchpoint tests.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/tests/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "testIds": {
+            "type": "array",
+            "description": "Test IDs to pause",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "Inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://io.catchpoint.com",
+        "required": [
+          "testIds",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

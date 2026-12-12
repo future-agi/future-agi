@@ -350,26 +350,46 @@ class GatewayMCPServerUpdateResponseSerializer(GatewayMutationResponseSerializer
 
 
 class GatewayConfigPatchRequestSerializer(serializers.Serializer):
-    guardrails = serializers.DictField(child=JsonValueField(), required=False)
-    routing = serializers.DictField(child=JsonValueField(), required=False)
-    cache = serializers.DictField(child=JsonValueField(), required=False)
-    rate_limiting = serializers.DictField(child=JsonValueField(), required=False)
-    budgets = serializers.DictField(child=JsonValueField(), required=False)
-    cost_tracking = serializers.DictField(child=JsonValueField(), required=False)
-    ip_acl = serializers.DictField(child=JsonValueField(), required=False)
-    alerting = serializers.DictField(child=JsonValueField(), required=False)
-    privacy = serializers.DictField(child=JsonValueField(), required=False)
-    tool_policy = serializers.DictField(child=JsonValueField(), required=False)
-    mcp = serializers.DictField(child=JsonValueField(), required=False)
-    a2a = serializers.DictField(child=JsonValueField(), required=False)
-    audit = serializers.DictField(child=JsonValueField(), required=False)
+    guardrails = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    routing = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    cache = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
+    rate_limiting = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    budgets = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    cost_tracking = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    ip_acl = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    alerting = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    privacy = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    tool_policy = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    mcp = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
+    a2a = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
+    audit = serializers.DictField(child=JsonValueField(allow_null=True), required=False)
     # Object values only, on purpose: the section's one key is the
     # `overrides` map (the gateway's ModelDatabaseOrgConfig, and
     # OrgConfigSerializer.validate_model_database requires an object).
     model_database = serializers.DictField(
-        child=serializers.JSONField(), required=False
+        child=serializers.JSONField(allow_null=True), required=False
     )
-    model_map = serializers.DictField(child=JsonValueField(), required=False)
+    model_map = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
 
 
 class GatewayProviderUpdateRequestSerializer(serializers.Serializer):
@@ -449,6 +469,11 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
+    tools = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField()),
+        required=False,
+    )
+    tool_choice = JsonValueField(required=False, allow_null=True)
 
 
 class GatewayBudgetSetRequestSerializer(serializers.Serializer):
@@ -557,6 +582,9 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     models = serializers.ListField(child=serializers.CharField())
     providers = serializers.ListField(child=serializers.CharField())
     metadata = serializers.DictField()
+    metadata_enforcement = serializers.ChoiceField(
+        choices=["off", "log_only", "reject"], default="off"
+    )
     expires_at = serializers.DateTimeField(allow_null=True)
 
 

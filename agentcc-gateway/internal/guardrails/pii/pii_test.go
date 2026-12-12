@@ -607,3 +607,163 @@ func assertEntityFound(t *testing.T, r *guardrails.CheckResult, entityType strin
 	}
 	t.Errorf("entity type %q not found in detections", entityType)
 }
+
+// pii-detection says it rewrites the request (guardrails.RequestRewriter)
+// exactly when its remediation rewrites what it reads.
+func TestRewritesRequest(t *testing.T) {
+	var _ guardrails.RequestRewriter = New(nil)
+	for _, tc := range []struct {
+		remediation string
+		want        bool
+	}{{"", false}, {"block", false}, {"mask", true}, {"redact", true}, {"hash", true}} {
+		g := New(map[string]interface{}{"remediation": tc.remediation})
+		if got := g.RewritesRequest(); got != tc.want {
+			t.Errorf("remediation %q: RewritesRequest = %v, want %v", tc.remediation, got, tc.want)
+		}
+	}
+}
+
+// pii-detection can rewrite the request it reads whatever one check of it
+// does (guardrails.Masker), so an organization's check of it may take the
+// action "mask". Masked is a check that rewrites: a copy that masks for a
+// check that only reports (remediation block, the default), the check
+// itself for one whose remediation already rewrites. The copy leaves the
+// check it came from as it was.
+func TestMasked(t *testing.T) {
+	var _ guardrails.Masker = New(nil)
+	for _, tc := range []struct {
+		remediation, want string
+		self              bool
+	}{
+		{"", "My SSN is ***.", false},
+		{"block", "My SSN is ***.", false},
+		{"mask", "My SSN is ***.", true},
+		{"redact", "My SSN is [REDACTED:ssn].", true},
+	} {
+		t.Run(tc.remediation, func(t *testing.T) {
+			g := New(map[string]interface{}{"remediation": tc.remediation})
+			masked := g.Masked()
+			if (masked == guardrails.Guardrail(g)) != tc.self {
+				t.Errorf("Masked returned the check itself: %v, want %v", masked == guardrails.Guardrail(g), tc.self)
+			}
+			input := makeInput("My SSN is 123-45-6789.")
+			result := masked.Check(context.Background(), input)
+			if result.Pass {
+				t.Fatal("the masked check did not match the number")
+			}
+			var got string
+			_ = json.Unmarshal(input.Request.Messages[0].Content, &got)
+			if got != tc.want {
+				t.Errorf("the masked check left %q, want %q", got, tc.want)
+			}
+
+			plain := makeInput("My SSN is 123-45-6789.")
+			g.Check(context.Background(), plain)
+			var kept string
+			_ = json.Unmarshal(plain.Request.Messages[0].Content, &kept)
+			if !tc.self && kept != "My SSN is 123-45-6789." {
+				t.Errorf("the check Masked was taken from now rewrites: %q", kept)
+			}
+		})
+	}
+}
+
+// Regression tests for OME-1532: UUIDs, git SHAs, hex tokens, hyphenated IDs,
+// and ordinary ISO/calendar dates must not be falsely flagged as phone or dob.
+func TestOME1532_PhoneAndDOBFalsePositives(t *testing.T) {
+	g := New(nil) // all default detectors enabled
+	benign := []struct {
+		name string
+		text string
+	}{
+		{"uuid_with_digit_tail", "Track request 550e8400-e29b-41d4-a716-446655440000 in logs"},
+		{"uuid_all_digit_segment", "id=12345678-2345-41d4-8901-234567890123"},
+		{"git_sha_40_hex_digit_run", "Deployed commit a1b2c3d45551234567890abcdef1234567890abc to prod"},
+		{"git_sha_leading_digits", "Commit 5551234567deadbeef0123456789abcdef012345 merged"},
+		{"git_sha_all_digits", "Commit 2345678901234567890123456789012345678901 verified"},
+		{"hex_token_16", "trace_id=dead555123456789"},
+		{"unix_timestamp", "ts=1733840000"},
+		{"hyphenated_id", "resource abc-555-123-4567-xyz created"},
+		{"dotted_version", "version 1.555.123.4567.2 released"},
+		{"underscored_token", "order_555-123-4567_processed"},
+		{"ordinary_iso_date", "The meeting is at 10:30 on 2026-12-10"},
+		{"ordinary_slash_date", "Invoice generated on 05/14/2026 for Q2"},
+	}
+	for _, tc := range benign {
+		t.Run("benign/"+tc.name, func(t *testing.T) {
+			r := g.Check(context.Background(), makeInput(tc.text))
+			if !r.Pass {
+				t.Errorf("expected pass for %q, got blocked: %s (%+v)", tc.text, r.Message, r.Details)
+			}
+		})
+	}
+
+	// Real phones, cued DOBs, and SSNs must still be detected.
+	flagged := []struct {
+		name       string
+		text       string
+		entityType string
+	}{
+		{"phone_parens", "Call me at (555) 123-4567.", "phone"},
+		{"phone_plus1_dash", "Phone: +1-555-123-4567", "phone"},
+		{"phone_dots", "Reach me at 555.123.4567!", "phone"},
+		{"phone_dashes", "Support line 555-123-4567", "phone"},
+		{"phone_spaces", "Dial 555 123 4567 now", "phone"},
+		{"phone_e164", "SMS +15551234567 for updates", "phone"},
+		{"dob_iso", "DOB: 1990-05-14", "dob"},
+		{"dob_phrase", "Date of birth: 05/14/1990", "dob"},
+		{"dob_born", "Customer was born on 1985-11-23.", "dob"},
+		{"ssn", "SSN 123-45-6789", "ssn"},
+	}
+	for _, tc := range flagged {
+		t.Run("flagged/"+tc.name, func(t *testing.T) {
+			r := g.Check(context.Background(), makeInput(tc.text))
+			if r.Pass {
+				t.Fatalf("expected %s detection for %q, got pass", tc.entityType, tc.text)
+			}
+			assertEntityFound(t, r, tc.entityType)
+		})
+	}
+}
+
+// TestOME1532_EntityOptOutOmittingPhoneAndDOBStillBlocksSSN verifies that
+// configuring a non-empty entity selection that omits phone and dob while
+// retaining ssn allows delimited phones and cued DOBs to pass while continuing
+// to block synthetic SSNs (OME-1532 opt-out regression).
+func TestOME1532_EntityOptOutOmittingPhoneAndDOBStillBlocksSSN(t *testing.T) {
+	configs := []struct {
+		name     string
+		entities []interface{}
+	}{
+		{"ssn_only", []interface{}{"ssn"}},
+		{"ssn_and_email_without_phone_or_dob", []interface{}{"ssn", "email"}},
+	}
+	for _, cfg := range configs {
+		t.Run(cfg.name, func(t *testing.T) {
+			g := New(map[string]interface{}{
+				"entities": cfg.entities,
+			})
+			for _, allowed := range []struct {
+				label string
+				text  string
+			}{
+				{"delimited_phone_parens", "Call me at (555) 123-4567."},
+				{"delimited_phone_plus1", "Phone: +1-555-123-4567"},
+				{"cued_dob_iso", "DOB: 1990-05-14"},
+				{"cued_dob_phrase", "Date of birth: 05/14/1990"},
+			} {
+				r := g.Check(context.Background(), makeInput(allowed.text))
+				if !r.Pass {
+					t.Errorf("%s (%q) should PASS when phone/dob omitted from entities=%v, got blocked: %s (%+v)",
+						allowed.label, allowed.text, cfg.entities, r.Message, r.Details)
+				}
+			}
+
+			r := g.Check(context.Background(), makeInput("Employee SSN 123-45-6789"))
+			if r.Pass {
+				t.Fatalf("synthetic SSN must STILL block when entities=%v", cfg.entities)
+			}
+			assertEntityFound(t, r, "ssn")
+		})
+	}
+}

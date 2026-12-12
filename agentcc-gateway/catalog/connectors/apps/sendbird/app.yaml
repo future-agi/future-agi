@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sendbird"
+version: "1.0.0"
+name: "Sendbird"
+description: "Enterprise in-app chat, voice, video, and notification SDK API for mobile and web apps."
+vendor:
+  name: "Sendbird"
+  domains:
+    - "sendbird.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "in-app-chat"
+  - "messaging-sdk"
+  - "voice-video"
+tags:
+  - "chat-api"
+  - "group-channels"
+  - "moderation"
+  - "push"
+docsUrl: "https://sendbird.com/docs/chat/platform-api/v3/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sendbird.com/docs/chat/platform-api/v3/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

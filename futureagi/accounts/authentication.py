@@ -1549,7 +1549,7 @@ class _AccessTokenCache:
             return None
 
 
-def decode_token(token: str, *, transport: str = "http"):
+def decode_token(token: str, *, transport: str = "http", touch: bool = True):
     token_cache = _AccessTokenCache()
     outcome = "credential_rejected"
     try:
@@ -1582,7 +1582,9 @@ def decode_token(token: str, *, transport: str = "http"):
 
         now = timezone.now()
         cache_key = f"access_token_{token_id}"
-        cache_data = token_cache.call("get", cache_key)
+        # Even a cache read may evict an expired entry, so bypass it entirely
+        # in no-touch mode rather than just suppressing set/delete calls.
+        cache_data = token_cache.call("get", cache_key) if touch else None
         # Older pods may cache SAML as ordinary. Only this code writes the
         # versioned marker, after authoritative classification and validation.
         # Keep the existing cache key so all revocation paths still evict it.
@@ -1635,7 +1637,7 @@ def decode_token(token: str, *, transport: str = "http"):
                 token_row, user_id, now=now, transport=transport
             )
             user = User.objects.select_related("organization").get(id=user_id)
-            if (
+            if touch and (
                 AuthToken.objects.filter(id=token_id, is_active=True).update(
                     last_used_at=now
                 )
@@ -1659,10 +1661,12 @@ def decode_token(token: str, *, transport: str = "http"):
             token_row["last_used_at"] is None
             or token_row["last_used_at"] < expiration_threshold
         ):
-            # Do not deactivate a token concurrently touched by a live request.
-            AuthToken.objects.filter(
-                id=token_id, last_used_at=token_row["last_used_at"]
-            ).update(is_active=False)
+            # Do not deactivate a token concurrently touched by a live request,
+            # or perform any cleanup from a read-only no-touch check.
+            if touch:
+                AuthToken.objects.filter(
+                    id=token_id, last_used_at=token_row["last_used_at"]
+                ).update(is_active=False)
             raise AuthenticationFailed(
                 f"Access token expired due to inactivity since {AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES} minutes"
             )
@@ -1670,15 +1674,16 @@ def decode_token(token: str, *, transport: str = "http"):
         user = User.objects.select_related("organization").get(
             id=user_id, is_active=True
         )
-        if not _touch_non_saml_access_token(token_id, user_id, now):
-            raise AuthenticationFailed("Invalid auth token")
+        if touch:
+            if not _touch_non_saml_access_token(token_id, user_id, now):
+                raise AuthenticationFailed("Invalid auth token")
 
-        token_cache.call(
-            "set",
-            cache_key,
-            {"token": token, "user": user, "non_saml_v1": True},
-            timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-        )
+            token_cache.call(
+                "set",
+                cache_key,
+                {"token": token, "user": user, "non_saml_v1": True},
+                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+            )
 
         outcome = "authenticated"
         return user, token, None

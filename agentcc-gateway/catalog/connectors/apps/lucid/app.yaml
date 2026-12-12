@@ -1,0 +1,22 @@
+# Cited pages (fetched 2026-11-21):
+#   https://help.lucid.co/hc/en-us/articles/42578801807508-Integrate-Lucid-with-AI-tools-using-the-Lucid-MCP-server
+#     sha256 9ef33455a33f8592483c94c67677426063d34dc4d6ae92aedb5146d308e3e04f  (2026-11-21)
+schema: "connector-manifest/v1#app"
+id: lucid
+version: 1.0.0
+name: Lucid
+description: "Search, summarize, create and edit Lucid diagrams and documents from an AI tool."
+vendor:
+  name: Lucid
+  domains: [lucid.co, lucid.app]
+eeCategory: productivity
+group: other
+categories: [design, diagramming]
+tags: [diagrams, whiteboard]
+docsUrl: https://help.lucid.co/hc/en-us/articles/42578801807508-Integrate-Lucid-with-AI-tools-using-the-Lucid-MCP-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://help.lucid.co/hc/en-us/articles/42578801807508-Integrate-Lucid-with-AI-tools-using-the-Lucid-MCP-server
+    fetchedAt: 2026-11-21

@@ -2,11 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -16,6 +22,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
@@ -28,6 +35,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/language"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/leakage"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/mcpsec"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/orgfactory"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
@@ -36,7 +44,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/topic"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/validation"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/webhook"
+	"github.com/futureagi/agentcc-gateway/internal/logredact"
+	"github.com/futureagi/agentcc-gateway/internal/logspool"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -46,7 +58,6 @@ import (
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
-	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	ipaclplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
 	loggingplugin "github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	otelplugin "github.com/futureagi/agentcc-gateway/internal/plugins/otel"
@@ -60,13 +71,27 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/rbac"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/rotation"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	secretspkg "github.com/futureagi/agentcc-gateway/internal/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/server"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
+// checkConditionalRoutes compiles the config file's conditional routes with
+// the router's own parser, so a route list the router refuses stops the start
+// and -check-config with the router's sentence, which names the route's
+// position and the condition's path.
+func checkConditionalRoutes(cfg *config.Config) error {
+	if _, err := routing.NewConditionalRouter(cfg.Routing.ConditionalRoutes); err != nil {
+		return fmt.Errorf("routing.%w", err)
+	}
+	return nil
+}
+
 func main() {
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
+	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
 	flag.Parse()
 
 	// Also check env var for config path.
@@ -76,14 +101,22 @@ func main() {
 
 	// Load configuration.
 	cfg, err := config.Load(*configPath)
+	if err == nil {
+		err = checkConditionalRoutes(cfg)
+	}
 	if err != nil {
-		slog.Error("failed to load config", "error", err)
+		// initLogger has not run: the built-in handler does not redact.
+		slog.Error("failed to load config", "error", models.RedactCredentials(err.Error()))
 		os.Exit(1)
+	}
+
+	if *checkConfig {
+		return
 	}
 
 	// Resolve provider API keys from secret managers (if any use secret URIs).
 	if err := secretspkg.ResolveProviderSecrets(cfg); err != nil {
-		slog.Error("failed to resolve secrets", "error", err)
+		slog.Error("failed to resolve secrets", "error", models.RedactCredentials(err.Error()))
 		os.Exit(1)
 	}
 	// Configured provider credentials are removed from every error text the
@@ -92,6 +125,7 @@ func main() {
 
 	// Initialize logger.
 	initLogger(cfg.Logging.Level)
+	warnUnbuiltOptions(cfg)
 
 	slog.Info("agentcc gateway initializing",
 		"version", "0.1.0",
@@ -105,6 +139,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Managed providers' model catalogs, seeded from the bundled snapshot so
+	// managed routing and pricing work before the first live fetch.
+	catalogStore := catalog.NewStore()
+	catalogSources := server.ManagedCatalogSources(registry)
+	catalog.Seed(catalogStore, catalogSources)
+
 	// Create tenant store (per-org config isolation).
 	tenantStore := tenant.NewStore()
 
@@ -114,12 +154,19 @@ func main() {
 	var redisClient *redisstate.Client
 	var redisBudgetStore *redisstate.BudgetStore
 	var redisCreditStore *redisstate.CreditStore
-	redisPrefix := cfg.Redis.Prefix
-	if redisPrefix == "" {
-		redisPrefix = "agentcc:"
-	}
-	if cfg.Redis.Enabled {
-		rc, err := redisstate.NewClient(redisstate.Config{
+	redisPrefix := redisKeyPrefix(cfg)
+	if cfg.IsHosted() || !cfg.Redis.Enabled {
+		if rc, err := connectRedisState(cfg, redisstate.NewClient); err != nil {
+			slog.Error("hosted shared Redis initialization failed")
+			os.Exit(1)
+		} else if rc != nil {
+			redisClient = rc
+			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
+			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
+			slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
+		}
+	} else {
+		rc, connected, err := redisstate.NewResilientClient(redisstate.Config{
 			Address:  cfg.Redis.Address,
 			Password: cfg.Redis.Password,
 			DB:       cfg.Redis.DB,
@@ -127,31 +174,43 @@ func main() {
 			Timeout:  cfg.Redis.Timeout,
 		})
 		if err != nil {
-			slog.Warn("redis state unavailable, running in single-instance mode", "error", err)
+			slog.Warn("redis state misconfigured, running in single-instance mode", "error", err)
 		} else {
 			redisClient = rc
 			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
 			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
-			slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
+			if connected {
+				slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
+			} else {
+				slog.Warn("redis unavailable at startup; shared stores stay bound to Redis and will fail closed until Redis recovers", "address", cfg.Redis.Address, "prefix", redisPrefix)
+			}
 		}
 	}
+	// The request-log spool keeps the batches the control plane could not take
+	// (logspool): in the gateway's Redis, sealed with the spool key.
+	logSpool, logSpoolKey := newLogSpool(cfg, redisClient, redisPrefix)
 
 	// Create the keystore even when request auth is disabled. Admin key
 	// lifecycle routes still need a store, while /v1 auth remains controlled
 	// by cfg.Auth.Enabled.
-	keyStore := auth.NewKeyStore(cfg.Auth)
+	keyStore := auth.NewKeyStore(cfg.Auth, cfg.ControlPlane.SyncsKeys())
+	keyStore.SetSyncGrace(cfg.ControlPlane.EffectiveKeySyncGrace())
 	if redisCreditStore != nil {
 		keyStore.SetLegacyConfigBalanceCheck(legacyConfigBalanceCheck(redisCreditStore))
 	}
 	var plugins []pipeline.Plugin
 
-	// Create IP ACL plugin (priority 10: runs before auth). It is always
-	// registered: an org's own ip_acl applies whether or not the global list
-	// is enabled, and the plugin checks the global list only when it is.
-	ipaclPlugin := ipaclplugin.New(cfg.IPACL, tenantStore)
-	plugins = append(plugins, ipaclPlugin)
-	if cfg.IPACL.Enabled {
-		slog.Info("ip acl enabled", "allow_rules", ipaclPlugin.AllowCount(), "deny_rules", ipaclPlugin.DenyCount())
+	// Every IP rule the pipeline applies (ip_acl and a key's allowed_ips)
+	// reads the client IP off rc; this puts it there on the routes whose
+	// handlers do not (priority 5: before ip_acl and auth).
+	plugins = append(plugins, clientIPPlugin{})
+
+	// Create IP ACL plugin (priority 10: runs before auth). The node's rules
+	// need ip_acl.enabled; an org's ip_acl applies whenever org configs can
+	// reach this node.
+	ipaclPlugin := buildIPACLPlugin(cfg, tenantStore)
+	if ipaclPlugin != nil {
+		plugins = append(plugins, ipaclPlugin)
 	}
 
 	if cfg.Auth.Enabled {
@@ -160,13 +219,14 @@ func main() {
 	}
 
 	// Control plane sync runs in the background (started below, next to the
-	// periodic sync) and never blocks startup. The gateway serves immediately
-	// with config.yaml keys, then picks up Django-managed keys and org configs
-	// as soon as the backend is reachable.
+	// periodic sync) and never blocks startup. Deployment config keys return
+	// retriable 503 until the first list has checked persistent hash conflicts.
+	// Django-managed keys and org configs load as soon as the backend is reachable.
 	if cfg.ControlPlane.URL != "" {
 		slog.Info("control plane sync enabled",
 			"interval", cfg.ControlPlane.SyncInterval.String(),
 			"startup_sync", cfg.ControlPlane.SyncOnStartup,
+			"key_sync_grace", cfg.ControlPlane.EffectiveKeySyncGrace().String(),
 		)
 	}
 
@@ -181,73 +241,23 @@ func main() {
 		)
 	}
 
-	// Create budget plugin. It is always registered: an org's own budgets
-	// apply whether or not the global budgets are enabled, and the plugin
-	// checks the global levels only when they are.
-	var budgetPlugin *budgetplugin.Plugin
-	var startupRestore *budgetplugin.StartupRestore
-	{
-		tracker := budgetpkg.NewTracker(cfg.Budgets)
-		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
-		budgetPlugin = budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
-		sharedGlobal := false
-		if redisBudgetStore != nil {
-			budgetPlugin.SetRedisBudget(redisBudgetStore)
-			// Global levels join the shared ledger only when video is on, so
-			// video reservations and ordinary spend count against one ceiling.
-			// Without video, global levels stay pod-local as before.
-			if cfg.Budgets.Enabled && cfg.Video.Enabled {
-				budgetPlugin.ShareGlobalBudgets()
-				sharedGlobal = true
-			}
-		}
+	// Create budget plugin. The node's budgets need budgets.enabled; an org's
+	// budgets apply whenever org configs can reach this node.
+	budgetPlugin, budgetTracker := buildBudgetPlugin(cfg, tenantStore, redisBudgetStore)
+	// Background context for all sync + pub/sub goroutines (the spend seed
+	// too). Cancelled on shutdown.
+	syncCtxBg, syncCancelBg := context.WithCancel(context.Background())
+	var spendSeed *spendSeeder
+	if budgetPlugin != nil {
 		plugins = append(plugins, budgetPlugin)
-		if cfg.Budgets.Enabled {
-			slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
-		}
-
 		// Seed budget counters from historical spend in Postgres (with retry).
-		// Org budgets need it even when global budgets are off.
 		if cfg.ControlPlane.URL != "" {
-			startupRestore = budgetPlugin.NewStartupRestore()
-			go func() {
-				period := budgetpkg.CanonicalPeriod(cfg.Budgets.DefaultPeriod)
-				load := func(period string) *tenant.SpendSummary {
-					return loadSpendSummary(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-				}
-				// loadSpendSummary retries with backoff and returns nil once
-				// retries are exhausted; Restore(nil) then releases the waiting
-				// orgs with counters at zero. Restore runs once, before any
-				// second load, so tenant restores are not delayed by it.
-				summary := load(period)
-				// Tenant counters (including Redis) wait for config in startupRestore.
-				startupRestore.Restore(summary)
-				// The global levels are seeded only when they are enabled, so
-				// no second summary is loaded for them otherwise.
-				if !cfg.Budgets.Enabled {
-					return
-				}
-				// The global org level is one counter for all orgs: seed it with
-				// their summed spend over its own period. seedGlobalOrgSpend skips
-				// a nil summary and one that is not for the current window.
-				if org := cfg.Budgets.Org; org != nil {
-					globalPeriod, globalSummary := period, summary
-					if org.Period != "" && budgetpkg.CanonicalPeriod(org.Period) != period {
-						globalPeriod = budgetpkg.CanonicalPeriod(org.Period)
-						globalSummary = load(globalPeriod)
-					}
-					// The tracker keys the org level by its configured period
-					// name, with the same fallbacks as NewTracker.
-					levelPeriod := org.Period
-					if levelPeriod == "" {
-						levelPeriod = cfg.Budgets.DefaultPeriod
-					}
-					if levelPeriod == "" {
-						levelPeriod = "monthly"
-					}
-					seedGlobalOrgSpend(tracker, globalPeriod, levelPeriod, globalSummary)
-				}
-			}()
+			// Until the seed has read the recorded spend, an org budget level
+			// fails closed (budget_state_unavailable) instead of counting
+			// from zero: set before the first request can arrive.
+			budgetPlugin.RequireSpendSeed()
+			spendSeed = newSpendSeeder(cfg, tenantStore, budgetPlugin, budgetTracker, redisBudgetStore, logSpool, logSpoolKey).stopOn(syncCtxBg)
+			go spendSeed.run()
 		}
 	}
 
@@ -260,7 +270,6 @@ func main() {
 	// Create guardrail plugin.
 	var grEngine *guardrails.Engine
 	var policyStore *policy.Store
-	var onOrgConfigChange func(string) // called when an org config changes (e.g. invalidate guardrail cache)
 	var guardrailPlugin *guardrails.GuardrailPlugin
 	if cfg.Guardrails.Enabled {
 		guardrailRegistry := make(map[string]guardrails.Guardrail)
@@ -284,13 +293,15 @@ func main() {
 				continue
 			}
 			if webhook.IsWebhookConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = webhook.New(rule.Name, rule.Config)
+				guardrailRegistry[rule.Name] = webhook.NewConfigFileRule(rule.Name, rule.Config)
 				slog.Info("registered webhook guardrail", "name", rule.Name)
 			} else if expression.IsExpressionConfig(rule.Config) {
 				guardrailRegistry[rule.Name] = expression.New(rule.Name, rule.Config)
 				slog.Info("registered expression guardrail", "name", rule.Name)
 			} else if futureagi.IsFutureAGIConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = futureagi.New(rule.Name, rule.Config)
+				// A config-file rule is operator-trusted: the one place a
+				// guardrail expands ${VAR} from the environment.
+				guardrailRegistry[rule.Name] = futureagi.NewConfigFileRule(rule.Name, rule.Config)
 				slog.Info("registered futureagi guardrail", "name", rule.Name)
 			} else if toolperm.IsToolPermConfig(rule.Config) {
 				guardrailRegistry[rule.Name] = toolperm.New(rule.Name, rule.Config)
@@ -299,7 +310,7 @@ func main() {
 				guardrailRegistry[rule.Name] = mcpsec.New(rule.Name, rule.Config)
 				slog.Info("registered MCP security guardrail", "name", rule.Name)
 			} else if external.IsExternalProviderConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = external.New(rule.Name, rule.Config)
+				guardrailRegistry[rule.Name] = external.NewConfigFileRule(rule.Name, rule.Config)
 				slog.Info("registered external guardrail", "name", rule.Name, "provider", rule.Config["provider"])
 			}
 		}
@@ -312,70 +323,26 @@ func main() {
 			registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
 		}
 
-		// Dynamic factory creates guardrails from org config for managed mode.
-		// Org config is not the operator's: checks that call out are built
-		// with the ForOrg constructors, which read nothing from the gateway's
-		// environment and connect only to addresses netguard allows. Private
-		// addresses follow the org provider setting
-		// (AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS); loopback never passes.
-		orgAllowPrivate := cfg.OrgProviders.AllowPrivateURLs
-		// The platform's own evaluation API, which the control plane names in
-		// an organization's Future AGI check (see OrgProvidersConfig).
-		platformEvalOrigins := append([]string{cfg.ControlPlane.URL}, cfg.OrgProviders.PlatformEvalOrigins...)
-		dynamicFactory := func(name string, cfg map[string]interface{}) guardrails.Guardrail {
-			switch name {
-			case "pii-detection":
-				return pii.New(cfg)
-			case "content-moderation":
-				return contentmod.New(cfg)
-			case "keyword-blocklist":
-				return blocklist.New(cfg)
-			case "input-validation":
-				return validation.New(cfg)
-			case "prompt-injection":
-				return injection.New(cfg)
-			case "secret-detection":
-				return secrets.New(cfg)
-			case "topic-restriction":
-				return topic.New(cfg)
-			case "language-detection":
-				return language.New(cfg)
-			case "system-prompt-protection":
-				return sysprompt.New(cfg)
-			case "hallucination-detection":
-				return hallucination.New(cfg)
-			case "data-leakage-prevention":
-				return leakage.New(cfg)
-			}
-			if futureagi.IsFutureAGIConfig(cfg) {
-				return futureagi.NewForOrg(name, cfg, orgAllowPrivate, platformEvalOrigins...)
-			}
-			if webhook.IsWebhookConfig(cfg) {
-				return webhook.NewForOrg(name, cfg, orgAllowPrivate)
-			}
-			if expression.IsExpressionConfig(cfg) {
-				return expression.New(name, cfg)
-			}
-			if toolperm.IsToolPermConfig(cfg) {
-				return toolperm.New(name, cfg)
-			}
-			if mcpsec.IsMCPSecConfig(cfg) {
-				return mcpsec.New(name, cfg)
-			}
-			if external.IsExternalProviderConfig(cfg) {
-				return external.NewForOrg(name, cfg, orgAllowPrivate)
-			}
-			return nil
+		// The guarded egress dialer for the callbacks an org config names (a
+		// webhook or external guardrail endpoint, a FutureAGI eval base_url):
+		// built from the operator list mcp.egress.private_allow, so a
+		// self-hosted LAN service is reached only when the operator listed it,
+		// and a loopback, private or cloud-metadata URL is refused. The config.yaml rules above are
+		// operator-trusted and keep a plain client, as does a FutureAGI eval
+		// call to the operator's own FI_BASE_URL.
+		grEgress, err := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow})
+		if err != nil {
+			slog.Error("guardrail egress dialer", "error", err)
+			os.Exit(1)
 		}
 
-		guardrailPlugin = guardrails.NewPlugin(grEngine, guardrailRegistry, dynamicFactory, policyStore, tenantStore)
+		// Dynamic factory creates guardrails from org config for managed mode.
+		// orgfactory.New(grEgress) is the one org-config construction path: it
+		// treats an org config as caller-controlled, reads no gateway
+		// environment variable (unlike the config.yaml registry loop above),
+		// and dials every callback an org config names through grEgress.
+		guardrailPlugin = guardrails.NewPlugin(grEngine, guardrailRegistry, orgfactory.New(grEgress), policyStore, tenantStore)
 		plugins = append(plugins, guardrailPlugin)
-		onOrgConfigChange = func(orgID string) {
-			guardrailPlugin.InvalidateDynamicCache(orgID)
-			if budgetPlugin != nil {
-				budgetPlugin.InvalidateOrg(orgID)
-			}
-		}
 		slog.Info("guardrails enabled",
 			"pre_guardrails", grEngine.PreCount(),
 			"post_guardrails", grEngine.PostCount(),
@@ -383,21 +350,11 @@ func main() {
 		)
 	}
 
-	// Ensure budget invalidation is wired even when guardrails are disabled.
-	if onOrgConfigChange == nil && budgetPlugin != nil {
-		onOrgConfigChange = func(orgID string) {
-			budgetPlugin.InvalidateOrg(orgID)
-		}
-	}
-
-	// Create tool policy plugin (priority 140: after auth, before validation).
-	if cfg.ToolPolicy.Enabled {
-		plugins = append(plugins, toolpolicyplugin.New(cfg.ToolPolicy, tenantStore))
-		slog.Info("tool policy enabled",
-			"allow", len(cfg.ToolPolicy.Allow),
-			"deny", len(cfg.ToolPolicy.Deny),
-			"max_tools", cfg.ToolPolicy.MaxToolsPerRequest,
-		)
+	// Create tool policy plugin (priority 60: after guardrails, before
+	// validation). The node's policy needs tool_policy.enabled; an org's
+	// tool_policy applies whenever org configs can reach this node.
+	if toolPolicyPlugin := buildToolPolicyPlugin(cfg, tenantStore); toolPolicyPlugin != nil {
+		plugins = append(plugins, toolPolicyPlugin)
 	}
 
 	// Create cache plugin with pluggable backend.
@@ -408,11 +365,8 @@ func main() {
 			os.Exit(1)
 		}
 		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
-		// Requests on keys with guardrail key policies get their own entries.
 		cachePlugin.SetTenantStore(tenantStore)
 		if guardrailPlugin != nil {
-			// Key policies are also read from the org revision the
-			// guardrails serve each request, which can lag the store.
 			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
 		}
 
@@ -457,46 +411,58 @@ func main() {
 	// Create model metadata database (shared between plugins and server).
 	var sharedModelDB atomic.Pointer[modeldb.ModelDB]
 	catalogue := modeldb.NewCatalogue(&sharedModelDB, server.ConvertModelOverrides(cfg.ModelDatabase.Overrides))
+	if catalogStore != nil {
+		if mdb := server.BuildModelDB(server.ConvertModelOverrides(cfg.ModelDatabase.Overrides), catalogStore); mdb != nil {
+			sharedModelDB.Store(mdb)
+		}
+	}
 	slog.Info("model database initialized", "source", modeldb.SourceBundled, "models", sharedModelDB.Load().Count())
 	modelDBGetter := func() *modeldb.ModelDB { return sharedModelDB.Load() }
 
 	// Create model validation plugin (priority 150: after auth, before cache).
 	if cfg.ModelDatabase.IsValidationEnabled() {
-		plugins = append(plugins, validationplugin.New(true, modelDBGetter))
+		// The tenant store gives each org's Model Database overlay (limits and
+		// capability switches) to its own requests.
+		vp := validationplugin.New(true, modelDBGetter)
+		vp.SetTenantStore(tenantStore)
+		plugins = append(plugins, vp)
 		slog.Info("model validation enabled")
 	}
 
 	// Create cost tracking plugin.
 	costPlugin := costplugin.New(cfg.CostTracking.Enabled, modelDBGetter, tenantStore, cfg.CostTracking.AliasCostFactors)
+	costPlugin.SetManagedMarkup(cfg.Managed.MarkupPercent)
 	plugins = append(plugins, costPlugin)
 
-	// Create credits plugin for managed keys with optional Redis backend.
-	if keyStore != nil {
-		creditsPlugin := creditsplugin.New(true, keyStore)
-		if redisCreditStore != nil {
-			creditsPlugin.SetRedisCredit(redisCreditStore)
-
-			// Seed Redis credit balances from local keystore (Postgres-sourced).
-			// Uses SETNX so it won't overwrite if another replica already seeded.
-			seeded := 0
-			for _, k := range keyStore.List() {
-				if !k.IsManaged() {
-					continue
-				}
-				micros := k.BalanceMicros()
-				if micros <= 0 {
-					continue
-				}
-				if redisCreditStore.SeedBalance(k.ID, micros) {
-					seeded++
-				}
-			}
-			if seeded > 0 {
-				slog.Info("seeded credit balances into redis", "count", seeded)
-			}
-		}
-		plugins = append(plugins, creditsPlugin)
+	// OME-1643: Open the HTTP listener before runWiring loads the connector
+	// catalog so clients receive 503 + Retry-After instead of connection resets
+	// while the catalog initializes.
+	earlyHTTP, err := server.StartEarlyHTTPListener(cfg)
+	if err != nil {
+		slog.Error("failed to open early HTTP listener", "error", err)
+		os.Exit(1)
 	}
+
+	// Per-concern wiring (wiring_<concern>.go), in wiringOrder. Each init may
+	// add the pipeline plugins it owns and register work for once the server
+	// is built.
+	wiring := &wiringDeps{
+		cfg:            cfg,
+		registry:       registry,
+		redis:          redisClient,
+		keyStore:       keyStore,
+		catalogStore:   catalogStore,
+		catalogSources: catalogSources,
+		creditStore:    redisCreditStore,
+		plugins:        plugins,
+	}
+	wiring.seedInjected(modelDBGetter)
+	if err := runWiring(wiring, wiringOrder); err != nil {
+		_ = earlyHTTP.Close()
+		slog.Error("failed to wire the gateway", "error", err)
+		os.Exit(1)
+	}
+	plugins = wiring.plugins
 
 	// Create logging plugin.
 	loggingPlugin := loggingplugin.New(cfg.Logging.RequestLogging, tenantStore)
@@ -517,15 +483,16 @@ func main() {
 	plugins = append(plugins, loggingPlugin)
 
 	// Start log flusher if control plane URL is configured.
+	var spoolingFlusher *loggingplugin.LogFlusher
 	if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
 		flushInterval := 5 * time.Second
-		if cfg.Logging.RequestLogging.FlushInterval > 0 {
-			flushInterval = cfg.Logging.RequestLogging.FlushInterval
-		}
 		maxBuffered := 5000
 		webhookURL := loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL)
 		logFlusher := loggingplugin.NewLogFlusher(webhookURL, cfg.ControlPlane.WebhookSecret, flushInterval, maxBuffered)
+		logFlusher.SetSpool(logSpool, logSpoolKey)
+		spoolingFlusher = logFlusher
 		loggingPlugin.SetFlusher(logFlusher)
+		wiring.events = logFlusher.EnqueueEvent
 		go logFlusher.Run(context.Background())
 		slog.Info("log flusher enabled",
 			"flush_interval", flushInterval.String(),
@@ -544,55 +511,60 @@ func main() {
 		slog.Info("audit logging enabled", "sinks", len(cfg.Audit.Sinks))
 	}
 
-	// Create alerting plugin.
-	var alertingPlugin *alertplugin.Plugin
-	if cfg.Alerting.Enabled {
-		alertManager := alertpkg.NewManager(cfg.Alerting)
-		alertingPlugin = alertplugin.New(alertManager, true, tenantStore)
-		alertingPlugin.AllowPrivateURLs(cfg.OrgProviders.AllowPrivateURLs)
+	// Create alerting plugin. The node's rules need alerting.enabled; an
+	// org's rules run whenever org configs can reach this node, and
+	// its channels dial only through the guarded egress dialer.
+	alertingPlugin, err := buildAlertingPlugin(cfg, tenantStore)
+	if err != nil {
+		slog.Error("alerting egress dialer", "error", err)
+		os.Exit(1)
+	}
+	if alertingPlugin != nil {
 		plugins = append(plugins, alertingPlugin)
-		slog.Info("alerting enabled", "rules", alertManager.RuleCount())
 	}
 
-	// The logging plugin is deliberately absent here: its redactor cache moved
-	// onto tenantStore, which invalidates itself on every config change. The
-	// ip_acl plugin is always registered, so its cached org lists are dropped
-	// whichever of guardrails, budgets and alerting are enabled.
-	prevOnOrgConfigChange := onOrgConfigChange
-	onOrgConfigChange = func(orgID string) {
-		if prevOnOrgConfigChange != nil {
-			prevOnOrgConfigChange(orgID)
-		}
-		ipaclPlugin.InvalidateOrg(orgID)
-		if alertingPlugin != nil {
-			alertingPlugin.InvalidateOrg(orgID)
-		}
-		if startupRestore != nil {
-			startupRestore.ConfigChanged(orgID)
+	// Called when an org config changes: each plugin drops what it cached for
+	// that org. The logging plugin is deliberately absent here: its redactor
+	// cache moved onto tenantStore, which invalidates itself on every config
+	// change.
+	var orgInvalidators []func(string)
+	if guardrailPlugin != nil {
+		orgInvalidators = append(orgInvalidators, guardrailPlugin.InvalidateDynamicCache)
+	}
+	if budgetPlugin != nil {
+		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
+		if cfg.ControlPlane.URL != "" {
+			orgInvalidators = append(orgInvalidators, func(orgID string) {
+				go budgetPlugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+					if err != nil {
+						slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
+						return nil
+					}
+					return summary
+				})
+			})
 		}
 	}
+	if ipaclPlugin != nil {
+		orgInvalidators = append(orgInvalidators, ipaclPlugin.InvalidateOrg)
+	}
+	if alertingPlugin != nil {
+		orgInvalidators = append(orgInvalidators, alertingPlugin.InvalidateOrg)
+	}
+	onOrgConfigChange := chainOrgInvalidators(orgInvalidators)
 
 	// Create Prometheus metrics registry and plugin.
 	var metricsRegistry *metrics.Registry
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
-		reg := metricsRegistry
-		budgetpkg.SetUnknownPeriodObserver(func(level string) {
-			// Only known scope levels become label values, so the series stay bounded.
-			switch level {
-			case "org", "team", "user", "key", "tag", "global_org", "global_team", "global_user", "global_key", "global_tag":
-			default:
-				level = "other"
-			}
-			reg.CounterInc("agentcc_budget_unknown_period_total", "Budget counter accesses whose period name was not recognised and was treated as monthly", map[string]string{"level": level})
-		})
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
-		slog.Info("prometheus metrics enabled")
-		// Before the server starts and before the change callback is
-		// registered, so no request or reload runs while it is set.
-		if guardrailPlugin != nil {
-			guardrailPlugin.SetMetrics(metricsRegistry)
+		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
+			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
 		}
+		slog.Info("prometheus metrics enabled")
 	}
 
 	// Create OTel plugin.
@@ -602,6 +574,7 @@ func main() {
 		otelPlugin.SetTenantStore(tenantStore)
 		otelPlugin.SetRedactor(globalRedactor)
 		plugins = append(plugins, otelPlugin)
+		wiring.otelPlugin = otelPlugin // MCP borrows this same exporter after server creation.
 		slog.Info("otel enabled", "exporter", cfg.OTel.Exporter, "sample_rate", cfg.OTel.SampleRate)
 	}
 
@@ -615,9 +588,51 @@ func main() {
 	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient)
-	costPlugin.SetPriceTables(srv.ServedPriceTableName)
-	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	srv.SetCatalogue(catalogue)
+	srv.SetEarlyHTTPListener(earlyHTTP)
+	if spendSeed != nil {
+		// The spend seed's hold on the blocking budgets, in /readyz,
+		// /-/health and the metrics, and the operator's re-seed (OME-1159).
+		srv.SetBudgetSeedHold(budgetPlugin.SpendSeedHold)
+		srv.SetSpendReseed(spendSeed.Reseed)
+		if metricsRegistry != nil {
+			metricsRegistry.SetCollector("budget_spend_seed", budgetPlugin.SpendSeedMetrics)
+		}
+	}
+	if budgetPlugin != nil {
+		h := srv.Handlers()
+		budgetPlugin.SetAdmissionEstimator(orgAdmissionEstimator(
+			func(providerID, model, endpointID string) (models.PriceCard, bool) {
+				return h.Deps().Prices(providerID, model, endpointID)
+			},
+			func(providerID, model string) int {
+				db := h.ModelDB()
+				if db == nil {
+					return 0
+				}
+				if _, out, ok := db.GetLimits(providerID + "/" + model); ok {
+					return out
+				}
+				_, out, _ := db.GetLimits(model)
+				return out
+			},
+			cfg.Managed.MarkupPercent, cfg.Managed.ReserveDefaultOutputTokens))
+	}
+	costPlugin.SetPriceTables(srv.PriceTableName)
+	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
+	// A cluster keeps delegated envelopes' nonces in Redis, so every replica
+	// refuses an envelope another one served. A single replica keeps them in
+	// process.
+	if redisClient != nil && cfg.Cluster.Enabled {
+		srv.SetEnvelopeNonceStore(redisstate.NewEnvelopeNonceStore(redisClient, redisPrefix+"envelope-nonce:"))
+	}
+	// GET /-/config reports the org config sections this node enforces,
+	// read off the plugins the engine runs.
+	srv.SetOrgSectionsEnforced(orgSectionsEnforced(plugins, cfg))
+	// The daily cap counters are read from the same ledger admission writes.
+	if redisBudgetStore != nil {
+		srv.SetCapDailyReader(redisBudgetStore.CapHolds())
+	}
 
 	// Register onChange callback on tenantStore so that periodic sync (MergeBulk)
 	// evicts the OrgProviderCache for any org whose config changed. Without this,
@@ -629,8 +644,17 @@ func main() {
 		}
 	})
 
-	// Background context for all sync + pub/sub goroutines. Cancelled on shutdown.
-	syncCtxBg, syncCancelBg := context.WithCancel(context.Background())
+	// The wiring that needs the running server, in wiringOrder.
+	wiring.engine, wiring.server, wiring.handlers, wiring.ctx = engine, srv, srv.Handlers(), syncCtxBg
+	if err := wiring.startServerWiring(); err != nil {
+		_ = earlyHTTP.Close()
+		slog.Error("failed to wire the gateway", "error", err)
+		os.Exit(1)
+	}
+	// Every afterServer callback has run: hand the injected dependencies
+	// over, once, so consumers see what the wiring set, never a default.
+	srv.Handlers().SetInjectedDeps(wiring.injected())
+	logUpstreamFees(cfg)
 
 	// Fetch a newer pricing catalogue in the background; boot never waits on it.
 	if syncer := modeldb.NewSyncer(catalogue, cfg.ModelDatabase.CatalogueURL, cfg.ModelDatabase.CatalogueSyncInterval); syncer != nil {
@@ -639,26 +663,42 @@ func main() {
 		slog.Info("model catalogue sync off; pricing from the bundled catalogue")
 	}
 
-	// Set up Redis pub/sub for multi-replica key revocation.
-	// When one replica revokes a key, all others revoke it immediately
-	// instead of waiting for the next periodic sync (up to 15s).
-	if redisClient != nil && keyStore != nil {
+	// Pub/sub accelerates local invalidation; durable identity checks enforce
+	// revocation even after a missed message or transparent reconnect.
+	// Bind before serving, including an unavailable initial Redis connection.
+	// Historical ID markers stay authoritative during and after hash migration.
+	if cfg.Redis.Enabled && keyStore != nil {
 		broadcaster := redisstate.NewKeyRevocationBroadcaster(redisClient)
+		keyStore.SetRevocationIdentityCheck(broadcaster.CheckCredentialRevocation)
 		srv.SetKeyRevocationPublisher(broadcaster)
+		if redisClient != nil {
+			go broadcaster.Subscribe(syncCtxBg, func(message string) {
+				keyStore.ApplyRevocation(message)
+			})
+			slog.Info("key revocation delivery and authoritative checks enabled")
+		}
+	}
 
-		// Start subscriber goroutine — listens for revocations from other replicas.
-		go broadcaster.Subscribe(syncCtxBg, func(keyID string) {
-			keyStore.Revoke(keyID)
-		})
-		slog.Info("key revocation pub/sub enabled")
+	// Provider key rotation reaches every replica: a promote is broadcast
+	// over Redis pub/sub (transient, the key sealed under the admin token)
+	// and applied by the others.
+	if redisClient != nil && cfg.Admin.Token != "" && rotationConfigured(cfg) {
+		rotationBroadcaster, err := rotation.NewBroadcaster(redisClient.Redis(), cfg.Admin.Token, redisPrefix)
+		if err != nil {
+			slog.Error("provider key rotation broadcast", "error", err)
+			os.Exit(1)
+		}
+		srv.SetRotationBroadcaster(rotationBroadcaster)
+		go rotationBroadcaster.Subscribe(syncCtxBg, srv.ApplyRemoteRotation)
+		slog.Info("provider key rotation pub/sub enabled", "channel", rotationBroadcaster.Channel())
 	}
 
 	// Control plane sync: the startup sync retries until the backend answers
 	// (it can take minutes on a first boot), next to the periodic re-sync if
 	// an interval is set. Do NOT add another ticker.
 	if cfg.ControlPlane.URL != "" {
-		go tenant.RunControlPlaneSync(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
-			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore)
+		go tenant.RunControlPlaneSyncWithReady(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
+			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore, srv.MarkInitialSyncDone)
 	}
 
 	// Handle shutdown signals.
@@ -666,10 +706,10 @@ func main() {
 	go func() {
 		defer close(shutdownDone)
 		<-lifetime.Done()
-		stopSignals() // restore default handling for the next signal
+		stopSignals() // a second signal stops the process at once
 		slog.Info("received shutdown signal")
 
-		// Stop control plane sync.
+		// Stop control plane sync and the spend seed.
 		syncCancelBg()
 
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
@@ -698,11 +738,9 @@ func main() {
 		}
 	}()
 
-	if lifetime.Err() == nil {
-		if err := srv.Start(); err != nil {
-			slog.Error("server error", "error", err)
-			os.Exit(1)
-		}
+	if err := srv.Start(); err != nil {
+		slog.Error("server error", "error", err)
+		os.Exit(1)
 	}
 	// Start returns as soon as the shutdown begins. Wait for the rest of it
 	// (in-flight requests, the last request-log flush) before exiting.
@@ -758,5 +796,937 @@ func initLogger(level string) {
 	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: logLevel,
 	})
-	slog.SetDefault(slog.New(handler))
+	// An upstream error carries the URL it tried, credentials and all.
+	slog.SetDefault(slog.New(logredact.NewHandler(handler)))
+}
+
+// logUpstreamFees logs the effective upstream fee of every managed or
+// catalog-sourced provider at startup, so a fee left to its
+// default is visible, and whether its resale terms are recorded.
+func logUpstreamFees(cfg *config.Config) {
+	names := make([]string, 0, len(cfg.Providers))
+	for name, p := range cfg.Providers {
+		if p.Managed || p.CatalogSource != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		p := cfg.Providers[name]
+		slog.Info("provider upstream fee",
+			"provider", name,
+			"upstream_fee_bps", p.EffectiveUpstreamFeeBps(),
+			"fee_configured", p.UpstreamFeeBps != nil,
+			"catalog_source", p.CatalogSource,
+			"resale_terms_cleared", p.ResaleTermsRef != "",
+		)
+	}
+}
+
+// rotationConfigured reports whether any provider has key rotation on.
+func rotationConfigured(cfg *config.Config) bool {
+	for _, p := range cfg.Providers {
+		if p.Rotation.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+// orgConfigsArrive reports whether org configs can reach this node: from the
+// control plane's sync (control_plane.url) or through the admin API's
+// PUT /-/orgs/{org_id}/config (admin.token). When they can, the plugins that
+// read an org's ip_acl, budgets, tool_policy and alerting sections are built
+// whatever the node's own switches say, so an org's saved section takes
+// effect. A node that no org config can reach builds them only for
+// its own switches, as before.
+func orgConfigsArrive(cfg *config.Config) bool {
+	return cfg.OrgConfigsArrive()
+}
+
+// buildIPACLPlugin builds the pipeline's IP ACL plugin: with the node's rules
+// when ip_acl.enabled, and with none of them (orgs' ip_acl only) whenever org
+// configs can arrive (middleware.OrgIPACLWithoutNodeSwitch, the rule the
+// server's KeyAuth gate builds its ip_acl on too), with or without a proxy
+// setting. With none (server.trusted_proxies, server.trusted_hops, the
+// ip_acl.trusted_proxies hop count) an org's list is checked against the TCP
+// peer, as a key's allowed_ips is; a start-up warning advises setting one
+// behind a load balancer. nil on a node no org config can reach with its
+// switch off. An org that sets no ip_acl is unaffected: the plugin reads the
+// org's config and finds none.
+func buildIPACLPlugin(cfg *config.Config, tenantStore *tenant.Store) *ipaclplugin.Plugin {
+	switch {
+	case cfg.IPACL.Enabled:
+		p := ipaclplugin.New(cfg.IPACL, tenantStore)
+		slog.Info("ip acl enabled", "scope", "node+org", "allow_rules", p.AllowCount(), "deny_rules", p.DenyCount())
+		return p
+	case middleware.OrgIPACLWithoutNodeSwitch(cfg):
+		slog.Info("ip acl enabled", "scope", "org", "node_rules", false)
+		return ipaclplugin.New(config.IPACLConfig{}, tenantStore)
+	}
+	return nil
+}
+
+// clientIPPlugin puts the client IP the HTTP layer resolved for the request
+// (middleware.ClientIP: the address server.trusted_proxies or
+// server.trusted_hops reports; with neither set, the one the
+// ip_acl.trusted_proxies hop count reports; the TCP peer with all three
+// unset) on rc.Metadata["client_ip"] when the route's handler
+// did not, so every IP rule the pipeline applies reads it: ip_acl, the node's
+// and each org's, and a key's allowed_ips. Chat, completions, responses,
+// messages, /v1beta and the assistants set it themselves; embeddings, images,
+// the audio routes, rerank, OCR, search and the capability echo do not, and
+// without it those rules refused every caller there, an address they allow
+// included ("Client IP address could not be determined").
+//
+// It never replaces a value a handler set. Those handlers hand the pipeline
+// their request's context (with a timeout), which carries the resolved
+// address; a context without one (work that outlives its request) leaves the
+// key unset, and the rules still refuse, as before.
+type clientIPPlugin struct{}
+
+func (clientIPPlugin) Name() string  { return "client_ip" }
+func (clientIPPlugin) Priority() int { return 5 } // before ipacl (10) and auth (20)
+
+func (clientIPPlugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if rc.Metadata["client_ip"] == "" {
+		// middleware.ClientIP reads the address TrustedClientIP recorded on
+		// the request's context; it is given that context alone, so with no
+		// address recorded it falls back to an empty peer and returns "".
+		if ip := middleware.ClientIP((&http.Request{}).WithContext(ctx)); ip != "" {
+			rc.Metadata["client_ip"] = ip
+		}
+	}
+	return pipeline.ResultContinue()
+}
+
+func (clientIPPlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+// buildBudgetPlugin builds the budget plugin and, with budgets.enabled, the
+// node's tracker: with the node's budgets when budgets.enabled, and with orgs'
+// budgets only (no tracker) when org configs can arrive. nil, nil when
+// neither applies. An org that sets no budgets makes no budget call, local or
+// Redis: the plugin reads the org's config and finds none.
+func buildBudgetPlugin(cfg *config.Config, tenantStore *tenant.Store, redisBudgetStore *redisstate.BudgetStore) (*budgetplugin.Plugin, *budgetpkg.Tracker) {
+	if !cfg.Budgets.Enabled && !orgConfigsArrive(cfg) {
+		return nil, nil
+	}
+	var tracker *budgetpkg.Tracker
+	if cfg.Budgets.Enabled {
+		tracker = budgetpkg.NewTracker(cfg.Budgets)
+	}
+	pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
+	p := budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
+	sharedGlobal := false
+	if redisBudgetStore != nil {
+		p.SetRedisBudget(redisBudgetStore)
+		// Global levels join the shared ledger only when video is on, so
+		// video reservations and ordinary spend count against one ceiling.
+		// Without video, global levels stay pod-local as before. Global
+		// levels exist only with the node's budgets on.
+		if cfg.Budgets.Enabled && cfg.Video.Enabled {
+			p.ShareGlobalBudgets()
+			sharedGlobal = true
+		}
+	}
+	if cfg.Budgets.Enabled {
+		slog.Info("budgets enabled", "scope", "node+org", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
+	} else {
+		slog.Info("budgets enabled", "scope", "org", "node_rules", false, "redis", redisBudgetStore != nil)
+	}
+	return p, tracker
+}
+
+// seedBudgetSpend runs the start-up spend seed (spendSeeder.run) to the end,
+// with no shutdown to stop it.
+func seedBudgetSpend(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) {
+	newSpendSeeder(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, spool, spoolKey).run()
+}
+
+// spendSeeder is the start-up spend seed. run seeds the budget counters;
+// Reseed is the operator's trigger to try again now (POST
+// /-/admin/budgets/reseed) instead of after the current backoff. Its ctx
+// (stopOn) is the server's shutdown: when it ends, the attempts, the
+// background retry and the alarm all stop, and the hold stays.
+type spendSeeder struct {
+	cfg              *config.Config
+	tenantStore      *tenant.Store
+	budgetPlugin     *budgetplugin.Plugin
+	tracker          *budgetpkg.Tracker
+	redisBudgetStore *redisstate.BudgetStore
+	spool            *logspool.Store
+	spoolKey         []byte
+	// wake cuts the wait before the next attempt short (Reseed).
+	wake chan struct{}
+	ctx  context.Context
+	// background counts the goroutines run started (goBackground).
+	background sync.WaitGroup
+}
+
+func newSpendSeeder(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, spool *logspool.Store, spoolKey []byte) *spendSeeder {
+	return &spendSeeder{cfg: cfg, tenantStore: tenantStore, budgetPlugin: budgetPlugin, tracker: tracker,
+		redisBudgetStore: redisBudgetStore, spool: spool, spoolKey: spoolKey, wake: make(chan struct{}, 1), ctx: context.Background()}
+}
+
+// stopOn makes the seed stop when ctx ends (the server's shutdown): an
+// attempt in flight is cut off without counting as a failure, no further
+// attempt runs, the background retry and the alarm return, and the blocking
+// budgets stay held. Call it before run.
+func (s *spendSeeder) stopOn(ctx context.Context) *spendSeeder {
+	s.ctx = ctx
+	return s
+}
+
+// goBackground runs f in a goroutine counted in s.background.
+func (s *spendSeeder) goBackground(f func()) {
+	s.background.Add(1)
+	go func() {
+		defer s.background.Done()
+		f()
+	}()
+}
+
+// stopped reports whether the seed's shutdown has come, and logs that the
+// seed stops when it has.
+func (s *spendSeeder) stopped() bool {
+	if s.ctx.Err() == nil {
+		return false
+	}
+	slog.Info("spend seed stopped: shutting down; org budgets stay held")
+	return true
+}
+
+// Reseed makes a seed that still holds the blocking budgets try again now,
+// and reports whether it did: false when nothing is held (the seed has
+// succeeded). The hold lifts only once an attempt has read the summary; an
+// attempt that fails again keeps it, fails closed and logs why.
+func (s *spendSeeder) Reseed() bool {
+	if s.budgetPlugin == nil {
+		return false
+	}
+	if held, _ := s.budgetPlugin.SpendSeedHold(); !held {
+		return false
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default: // a re-seed is already pending
+	}
+	slog.Info("spend seed: re-seed requested; the next attempt runs now")
+	return true
+}
+
+// sleep waits d before the next attempt, or less if Reseed is called or
+// the seed's shutdown comes.
+func (s *spendSeeder) sleep(d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-s.wake:
+	case <-s.ctx.Done():
+	}
+}
+
+// failed logs and records one failed attempt: the retry log line, and the
+// reason class in the plugin's hold status and failure metric.
+func (s *spendSeeder) failed(retryLog *seedRetryLog, attempt int, next time.Duration, err error) {
+	if s.budgetPlugin != nil {
+		s.budgetPlugin.NoteSpendSeedFailure(seedFailureReason(err))
+	}
+	retryLog.failed(attempt, next, err)
+}
+
+// readSummary is one attempt to read the spend summary, opened by its INFO
+// "spend seed started (attempt N)". Each page of it has its own timeout
+// (tenant.SpendSummaryPageTimeout); seedAttemptTimeout bounds the whole read,
+// and the seed's shutdown cuts it off.
+func (s *spendSeeder) readSummary(period string, attempt int, retryLog *seedRetryLog) (*tenant.SpendSummary, error) {
+	retryLog.attemptStarted(attempt)
+	ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
+	defer cancel()
+	return tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, period)
+}
+
+// seedAttemptTimeout bounds one attempt to read the spend summary, all its
+// pages together.
+const seedAttemptTimeout = 10 * time.Minute
+
+// run seeds the budget counters from the spend the control plane
+// recorded (with retry), so a restart does not forget what an org has spent.
+// With the node's budgets off it seeds only the orgs whose config enables
+// budgets: an org that set none gets no counter, in memory or in Redis.
+//
+// It never gives up (OME-1159): after the first seedQuickAttempts attempts it
+// keeps retrying in the background with capped exponential backoff, and until
+// the summary has been seeded every org budget level fails closed with 503
+// budget_state_unavailable (budgetplugin.Plugin.RequireSpendSeed). A gateway
+// that starts before the control plane, as after an upgrade, so never admits
+// a call against an exhausted budget whose counters start at zero.
+//
+// Every attempt is loud and visible (OME-1159): an INFO "spend seed started
+// (attempt N)" as it starts; an ERROR "spend seed failed: <reason>" at the
+// first failure, and every seedWarnEvery while the budgets are held, from the
+// seed's start, even while one attempt runs (seedRetryLog, spendSeeder.alarm),
+// so at least every ten minutes with minutes to spare; a count by reason in
+// agentcc_budget_spend_seed_failures_total, agentcc_budget_held_seconds, and
+// the reason in /readyz and /-/health (budgetplugin.HoldSummary). It stays
+// fail closed: no attempt count or hold time ever lifts the hold, only a
+// summary read; Reseed runs the next attempt at once. The seed's shutdown
+// (stopOn) stops it, the hold still on.
+func (s *spendSeeder) run() {
+	cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, spool, spoolKey := s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore, s.spool, s.spoolKey
+	if budgetPlugin != nil {
+		budgetPlugin.RequireSpendSeed()
+	}
+	period := cfg.Budgets.DefaultPeriod
+	if period == "" {
+		period = "monthly"
+	}
+
+	// The spend still in the request-log spool (X), read BEFORE the summary
+	// (S): a batch delivered between the two reads is then counted twice,
+	// never not at all.
+	var spooled *logspool.Raw
+	if spool != nil {
+		ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+		raw, err := spool.Snapshot(ctx, spoolKey)
+		cancel()
+		if err != nil {
+			slog.Warn("spend seed: the request-log spool could not be read; seeding without it", "error", err)
+		} else {
+			spooled = raw
+		}
+	}
+
+	var summary *tenant.SpendSummary
+	backoff := seedFirstBackoff
+	retryLog := newSeedRetryLog(time.Now)
+	if budgetPlugin != nil {
+		s.goBackground(func() { s.alarm(retryLog) })
+	}
+	attempt := 1
+	for ; attempt <= seedQuickAttempts; attempt++ {
+		if s.stopped() {
+			return
+		}
+		var err error
+		summary, err = s.readSummary(period, attempt, retryLog)
+		if err == nil {
+			break
+		}
+		if s.stopped() {
+			return
+		}
+		if attempt == seedQuickAttempts {
+			// The background retry waits one step longer first.
+			s.failed(retryLog, attempt, nextSeedBackoff(backoff), err)
+		} else {
+			s.failed(retryLog, attempt, backoff, err)
+		}
+		if attempt == seedQuickAttempts {
+			if !spooledSpend(spooled, period).Empty() {
+				// Seed what the spool holds now, and the full S + X once the
+				// control plane answers: the plugin keeps the larger of a
+				// counter and its seed, and S + X is never less than X.
+				slog.Info("spend seed still failing: seeding the spooled spend alone, retrying the summary in the background; org budgets fail closed until it succeeds")
+				// Not into Redis: a Redis counter is set only when missing, so
+				// X there would hold back the full S + X seed that follows.
+				seedSummary(cfg, tenantStore, budgetPlugin, tracker, nil, period,
+					logspool.Merge(nil, spooledSpend(spooled, period), period, logspool.PeriodStart(period, time.Now())))
+			} else {
+				slog.Info("spend seed still failing: retrying in the background; org budgets fail closed until it succeeds")
+			}
+			s.goBackground(func() { s.retrySeedSummary(period, spooled, nextSeedBackoff(backoff), attempt+1, retryLog) })
+			return
+		}
+		s.sleep(backoff)
+		backoff = nextSeedBackoff(backoff)
+	}
+
+	if summary == nil {
+		// No control plane to read: nothing was recorded to seed.
+		markSpendSeeded(budgetPlugin, 0, attempt)
+		return
+	}
+	start := logspool.SummaryPeriodStart(summary, period, time.Now())
+	summary = logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start)
+	seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period, summary)
+	s.seedOtherPeriods(period)
+	markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
+}
+
+// seedOtherPeriods seeds the node's levels that count over a period other than
+// the default, each from a summary read for that period. A read that fails
+// is warned about and leaves those levels counting from zero.
+func (s *spendSeeder) seedOtherPeriods(defaultPeriod string) {
+	if s.tracker == nil {
+		return
+	}
+	for _, p := range s.tracker.OtherSeedPeriods() {
+		if s.stopped() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, seedAttemptTimeout)
+		summary, err := tenant.SyncSpendFromControlPlane(ctx, s.cfg.ControlPlane.URL, s.cfg.ControlPlane.AdminToken, p)
+		cancel()
+		if err != nil {
+			slog.Warn("spend seed: the summary for another budget period could not be read; its levels count from zero", "period", p, "default_period", defaultPeriod, "error", err)
+			continue
+		}
+		if summary != nil {
+			seedNodeTracker(s.tracker, p, summary)
+		}
+	}
+}
+
+// The start-up spend seed's retry schedule: seedQuickAttempts attempts in the
+// foreground from seedFirstBackoff, growing by half each time, then in the
+// background, the wait capped at seedMaxBackoff. It never gives up.
+const (
+	seedQuickAttempts = 5
+	seedFirstBackoff  = 2 * time.Second
+	seedMaxBackoff    = 30 * time.Second
+)
+
+func nextSeedBackoff(b time.Duration) time.Duration {
+	return min(time.Duration(float64(b)*1.5), seedMaxBackoff)
+}
+
+// seedWarnEvery is the spend seed's ERROR period while it holds the
+// blocking budgets: after the first failure's ERROR, failures log at ERROR at
+// most this often (the others at INFO), and the alarm logs one whenever none
+// has come for this long, counted from the seed's start. With the alarm's
+// tick, an ERROR so comes at least every seedWarnEvery + seedAlarmTick
+// (5.5 minutes), however long one attempt runs: the promised ten minutes with
+// four and a half to spare.
+const seedWarnEvery = 5 * time.Minute
+
+// seedNotReadYet is the alarm's reason while no attempt has failed yet (the
+// first is still running).
+const seedNotReadYet = "summary not read yet"
+
+// seedRetryLog logs the start-up spend seed's attempts without repeating an
+// ERROR every retry (OME-1159): each attempt's start at INFO ("spend seed
+// started (attempt N)"); the first failure, and then one every seedWarnEvery,
+// at ERROR as "spend seed failed: <reason>" (the value-free reason class,
+// seedFailureReason), the other failures at INFO, each naming the attempt and
+// the wait before the next. A line is value-free: the reason, the error's
+// class and the control plane's HTTP status only, never its response body.
+// One seed's attempts share one seedRetryLog (not concurrently); make it with
+// newSeedRetryLog when the seed starts.
+type seedRetryLog struct {
+	now func() time.Time
+
+	mu       sync.Mutex // the seed and its alarm (spendSeeder.alarm) both log
+	started  time.Time  // when the seed started: the alarm counts from it
+	warned   bool       // an ERROR has been logged, last at lastWarn
+	lastWarn time.Time
+	reason   string // the last failure's reason class; "" before the first
+	// attempt is the attempt running since attemptAt; 0 between attempts.
+	attempt   int
+	attemptAt time.Time
+}
+
+func newSeedRetryLog(now func() time.Time) *seedRetryLog {
+	return &seedRetryLog{now: now, started: now()}
+}
+
+// attemptStarted logs "spend seed started (attempt N)" at INFO.
+func (l *seedRetryLog) attemptStarted(attempt int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.attempt, l.attemptAt = attempt, l.now()
+	slog.Info(fmt.Sprintf("spend seed started (attempt %d)", attempt), "attempt", attempt)
+}
+
+// seedAlarmTick is how often spendSeeder.alarm looks whether an ERROR is due.
+const seedAlarmTick = 30 * time.Second
+
+// alarm logs the ERROR of a seed still holding the blocking budgets when none
+// has been logged for seedWarnEvery (stillFailing), so an ERROR comes at
+// least every seedWarnEvery + seedAlarmTick, however long one attempt (all
+// its pages) or its wait takes, the first one included. It returns once
+// nothing is held, or when the seed's shutdown comes.
+func (s *spendSeeder) alarm(l *seedRetryLog) {
+	t := time.NewTicker(seedAlarmTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-t.C:
+		}
+		if held, _ := s.budgetPlugin.SpendSeedHold(); !held {
+			return
+		}
+		l.stillFailing()
+	}
+}
+
+// stillFailing logs "spend seed failed: <reason>" at ERROR when no ERROR has
+// been logged for seedWarnEvery (since the seed started, when none has):
+// the last failure's reason, or seedNotReadYet while the first attempt runs.
+func (l *seedRetryLog) stillFailing() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	since := l.started
+	if l.warned {
+		since = l.lastWarn
+	}
+	if since.IsZero() || now.Sub(since) < seedWarnEvery {
+		return
+	}
+	l.warned, l.lastWarn = true, now
+	reason := l.reason
+	if reason == "" {
+		reason = seedNotReadYet
+	}
+	running := ""
+	if l.attempt > 0 {
+		running = fmt.Sprintf("; attempt %d running for %s", l.attempt, now.Sub(l.attemptAt).Round(time.Second))
+	}
+	slog.Log(context.Background(), slog.LevelError, fmt.Sprintf(
+		"spend seed failed: %s; org budgets fail closed until it succeeds (held for %s%s; POST /-/admin/budgets/reseed retries now)",
+		reason, now.Sub(l.started).Round(time.Second), running),
+		"reason", strings.NewReplacer(" ", "_", "-", "_").Replace(reason))
+}
+
+func (l *seedRetryLog) failed(attempt int, next time.Duration, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	reason := seedFailureReason(err)
+	first := l.reason == ""
+	l.reason, l.attempt = reason, 0
+	class, status := seedErrorClass(err)
+	attrs := []any{"attempt", attempt, "next_retry", next.String(), "error_class", class, "reason", strings.NewReplacer(" ", "_", "-", "_").Replace(reason)}
+	if status != 0 {
+		attrs = append(attrs, "status", status)
+	}
+	if now := l.now(); first || !l.warned || now.Sub(l.lastWarn) >= seedWarnEvery {
+		l.warned, l.lastWarn = true, now
+		slog.Log(context.Background(), slog.LevelError, fmt.Sprintf(
+			"spend seed failed: %s; org budgets fail closed until it succeeds (attempt %d, next retry in %s; POST /-/admin/budgets/reseed retries now)", reason, attempt, next), attrs...)
+		return
+	}
+	slog.Log(context.Background(), slog.LevelInfo, fmt.Sprintf(
+		"spend seed failed, retrying; org budgets fail closed until it succeeds (attempt %d, next retry in %s)", attempt, next), attrs...)
+}
+
+// seedFailureReason names why a spend summary read failed, without its
+// values: "summary timeout", "summary too large" (one response over the
+// 10 MiB bound: a control plane that does not page), "control-plane auth
+// refused" (401/403: the admin token), "control plane unreachable" (no
+// answer, or 502/503/504) or "bad response" (any other answer the gateway
+// cannot use).
+func seedFailureReason(err error) string {
+	var statusErr *tenant.SpendSyncStatusError
+	var timeout interface{ Timeout() bool }
+	switch {
+	case errors.Is(err, tenant.ErrSpendSummaryTooLarge):
+		return "summary too large"
+	case errors.As(err, &statusErr):
+		switch statusErr.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "control-plane auth refused"
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return "control plane unreachable"
+		}
+		return "bad response"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
+		return "summary timeout"
+	case errors.As(err, new(*url.Error)):
+		return "control plane unreachable"
+	case strings.HasPrefix(err.Error(), "building spend sync request"):
+		return "control plane unreachable"
+	default:
+		return "bad response"
+	}
+}
+
+// seedErrorClass names a failed spend summary read without its values: the
+// class, and the HTTP status when the control plane answered one.
+func seedErrorClass(err error) (class string, status int) {
+	var statusErr *tenant.SpendSyncStatusError
+	switch {
+	case errors.As(err, &statusErr):
+		return "status", statusErr.StatusCode
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout", 0
+	case errors.As(err, new(*url.Error)):
+		return "unreachable", 0
+	case strings.HasPrefix(err.Error(), "spend sync: parsing response") || strings.HasSuffix(err.Error(), "status=false"):
+		return "bad_response", 0
+	default:
+		return "other", 0
+	}
+}
+
+// markSpendSeeded lifts the fail-closed hold on org and node budgets once the
+// spend summary has been seeded on the given attempt. It logs counts only,
+// never spend.
+func markSpendSeeded(budgetPlugin *budgetplugin.Plugin, orgs, attempts int) {
+	if budgetPlugin != nil {
+		budgetPlugin.MarkSpendSeeded()
+	}
+	if attempts > 1 {
+		slog.Info(fmt.Sprintf("spend seed succeeded after %d attempts", attempts), "attempts", attempts, "orgs", orgs)
+		return
+	}
+	slog.Info("spend seed succeeded; org budgets are checked against the recorded spend", "orgs", orgs)
+}
+
+// spooledRaw is raw, or an empty read when the spool is off or unread.
+func spooledRaw(raw *logspool.Raw) *logspool.Raw {
+	if raw == nil {
+		return &logspool.Raw{}
+	}
+	return raw
+}
+
+// spooledSpend is the spool's spend for the period that holds now.
+func spooledSpend(raw *logspool.Raw, period string) *logspool.Spend {
+	return spooledRaw(raw).Spend(period, logspool.PeriodStart(period, time.Now()))
+}
+
+// retrySeedSummary reads the spend summary until it answers, then seeds
+// S + X and lifts the org budgets' fail-closed hold. Used when the start-up
+// seed's foreground attempts all failed; the wait starts at backoff and grows
+// to seedMaxBackoff, cut short by Reseed. It returns when the seed's
+// shutdown comes, the hold still on.
+func (s *spendSeeder) retrySeedSummary(period string, spooled *logspool.Raw, backoff time.Duration, attempt int, retryLog *seedRetryLog) {
+	cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore := s.cfg, s.tenantStore, s.budgetPlugin, s.tracker, s.redisBudgetStore
+	for ; ; attempt++ {
+		s.sleep(backoff)
+		if s.stopped() {
+			return
+		}
+		summary, err := s.readSummary(period, attempt, retryLog)
+		if err != nil && s.stopped() {
+			return
+		}
+		if err == nil && summary != nil {
+			start := logspool.SummaryPeriodStart(summary, period, time.Now())
+			seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period,
+				logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start))
+			s.seedOtherPeriods(period)
+			markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
+			return
+		}
+		if err == nil {
+			// No control plane to read: nothing was recorded to seed.
+			markSpendSeeded(budgetPlugin, 0, attempt)
+			return
+		}
+		backoff = nextSeedBackoff(backoff)
+		s.failed(retryLog, attempt, backoff, err)
+	}
+}
+
+// seedSummary seeds the budget counters from summary: the plugin's, the
+// node tracker's and, when Redis holds the counters, Redis (which sets a
+// counter only when it does not exist, so a counter real traffic already
+// moved is never changed, and nothing is ever added to it). An org whose
+// config arrives later is seeded again when it does (seedLateOrgConfigs).
+func seedSummary(cfg *config.Config, tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, tracker *budgetpkg.Tracker, redisBudgetStore *redisstate.BudgetStore, period string, summary *tenant.SpendSummary) {
+	if tracker == nil {
+		// Only orgs whose config enables budgets are seeded, so wait (bounded)
+		// for the org configs: the spend summary can arrive before the
+		// control plane's first org config sync has loaded them.
+		waitForOrgConfigs(tenantStore, 2*time.Minute)
+	}
+	// An org's key, user, team and tag levels are seeded from its config, so
+	// an org whose config has not arrived yet is seeded again once it does.
+	var late []string
+	for orgID, orgSpend := range summary.Orgs {
+		if tenantStore.Get(orgID) == nil {
+			late = append(late, orgID)
+		}
+		if tracker == nil && !orgBudgetsEnabled(tenantStore, orgID) {
+			continue
+		}
+		seedOrgSpend(budgetPlugin, redisBudgetStore, period, orgID, orgSpend)
+	}
+	if tracker != nil {
+		seedNodeTracker(tracker, period, summary)
+	}
+	if len(late) > 0 {
+		// Each late org stays held (fail closed) until its own seed, after
+		// the summary's hold lifts.
+		for _, orgID := range late {
+			budgetPlugin.HoldLateOrg(orgID)
+		}
+		go seedLateOrgConfigs(tenantStore, budgetPlugin, redisBudgetStore, period, summary, late, tracker != nil, lateOrgConfigWindow)
+	}
+}
+
+// seedOrgSpend seeds one org's counters from its summary: the plugin's and,
+// when Redis holds the counters, Redis, under the keys the requests count by.
+func seedOrgSpend(budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstate.BudgetStore, period, orgID string, orgSpend tenant.OrgSpendSummary) {
+	budgetPlugin.SeedOrgSpend(orgID, budgetplugin.OrgSpendSummary{
+		TotalSpend: orgSpend.TotalSpend,
+		PerKey:     orgSpend.PerKey,
+		PerUser:    orgSpend.PerUser,
+		PerModel:   orgSpend.PerModel,
+		PerTeam:    orgSpend.PerTeam,
+		PerTag:     orgSpend.PerTag,
+	})
+	if redisBudgetStore != nil {
+		redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
+		for _, lv := range []struct {
+			level string
+			spend map[string]float64
+		}{{"key", orgSpend.PerKey}, {"user", orgSpend.PerUser}, {"team", orgSpend.PerTeam}, {"tag", orgSpend.PerTag}} {
+			for name, spend := range lv.spend {
+				redisBudgetStore.SeedSpend(orgID, lv.level, budgetplugin.RedisLevelKey(name), period, spend, nil)
+			}
+		}
+	}
+}
+
+// lateOrgConfigWindow is how long the start-up seed keeps seeding an org
+// whose config had not arrived; lateOrgConfigPoll is how often it looks.
+const (
+	lateOrgConfigWindow = 2 * time.Minute
+	lateOrgConfigPoll   = 250 * time.Millisecond
+)
+
+// orgNotSeededWarning is logged once, when the seed's window ends, for each org
+// in the spend summary that the window did not seed: its org id, the budget
+// levels left unseeded and the reason.
+const orgNotSeededWarning = "budget seed: an organization in the spend summary was not seeded at these budget levels"
+
+const (
+	notSeededNoSettings = "its settings did not arrive within the seed window"
+	notSeededBudgetsOff = "its settings do not enable budgets"
+)
+
+// seedLateOrgConfigs seeds each org in late from summary once its config
+// arrives, for up to within: with the node's budgets on (anyOrg) every such org,
+// otherwise each whose config enables budgets. A seed never lowers a counter
+// and never adds to one, so a level seeded before, or counted since, is
+// neither lowered nor counted twice. When within ends it logs
+// orgNotSeededWarning for each org in late it did not seed.
+func seedLateOrgConfigs(tenantStore *tenant.Store, budgetPlugin *budgetplugin.Plugin, redisBudgetStore *redisstate.BudgetStore, period string, summary *tenant.SpendSummary, late []string, anyOrg bool, within time.Duration) {
+	notSeeded := map[string]string{}
+	for deadline := time.Now().Add(within); len(late) > 0 && time.Now().Before(deadline); {
+		time.Sleep(lateOrgConfigPoll)
+		waiting := late[:0]
+		for _, orgID := range late {
+			if tenantStore.Get(orgID) == nil {
+				waiting = append(waiting, orgID)
+				continue
+			}
+			if anyOrg || orgBudgetsEnabled(tenantStore, orgID) {
+				seedOrgSpend(budgetPlugin, redisBudgetStore, period, orgID, summary.Orgs[orgID])
+			} else {
+				notSeeded[orgID] = notSeededBudgetsOff
+			}
+			budgetPlugin.ReleaseLateOrg(orgID)
+		}
+		late = waiting
+	}
+	for _, orgID := range late {
+		notSeeded[orgID] = notSeededNoSettings
+		budgetPlugin.ReleaseLateOrg(orgID)
+	}
+	// With the node's budgets on, the org level is seeded without a config.
+	levels := "org,key,user,team,tag"
+	if anyOrg {
+		levels = "key,user,team,tag"
+	}
+	orgIDs := make([]string, 0, len(notSeeded))
+	for orgID := range notSeeded {
+		orgIDs = append(orgIDs, orgID)
+	}
+	sort.Strings(orgIDs)
+	for _, orgID := range orgIDs {
+		slog.Warn(orgNotSeededWarning, "org_id", orgID, "levels", levels, "reason", notSeeded[orgID], "window", within.String())
+	}
+}
+
+// seedNodeTracker seeds the node's own budgets (budgets: in the gateway's
+// config). They count every org's traffic on the node, so each level is
+// seeded once with the spend summed over all the orgs in summary: the org
+// level with the orgs' totals, the key, user, team and tag levels with their
+// per-key (by name), per-user, per-team and per-tag spend.
+//
+// period is the period summary was read for: only the levels that count over
+// it are seeded.
+func seedNodeTracker(tracker *budgetpkg.Tracker, period string, summary *tenant.SpendSummary) {
+	var total float64
+	perModel := map[string]float64{}
+	levels := map[string]map[string]float64{"key": {}, "user": {}, "team": {}, "tag": {}}
+	for _, orgSpend := range summary.Orgs {
+		total += orgSpend.TotalSpend
+		for m, s := range orgSpend.PerModel {
+			perModel[m] += s
+		}
+		for level, spend := range map[string]map[string]float64{
+			"key": orgSpend.PerKey, "user": orgSpend.PerUser, "team": orgSpend.PerTeam, "tag": orgSpend.PerTag,
+		} {
+			for name, s := range spend {
+				levels[level][name] += s
+			}
+		}
+	}
+	tracker.SeedSpendFor(period, "org", "", total, perModel)
+	for level, spend := range levels {
+		for name, s := range spend {
+			tracker.SeedSpendFor(period, level, name, s, nil)
+		}
+	}
+}
+
+// waitForOrgConfigs returns once the tenant store holds an org config, or
+// after max.
+func waitForOrgConfigs(tenantStore *tenant.Store, max time.Duration) {
+	for deadline := time.Now().Add(max); tenantStore.Count() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Second)
+	}
+}
+
+// orgBudgetsEnabled reports whether orgID's config, as this node holds it,
+// enables budgets.
+func orgBudgetsEnabled(tenantStore *tenant.Store, orgID string) bool {
+	orgCfg := tenantStore.Get(orgID)
+	return orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled
+}
+
+// buildToolPolicyPlugin builds the tool policy plugin: with the node's policy
+// when tool_policy.enabled, and with none of it (orgs' tool_policy only) when
+// org configs can arrive. nil when neither applies.
+func buildToolPolicyPlugin(cfg *config.Config, tenantStore *tenant.Store) *toolpolicyplugin.Plugin {
+	switch {
+	case cfg.ToolPolicy.Enabled:
+		slog.Info("tool policy enabled",
+			"scope", "node+org",
+			"allow", len(cfg.ToolPolicy.Allow),
+			"deny", len(cfg.ToolPolicy.Deny),
+			"max_tools", cfg.ToolPolicy.MaxToolsPerRequest,
+		)
+		return toolpolicyplugin.New(cfg.ToolPolicy, tenantStore)
+	case orgConfigsArrive(cfg):
+		slog.Info("tool policy enabled", "scope", "org", "node_rules", false)
+		return toolpolicyplugin.New(config.ToolPolicyConfig{}, tenantStore)
+	}
+	return nil
+}
+
+// buildAlertingPlugin builds the alerting plugin: with the node's rules and
+// channels when alerting.enabled, and with orgs' rules only when org configs
+// can arrive. nil when neither applies. An organization's own channels dial
+// through the guarded egress dialer built from mcp.egress.private_allow,
+// so an org-set URL on a loopback, private or metadata address is
+// refused unless the operator listed it; the operator's own channels are
+// built from config.yaml and keep a plain client.
+func buildAlertingPlugin(cfg *config.Config, tenantStore *tenant.Store) (*alertplugin.Plugin, error) {
+	if !cfg.Alerting.Enabled && !orgConfigsArrive(cfg) {
+		return nil, nil
+	}
+	alertEgress, err := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow})
+	if err != nil {
+		return nil, err
+	}
+	var alertManager *alertpkg.Manager
+	if cfg.Alerting.Enabled {
+		alertManager = alertpkg.NewManager(cfg.Alerting)
+		slog.Info("alerting enabled", "scope", "node+org", "rules", alertManager.RuleCount())
+	} else {
+		slog.Info("alerting enabled", "scope", "org", "node_rules", false)
+	}
+	return alertplugin.New(alertManager, cfg.Alerting.Enabled, tenantStore, alertEgress), nil
+}
+
+// chainOrgInvalidators returns one org-config-change callback that runs each
+// of fns in order, or nil when there are none.
+func chainOrgInvalidators(fns []func(string)) func(string) {
+	if len(fns) == 0 {
+		return nil
+	}
+	return func(orgID string) {
+		for _, fn := range fns {
+			fn(orgID)
+		}
+	}
+}
+
+// orgSectionPlugins maps a pipeline plugin's name to the org config section it
+// enforces.
+var orgSectionPlugins = map[string]string{
+	"alerting":   "alerting",
+	"budget":     "budgets",
+	"cache":      "cache",
+	"ipacl":      "ip_acl",
+	"ratelimit":  "rate_limiting",
+	"toolpolicy": "tool_policy",
+}
+
+// orgSectionsEnforced names, sorted, the org config sections this node
+// enforces, read off the plugins the engine runs: each is listed
+// when the plugin that reads it is installed. cache is listed only on a node
+// with a cache (the cache plugin exists only then), and rate_limiting only
+// with the node's rate_limiting switch on, since the rate-limit plugin is
+// always installed but applies nothing with the switch off.
+func orgSectionsEnforced(plugins []pipeline.Plugin, cfg *config.Config) []string {
+	seen := make(map[string]bool, len(orgSectionPlugins))
+	for _, p := range plugins {
+		section, ok := orgSectionPlugins[p.Name()]
+		if !ok || (section == "rate_limiting" && !cfg.RateLimiting.Enabled) {
+			continue
+		}
+		seen[section] = true
+	}
+	out := make([]string, 0, len(seen))
+	for section := range seen {
+		out = append(out, section)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// warnUnbuiltOptions logs one startup warning naming each configured option
+// this build does not act on: an audit sink of type file or webhook (only the
+// stdout sink is written) and cluster.redis_url (cluster membership is
+// per node and the URL is never read). Those configs still start; the
+// warning names the option, never its value (a sink URL or a Redis URL can
+// carry a credential).
+func warnUnbuiltOptions(cfg *config.Config) {
+	var unused []string
+	for i, sink := range cfg.Audit.Sinks {
+		if sink.Type == "file" || sink.Type == "webhook" {
+			unused = append(unused, fmt.Sprintf("audit.sinks[%d] (type %s: only the stdout sink is written)", i, sink.Type))
+		}
+	}
+	if cfg.Cluster.RedisURL != "" {
+		unused = append(unused, "cluster.redis_url (cluster membership is per node; the URL is not read)")
+	}
+	if len(unused) > 0 {
+		slog.Warn("configured options not used by this build", "options", unused)
+	}
+}
+
+// newLogSpool is the request-log spool, or nil (with its key) when it is off:
+// no Redis, request logging off, or neither a spool key
+// (AGENTCC_LOGSPOOL_KEY) nor a webhook secret to derive one from.
+func newLogSpool(cfg *config.Config, redisClient *redisstate.Client, redisPrefix string) (*logspool.Store, []byte) {
+	if redisClient == nil || cfg.ControlPlane.URL == "" || !cfg.Logging.RequestLogging.Enabled {
+		if cfg.ControlPlane.URL != "" && cfg.Logging.RequestLogging.Enabled {
+			slog.Warn("request-log spool off: no Redis, so request logs the control plane cannot take are lost on restart")
+		}
+		return nil, nil
+	}
+	key := logspool.MACKey(os.Getenv("AGENTCC_LOGSPOOL_KEY"), cfg.ControlPlane.WebhookSecret)
+	if len(key) == 0 {
+		slog.Warn("request-log spool off: set AGENTCC_LOGSPOOL_KEY (or the webhook secret) to keep undelivered request logs")
+		return nil, nil
+	}
+	period := cfg.Budgets.DefaultPeriod
+	if period == "" {
+		period = "monthly"
+	}
+	slog.Info("request-log spool enabled", "store", "redis", "max_bytes", logspool.DefaultMaxBytes, "dedicated_key", os.Getenv("AGENTCC_LOGSPOOL_KEY") != "")
+	return logspool.NewStore(redisClient, redisPrefix, period, logspool.DefaultMaxBytes), key
 }

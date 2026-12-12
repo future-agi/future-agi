@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "icertis"
+version: "1.0.0"
+name: "Icertis Contract Intel"
+description: "Enterprise AI Contract Intelligence platform managing complex agreements, clauses, and obligations."
+vendor:
+  name: "Icertis"
+  domains:
+    - "icertis.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "enterprise"
+tags:
+  - "icertis"
+  - "ici"
+  - "obligations"
+  - "clauses"
+docsUrl: "https://developer.icertis.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.icertis.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

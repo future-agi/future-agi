@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.browserstack.com/docs/percy/api/overview",
+    "sha256": "240fd2f108ecdac6c97a2e66a40c15e75b95d38fee5cd4e2c18b78c499ad182b"
+  },
+  "tools": [
+    {
+      "name": "list_percy_projects",
+      "title": "List BrowserStack Percy percy projects",
+      "description": "Retrieve a paginated list of percy projects from BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum percy projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_percy_project",
+      "title": "Get BrowserStack Percy percy project",
+      "description": "Fetch full details for one BrowserStack Percy percy project by project_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "BrowserStack Percy percy project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_percy_project",
+      "title": "Create BrowserStack Percy percy project",
+      "description": "Create a new percy project record in BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Percy project name"
+          },
+          "default_base_branch": {
+            "type": "string",
+            "description": "Base Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_percy_project",
+      "title": "Update BrowserStack Percy percy project",
+      "description": "Update fields on an existing BrowserStack Percy percy project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "BrowserStack Percy percy project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Percy project name"
+          },
+          "default_base_branch": {
+            "type": "string",
+            "description": "Base Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_percy_builds",
+      "title": "List BrowserStack Percy percy builds",
+      "description": "Retrieve a paginated list of percy builds from BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_slug}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum percy builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_percy_build",
+      "title": "Get BrowserStack Percy percy build",
+      "description": "Fetch full details for one BrowserStack Percy percy build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_slug}/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "BrowserStack Percy percy build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_percy_build",
+      "title": "Create BrowserStack Percy percy build",
+      "description": "Create a new percy build record in BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_slug}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          },
+          "commit_sha": {
+            "type": "string",
+            "description": "Commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug",
+          "branch",
+          "commit_sha"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_percy_snapshots",
+      "title": "List BrowserStack Percy percy snapshots",
+      "description": "Retrieve a paginated list of percy snapshots from BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/builds/{build_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Percy build ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum percy snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_percy_snapshot",
+      "title": "Get BrowserStack Percy percy snapshot",
+      "description": "Fetch full details for one BrowserStack Percy percy snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/builds/{build_id}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Percy build ID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "BrowserStack Percy percy snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "build_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_percy_snapshot",
+      "title": "Create BrowserStack Percy percy snapshot",
+      "description": "Create a new percy snapshot record in BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/builds/{build_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Percy build ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Snapshot page name"
+          },
+          "widths": {
+            "type": "array",
+            "description": "Viewport widths px",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "build_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_percy_webhooks",
+      "title": "List BrowserStack Percy percy webhooks",
+      "description": "Retrieve a paginated list of percy webhooks from BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_slug}/webhook-configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum percy webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_percy_webhook",
+      "title": "Get BrowserStack Percy percy webhook",
+      "description": "Fetch full details for one BrowserStack Percy percy webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_slug}/webhook-configs/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "BrowserStack Percy percy webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_percy_webhook",
+      "title": "Create BrowserStack Percy percy webhook",
+      "description": "Create a new percy webhook record in BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_slug}/webhook-configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "url": {
+            "type": "string",
+            "description": "Webhook HTTPS URL"
+          },
+          "subscribed_events": {
+            "type": "array",
+            "description": "build_approved or build_finished",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug",
+          "url",
+          "subscribed_events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_percy_webhook",
+      "title": "Delete BrowserStack Percy percy webhook",
+      "description": "Permanently delete a percy webhook from BrowserStack Percy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_slug}/webhook-configs/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_slug": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "BrowserStack Percy percy webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "project_slug",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_percy_build",
+      "title": "Approve Percy visual build",
+      "description": "Approve all visual snapshot diffs across a Percy CI build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          },
+          "action": {
+            "type": "string",
+            "description": "approve"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "build_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "finalize_percy_build",
+      "title": "Finalize Percy build upload",
+      "description": "Seal a Percy build after uploading all DOM snapshots so diffing starts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/builds/{build_id}/finalize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_percy_build",
+      "title": "Delete Percy visual build",
+      "description": "Remove a stale or erroneous Percy visual testing build.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://percy.io",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

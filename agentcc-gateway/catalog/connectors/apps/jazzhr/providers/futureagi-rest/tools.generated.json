@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.jazzhr.com/api-documentation",
+    "sha256": "8cfc0144c6ecff99b3eadb9a6824216cb1dc530795abd7358fb031e74992e7f5"
+  },
+  "tools": [
+    {
+      "name": "list_jazz_jobs",
+      "title": "List JazzHR jazz jobs",
+      "description": "Retrieve a paginated list of jazz jobs from JazzHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jazz jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jazz_job",
+      "title": "Get JazzHR jazz job",
+      "description": "Fetch full details for one JazzHR jazz job by jazz_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/jobs/{jazz_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jazz_job_id": {
+            "type": "string",
+            "description": "JazzHR jazz job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "jazz_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jazz_job",
+      "title": "Create JazzHR jazz job",
+      "description": "Create a new jazz job record in JazzHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "hiring_lead_id": {
+            "type": "string",
+            "description": "Hiring lead user ID"
+          },
+          "department": {
+            "type": "string",
+            "description": "Department"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "title",
+          "hiring_lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jazz_job",
+      "title": "Update JazzHR jazz job",
+      "description": "Update fields on an existing JazzHR jazz job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/jobs/{jazz_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jazz_job_id": {
+            "type": "string",
+            "description": "JazzHR jazz job identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "hiring_lead_id": {
+            "type": "string",
+            "description": "Hiring lead user ID"
+          },
+          "department": {
+            "type": "string",
+            "description": "Department"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "jazz_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jazz_applicants",
+      "title": "List JazzHR jazz applicants",
+      "description": "Retrieve a paginated list of jazz applicants from JazzHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/applicants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jazz applicants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jazz_applicant",
+      "title": "Get JazzHR jazz applicant",
+      "description": "Fetch full details for one JazzHR jazz applicant by jazz_applicant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/applicants/{jazz_applicant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jazz_applicant_id": {
+            "type": "string",
+            "description": "JazzHR jazz applicant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "jazz_applicant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jazz_applicant",
+      "title": "Create JazzHR jazz applicant",
+      "description": "Create a new jazz applicant record in JazzHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/applicants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Applicant email"
+          },
+          "job": {
+            "type": "string",
+            "description": "Job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email",
+          "job"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jazz_applicant",
+      "title": "Update JazzHR jazz applicant",
+      "description": "Update fields on an existing JazzHR jazz applicant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/applicants/{jazz_applicant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jazz_applicant_id": {
+            "type": "string",
+            "description": "JazzHR jazz applicant identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Applicant email"
+          },
+          "job": {
+            "type": "string",
+            "description": "Job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "jazz_applicant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jazz_applicant",
+      "title": "Delete JazzHR jazz applicant",
+      "description": "Permanently delete a jazz applicant from JazzHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/applicants/{jazz_applicant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jazz_applicant_id": {
+            "type": "string",
+            "description": "JazzHR jazz applicant identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "jazz_applicant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jazz_notes",
+      "title": "List JazzHR jazz notes",
+      "description": "Retrieve a paginated list of jazz notes from JazzHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jazz notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jazz_note",
+      "title": "Get JazzHR jazz note",
+      "description": "Fetch full details for one JazzHR jazz note by jazz_note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/notes/{jazz_note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jazz_note_id": {
+            "type": "string",
+            "description": "JazzHR jazz note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "jazz_note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jazz_note",
+      "title": "Create JazzHR jazz note",
+      "description": "Create a new jazz note record in JazzHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant ID"
+          },
+          "contents": {
+            "type": "string",
+            "description": "Note text"
+          },
+          "security": {
+            "type": "integer",
+            "description": "Visibility level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "applicant_id",
+          "contents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jazz_categories",
+      "title": "List JazzHR jazz categories",
+      "description": "Retrieve a paginated list of jazz categories from JazzHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jazz categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jazz_category",
+      "title": "Get JazzHR jazz category",
+      "description": "Fetch full details for one JazzHR jazz category by jazz_category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/categories/{jazz_category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jazz_category_id": {
+            "type": "string",
+            "description": "JazzHR jazz category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "jazz_category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jazz_category",
+      "title": "Create JazzHR jazz category",
+      "description": "Create a new jazz category record in JazzHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/categories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Applicant tag category name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jazz_category",
+      "title": "Update JazzHR jazz category",
+      "description": "Update fields on an existing JazzHR jazz category.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/categories/{jazz_category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jazz_category_id": {
+            "type": "string",
+            "description": "JazzHR jazz category identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Applicant tag category name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "jazz_category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_jazz_applicant_job",
+      "title": "Assign JazzHR applicant to job",
+      "description": "Link an existing applicant profile to a new open job requisition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/applicants2jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "applicant_id": {
+            "type": "string",
+            "description": "Applicant ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "workflow_step_id": {
+            "type": "integer",
+            "description": "Initial stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com",
+        "required": [
+          "applicant_id",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_jazz_activities",
+      "title": "Fetch JazzHR recruiting activity",
+      "description": "Retrieve chronological audit log of candidate evaluations and hires.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "description": "Applicant or job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.resumatorapi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

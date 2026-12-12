@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "legora"
+version: "1.0.0"
+name: "Legora"
+description: "Collaborative legal AI workspace powering multi-document tabular review and statutory drafting."
+vendor:
+  name: "Legora"
+  domains:
+    - "legora.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "legal-ai"
+  - "research"
+  - "contracts"
+tags:
+  - "legora"
+  - "lano"
+  - "tabular-review"
+  - "law-firms"
+docsUrl: "https://www.legora.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.legora.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

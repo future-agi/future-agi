@@ -65,13 +65,6 @@ type toolCallStartDelta struct {
 	} `json:"message"`
 }
 
-// messageEndDelta is the delta payload of a v2 message-end event, which
-// carries the finish reason and usage there rather than at the top level.
-type messageEndDelta struct {
-	FinishReason string       `json:"finish_reason"`
-	Usage        *cohereUsage `json:"usage"`
-}
-
 // toolCallDeltaPayload is the delta payload for tool-call-delta events.
 type toolCallDeltaPayload struct {
 	Message struct {
@@ -162,16 +155,19 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, e
 		return nil, false, nil
 
 	case "message-end":
-		// v2 sends delta.finish_reason and delta.usage. Top-level fields, as
-		// earlier payloads carried them, are still read and win when present.
+		// Cohere v2 puts the terminal usage in delta; retain support for
+		// top-level usage emitted by older compatible endpoints.
 		if event.Delta != nil {
-			var end messageEndDelta
-			if json.Unmarshal(event.Delta, &end) == nil {
-				if event.FinishReason == "" {
-					event.FinishReason = end.FinishReason
+			var terminal struct {
+				FinishReason string       `json:"finish_reason"`
+				Usage        *cohereUsage `json:"usage"`
+			}
+			if err := json.Unmarshal(event.Delta, &terminal); err == nil {
+				if terminal.FinishReason != "" {
+					event.FinishReason = terminal.FinishReason
 				}
-				if event.Usage == nil {
-					event.Usage = end.Usage
+				if terminal.Usage != nil {
+					event.Usage = terminal.Usage
 				}
 			}
 		}
@@ -188,12 +184,8 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, bool, e
 				},
 			},
 		}
-		if event.Usage != nil && event.Usage.Tokens != nil {
-			chunk.Usage = &models.Usage{
-				PromptTokens:     event.Usage.Tokens.InputTokens,
-				CompletionTokens: event.Usage.Tokens.OutputTokens,
-				TotalTokens:      event.Usage.Tokens.InputTokens + event.Usage.Tokens.OutputTokens,
-			}
+		if event.Usage != nil {
+			chunk.Usage = event.Usage.toUsage()
 		}
 		return chunk, true, nil
 	}

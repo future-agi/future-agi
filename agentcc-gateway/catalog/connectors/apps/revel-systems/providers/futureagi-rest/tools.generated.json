@@ -1,0 +1,696 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.revelsystems.com/",
+    "sha256": "8a5dde954d37badc962987e8ed31d2e4a1ce2cd708307a5c0aff354a00ab2962"
+  },
+  "tools": [
+    {
+      "name": "list_revel_products",
+      "title": "List Revel Systems revel products",
+      "description": "Retrieve a paginated list of revel products from Revel Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/Product/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum revel products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_revel_product",
+      "title": "Get Revel Systems revel product",
+      "description": "Fetch full details for one Revel Systems revel product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/Product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Revel Systems revel product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_revel_product",
+      "title": "Create Revel Systems revel product",
+      "description": "Create a new revel product record in Revel Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/resources/Product/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "POS item title"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          },
+          "establishment": {
+            "type": "string",
+            "description": "Establishment URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "name",
+          "price",
+          "establishment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_revel_product",
+      "title": "Update Revel Systems revel product",
+      "description": "Update fields on an existing Revel Systems revel product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/resources/Product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Revel Systems revel product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "POS item title"
+          },
+          "price": {
+            "type": "number",
+            "description": "Retail price"
+          },
+          "establishment": {
+            "type": "string",
+            "description": "Establishment URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_revel_product",
+      "title": "Delete Revel Systems revel product",
+      "description": "Permanently delete a revel product from Revel Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/resources/Product/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Revel Systems revel product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_revel_orders",
+      "title": "List Revel Systems revel orders",
+      "description": "Retrieve a paginated list of revel orders from Revel Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/Order/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum revel orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_revel_order",
+      "title": "Get Revel Systems revel order",
+      "description": "Fetch full details for one Revel Systems revel order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/Order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Revel Systems revel order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_revel_order",
+      "title": "Create Revel Systems revel order",
+      "description": "Create a new revel order record in Revel Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/resources/Order/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "establishment": {
+            "type": "string",
+            "description": "Store URI"
+          },
+          "dining_option": {
+            "type": "integer",
+            "description": "Dining option enum"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "establishment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_revel_order",
+      "title": "Update Revel Systems revel order",
+      "description": "Update fields on an existing Revel Systems revel order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/resources/Order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Revel Systems revel order identifier"
+          },
+          "establishment": {
+            "type": "string",
+            "description": "Store URI"
+          },
+          "dining_option": {
+            "type": "integer",
+            "description": "Dining option enum"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_revel_inventories",
+      "title": "List Revel Systems revel inventories",
+      "description": "Retrieve a paginated list of revel inventories from Revel Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/Inventory/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum revel inventories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_revel_inventory",
+      "title": "Get Revel Systems revel inventory",
+      "description": "Fetch full details for one Revel Systems revel inventory by inventory_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/Inventory/{inventory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inventory_id": {
+            "type": "string",
+            "description": "Revel Systems revel inventory identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "inventory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_revel_inventory",
+      "title": "Update Revel Systems revel inventory",
+      "description": "Update fields on an existing Revel Systems revel inventory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/resources/Inventory/{inventory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inventory_id": {
+            "type": "string",
+            "description": "Revel Systems revel inventory identifier"
+          },
+          "product": {
+            "type": "string",
+            "description": "Product URI"
+          },
+          "quantity": {
+            "type": "number",
+            "description": "Units on hand"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "inventory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_revel_inventory",
+      "title": "Delete Revel Systems revel inventory",
+      "description": "Permanently delete a revel inventory from Revel Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/resources/Inventory/{inventory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inventory_id": {
+            "type": "string",
+            "description": "Revel Systems revel inventory identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "inventory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_establishments",
+      "title": "List Revel Systems establishments",
+      "description": "Retrieve a paginated list of establishments from Revel Systems.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/Establishment/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum establishments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_establishment",
+      "title": "Get Revel Systems establishment",
+      "description": "Fetch full details for one Revel Systems establishment by establishment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/Establishment/{establishment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "establishment_id": {
+            "type": "string",
+            "description": "Revel Systems establishment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "establishment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_establishment",
+      "title": "Create Revel Systems establishment",
+      "description": "Create a new establishment record in Revel Systems.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/resources/Establishment/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Storefront location name"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Store open flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_establishment",
+      "title": "Update Revel Systems establishment",
+      "description": "Update fields on an existing Revel Systems establishment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/resources/Establishment/{establishment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "establishment_id": {
+            "type": "string",
+            "description": "Revel Systems establishment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Storefront location name"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Store open flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "establishment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_revel_sales_summary",
+      "title": "Get Revel store sales summary",
+      "description": "Retrieve net sales, tax, discounts, and tender breakdowns by establishment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resources/reports/sales_summary/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "establishment": {
+            "type": "integer",
+            "description": "Establishment ID"
+          },
+          "range_from": {
+            "type": "string",
+            "description": "Start ISO datetime"
+          },
+          "range_to": {
+            "type": "string",
+            "description": "End ISO datetime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "establishment",
+          "range_from",
+          "range_to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_revel_online_menu",
+      "title": "Publish Revel online ordering menu",
+      "description": "Push POS product and price updates to connected online ordering storefronts.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/resources/Establishment/{establishment_id}/publish_menu/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "establishment_id": {
+            "type": "integer",
+            "description": "Establishment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.revelup.com",
+        "required": [
+          "establishment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

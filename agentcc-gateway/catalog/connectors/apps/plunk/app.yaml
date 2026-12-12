@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "plunk"
+version: "1.0.0"
+name: "Plunk"
+description: "Open-source SaaS email platform handling event-triggered transactional messages and broadcasts."
+vendor:
+  name: "Plunk"
+  domains:
+    - "useplunk.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "transactional-email"
+  - "open-source-email"
+  - "communications"
+tags:
+  - "email-api"
+  - "events"
+  - "open-source"
+  - "ses"
+docsUrl: "https://docs.useplunk.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.useplunk.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

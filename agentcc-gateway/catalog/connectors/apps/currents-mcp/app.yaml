@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "currents-mcp"
+version: "1.0.0"
+name: "Currents Playwright MCP"
+description: "Official Currents remote MCP server for Playwright CI failure triage, traces, and flake scores."
+vendor:
+  name: "Currents.dev"
+  domains:
+    - "currents.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "e2e-testing"
+  - "playwright"
+  - "mcp"
+tags:
+  - "currents"
+  - "playwright"
+  - "traces"
+  - "mcp"
+docsUrl: "https://docs.currents.dev/guides/ai/mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.currents.dev/guides/ai/mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

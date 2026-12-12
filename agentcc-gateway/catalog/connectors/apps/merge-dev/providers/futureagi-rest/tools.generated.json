@@ -1,0 +1,622 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.merge.dev",
+    "sha256": "62d2af1c81dab4caad24ae5c9bba9283354a31a4adc3d355bc1b9a466151feab"
+  },
+  "tools": [
+    {
+      "name": "list_linked_accounts",
+      "title": "List Merge linked accounts",
+      "description": "Retrieve a paginated list of linked accounts from Merge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/linked-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum linked accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_linked_account",
+      "title": "Get Merge linked account",
+      "description": "Fetch full details for one Merge linked account by linked_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/linked-accounts/{linked_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "linked_account_id": {
+            "type": "string",
+            "description": "Merge linked account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "linked_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_linked_account",
+      "title": "Create Merge linked account",
+      "description": "Create a new linked account record in Merge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/integrations/linked-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "end_user_origin_id": {
+            "type": "string",
+            "description": "Customer tenant ID"
+          },
+          "end_user_organization_name": {
+            "type": "string",
+            "description": "Customer org name"
+          },
+          "integration": {
+            "type": "string",
+            "description": "Target integration slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "end_user_origin_id",
+          "end_user_organization_name",
+          "integration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_linked_account",
+      "title": "Update Merge linked account",
+      "description": "Update fields on an existing Merge linked account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/integrations/linked-accounts/{linked_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "linked_account_id": {
+            "type": "string",
+            "description": "Merge linked account identifier"
+          },
+          "end_user_origin_id": {
+            "type": "string",
+            "description": "Customer tenant ID"
+          },
+          "end_user_organization_name": {
+            "type": "string",
+            "description": "Customer org name"
+          },
+          "integration": {
+            "type": "string",
+            "description": "Target integration slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "linked_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_linked_account",
+      "title": "Delete Merge linked account",
+      "description": "Permanently delete a linked account from Merge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/integrations/linked-accounts/{linked_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "linked_account_id": {
+            "type": "string",
+            "description": "Merge linked account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "linked_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sync_statuses",
+      "title": "List Merge sync statuses",
+      "description": "Retrieve a paginated list of sync statuses from Merge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/sync-status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Common model filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sync statuses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sync_status",
+      "title": "Get Merge sync status",
+      "description": "Fetch full details for one Merge sync status by sync_status_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/sync-status/{sync_status_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Common model filter"
+          },
+          "sync_status_id": {
+            "type": "string",
+            "description": "Merge sync status identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "sync_status_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sync_statuses",
+      "title": "Search Merge sync statuses",
+      "description": "Search and filter Merge sync statuses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/sync-status/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "Common model filter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sync statuses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_merge_issues",
+      "title": "List Merge merge issues",
+      "description": "Retrieve a paginated list of merge issues from Merge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum merge issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_merge_issue",
+      "title": "Get Merge merge issue",
+      "description": "Fetch full details for one Merge merge issue by merge_issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/issues/{merge_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merge_issue_id": {
+            "type": "string",
+            "description": "Merge merge issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "merge_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_merge_issue",
+      "title": "Create Merge merge issue",
+      "description": "Create a new merge issue record in Merge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/integrations/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ONGOING or RESOLVED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_merge_issue",
+      "title": "Update Merge merge issue",
+      "description": "Update fields on an existing Merge merge issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/integrations/issues/{merge_issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merge_issue_id": {
+            "type": "string",
+            "description": "Merge merge issue identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "ONGOING or RESOLVED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "merge_issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_webhook_receivers",
+      "title": "List Merge webhook receivers",
+      "description": "Retrieve a paginated list of webhook receivers from Merge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/webhook-receivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum webhook receivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_webhook_receiver",
+      "title": "Get Merge webhook receiver",
+      "description": "Fetch full details for one Merge webhook receiver by webhook_receiver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/integrations/webhook-receivers/{webhook_receiver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_receiver_id": {
+            "type": "string",
+            "description": "Merge webhook receiver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "webhook_receiver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_webhook_receiver",
+      "title": "Create Merge webhook receiver",
+      "description": "Create a new webhook receiver record in Merge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/integrations/webhook-receivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "description": "sync.completed or linked_account.created"
+          },
+          "webhook_url": {
+            "type": "string",
+            "description": "Destination HTTPS URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "event",
+          "webhook_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "force_merge_resync",
+      "title": "Force Merge account resync",
+      "description": "Trigger an immediate out-of-band sync for a linked customer account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/integrations/sync-status/resync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_token": {
+            "type": "string",
+            "description": "Linked account token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "account_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_merge_link_token",
+      "title": "Create Merge Link token",
+      "description": "Generate an embedded Link token to onboard a customer's integration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/integrations/link-token"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "end_user_origin_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "end_user_organization_name": {
+            "type": "string",
+            "description": "Org name"
+          },
+          "categories": {
+            "type": "array",
+            "description": "hris, ats, crm, or ticketing",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.merge.dev",
+        "required": [
+          "end_user_origin_id",
+          "end_user_organization_name",
+          "categories"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

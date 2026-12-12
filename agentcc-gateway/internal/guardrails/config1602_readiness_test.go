@@ -136,7 +136,7 @@ func TestConfig1602UnavailableModes(t *testing.T) {
 								name:      {Enabled: true, Action: action, ConfidenceThreshold: .8},
 								"sibling": {Enabled: true, Action: "warn"},
 							}}
-							p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{name: g, "sibling": sibling})
+							p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{name: g, "sibling": sibling})
 							rc := keyTestContext("key-a")
 							defer rc.Release()
 							rc.Request.Messages[0].Content = json.RawMessage(`"Please describe the weather."`)

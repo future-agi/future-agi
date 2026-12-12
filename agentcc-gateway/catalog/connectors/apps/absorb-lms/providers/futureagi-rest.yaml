@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "absorb-lms"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/absorb-lms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Absorb LMS API key"
+      help: "API credential from your Absorb LMS developer settings."
+      helpUrl: "https://support.absorblms.com/hc/en-us/articles/360004626053"
+  verify:
+    tool: "list_absorb_courses"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.absorblms.com/hc/en-us/articles/360004626053"
+    format: "openapi-3"
+    sha256: "be6abf087895adb0c83fa8f6898c2aa0cba67aec4f756cfa5821c41c06e86823"
+    licence: "Vendor API specification at absorblms.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.absorblms.com/hc/en-us/articles/360004626053"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
