@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
+import * as apiKeyHooks from "./useApiKeys";
 import { normalizeApiKey } from "./useApiKeys";
+
+describe("API key hooks", () => {
+  it("offers no create mutation that would cache the one-time key", () => {
+    expect(apiKeyHooks).not.toHaveProperty("useCreateApiKey");
+  });
+});
 
 describe("normalizeApiKey", () => {
   it("maps canonical snake_case API key fields to UI field names", () => {
