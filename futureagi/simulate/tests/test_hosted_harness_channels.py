@@ -816,6 +816,16 @@ def test_hosted_job_budget_floor_preserves_request_identity(
     assert payload["artifacts"]["max_artifact_bytes"] == requested_budget
 
 
+def test_artifact_default_follows_setting():
+    from simulate.serializers.harness_job import HarnessArtifactSerializer
+
+    for configured in (5_368_709_120, 2_147_483_648):
+        with override_settings(HARNESS_MAX_ARTIFACT_BYTES=configured):
+            serializer = HarnessArtifactSerializer(data={"level": "full"})
+            assert serializer.is_valid(), serializer.errors
+            assert serializer.validated_data["max_artifact_bytes"] == configured
+
+
 @pytest.mark.django_db
 def test_hosted_text_transcript_is_materialized_for_chat_ui(organization, workspace):
     job, _ = create_hosted_job(
