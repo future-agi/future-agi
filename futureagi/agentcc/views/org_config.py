@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.guardrail_config_validation import guardrails_remediation_error
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -347,6 +348,9 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             reason = reason or alerting_settings_error(
                 instance.alerting or {}, lookups=lookups
             )
+            # Nor with a remediation the gateway does not support, which would
+            # detect matches without redacting them.
+            reason = reason or guardrails_remediation_error(instance.guardrails or {})
             if reason:
                 return self._gm.bad_request(reason)
             # Fail closed: an older version can hold keys the gateway contract

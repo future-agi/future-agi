@@ -329,6 +329,61 @@ def runtime_check_actions(guardrails):
     }
 
 
+# The gateway's PII leaf reads exactly these (case-insensitively); any other
+# value leaves detected content as is.
+REMEDIATION_MODES = ("mask", "redact", "hash")
+
+
+def remediation_error(name, config):
+    """Reason a builtin check's ``config.remediation`` is unusable, or None.
+
+    A missing remediation is allowed (the gateway default applies). Custom
+    check names keep their own factory contract and are not checked.
+    """
+    if name not in BUILTIN_CONFIG_NAMES or not isinstance(config, dict):
+        return None
+    if "remediation" not in config:
+        return None
+    value = config["remediation"]
+    if isinstance(value, str) and value.lower() in REMEDIATION_MODES:
+        return None
+    return (
+        f"Check '{name}': remediation must be one of: {', '.join(REMEDIATION_MODES)}."
+    )
+
+
+def guardrails_remediation_error(guardrails, path="guardrails"):
+    """First remediation reason in an org guardrails section, or None.
+
+    Reads the same list or map the push would use (a non-empty ``checks``
+    map or list, else ``rules``). Checks turned off are not checked.
+    """
+    if not isinstance(guardrails, dict):
+        return None
+    checks = guardrails.get("checks")
+    if isinstance(checks, dict) and checks:
+        rows = list(checks.items())
+    else:
+        entries = checks if isinstance(checks, list) and checks else None
+        if entries is None:
+            entries = guardrails.get("rules")
+        if not isinstance(entries, list):
+            return None
+        rows = [(row.get("name"), row) for row in entries if isinstance(row, dict)]
+    for name, row in rows:
+        if not isinstance(row, dict) or row.get("enabled") is False:
+            continue
+        config = row.get("config")
+        if isinstance(config, list):
+            try:
+                config = dict(config)  # Rule projection accepts key/value pairs.
+            except (TypeError, ValueError):
+                continue
+        if isinstance(name, str) and (reason := remediation_error(name, config)):
+            return f"{path}: {reason}"
+    return None
+
+
 def _finite_number(value):
     try:
         return (

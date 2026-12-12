@@ -10,6 +10,7 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     check_collision_error,
     guardrail_check_collisions,
+    guardrails_remediation_error,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -328,6 +329,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         if reason := guardrail_settings_error(value, lookups=lookups):
             raise serializers.ValidationError(reason)
         if reason := check_collision_error(value):
+            raise serializers.ValidationError(reason)
+        if reason := guardrails_remediation_error(value):
             raise serializers.ValidationError(reason)
         try:
             return normalize_guardrail_settings(value)

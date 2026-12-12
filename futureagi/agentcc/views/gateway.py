@@ -21,6 +21,7 @@ from rest_framework.viewsets import ViewSet
 from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
+    guardrails_remediation_error,
 )
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
@@ -426,6 +427,18 @@ def _guardrail_check_fields(guardrail_config):
     if "threshold" in guardrail_config:
         fields["confidence_threshold"] = guardrail_config["threshold"]
     return fields
+
+
+def _require_supported_remediation(entry, name):
+    """Raise SettingsRefused if an enabled builtin check's remediation is unsupported.
+
+    The same rule, and message, as the org-config serializer; a disabled
+    check, a missing remediation and a custom check are left as they are.
+    """
+    if not isinstance(entry, dict):
+        return
+    if reason := guardrails_remediation_error({"rules": [{**entry, "name": name}]}):
+        raise SettingsRefused(reason)
 
 
 def _require_runnable_check(entry, path, name, lookups=None):
@@ -922,6 +935,9 @@ class AgentccGatewayViewSet(ViewSet):
                         # The merged section, so a patch that removes one of
                         # two spellings (a null value) repairs a stored config.
                         reason = check_collision_error(value)
+                        if reason:
+                            raise SettingsRefused(reason)
+                        reason = guardrails_remediation_error(value)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -1480,6 +1496,7 @@ class AgentccGatewayViewSet(ViewSet):
                     _require_runnable_check(
                         check, f"guardrails.checks.{key}", key, lookups
                     )
+                    _require_supported_remediation(check, key)
                     cfg.guardrails = guardrails
                     return
 
@@ -1492,6 +1509,7 @@ class AgentccGatewayViewSet(ViewSet):
                     _require_runnable_check(
                         rule, f"guardrails.{field}[{index}]", guardrail_name, lookups
                     )
+                    _require_supported_remediation(rule, guardrail_name)
                 else:
                     rules.append(
                         {
@@ -1624,6 +1642,7 @@ class AgentccGatewayViewSet(ViewSet):
                     _require_runnable_check(
                         checks[key], f"guardrails.checks.{key}", key, merged_lookups
                     )
+                    _require_supported_remediation(checks[key], key)
                     cfg.guardrails = guardrails
                     return
 
@@ -1644,6 +1663,7 @@ class AgentccGatewayViewSet(ViewSet):
                         guardrail_name,
                         merged_lookups,
                     )
+                _require_supported_remediation(updated, guardrail_name)
                 if index < len(rules):
                     rules[index] = updated
                 else:
