@@ -393,6 +393,7 @@ class ClusterAnalysisAgent:
     # Lazily initialized submit-time confidence/fix validation state.
     _validation_tracker: ValidationTracker | None = None
     _last_confidence_calibration: ConfidenceCalibration | None = None
+    _forcing_synthesis = False
 
     # Per-entity prefix for the agent-facing alias labels. UUIDs never reach
     # the LLM — every entity is referenced via a short stable label minted
@@ -1185,7 +1186,11 @@ class ClusterAnalysisAgent:
                     return False
                 if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
                     return False
-                result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                self._forcing_synthesis = True
+                try:
+                    result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                finally:
+                    self._forcing_synthesis = False
                 self.on_event(
                     "tool_result",
                     {"tool": TERMINAL_TOOL_NAME, "result": result, "turn": turn},
@@ -1358,12 +1363,15 @@ class ClusterAnalysisAgent:
         requested: Confidence,
         synthesis_text: str,
         fix_text: str,
+        *,
+        forced_fix_unverified: bool = False,
     ) -> Confidence:
-        """Apply the submit-time confidence rubric (H -> M, budget forced -> L)."""
+        """Apply the submit-time confidence rubric and forced-answer caps."""
         tracker = self._get_validation_tracker()
         if (
             requested == Confidence.HIGH
             and not tracker.budget_exhausted_forced
+            and not forced_fix_unverified
             and tracker.effective_member_count() is None
         ):
             cluster_uuid = getattr(self, "cluster_uuid", None)
@@ -1385,7 +1393,13 @@ class ClusterAnalysisAgent:
                 if uuids:
                     tracker.set_cluster_trace_uuids(uuids)
 
-        calibration = calibrate_confidence(tracker, requested, synthesis_text, fix_text)
+        calibration = calibrate_confidence(
+            tracker,
+            requested,
+            synthesis_text,
+            fix_text,
+            forced_fix_unverified=forced_fix_unverified,
+        )
         self._last_confidence_calibration = calibration
         if calibration.was_capped:
             logger.info(
@@ -1452,7 +1466,6 @@ class ClusterAnalysisAgent:
 
         try:
             result = handler(**args)
-            self._record_validation_evidence(tool_name, args, result)
         except TypeError as exc:
             # Don't leak the internal method name at the LLM; keep the useful
             # "missing required argument 'x'" part.
@@ -1465,6 +1478,16 @@ class ClusterAnalysisAgent:
                 tool_name=tool_name,
             )
             return tool_error(ERROR_CODE_UNAVAILABLE, f"{tool_name}: {exc}")
+
+        try:
+            self._record_validation_evidence(tool_name, args, result)
+        except Exception as exc:
+            logger.warning(
+                "cluster_rca_validation_evidence_failed",
+                cluster_id=self.cluster_id,
+                tool_name=tool_name,
+                error_type=type(exc).__name__,
+            )
 
         if debounced and not (isinstance(result, dict) and result.get("is_error")):
             self._call_history[call_key] = 1
@@ -3156,10 +3179,15 @@ class ClusterAnalysisAgent:
         if candidate_synthesis:
             candidate_fix = str(payload.get("fix") or "")
             fix_err = self._validate_fix_expressibility(candidate_fix)
-            if fix_err is not None:
+            # Only a normal turn can retry a rejected fix. On the final forced
+            # call, retain the model's answer at low confidence instead.
+            if fix_err is not None and not self._forcing_synthesis:
                 return fix_err
             confidence = self._calibrate_synthesis_confidence(
-                confidence, candidate_synthesis, candidate_fix
+                confidence,
+                candidate_synthesis,
+                candidate_fix,
+                forced_fix_unverified=fix_err is not None,
             )
 
         # Reject an empty synthesis before marking complete: a truncated/lazy

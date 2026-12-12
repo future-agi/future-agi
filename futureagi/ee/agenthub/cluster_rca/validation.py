@@ -330,9 +330,35 @@ def _mentions_eval_mechanism(synthesis_text: str, fix_text: str) -> bool:
     return bool(_EVAL_MECHANISM_RE.search(combined))
 
 
-def _coerce_span_dict(span_raw: dict[str, Any]) -> dict[str, Any]:
+def _decode_telemetry(value: Any) -> Any:
+    """Match trace_from_ch_row for JSON columns, preserving opaque text."""
+    if not isinstance(value, str):
+        return value
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except (ValueError, RecursionError):
+        return value
+
+
+def _coerce_span_dict(
+    span_raw: dict[str, Any], *, wrapped_io: bool = False
+) -> dict[str, Any]:
     """Normalize a ClickHouse span row or read(span) payload for validation."""
     out: dict[str, Any] = dict(span_raw)
+    for key in ("input", "output", "metadata", "error", "status_message"):
+        if key not in out:
+            continue
+        value = out[key]
+        # Only the rendered trace skeleton wraps fields in a value envelope.
+        if (
+            wrapped_io
+            and key in ("input", "output", "error")
+            and isinstance(value, dict)
+        ):
+            value = value.get("value", value)
+        out[key] = _decode_telemetry(value)
     if "observation_type" not in out and "type" in out:
         out["observation_type"] = out["type"]
     if "status_message" not in out and "error" in out:
@@ -562,9 +588,12 @@ class ValidationTracker:
             root_block = result.get("root")
             root_dict = root_block if isinstance(root_block, dict) else {}
             spans_norm: list[dict[str, Any]] = []
-            raw_root_input: Any = root_dict.get("input")
-            raw_root_output: Any = root_dict.get("output")
-            raw_root_error: Any = root_dict.get("error")
+            root_input = _decode_telemetry(root_dict.get("input"))
+            root_output = _decode_telemetry(root_dict.get("output"))
+            root_error = _decode_telemetry(root_dict.get("error"))
+            metadata = _decode_telemetry(
+                result.get("metadata", root_dict.get("metadata"))
+            )
             if raw_spans:
                 spans_norm = [_coerce_span_dict(s) for s in raw_spans]
                 span_ids = {s.get("span_id") for s in spans_norm if s.get("span_id")}
@@ -575,24 +604,19 @@ class ValidationTracker:
                     or s.get("parent_span_id") not in span_ids
                 ]
                 root_span = roots[0] if roots else spans_norm[0]
-                if "input" in root_span:
-                    raw_root_input = root_span.get("input")
-                if "output" in root_span:
-                    raw_root_output = root_span.get("output")
+                root_input = root_span.get("input", root_input)
+                root_output = root_span.get("output", root_output)
+                if metadata is None:
+                    metadata = root_span.get("metadata")
                 if root_span.get("status") == "ERROR":
-                    raw_root_error = root_span.get("status_message")
+                    root_error = root_span.get("status_message", root_error)
             else:
                 res_spans = result.get("spans")
                 if isinstance(res_spans, list):
                     for sp in res_spans:
                         if not isinstance(sp, dict):
                             continue
-                        coerced = _coerce_span_dict(sp)
-                        for fld in ("input", "output", "error"):
-                            fval = coerced.get(fld)
-                            if isinstance(fval, dict) and "value" in fval:
-                                coerced[fld] = fval["value"]
-                        spans_norm.append(coerced)
+                        spans_norm.append(_coerce_span_dict(sp, wrapped_io=True))
 
             notable = result.get("notable_attributes")
             notable_dict = notable if isinstance(notable, dict) else {}
@@ -612,11 +636,11 @@ class ValidationTracker:
                     if _is_valid_session_id(sess)
                     else self.trace_sessions.get(tkey)
                 ),
-                input=raw_root_input,
-                output=raw_root_output,
-                error=raw_root_error,
+                input=root_input,
+                output=root_output,
+                error=root_error,
                 tags=tags_list,
-                metadata=result.get("metadata"),
+                metadata=metadata,
                 external_id=result.get("external_id"),
                 spans=spans_norm,
                 notable_attributes=dict(notable_dict),
@@ -655,18 +679,20 @@ def calibrate_confidence(
     requested: Confidence,
     synthesis_text: str,
     fix_text: str,
+    *,
+    forced_fix_unverified: bool = False,
 ) -> ConfidenceCalibration:
     """Enforce the submit-time confidence rubric, returning the calibrated level."""
-    if tracker.budget_exhausted_forced:
-        reasons = (
-            ("budget-exhaustion forced synthesis unconditionally caps confidence at L",)
-            if requested != Confidence.LOW
-            else ()
+    if tracker.budget_exhausted_forced or forced_fix_unverified:
+        reason = (
+            "budget-exhaustion forced synthesis unconditionally caps confidence at L"
+            if tracker.budget_exhausted_forced
+            else "forced synthesis with an unverified fix caps confidence at L"
         )
         return ConfidenceCalibration(
             requested=requested,
             applied=Confidence.LOW,
-            reasons=reasons,
+            reasons=(reason,) if requested != Confidence.LOW else (),
         )
 
     if requested != Confidence.HIGH:

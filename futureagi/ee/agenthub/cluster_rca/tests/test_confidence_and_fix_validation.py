@@ -555,6 +555,49 @@ class TestConfidenceRubricEnforcement:
         assert result.synthesis is not None
         assert result.synthesis.confidence == Confidence.MEDIUM
 
+    @pytest.mark.parametrize("exit_mode", ["stop", "max_turns"])
+    def test_forced_synthesis_keeps_unverified_fix(self, project, exit_mode):
+        cluster, trace_ids = _make_cluster(project, "E-FORCED", trace_count=1)
+        agent = _make_agent(cluster, project)
+        agent.max_turns = 1
+        _read_trace_through_agent(agent, trace_ids[0], [_span_row("sp-root")])
+        payload = {
+            "synthesis": "The order lookup returns a wrapper around the reply.",
+            "fix": "Extract the response from the output of lookup_order.",
+            "confidence": "M",
+        }
+        # The same prose can be revised during the loop, but the final call
+        # has no retry. Exercise both a voluntary stop and a rejected last turn.
+        first = (
+            _stop_reply()
+            if exit_mode == "stop"
+            else _tool_reply("submit_synthesis", payload, "regular")
+        )
+        with patch(
+            "ee.agenthub.cluster_rca.agent.call_llm_raw",
+            side_effect=[first, _tool_reply("submit_synthesis", payload, "forced")],
+        ):
+            result = agent.run()
+
+        assert result.terminated_reason == "synthesis_forced"
+        assert result.synthesis_is_last_resort is False
+        assert result.synthesis is not None
+        assert result.synthesis.synthesis == payload["synthesis"]
+        assert result.synthesis.fix == payload["fix"]
+        assert result.synthesis.confidence == Confidence.LOW
+
+    @pytest.mark.parametrize("error_type", [TypeError, RuntimeError])
+    def test_evidence_failure_preserves_result_and_debounce(self, project, error_type):
+        cluster, trace_ids = _make_cluster(project, "E-EVIDENCE", trace_count=1)
+        agent = _make_agent(cluster, project)
+        spans = [_span_row("sp-root")]
+        with patch.object(agent, "_record_validation_evidence", side_effect=error_type):
+            result = _read_trace_through_agent(agent, trace_ids[0], spans)
+            repeat = _read_trace_through_agent(agent, trace_ids[0], spans)
+
+        assert result["root"]["output"] == "world"
+        assert repeat["code"] == "duplicate_call"
+
 
 @pytest.mark.django_db
 class TestEvalMappingFixExpressibility:
@@ -667,9 +710,9 @@ class TestEvalMappingFixExpressibility:
                 _span_row(
                     "sp-root",
                     name="root",
-                    output_val={
-                        "messages": [{"role": "assistant", "content": "Booked."}]
-                    },
+                    output_val=json.dumps(
+                        {"messages": [{"role": "assistant", "content": "Booked."}]}
+                    ),
                 ),
             ],
         )
@@ -687,6 +730,44 @@ class TestEvalMappingFixExpressibility:
         )
         assert res["status"] == "accepted"
         assert agent.synthesis is not None
+
+    def test_decodes_sampled_fields_once_and_preserves_opaque_text(self, project):
+        cluster, trace_ids = _make_cluster(project, "E-DECODE", trace_count=1)
+        agent = _make_agent(cluster, project)
+        root = _span_row(
+            "sp-root",
+            input_val=json.dumps([{"text": "hello"}]),
+            output_val=json.dumps({"value": "world"}),
+            status="ERROR",
+        )
+        root["status_message"] = json.dumps({"code": 42})
+        root["metadata"] = json.dumps({"attempt": 1})
+        child = _span_row(
+            "sp-child",
+            parent_span_id="sp-root",
+            input_val="plain text",
+            output_val=json.dumps("123"),
+        )
+        _read_trace_through_agent(agent, trace_ids[0], [root, child])
+
+        sampled = agent._get_validation_tracker().sampled_traces[trace_ids[0]]
+        assert sampled.input == [{"text": "hello"}]
+        assert sampled.output == {"value": "world"}
+        assert sampled.metadata == {"attempt": 1}
+        assert sampled.error == {"code": 42}
+        assert sampled.spans[0]["output"] == sampled.output
+        assert sampled.spans[1]["input"] == "plain text"
+        assert sampled.spans[1]["output"] == "123"
+        assert root["output"] == json.dumps({"value": "world"})
+        res = agent._execute_tool(
+            "submit_synthesis",
+            {
+                "synthesis": "The evaluator receives a list of messages.",
+                "fix": "Select the first message from trace.input.",
+                "confidence": "M",
+            },
+        )
+        assert res["status"] == "accepted"
 
 
 @pytest.mark.django_db
