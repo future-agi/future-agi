@@ -1955,11 +1955,14 @@ def tools_response(
 def close_session(session: RlSession) -> None:
     """`/delete_session`: the session records that it was closed; the sweep deletes its
     sandbox, so the trainer never waits on the provider."""
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+
     if session.provider_ref:
         _PREVIEWS.pop(session.provider_ref, None)
     RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now()
     )
+    revoke_ephemeral_sandbox_key(f"rl-session-{session.id}")
 
 
 def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
@@ -2349,25 +2352,31 @@ def _boot(
         if surface_kind is not None
         else None
     )
-    sandbox = provider.create(
-        SandboxLaunchSpec(
-            # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
-            cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
-            memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
-            disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
-            ttl_seconds=MAX_SESSION_SECONDS,
-            os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
-            labels={
-                "futureagi.rl_session": str(session.id),
-                **_surface_launch_labels(env_payload, contract=env_contract),
-            },
-            allowed_domains=tuple(sorted(allowed_domains)),
-            unrestricted_egress=bool(
-                getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+    try:
+        sandbox = provider.create(
+            SandboxLaunchSpec(
+                # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
+                cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
+                memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
+                disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
+                ttl_seconds=MAX_SESSION_SECONDS,
+                os_user=str(
+                    getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")
+                ),
+                labels={
+                    "futureagi.rl_session": str(session.id),
+                    **_surface_launch_labels(env_payload, contract=env_contract),
+                },
+                allowed_domains=tuple(sorted(allowed_domains)),
+                unrestricted_egress=bool(
+                    getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+                ),
             ),
-        ),
-        timeout=provider.create_timeout_seconds,
-    )
+            timeout=provider.create_timeout_seconds,
+        )
+    except Exception:
+        _revoke_rl_ephemeral_gateway_key(session.id)
+        raise
     # Recorded at once, so a crash from here on still leaves the sweep a sandbox to delete.
     RlSession.no_workspace_objects.filter(id=session.id).update(
         provider_ref=str(sandbox.id)

@@ -30,6 +30,12 @@ describe("stepOfStage", () => {
   it("starts a build that reads the agent at step 1 and an approved one at step 2", () => {
     expect(stepOfStage("queued").no).toBe(1);
     expect(stepOfStage("queued", { readsAgent: false }).no).toBe(2);
+    expect(
+      stepOfStage("awaiting_source_review", { readsAgent: false }).no,
+    ).toBe(2);
+    expect(
+      stepOfStage("source_review_dispatch_pending", { readsAgent: false }).no,
+    ).toBe(2);
   });
 
   it("gives the release checks and finalizing a step", () => {

@@ -36,6 +36,7 @@ from django.conf import settings
 
 from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.services.call_provider import record_hosted_voice_target
 
 logger = structlog.get_logger(__name__)
@@ -291,7 +292,7 @@ def build_start_runner_job(
         raise HostedRunnerBuildError("run test has no agent definition")
 
     ordered_ids = [str(sid) for sid in (scenario_ids or test_execution.scenario_ids)]
-    scenarios = _load_scenarios(ordered_ids)
+    scenarios = _load_scenarios(ordered_ids, run_test)
     if not scenarios:
         raise HostedRunnerBuildError("no scenarios available for the runner job")
 
@@ -325,6 +326,18 @@ def build_start_runner_job(
             for call in selected_calls
         }
 
+    # An SDK-started grouped run allocates its calls in the runner's order, as
+    # its manifest lists them, so its cases follow that order, not row order.
+    execution_metadata = test_execution.execution_metadata or {}
+    row_order = (
+        [
+            str(entry["dataset_row_id"])
+            for entry in execution_metadata.get("harness_executions") or []
+        ]
+        if execution_metadata.get("alk_grouped_manifest")
+        else None
+    )
+
     run_id = str(test_execution.id)
 
     if mode in _VOICE_MODES:
@@ -338,6 +351,7 @@ def build_start_runner_job(
             scenarios=scenarios,
             simulator_agent=simulator_agent,
             selected_keys=selected_keys,
+            row_order=row_order,
         )
         # Freeze the identity resolved by this job, not a fresh lookup of a
         # mutable version or credentials at result time. Leave sibling calls
@@ -373,7 +387,9 @@ def build_start_runner_job(
         },
         "scenario": {
             "name": run_test.name or "hosted-run",
-            "dataset": _personas_for_scenarios(scenarios, selected_keys=selected_keys),
+            "dataset": _personas_for_scenarios(
+                scenarios, selected_keys=selected_keys, row_order=row_order
+            ),
         },
         "evidence": {"sources": [], "required_capabilities": []},
         "metadata": {
@@ -406,10 +422,14 @@ def build_start_runner_job(
     return job
 
 
-def _load_scenarios(scenario_ids: list[str]) -> list[Scenarios]:
+def _load_scenarios(scenario_ids: list[str], run_test) -> list[Scenarios]:
+    """The named scenarios of the run test's organization and workspace, in
+    the given order; any other id is left out."""
     by_id = {
         str(scenario.id): scenario
-        for scenario in Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+        for scenario in Scenarios.objects.filter(
+            run_test_scenario_scope(run_test), id__in=scenario_ids, deleted=False
+        )
     }
     return [by_id[sid] for sid in scenario_ids if sid in by_id]
 
@@ -426,6 +446,7 @@ def _persona_for_scenario(scenario: Scenarios) -> dict[str, Any]:
 def _personas_for_scenarios(
     scenarios: list[Scenarios],
     selected_keys: set[tuple[str, str | None]] | None = None,
+    row_order: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Expand dataset scenarios into one SDK test case per platform row.
 
@@ -438,7 +459,11 @@ def _personas_for_scenarios(
     ``(scenario_id, row_id)`` cases while preserving that canonical order, so a
     partial rerun's job cases line up positionally with the exact rows ALK
     ``/batch`` re-adopts. ``None`` builds every case (a full run).
+
+    ``row_order`` lists row ids in the order ALK ``/batch`` hands back an
+    execution's calls when that is not row order; those rows come first, in it.
     """
+    rank = {row_id: index for index, row_id in enumerate(row_order or [])}
     dataset_ids = [scenario.dataset_id for scenario in scenarios if scenario.dataset_id]
     rows_by_dataset: dict[Any, list[Row]] = defaultdict(list)
     rows = list(Row.objects.filter(dataset_id__in=dataset_ids).order_by("order"))
@@ -465,6 +490,10 @@ def _personas_for_scenarios(
         if not scenario_rows:
             raise HostedRunnerBuildError(
                 f"scenario {scenario.id} has a dataset with no rows"
+            )
+        if rank:
+            scenario_rows = sorted(
+                scenario_rows, key=lambda row: rank.get(str(row.id), len(rank))
             )
         for row in scenario_rows:
             if _selected((str(scenario.id), str(row.id))):
@@ -721,6 +750,7 @@ def _build_voice_job(
     scenarios: list[Scenarios],
     simulator_agent=None,
     selected_keys: set[tuple[str, str | None]] | None = None,
+    row_order: list[str] | None = None,
 ) -> dict[str, Any]:
     credentials = _voice_credentials(agent_definition, agent_version)
     provider = _voice_provider(agent_definition, credentials, agent_version)
@@ -729,7 +759,9 @@ def _build_voice_job(
     transport_kind = _voice_transport_kind(
         agent_definition, provider, inbound, agent_version
     )
-    dataset = _personas_for_scenarios(scenarios, selected_keys=selected_keys)
+    dataset = _personas_for_scenarios(
+        scenarios, selected_keys=selected_keys, row_order=row_order
+    )
 
     if (transport_kind in {"sip_inbound", "sip_outbound"}) != (mode == _VOICE_SIP_MODE):
         raise HostedRunnerBuildError(

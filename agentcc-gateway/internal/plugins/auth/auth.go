@@ -121,10 +121,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultError(middleware.ErrUnauthorizedKey(rawKey))
 	}
 
+	// A key past its expires_at gets the unknown key's answer too, so the
+	// answer never tells that the key exists.
 	if apiKey.IsExpired() {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"API key has expired",
-		))
+		return pipeline.ResultError(middleware.ErrUnauthorizedKey(rawKey))
 	}
 
 	if !apiKey.IsActive() {

@@ -331,9 +331,11 @@ func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestCon
 // text can quote the content being judged, so decision calls log only the
 // error code and status, as the request log and span do. A provider that
 // cannot be reached fails with the URL it called, which can carry its key,
-// so credentials are redacted from what is left.
+// so credentials are redacted from what is left: URL credentials, registered
+// values, and the provider credentials recorded for this request, such as an
+// org's own key, which an upstream's error text can quote back.
 func loggedError(rc *models.RequestContext, err error) string {
-	return models.RedactCredentials(models.LoggedError(rc.EndpointType, err))
+	return models.RedactCredentials(rc.LoggedError(err))
 }
 
 // RunPostPlugins runs post-processing plugins with optimized execution:

@@ -978,7 +978,9 @@ def create_eval_instance(
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
         config.pop("user_id", None)
-    elif config and eval_type_id == "CustomPromptEvaluator":
+    elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
+        # A user id in a stored or request-supplied configuration never names
+        # the member an evaluator acts as.
         config.pop("user_id", None)
 
     # Pass template_format only to evaluators that support it (via **kwargs)
