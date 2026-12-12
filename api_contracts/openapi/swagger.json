@@ -72516,6 +72516,61 @@
                 }
             ]
         },
+        "/simulate/agents/scan/{scan_id}/stop/": {
+            "post": {
+                "operationId": "simulate_agents_scan_stop_create",
+                "description": "POST /agents/scan/{id}/stop/: stop a scan its starter no longer needs.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentScanStartedResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "scan_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/agent-definition-operations/": {
             "get": {
                 "operationId": "simulate_api_agent-definition-operations_list",
@@ -191544,6 +191599,17 @@
                     },
                     "readOnly": true
                 },
+                "missing_required_choices": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    },
+                    "readOnly": true
+                },
                 "followers_to_rebuild": {
                     "title": "Followers to rebuild",
                     "type": "integer",
@@ -194063,6 +194129,28 @@
                     },
                     "readOnly": true
                 },
+                "required_choices": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    },
+                    "readOnly": true
+                },
+                "missing_required_choices": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    },
+                    "readOnly": true
+                },
                 "made_by_environment": {
                     "type": "array",
                     "items": {
@@ -194180,6 +194268,30 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "required_env_names": {
+                    "description": "Names the scan found the agent requires; kept on its first version.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "required_env_choices": {
+                    "description": "Groups of names the scan found the agent needs one of; kept on its first version.",
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 20
+                    },
+                    "maxItems": 8
                 },
                 "files": {
                     "description": "Credential files staged through secret-files/, by their refs.",
@@ -194418,6 +194530,18 @@
                     "items": {
                         "type": "string",
                         "minLength": 1
+                    },
+                    "readOnly": true,
+                    "default": []
+                },
+                "required_env_choices": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
                     },
                     "readOnly": true,
                     "default": []
@@ -226321,6 +226445,30 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "required_env_names": {
+                    "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "required_env_choices": {
+                    "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 20
+                    },
+                    "maxItems": 8
                 }
             }
         },
@@ -226443,6 +226591,30 @@
                         "type": "string",
                         "maxLength": 65536
                     }
+                },
+                "required_env_names": {
+                    "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
+                },
+                "required_env_choices": {
+                    "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 20
+                    },
+                    "maxItems": 8
                 }
             }
         },

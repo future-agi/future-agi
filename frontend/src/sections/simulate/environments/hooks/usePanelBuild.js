@@ -59,6 +59,8 @@ export default function usePanelBuild() {
   const navigate = useNavigate();
   const setDraft = useEnvironmentsStore((s) => s.setDraft);
   const preflight = useRuntimePreflight();
+  const preflightRef = useRef(preflight);
+  preflightRef.current = preflight;
   const build = useBuildEnvironment();
   const sources = useBuildSources();
   const {
@@ -193,13 +195,13 @@ export default function usePanelBuild() {
     setCreateRefusal([]);
     setRefusedAgentId(null);
     buildAfterCheck.current = false;
-    if (preflight.data || preflight.error || preflight.isPending)
-      preflight.reset();
+    const latest = preflightRef.current;
+    if (latest.data || latest.error || latest.isPending) latest.reset();
     setPrepared(null);
     setSentNames([]);
     heldValues.current = null;
     buildKey.current = null;
-  }, [preflight]);
+  }, []);
 
   const setParallelism = useCallback(
     (value) => {

@@ -24,6 +24,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
+from simulate.serializers.agent_reading import AGENT_SCAN_SCHEMA
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
 from simulate.services.agent_contracts import store_version_contract
 from simulate.services.agent_reading import (
@@ -63,6 +64,7 @@ from simulate.services.hosted_sandbox import (
     SandboxRuntimeProvider,
     get_sandbox_provider,
 )
+from simulate.services.prebuild_gate import evaluate_prebuild_gate
 from simulate.services.reading_archive import scope_archive_to_subfolder
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
@@ -135,6 +137,28 @@ class SandboxRun:
     secret_values: tuple[str, ...] = ()
 
 
+_PREBUILD_SHORT_CIRCUIT_CODES = frozenset(
+    {
+        "no_agent",
+        "empty_source",
+        "unsupported_runtime",
+        "source_too_large",
+        "security_violation",
+        "subfolder_not_found",
+        "source_inaccessible",
+    }
+)
+_PREBUILD_ERROR_CODES = frozenset(
+    {"source_too_large", "security_violation", "subfolder_not_found"}
+)
+
+
+def _prebuild_block_code(gate: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    blocks = gate.get("blocks") or []
+    first = dict(blocks[0]) if blocks and isinstance(blocks[0], Mapping) else {}
+    return str(first.get("code") or ""), first
+
+
 def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
@@ -187,12 +211,15 @@ def _sandbox(
     job_document: Mapping[str, Any],
     labels,
     files: Mapping[str, bytes] | None = None,
+    on_created: Callable[[Any], None] | None = None,
 ):
     """A sandbox with the source and job document in place, deleted on the way out."""
     provider = _provider()
     spec, env, material, timeout = _launch_spec(provider, labels)
     sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
     try:
+        if on_created is not None:
+            on_created(sandbox)
         sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
         sandbox.fs.upload_file(
             json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
@@ -252,10 +279,11 @@ def run_reading(
     labels: dict[str, str],
     collect: Callable[[SandboxRun], Any],
     files: Mapping[str, bytes] | None = None,
+    on_created: Callable[[Any], None] | None = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
     before the sandbox goes away."""
-    with _sandbox(source_archive, job_document, labels, files) as (
+    with _sandbox(source_archive, job_document, labels, files, on_created) as (
         sandbox,
         env,
         timeout,
@@ -570,6 +598,37 @@ def read_version(
         label=str(version_id),
     )
     subfolder = str((runtime.source or {}).get("subfolder") or "").strip()
+    if not document_only and runtime.source_kind in (
+        SourceKind.GITHUB,
+        SourceKind.ARCHIVE,
+    ):
+        gate = evaluate_prebuild_gate(source_archive, subfolder=subfolder)
+        if gate.get("archive_inspected") and gate.get("verdict") == "block":
+            block_code, first_block = _prebuild_block_code(gate)
+            if block_code in _PREBUILD_SHORT_CIRCUIT_CODES:
+                logger.info(
+                    "agent_reading_prebuild_gate_skipped_sandbox",
+                    agent_version_id=str(version_id),
+                    prebuild_gate_skipped_sandbox=True,
+                    block_code=block_code,
+                    verdict="block",
+                    estimated_compute_saved=gate.get("estimated_compute_saved"),
+                    elapsed_ms=gate.get("elapsed_ms"),
+                )
+                return ReadOutcome(
+                    "failed",
+                    code=block_code,
+                    message=str(
+                        first_block.get("message")
+                        or "Source blocked by pre-build static check."
+                    )[:2000],
+                    retryable=False,
+                    details={
+                        "prebuild_gate_skipped_sandbox": True,
+                        "estimated_compute_saved": gate.get("estimated_compute_saved"),
+                        "blocks": gate.get("blocks") or [],
+                    },
+                )
     if subfolder:
         source_archive = scope_archive_to_subfolder(source_archive, subfolder)
     labels = {
@@ -1089,9 +1148,11 @@ def scan_source(scan_id: UUID | str) -> None:
     scan = AgentScan.no_workspace_objects.select_related("organization").get(id=scan_id)
     if scan.status not in (AgentScan.Status.PENDING, AgentScan.Status.RUNNING):
         return
-    AgentScan.no_workspace_objects.filter(id=scan.id).update(
-        status=AgentScan.Status.RUNNING, started_at=timezone.now()
-    )
+    if not AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(status=AgentScan.Status.RUNNING, started_at=timezone.now()):
+        return
     try:
         require_harness_authoring(str(scan.organization_id))
         source = dict(scan.source or {})
@@ -1113,6 +1174,53 @@ def scan_source(scan_id: UUID | str) -> None:
         source["commit_sha"] = commit
         AgentScan.no_workspace_objects.filter(id=scan.id).update(source=source)
     scan.source = source
+
+    gate = evaluate_prebuild_gate(
+        source_archive, subfolder=str(source.get("subfolder") or "")
+    )
+    if gate.get("archive_inspected") and gate.get("verdict") == "block":
+        block_code, first_block = _prebuild_block_code(gate)
+        if block_code in _PREBUILD_SHORT_CIRCUIT_CODES:
+            logger.info(
+                "agent_scan_prebuild_gate_skipped_sandbox",
+                scan_id=str(scan.id),
+                prebuild_gate_skipped_sandbox=True,
+                block_code=block_code,
+                verdict="block",
+                estimated_compute_saved=gate.get("estimated_compute_saved"),
+                elapsed_ms=gate.get("elapsed_ms"),
+            )
+            is_error = block_code in _PREBUILD_ERROR_CODES
+            scan_status = AgentScan.Status.ERROR if is_error else AgentScan.Status.NONE
+            report_error = (
+                {
+                    "code": block_code,
+                    "message": str(
+                        first_block.get("message")
+                        or "Source exceeded pre-build limits or could not be scanned."
+                    )[:2000],
+                }
+                if is_error
+                else None
+            )
+            short_report = {
+                "schema_version": AGENT_SCAN_SCHEMA,
+                "status": "error" if is_error else "none",
+                "commit_sha": commit or source.get("commit_sha") or None,
+                "agents": [],
+                "truncated": bool(gate.get("truncated")),
+                "error": report_error,
+                "verdict": "block",
+                "blocks": gate.get("blocks") or [],
+                "warnings": gate.get("warnings") or [],
+                "confidence": gate.get("confidence") or {},
+                "evidence": gate.get("evidence") or [],
+                "prebuild_gate": gate,
+                "prebuild_gate_skipped_sandbox": True,
+                "estimated_compute_saved": gate.get("estimated_compute_saved"),
+            }
+            _finish_scan(scan, scan_status, report=short_report)
+            return
 
     captured_diagnostics: list[dict[str, Any] | None] = [None]
 
@@ -1137,14 +1245,28 @@ def scan_source(scan_id: UUID | str) -> None:
             return _crashed(run), None, _spend(run.sandbox)
         return None, found.scan, _spend(run.sandbox)
 
+    def keep_sandbox_id(sandbox) -> None:
+        kept = AgentScan.no_workspace_objects.filter(
+            id=scan.id, status=AgentScan.Status.RUNNING
+        ).update(source={**source, SCAN_SANDBOX_KEY: str(sandbox.id)})
+        if not kept:
+            raise ScanStopped(str(scan.id))
+
     job_document = scan_job_document(scan)
-    failure, report, spend = run_reading(
-        source_archive,
-        job_document,
-        args=SCAN_ARGS,
-        labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
-        collect=collect,
-    )
+    try:
+        failure, report, spend = run_reading(
+            source_archive,
+            job_document,
+            args=SCAN_ARGS,
+            labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
+            collect=collect,
+            on_created=keep_sandbox_id,
+        )
+    except Exception:
+        if _scan_stopped(scan.id):
+            logger.info("agent_scan_stopped_while_reading", scan_id=str(scan.id))
+            return
+        raise
     diagnostics_meta = captured_diagnostics[0]
     if spend:
         try:
@@ -1181,6 +1303,64 @@ def scan_source(scan_id: UUID | str) -> None:
 
 SCAN_UNAVAILABLE = "scan_unavailable"
 SCAN_TIMED_OUT = "scan_timed_out"
+SCAN_STOPPED = "scan_stopped"
+SCAN_SANDBOX_KEY = "sandbox_id"
+
+
+class ScanStopped(Exception):
+    """The scan was stopped while its sandbox was starting."""
+
+
+def _scan_stopped(scan_id: UUID | str) -> bool:
+    return not AgentScan.no_workspace_objects.filter(
+        id=scan_id, status=AgentScan.Status.RUNNING
+    ).exists()
+
+
+def stop_scan(scan: AgentScan) -> bool:
+    """Stop a scan still looking, and delete its sandbox if one is up. A finished
+    scan is left alone. Returns whether this call stopped it."""
+    now = timezone.now()
+    stopped = AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
+        status=AgentScan.Status.FAILED,
+        failure={
+            "domain": "environment",
+            "stage": "reading",
+            "code": SCAN_STOPPED,
+            "message": "This scan was stopped.",
+            "retryable": True,
+            "details": {},
+        },
+        finished_at=now,
+        updated_at=now,
+    )
+    if not stopped:
+        return False
+    source = (
+        AgentScan.no_workspace_objects.filter(id=scan.id)
+        .values_list("source", flat=True)
+        .first()
+        or {}
+    )
+    sandbox_id = str(source.get(SCAN_SANDBOX_KEY) or "")
+    logger.info("agent_scan_stopped", scan_id=str(scan.id), sandbox=sandbox_id or None)
+    if sandbox_id:
+        try:
+            provider = _provider()
+            provider.delete(
+                provider.get(sandbox_id, request_timeout=30), timeout=30, wait=False
+            )
+        except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+            logger.warning(
+                "agent_scan_sandbox_not_deleted",
+                scan_id=str(scan.id),
+                sandbox=sandbox_id,
+                exc_info=True,
+            )
+    return True
 
 
 def fail_scan(
@@ -1248,13 +1428,18 @@ def _platform_failure(exc: HostedHarnessError) -> dict[str, Any]:
 
 
 def _finish_scan(scan: AgentScan, status: str, *, report=None, failure=None) -> None:
-    AgentScan.no_workspace_objects.filter(id=scan.id).update(
+    finished = AgentScan.no_workspace_objects.filter(
+        id=scan.id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
         status=status,
         report=report,
         failure=failure,
         finished_at=timezone.now(),
         updated_at=timezone.now(),
     )
+    if not finished:
+        return
     logger.info(
         "agent_scan_finished",
         scan_id=str(scan.id),

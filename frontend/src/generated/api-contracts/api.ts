@@ -80987,6 +80987,65 @@ export const simulateAgentScanLogs = async (
   );
 };
 
+export type simulateAgentsScanStopCreateResponse200 = {
+  data: AgentScanStartedResponseApi;
+  status: 200;
+};
+
+export type simulateAgentsScanStopCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateAgentsScanStopCreateResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentsScanStopCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>;
+};
+
+export type simulateAgentsScanStopCreateResponseSuccess =
+  simulateAgentsScanStopCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentsScanStopCreateResponseError = (
+  | simulateAgentsScanStopCreateResponse403
+  | simulateAgentsScanStopCreateResponse404
+  | simulateAgentsScanStopCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentsScanStopCreateResponse =
+  | simulateAgentsScanStopCreateResponseSuccess
+  | simulateAgentsScanStopCreateResponseError;
+
+export const getSimulateAgentsScanStopCreateUrl = (scanId: string) => {
+  return `/simulate/agents/scan/${scanId}/stop/`;
+};
+
+/**
+ * POST /agents/scan/{id}/stop/: stop a scan its starter no longer needs.
+ */
+export const simulateAgentsScanStopCreate = async (
+  scanId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateAgentsScanStopCreateResponse> => {
+  return apiMutator<simulateAgentsScanStopCreateResponse>(
+    getSimulateAgentsScanStopCreateUrl(scanId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
 export type simulateApiAgentDefinitionOperationsListResponse200 = {
   data: SimulateApiAgentDefinitionOperationsList200;
   status: 200;
