@@ -320,7 +320,9 @@ class MCPConnector(BaseModel):
     )  # encrypted in production
 
     # Monotonic generation shared by every runtime credential-row writer.
-    credential_generation = models.PositiveBigIntegerField(default=0, editable=False)
+    credential_generation = models.PositiveBigIntegerField(
+        default=0, db_default=0, editable=False
+    )
 
     # OAuth 2.1 fields
     oauth_client_id = models.CharField(max_length=500, blank=True, default="")
