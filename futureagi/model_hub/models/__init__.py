@@ -40,6 +40,7 @@ from .skills_hub import (
     HubSkillDraft,
     HubSkillFile,
     HubSkillLabel,
+    HubSkillLabelConsequence,
     HubSkillLabelEvent,
     HubSkillUsageDaily,
     HubSkillVersion,

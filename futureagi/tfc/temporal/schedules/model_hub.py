@@ -24,6 +24,13 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         description="Purge expired private Skills evidence",
     ),
     ScheduleConfig(
+        schedule_id="record-skill-label-consequences",
+        activity_name="record_skill_label_consequences",
+        interval_seconds=900,
+        queue="tasks_l",
+        description="Record outcomes of production and protected skill label moves",
+    ),
+    ScheduleConfig(
         schedule_id="eval-evaluation",
         activity_name="execute_evaluation",
         interval_seconds=10,

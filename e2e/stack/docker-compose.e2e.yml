@@ -128,6 +128,9 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      # Per-deploy switch for the scheduled label-consequence job (off in
+      # settings.py). The job runs on tasks_l; API and workers keep one value.
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and worker must share one key to decrypt OAuth credentials.
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
@@ -191,6 +194,8 @@ services:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       E2E_SKILLS_FIXTURES: "1"
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      # The ALL_QUEUES worker runs record_skill_label_consequences (tasks_l).
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_API_URL: http://mock-slack:8080/api
@@ -238,6 +243,8 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       METRICS_ENABLED: "1"
+      # Shares tasks_l with the worker above when a profile starts it.
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
     depends_on:
       metrics-schema-bootstrap:
         condition: service_completed_successfully

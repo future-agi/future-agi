@@ -16,6 +16,7 @@ from model_hub.models.skills_hub import (
 )
 from model_hub.models.skills_hub_v11 import HubSkillJob, HubSkillTestRun
 from model_hub.selectors.skills_hub import scoped_skill
+from model_hub.services.skills_hub.consequences import enrol_move_locked
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.limits import LABEL_RE, MAX_LABELS, RESERVED_LABELS
 from model_hub.services.skills_hub.types import MISSING, Actor
@@ -188,6 +189,8 @@ def _set_label_locked(
         actor_api_key=actor.api_key,
         note=cleaned_note,
     )
+    # Decided here, under the skill lock, from the policy in force for this move.
+    enrol_move_locked(skill=skill, event=event)
     if evidence_run_id is not None:
         attach_test_evidence_locked(
             principal=principal,
@@ -254,7 +257,9 @@ def label_history(
 ) -> QuerySet[HubSkillLabelEvent]:
     """Read history newest first without requiring the licensed audit feature."""
     skill = scoped_skill(skill)
-    queryset = skill.label_events.select_related("actor", "actor_api_key")
+    queryset = skill.label_events.select_related(
+        "actor", "actor_api_key", "consequence"
+    )
     if label is not None:
         queryset = queryset.filter(label=label)
     return queryset.order_by("-created_at", "-id")
