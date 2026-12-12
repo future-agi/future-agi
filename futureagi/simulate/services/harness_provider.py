@@ -2538,6 +2538,8 @@ def _refuse_paused_run(
     *,
     picks: Any = None,
     rerun_of: HostedHarnessJob | None = None,
+    fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse a new Run of ``environment``, before anything is written, while the
     platform telephony its calls need is paused. Judged on the agent the Run would
@@ -2552,7 +2554,13 @@ def _refuse_paused_run(
     from simulate.services.hosted_harness import resolve_run_pins
 
     payload = copy.deepcopy(environment.payload or {})
-    resolved = resolve_run_pins(environment, rerun_of=rerun_of, picks=picks)
+    resolved = resolve_run_pins(
+        environment,
+        rerun_of=rerun_of,
+        picks=picks,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     runtime = resolved.runtime if resolved is not None else None
     if runtime is not None and own_credential_set(runtime):
         apply_agent_version(payload, runtime, environment_id=environment.id)

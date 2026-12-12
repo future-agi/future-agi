@@ -634,6 +634,10 @@ def _run(
         )
         environment = _launch_environment(locked.environment_id, lock=True)
         _require_review(locked)
+        from simulate.services.harness_provider import _refuse_paused_run
+
+        # Before the suite changes: the baseline run it starts would be refused too.
+        _refuse_paused_run(environment)
         added, keys = _launch_cases(
             environment, locked.evidence_import, case_ids, launch
         )
