@@ -4203,6 +4203,7 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RUN_CREDIT_LIMIT_CANCEL_REASON = "credit_limit"
 RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
 RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
 RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
@@ -4418,6 +4419,7 @@ def validate_cancellation_reason(reason: str) -> None:
         RL_POLICY_NOT_ROUTED_REASON,
         RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
+        RUN_CREDIT_LIMIT_CANCEL_REASON,
     }:
         raise HostedHarnessError(
             "invalid_cancellation_reason",
@@ -5808,6 +5810,16 @@ def _settle_job(
             transaction.on_commit(_activate_pending, robust=True)
         schedule_reconcile(job.id)
         schedule_deferred_activations(job.id)
+    if (
+        job.environment_id is None
+        and job.test_execution_id is None
+        and job.environment_version_id is None
+        and job.state
+        in (HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED)
+    ):
+        from simulate.services.harness_versioning.nudges import schedule_reconcile
+
+        schedule_reconcile(job.id)
     if (
         job.state == HostedHarnessJob.State.COMPLETED
         and not _scenario_only_source_build(job)

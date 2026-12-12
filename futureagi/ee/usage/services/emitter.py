@@ -12,11 +12,10 @@ Fire-and-forget. Non-blocking (~0.5ms). On Redis failure, logs but does NOT rais
 
 from __future__ import annotations
 
-from typing import Optional
-
 import redis
 import structlog
 from django.conf import settings
+
 from ee.usage.schemas.events import UsageEvent
 from tfc.logging.sentry import capture_message
 
@@ -24,7 +23,7 @@ logger = structlog.get_logger(__name__)
 
 STREAM_KEY = "usage:events"
 
-_redis_client: Optional[redis.Redis] = None
+_redis_client: redis.Redis | None = None
 _consumer_started: bool = False
 
 
@@ -56,8 +55,9 @@ def emit(event: UsageEvent) -> bool:
     global _consumer_started
     if not _consumer_started:
         try:
-            from ee.cloud.temporal.workflows import UsageConsumerWorkflow
             from temporalio.common import WorkflowIDConflictPolicy
+
+            from ee.cloud.temporal.workflows import UsageConsumerWorkflow
             from tfc.temporal.common.client import (
                 _run_async_in_sync_context,
                 get_client_sync,

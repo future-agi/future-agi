@@ -1342,8 +1342,7 @@ def _emit_eval_billing(
         _raw_llm_cost = _cost_dict.get("total_cost")
         _llm_cost = _raw_llm_cost or 0
         _cost_unknown = (
-            _raw_llm_cost is None
-            and _cost_dict.get("pricing_source") == "unknown"
+            _raw_llm_cost is None and _cost_dict.get("pricing_source") == "unknown"
         )
         if _cost_unknown:
             logger.warning(

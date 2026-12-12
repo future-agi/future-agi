@@ -869,7 +869,19 @@ class EvalOrchestrator:
         requested_uuid = _parse_kb_id(kb_id)
         if connected_uuid is None or requested_uuid != connected_uuid:
             return {"error": "Knowledge base not found.", "chunks": []}
-        kb_id = str(connected_uuid)
+        # The connected knowledge base must also belong to this evaluation's
+        # organization (and workspace, when one is set) before it is read.
+        from tfc.utils.storage import resolve_owned_kb_id
+
+        workspace = self.eval_config.workspace
+        owned_uuid = resolve_owned_kb_id(
+            connected_uuid,
+            organization_id=self._org_id,
+            workspace_id=getattr(workspace, "id", None) if workspace else None,
+        )
+        if owned_uuid is None:
+            return {"error": "Knowledge base not found.", "chunks": []}
+        kb_id = str(owned_uuid)
 
         try:
             chunks = KBIndexer().search(kb_id=kb_id, query=query, top_k=top_k)

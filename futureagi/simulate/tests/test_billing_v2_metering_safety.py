@@ -217,6 +217,9 @@ class TestActualSandboxSizingAndComputeCap:
                 harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()
             ),
             patch("ee.usage.services.emitter.emit", return_value=True),
+            patch(
+                "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
+            ) as mock_cancel_wf,
         ):
             with patch.object(harness_usage.timezone, "now", return_value=t0):
                 harness_usage.record_sandbox_runtime(
@@ -225,9 +228,17 @@ class TestActualSandboxSizingAndComputeCap:
             with patch.object(harness_usage.timezone, "now", return_value=t1):
                 harness_usage.record_sandbox_runtime(attempt)
 
+        from simulate.services.hosted_harness import (
+            RUN_CREDIT_LIMIT_CANCEL_REASON,
+            validate_cancellation_reason,
+        )
+
         job.refresh_from_db()
         assert job.limit_reached_at is not None
         assert job.cancel_requested_at is not None
+        assert job.cancel_reason == RUN_CREDIT_LIMIT_CANCEL_REASON
+        validate_cancellation_reason(job.cancel_reason)
+        mock_cancel_wf.assert_called_once_with(str(job.id))
         assert (
             job.payload["metadata"]["usage_limit"]["error_code"] == "RUN_CREDIT_LIMIT"
         )
@@ -244,6 +255,61 @@ class TestActualSandboxSizingAndComputeCap:
         assert actions["sandbox compute"]["credits"] == pytest.approx(31.2)
         assert actions["sandbox compute"]["quantity"] == pytest.approx(4.0)
         assert actions["simulation"]["credits"] == pytest.approx(0.0)
+
+    def test_sandbox_credit_cap_falls_back_to_gateway_cancel_when_workflow_signal_fails(
+        self, monkeypatch
+    ):
+        """If Temporal cancel signal fails when sandbox compute hits max_credits,
+        the cap enforcer falls back to HostedHarnessGateway(require_provider=False).cancel."""
+        org, ws = _make_org_ws("SandboxCapFallback")
+        rates = {
+            "sandbox_vcpu_hours": Decimal("0.048"),
+            "sandbox_ram_gib_hours": Decimal("0.015"),
+            "text_sim_tokens": Decimal("0.000002"),
+            "voice_sim_minutes": Decimal("0.25"),
+        }
+        monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        monkeypatch.setattr(
+            harness_usage, "dimension_unit_usd", lambda dim, **kw: rates[dim]
+        )
+
+        job = _make_hosted_job(
+            org, ws, payload={"metadata": {"simulation_only": True}}, max_credits=20
+        )
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            expires_at=timezone.now() + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.RUNNING,
+        )
+        t0 = datetime(2026, 12, 12, 10, 0, 0, tzinfo=UTC)
+        t1 = t0 + timedelta(seconds=3600)
+
+        with (
+            patch.object(
+                harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()
+            ),
+            patch("ee.usage.services.emitter.emit", return_value=True),
+            patch(
+                "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+                side_effect=RuntimeError("temporal unreachable"),
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.HostedHarnessGateway.cancel"
+            ) as mock_gw_cancel,
+        ):
+            with patch.object(harness_usage.timezone, "now", return_value=t0):
+                harness_usage.record_sandbox_runtime(
+                    attempt, started=True, vcpus=4, ram_gib=8, ttl_seconds=7200
+                )
+            with patch.object(harness_usage.timezone, "now", return_value=t1):
+                harness_usage.record_sandbox_runtime(attempt)
+
+        mock_gw_cancel.assert_called_once()
+        cancel_args, cancel_kwargs = mock_gw_cancel.call_args
+        assert str(cancel_args[0].id) == str(job.id)
+        assert cancel_kwargs.get("reason") == "credit_limit"
 
 
 @pytest.mark.django_db

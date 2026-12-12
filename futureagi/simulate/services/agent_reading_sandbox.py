@@ -25,7 +25,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
-from simulate.serializers.harness_job import HarnessJobCreateSerializer
+from simulate.serializers.harness_job import HarnessJobCreateSerializer, source_entry
 from simulate.services.agent_contracts import store_version_contract
 from simulate.services.agent_reading import (
     READING_DIR,
@@ -436,24 +436,32 @@ def _job_defaults() -> dict[str, Any]:
     }
 
 
-def _source_document(kind: str, source: Mapping[str, Any], access: Mapping[str, Any]):
+def _source_document(
+    kind: str,
+    source: Mapping[str, Any],
+    access: Mapping[str, Any],
+    entry: str = "",
+):
     if kind in PROFILE_KINDS:
         return {"kind": "provider", "visibility": "public"}
     if kind == SourceKind.ARCHIVE:
-        return {
+        document = {
             "kind": "archive",
             "archive_artifact_id": source.get("archive_artifact_id"),
         }
-    document = {
-        "kind": "github",
-        "repository": source.get("repository"),
-        "visibility": access.get("visibility") or "public",
-    }
-    for name in ("ref", "commit_sha", "subfolder"):
-        if source.get(name):
-            document[name] = source[name]
-    if access.get("installation_id"):
-        document["installation_id"] = str(access["installation_id"])
+    else:
+        document = {
+            "kind": "github",
+            "repository": source.get("repository"),
+            "visibility": access.get("visibility") or "public",
+        }
+        for name in ("ref", "commit_sha", "subfolder"):
+            if source.get(name):
+                document[name] = source[name]
+        if access.get("installation_id"):
+            document["installation_id"] = str(access["installation_id"])
+    if entry:
+        document["entry"] = entry
     return document
 
 
@@ -497,6 +505,7 @@ def reading_job_document(
             runtime.source_kind,
             runtime.source or {},
             payload.get("source_access") or {},
+            source_entry(payload.get("entry")),
         ),
         "agent": agent,
         "scenario_count": 1,

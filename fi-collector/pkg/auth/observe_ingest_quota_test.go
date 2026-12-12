@@ -2,11 +2,11 @@ package auth
 
 import (
 	"context"
-	"strings"
-	"fmt"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 

@@ -10758,6 +10758,8 @@
                   "vapi",
                   "retell",
                   "retell_chat",
+                  "http",
+                  "chat_endpoint",
                   "phone",
                   "auto",
                   "hosted_agent",
@@ -11186,6 +11188,19 @@
                 "anyOf": [
                   {
                     "title": "Subfolder",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
                     "type": "string",
                     "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512
@@ -11634,6 +11649,8 @@
                   "vapi",
                   "retell",
                   "retell_chat",
+                  "http",
+                  "chat_endpoint",
                   "phone",
                   "auto",
                   "hosted_agent",
@@ -12062,6 +12079,19 @@
                 "anyOf": [
                   {
                     "title": "Subfolder",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
                     "type": "string",
                     "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512
@@ -21513,6 +21543,10 @@
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
           },
+          "account_pool_id": {
+            "type": "string",
+            "description": "Comma-separated connected account pool IDs."
+          },
           "request_id": {
             "type": "string"
           },
@@ -21605,6 +21639,7 @@
             "user_id",
             "session_id",
             "api_key_id",
+            "account_pool_id",
             "request_id",
             "model",
             "provider",

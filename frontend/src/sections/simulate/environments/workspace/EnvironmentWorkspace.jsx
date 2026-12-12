@@ -44,6 +44,7 @@ import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvi
 import {
   environmentVersionsKey,
   useEnvironmentVersions,
+  useNudges,
 } from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
 import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
@@ -612,6 +613,12 @@ export default function EnvironmentWorkspace() {
   const buildVersions = useEnvironmentVersions(envId, {
     enabled: backed && building && Boolean(env?.versioning?.enabled),
   });
+  const stoppedNudges = useNudges(envId, {
+    enabled:
+      backed && Boolean(stopStep) && Boolean(env?.versioning?.nudges_enabled),
+  });
+  const pendingOffer = stoppedNudges.data?.pendingEnvironment;
+  const newerOffer = pendingOffer?.facts?.firstBuild ? pendingOffer : null;
   const landed = landedOf(env, liveStep || stopStep, {
     versions:
       Boolean(stopStep) ||
@@ -1500,6 +1507,7 @@ export default function EnvironmentWorkspace() {
               ? () => openBuildLogs(firstErrorOf(buildLog)?.line?.id || null)
               : undefined
           }
+          newerOffer={newerOffer}
         />
       )}
       {!designBuilds && designPanel}

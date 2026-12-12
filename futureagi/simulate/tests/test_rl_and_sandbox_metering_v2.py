@@ -13,13 +13,13 @@ from simulate.services import harness_usage
 
 def test_billed_rl_environment_model_usd_applies_1_2x_markup():
     with patch.object(harness_usage, "is_oss", return_value=False):
-        assert harness_usage.billed_rl_environment_model_usd(Decimal("10.00")) == Decimal(
-            "12.000000"
-        )
+        assert harness_usage.billed_rl_environment_model_usd(
+            Decimal("10.00")
+        ) == Decimal("12.000000")
     with patch.object(harness_usage, "is_oss", return_value=True):
-        assert harness_usage.billed_rl_environment_model_usd(Decimal("10.00")) == Decimal(
-            "10.00"
-        )
+        assert harness_usage.billed_rl_environment_model_usd(
+            Decimal("10.00")
+        ) == Decimal("10.00")
 
 
 def test_emit_rl_environment_model_usage_emits_provider_micros():
@@ -68,7 +68,9 @@ def test_record_sandbox_runtime_emits_only_canonical_second_events_with_watermar
     current.terminal_failure = None
     current.failure_attribution = None
     qs = MagicMock()
-    qs.select_for_update.return_value.select_related.return_value.get.return_value = current
+    qs.select_for_update.return_value.select_related.return_value.get.return_value = (
+        current
+    )
     qs.select_for_update.return_value.get.return_value = current
     qs.select_related.return_value.filter.return_value.first.return_value = current
     emitted = []
@@ -80,9 +82,13 @@ def test_record_sandbox_runtime_emits_only_canonical_second_events_with_watermar
     with (
         patch.object(harness_usage, "is_cloud_billing_active", return_value=True),
         patch.object(harness_usage.transaction, "atomic"),
-        patch.object(harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()),
         patch.object(
-            harness_usage, "_enforce_run_credit_cap_after_sandbox_tick", return_value=False
+            harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()
+        ),
+        patch.object(
+            harness_usage,
+            "_enforce_run_credit_cap_after_sandbox_tick",
+            return_value=False,
         ),
         patch.object(
             harness_usage.HostedHarnessAttempt,
@@ -96,7 +102,9 @@ def test_record_sandbox_runtime_emits_only_canonical_second_events_with_watermar
         with patch.object(harness_usage.timezone, "now", return_value=end_ts):
             harness_usage.record_sandbox_runtime(current, final=True)
         # Re-calling after final must be a no-op (no double billing).
-        with patch.object(harness_usage.timezone, "now", return_value=end_ts + timedelta(seconds=30)):
+        with patch.object(
+            harness_usage.timezone, "now", return_value=end_ts + timedelta(seconds=30)
+        ):
             harness_usage.record_sandbox_runtime(current, final=True)
 
     event_types = [ev.event_type for ev in emitted]

@@ -585,8 +585,7 @@ def _run_eval(
             raw_llm_cost = eval_cost.get("total_cost")
             llm_cost = raw_llm_cost or 0
             cost_unknown = (
-                raw_llm_cost is None
-                and eval_cost.get("pricing_source") == "unknown"
+                raw_llm_cost is None and eval_cost.get("pricing_source") == "unknown"
             )
             if cost_unknown:
                 logger.warning(

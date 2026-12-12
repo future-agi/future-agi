@@ -13,9 +13,9 @@ from typing import Any
 from uuid import UUID, uuid5
 
 from django.conf import settings
+from django.contrib.postgres.aggregates import JSONBAgg
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.contrib.postgres.aggregates import JSONBAgg
 from django.db.models import DecimalField, FloatField, Q, Sum, Value
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Coalesce
@@ -500,7 +500,9 @@ def provisional_sim_usage_batch(
                 output_field=DecimalField(max_digits=20, decimal_places=6),
             ),
             voice_sim_minutes=Coalesce(
-                Sum(_action_sum_sql("voice_call"), filter=Q(usage_report__isnull=False)),
+                Sum(
+                    _action_sum_sql("voice_call"), filter=Q(usage_report__isnull=False)
+                ),
                 Value(Decimal(0)),
                 output_field=DecimalField(max_digits=20, decimal_places=6),
             ),
@@ -1819,7 +1821,9 @@ def sandbox_compute_usage(job: HostedHarnessJob) -> dict[str, Decimal]:
         )
     )
     for attempt in attempts:
-        obs = attempt.sandbox_runtime if isinstance(attempt.sandbox_runtime, dict) else {}
+        obs = (
+            attempt.sandbox_runtime if isinstance(attempt.sandbox_runtime, dict) else {}
+        )
         if not obs:
             continue
         secs_raw = obs.get("billable_seconds")
@@ -2475,10 +2479,42 @@ def flush_pending_sandbox_runtime_events(attempt_id: Any) -> int:
     return len(delivered_keys)
 
 
+def _cancel_sandbox_workflow_after_credit_cap(job_id: str) -> None:
+    """Deliver workflow cancellation signal after the run credit cap is hit, with
+    direct gateway cancel fallback so the running sandbox is actually stopped."""
+    from simulate.services.hosted_harness import RUN_CREDIT_LIMIT_CANCEL_REASON
+
+    try:
+        from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+        cancel_hosted_harness_gateway_workflow(str(job_id))
+    except Exception:
+        logger.exception("sandbox_credit_cap_workflow_cancel_failed job_id=%s", job_id)
+        try:
+            job = HostedHarnessJob.no_workspace_objects.filter(id=job_id).first()
+            if job is None:
+                return
+            from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+
+            HostedHarnessGateway(require_provider=False).cancel(
+                job, reason=RUN_CREDIT_LIMIT_CANCEL_REASON
+            )
+        except Exception:
+            logger.exception(
+                "sandbox_credit_cap_gateway_cancel_fallback_failed job_id=%s", job_id
+            )
+
+
 def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bool:
     """Re-check ``max_credits`` after sandbox compute accrues; stop the run when reached."""
     if not is_cloud_billing_active():
         return False
+    from simulate.services.hosted_harness import (
+        RUN_CREDIT_LIMIT_CANCEL_REASON,
+        validate_cancellation_reason,
+    )
+
+    validate_cancellation_reason(RUN_CREDIT_LIMIT_CANCEL_REASON)
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
         if job.max_credits is None:
@@ -2510,10 +2546,22 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
         if job.limit_reached_at is None:
             job.limit_reached_at = now
             update_fields.append("limit_reached_at")
+        should_signal_cancel = False
         if hasattr(job, "cancel_requested_at") and job.cancel_requested_at is None:
             job.cancel_requested_at = now
             update_fields.append("cancel_requested_at")
+            should_signal_cancel = True
+        if hasattr(job, "cancel_reason") and not job.cancel_reason:
+            job.cancel_reason = RUN_CREDIT_LIMIT_CANCEL_REASON
+            update_fields.append("cancel_reason")
         job.save(update_fields=update_fields)
+        if should_signal_cancel:
+            target_job_id = str(job.id)
+            transaction.on_commit(
+                lambda _jid=target_job_id: _cancel_sandbox_workflow_after_credit_cap(
+                    _jid
+                )
+            )
         return True
 
 
@@ -2634,6 +2682,7 @@ def record_sandbox_runtime(
 
     if should_check_cap:
         _enforce_run_credit_cap_after_sandbox_tick(job_id, now)
+
 
 _EPOCH_RATE_REDIS: dict[str, Any] = {}
 

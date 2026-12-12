@@ -452,7 +452,14 @@ def _resolve_stream_included_days(
     plan_cfg: PlanRetentionConfig,
 ) -> int:
     """Unified per-stream included retention days across summary, preview, apply, and enforce."""
-    org_id = str(getattr(organization_or_id, "id", getattr(organization_or_id, "pk", organization_or_id)) or "")
+    org_id = str(
+        getattr(
+            organization_or_id,
+            "id",
+            getattr(organization_or_id, "pk", organization_or_id),
+        )
+        or ""
+    )
     if org_id:
         contract_days = _resolve_active_contract_retention_days(
             org_id, data_type, plan_cfg=plan_cfg
@@ -474,7 +481,9 @@ def _effective_days_for_row(
     Once ``pending_effective_at <= now``, ``pending_days`` is the active window
     across summaries, previews, mutations, and enforcement reads.
     """
-    base_included = included_days if included_days is not None else plan_cfg.included_days
+    base_included = (
+        included_days if included_days is not None else plan_cfg.included_days
+    )
     if policy is None:
         days = base_included
     elif (
@@ -585,7 +594,9 @@ def get_org_retention_summary(
         )
         total_extra_monthly = _q2(total_extra_monthly + Decimal(cost["monthly_usd"]))
 
-        row_options = sorted(set(plan_cfg.allowed_windows) | {stream_included, active_days})
+        row_options = sorted(
+            set(plan_cfg.allowed_windows) | {stream_included, active_days}
+        )
         pending = _serialize_pending_change(pol, now=now)
         row_read_only = (
             (not is_admin)
