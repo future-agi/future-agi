@@ -303,7 +303,7 @@ describe("Replay after the committed frame", () => {
       main.indexOf("Sentry.init({"),
       main.indexOf("// Initialize PostHog"),
     );
-    expect(init).toContain("Sentry.browserTracingIntegration(");
+    expect(init).toContain("Sentry.reactRouterV6BrowserTracingIntegration(");
     expect(init).toContain("tracesSampleRate: sentryTracesSampleRate");
     expect(init).toContain("replaysSessionSampleRate: 0.1");
     expect(init).toContain("replaysOnErrorSampleRate: 1.0");
@@ -313,7 +313,10 @@ describe("Replay after the committed frame", () => {
 
 // The route component main.jsx mounts inside the router, run as shipped.
 const routeStart = main.indexOf("function ReplayRoute()");
-const routeEnd = main.indexOf("// Schedule from a committed React tree", routeStart);
+const routeEnd = main.indexOf(
+  "// Schedule from a committed React tree",
+  routeStart,
+);
 const routeComponent = main.slice(routeStart, routeEnd);
 
 describe("the shipped Replay route hook", () => {

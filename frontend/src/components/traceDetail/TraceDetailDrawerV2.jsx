@@ -27,6 +27,7 @@ import {
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
 import { useSharedIssueTrace } from "src/api/shared-links";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints, traceSkillsEndpoint } from "src/utils/axios";
@@ -98,6 +99,7 @@ import {
 } from "src/sections/projects/LLMTracing/skillFilters";
 
 const PANEL_WIDTH = "60vw";
+const TRACE_DETAIL_OPEN_TIMER = "trace.detail.open";
 
 const CREATE_PROMPT_ERROR = "Failed to create prompt. Please try again.";
 
@@ -957,6 +959,17 @@ const TraceDetailDrawerV2 = ({
   });
   const skillCoverage = traceSkillsQuery.data?.coverage ?? null;
   const accessDenied = error?.statusCode === 401 || error?.statusCode === 403;
+
+  // Times opening a trace (or stepping to another one) until its spans are
+  // on screen. The name carries no trace id so every open groups together.
+  useEffect(() => {
+    if (open && traceId) startActionTimer(TRACE_DETAIL_OPEN_TIMER);
+  }, [open, traceId]);
+  useEffect(() => {
+    if (open && traceId && !isLoading) {
+      endActionTimer(TRACE_DETAIL_OPEN_TIMER, isError ? "error" : "ok");
+    }
+  }, [open, traceId, isLoading, isError]);
 
   const handleRefresh = useCallback(() => {
     refetch();

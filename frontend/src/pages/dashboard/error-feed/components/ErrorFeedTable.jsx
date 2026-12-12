@@ -34,6 +34,11 @@ import EpochIssueIcon from "../epoch/EpochIssueIcon";
 import { FEED_PAGE_STATE } from "../feedPageState";
 import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
 import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
+import {
+  ERROR_FEED_DETAIL_TIMER,
+  ERROR_FEED_TAB_TIMER,
+} from "../errorFeedActionTimers";
+import { startActionTimer } from "src/utils/actionTimer";
 import PropTypes from "prop-types";
 import { ROW_HEIGHT } from "src/theme/sizes";
 
@@ -584,6 +589,10 @@ export default function ErrorFeedTable({
 
   const handleRowClick = useCallback(
     (clusterId) => {
+      startActionTimer(ERROR_FEED_DETAIL_TIMER);
+      startActionTimer(ERROR_FEED_TAB_TIMER, {
+        tab: useErrorFeedStore.getState().activeTab,
+      });
       navigate(`/dashboard/error-feed/${clusterId}`);
     },
     [navigate],

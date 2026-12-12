@@ -1,7 +1,13 @@
 import React from "react";
 import { Suspense } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, useLocation } from "react-router-dom";
+import {
+  BrowserRouter,
+  createRoutesFromChildren,
+  matchRoutes,
+  useLocation,
+  useNavigationType,
+} from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import "./utils/apexchartsCompat";
 
@@ -61,6 +67,11 @@ const sentryTracesSampleRate = Number.isFinite(configuredTracesSampleRate)
   ? configuredTracesSampleRate
   : DEFAULT_TRACES_SAMPLE_RATE;
 
+// Local-only: stream traces to the Spotlight viewer on :8969 instead of
+// sentry.io. Start it with `npx @spotlightjs/spotlight`.
+const SENTRY_SPOTLIGHT_ENABLED =
+  import.meta.env.DEV && import.meta.env.VITE_SENTRY_SPOTLIGHT === "true";
+
 // Browser/extension/network errors that are never actionable. Dropping them
 // keeps the issue stream focused on real application bugs.
 const SENTRY_IGNORE_ERRORS = [
@@ -110,7 +121,15 @@ Sentry.init({
   environment: CURRENT_ENVIRONMENT || "development",
   release: import.meta.env.VITE_APP_VERSION || undefined,
   integrations: [
-    Sentry.browserTracingIntegration({
+    // Router-aware tracing names page loads by route pattern
+    // (/dashboard/observe/:id) instead of the raw URL, so each page
+    // aggregates into one row in Sentry.
+    Sentry.reactRouterV6BrowserTracingIntegration({
+      useEffect: React.useEffect,
+      useLocation,
+      useNavigationType,
+      createRoutesFromChildren,
+      matchRoutes,
       // Don't instrument third-party marketing/analytics beacons (Google Ads,
       // GTM, GA, Reddit/Twitter pixels) — their repeated conversion pings get
       // flagged as N+1 API-call perf issues even though they aren't app fetches.
@@ -121,6 +140,7 @@ Sentry.init({
     }),
     samlUrlPrivacyIntegration(),
     insightsUrlPrivacyIntegration(),
+    ...(SENTRY_SPOTLIGHT_ENABLED ? [Sentry.spotlightBrowserIntegration()] : []),
   ],
   // 100% tracing in production is expensive and noisy; sample at 10% there and
   // keep full fidelity in lower environments. Override via VITE_SENTRY_TRACES_SAMPLE_RATE.

@@ -32,6 +32,7 @@ import {
   useErrorFeedApiParams,
   useErrorFeedStore,
 } from "./store";
+import { useErrorFeedListTimer } from "./errorFeedActionTimers";
 
 // Re-read on every visit/focus: a first Observe project is created by SDK
 // instrumentation, not by a mutation this page could invalidate, so a user
@@ -60,6 +61,7 @@ export default function ErrorFeedView() {
   const selectedProject = useErrorFeedStore((s) => s.selectedProject);
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
   const feed = useErrorFeedList(apiParams, REVALIDATE_ON_ENTRY);
+  useErrorFeedListTimer(apiParams, feed.isFetching, feed.isError);
   const stats = useErrorFeedStats(
     selectedProject ? { project_id: selectedProject } : {},
     REVALIDATE_ON_ENTRY,

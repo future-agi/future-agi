@@ -27,8 +27,18 @@ function sentryOptions(hooks = {}) {
       init(value) {
         options = value;
       },
-      browserTracingIntegration: (value) => ({ name: "Tracing", ...value }),
+      reactRouterV6BrowserTracingIntegration: (value) => ({
+        name: "Tracing",
+        ...value,
+      }),
+      spotlightBrowserIntegration: () => ({ name: "Spotlight" }),
     },
+    React: { useEffect() {} },
+    useLocation() {},
+    useNavigationType() {},
+    createRoutesFromChildren() {},
+    matchRoutes() {},
+    SENTRY_SPOTLIGHT_ENABLED: false,
     SENTRY_DSN: "",
     CURRENT_ENVIRONMENT: "local",
     HOST_API: "https://api.invalid",
