@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "omega-gateway-route-policy/v1",
+  "about": "Synthetic test fixture for the gateway's route policy: the made-up routes of console-route-manifest.fixture.json only.",
+  "products": {
+    "schemaVersion": "omega-route-products/v1",
+    "about": "Synthetic test fixture: which product each made-up route belongs to.",
+    "products": ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+    "routes": [
+      {
+        "prefix": "/workspace/x-fixture",
+        "product": "console"
+      },
+      {
+        "prefix": "/workspace/x-fixture/sandboxes",
+        "product": "sandboxes"
+      },
+      {
+        "prefix": "/workspace/x-fixture/bundles",
+        "product": "deployments"
+      },
+      {
+        "prefix": "/workspace/x-fixture/shared",
+        "product": ["console", "sandboxes"]
+      },
+      {
+        "prefix": "/workspace/x-fixture/platform",
+        "product": "platform"
+      }
+    ],
+    "whilePaused": [
+      {
+        "method": "POST",
+        "path": "/workspace/x-fixture/beta/{id}/cancel"
+      }
+    ]
+  },
+  "sessionOnly": [
+    "POST /workspace/x-fixture/person-only/{id}",
+    "PUT /workspace/x-fixture/person-only/settings"
+  ],
+  "rateClasses": {
+    "POST /workspace/x-fixture/sandboxes": "sandbox-create"
+  },
+  "triggerSignature": ["POST /workspace/x-fixture/hooks/{id}/events"]
+}

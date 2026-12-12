@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "veracode"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/veracode/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "VERACODE-HMAC-SHA-256 "
+      secret: true
+      label: "Veracode API key"
+      help: "API credential from your Veracode developer settings."
+      helpUrl: "https://docs.veracode.com/r/c_rest_apis"
+  verify:
+    tool: "list_veracode_apps"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.veracode.com/r/c_rest_apis"
+    format: "openapi-3"
+    sha256: "f27bd937118be5330625c5793d13b6cffacbc161373fdd50bdb4685574b60928"
+    licence: "Vendor API specification at veracode.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.veracode.com/r/c_rest_apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sqlmesh-cloud"
+version: "1.0.0"
+name: "Tobiko Cloud"
+description: "Managed SQLMesh transformation engine with virtual data environments and column lineage."
+vendor:
+  name: "Tobiko Data"
+  domains:
+    - "tobikodata.com"
+    - "readthedocs.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-transformation"
+  - "sql"
+  - "dataops"
+tags:
+  - "sqlmesh"
+  - "tobiko"
+  - "virtual-envs"
+  - "sql"
+docsUrl: "https://sqlmesh.readthedocs.io"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sqlmesh.readthedocs.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

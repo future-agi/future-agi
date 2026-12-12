@@ -1,0 +1,653 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/data-entities/odata",
+    "sha256": "e78f2ad527701db89b34b06bc7e5998b3e5a5738d95d0dacb36ff41e574ff857"
+  },
+  "tools": [
+    {
+      "name": "list_d365fo_ledger_headers",
+      "title": "List Dynamics 365 Finance d365fo ledger headers",
+      "description": "Retrieve a paginated list of d365fo ledger headers from Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/LedgerJournalHeaders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_posted": {
+            "type": "string",
+            "description": "Yes or No"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d365fo ledger headers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d365fo_ledger_header",
+      "title": "Get Dynamics 365 Finance d365fo ledger header",
+      "description": "Fetch full details for one Dynamics 365 Finance d365fo ledger header by d365fo_ledger_header_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/LedgerJournalHeaders/{d365fo_ledger_header_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_posted": {
+            "type": "string",
+            "description": "Yes or No"
+          },
+          "d365fo_ledger_header_id": {
+            "type": "string",
+            "description": "Dynamics 365 Finance d365fo ledger header identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "d365fo_ledger_header_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d365fo_ledger_header",
+      "title": "Create Dynamics 365 Finance d365fo ledger header",
+      "description": "Create a new d365fo ledger header record in Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/LedgerJournalHeaders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_posted": {
+            "type": "string",
+            "description": "Yes or No"
+          },
+          "journal_name": {
+            "type": "string",
+            "description": "Journal template code"
+          },
+          "data_area_id": {
+            "type": "string",
+            "description": "Legal entity ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Batch description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "journal_name",
+          "data_area_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d365fo_ledger_header",
+      "title": "Delete Dynamics 365 Finance d365fo ledger header",
+      "description": "Permanently delete a d365fo ledger header from Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/LedgerJournalHeaders/{d365fo_ledger_header_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_posted": {
+            "type": "string",
+            "description": "Yes or No"
+          },
+          "d365fo_ledger_header_id": {
+            "type": "string",
+            "description": "Dynamics 365 Finance d365fo ledger header identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "d365fo_ledger_header_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d365fo_vendor_invs",
+      "title": "List Dynamics 365 Finance d365fo vendor invs",
+      "description": "Retrieve a paginated list of d365fo vendor invs from Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/VendorInvoiceHeaders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d365fo vendor invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d365fo_vendor_inv",
+      "title": "Get Dynamics 365 Finance d365fo vendor inv",
+      "description": "Fetch full details for one Dynamics 365 Finance d365fo vendor inv by d365fo_vendor_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/VendorInvoiceHeaders/{d365fo_vendor_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d365fo_vendor_inv_id": {
+            "type": "string",
+            "description": "Dynamics 365 Finance d365fo vendor inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "d365fo_vendor_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d365fo_vendor_inv",
+      "title": "Create Dynamics 365 Finance d365fo vendor inv",
+      "description": "Create a new d365fo vendor inv record in Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/VendorInvoiceHeaders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_number": {
+            "type": "string",
+            "description": "Vendor invoice code"
+          },
+          "vendor_account": {
+            "type": "string",
+            "description": "Vendor account ID"
+          },
+          "data_area_id": {
+            "type": "string",
+            "description": "Legal entity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "invoice_number",
+          "vendor_account",
+          "data_area_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_d365fo_vendor_inv",
+      "title": "Delete Dynamics 365 Finance d365fo vendor inv",
+      "description": "Permanently delete a d365fo vendor inv from Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/VendorInvoiceHeaders/{d365fo_vendor_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d365fo_vendor_inv_id": {
+            "type": "string",
+            "description": "Dynamics 365 Finance d365fo vendor inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "d365fo_vendor_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d365fo_main_accts",
+      "title": "List Dynamics 365 Finance d365fo main accts",
+      "description": "Retrieve a paginated list of d365fo main accts from Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/MainAccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "main_account_category": {
+            "type": "string",
+            "description": "Account category"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d365fo main accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d365fo_main_acct",
+      "title": "Get Dynamics 365 Finance d365fo main acct",
+      "description": "Fetch full details for one Dynamics 365 Finance d365fo main acct by d365fo_main_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/MainAccounts/{d365fo_main_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "main_account_category": {
+            "type": "string",
+            "description": "Account category"
+          },
+          "d365fo_main_acct_id": {
+            "type": "string",
+            "description": "Dynamics 365 Finance d365fo main acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "d365fo_main_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_d365fo_main_accts",
+      "title": "Search Dynamics 365 Finance d365fo main accts",
+      "description": "Search and filter Dynamics 365 Finance d365fo main accts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/MainAccounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "main_account_category": {
+            "type": "string",
+            "description": "Account category"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for d365fo main accts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_d365fo_purch_headers",
+      "title": "List Dynamics 365 Finance d365fo purch headers",
+      "description": "Retrieve a paginated list of d365fo purch headers from Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/PurchaseOrderHeadersV2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_status": {
+            "type": "string",
+            "description": "OpenOrder/Received/Invoiced"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum d365fo purch headers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_d365fo_purch_header",
+      "title": "Get Dynamics 365 Finance d365fo purch header",
+      "description": "Fetch full details for one Dynamics 365 Finance d365fo purch header by d365fo_purch_header_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/PurchaseOrderHeadersV2/{d365fo_purch_header_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_status": {
+            "type": "string",
+            "description": "OpenOrder/Received/Invoiced"
+          },
+          "d365fo_purch_header_id": {
+            "type": "string",
+            "description": "Dynamics 365 Finance d365fo purch header identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "d365fo_purch_header_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_d365fo_purch_header",
+      "title": "Create Dynamics 365 Finance d365fo purch header",
+      "description": "Create a new d365fo purch header record in Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/PurchaseOrderHeadersV2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_status": {
+            "type": "string",
+            "description": "OpenOrder/Received/Invoiced"
+          },
+          "order_vendor_account": {
+            "type": "string",
+            "description": "Vendor account code"
+          },
+          "data_area_id": {
+            "type": "string",
+            "description": "Legal entity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "order_vendor_account",
+          "data_area_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_d365fo_purch_header",
+      "title": "Update Dynamics 365 Finance d365fo purch header",
+      "description": "Update fields on an existing Dynamics 365 Finance d365fo purch header.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/PurchaseOrderHeadersV2/{d365fo_purch_header_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_status": {
+            "type": "string",
+            "description": "OpenOrder/Received/Invoiced"
+          },
+          "d365fo_purch_header_id": {
+            "type": "string",
+            "description": "Dynamics 365 Finance d365fo purch header identifier"
+          },
+          "order_vendor_account": {
+            "type": "string",
+            "description": "Vendor account code"
+          },
+          "data_area_id": {
+            "type": "string",
+            "description": "Legal entity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "d365fo_purch_header_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_d365fo_po",
+      "title": "Confirm Dynamics 365 Finance PO",
+      "description": "Confirm an approved purchase order in Dynamics 365 Finance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/PurchaseOrderHeadersV2/Microsoft.Dynamics.DataEntities.Confirm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_order_number": {
+            "type": "string",
+            "description": "PO number"
+          },
+          "data_area_id": {
+            "type": "string",
+            "description": "Legal entity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "purchase_order_number",
+          "data_area_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_d365fo_exch_rates",
+      "title": "Fetch Dynamics 365 FX Rates",
+      "description": "Query configured exchange rate pairs across Dynamics 365 ledgers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/ExchangeRates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_currency": {
+            "type": "string",
+            "description": "Source ISO currency"
+          },
+          "to_currency": {
+            "type": "string",
+            "description": "Target ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://erp.operations.dynamics.com",
+        "required": [
+          "from_currency",
+          "to_currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

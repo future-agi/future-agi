@@ -1,11 +1,13 @@
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
 from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
@@ -220,6 +222,26 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         )
 
 
+DELETED_WHILE_OPEN = (
+    "This API key was deleted while the form was open; the changes were not saved."
+)
+
+
+class OrgApiKeyAdminForm(forms.ModelForm):
+    """Refuses to submit an edit of a key deleted since the form was opened."""
+
+    class Meta:
+        model = OrgApiKey
+        fields = "__all__"
+
+    def clean(self):
+        cleaned_data = super().clean()
+        deleted = OrgApiKey.all_objects.filter(pk=self.instance.pk, deleted=True)
+        if self.instance.pk and deleted.exists():
+            raise forms.ValidationError(DELETED_WHILE_OPEN)
+        return cleaned_data
+
+
 @admin.register(OrgApiKey)
 class OrgApiKeyAdmin(admin.ModelAdmin):
     list_display = [
@@ -251,6 +273,49 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             .get_queryset(request)
             .select_related("organization", "user", "workspace")
         )
+
+    form = OrgApiKeyAdminForm
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        # The form loaded the row earlier, so a plain save would write its
+        # stale ``deleted`` flag over a delete made in the meantime. Re-read the
+        # row under a lock and write only the fields the form changed. The
+        # manager reads by key alone (no workspace scope, whose outer join
+        # Postgres cannot lock) and skips deleted rows.
+        with transaction.atomic():
+            current = (
+                OrgApiKey.no_workspace_objects.select_for_update()
+                .filter(pk=obj.pk)
+                .first()
+            )
+            if current is None:
+                request._org_api_key_save_refused = True
+                self.message_user(request, DELETED_WHILE_OPEN, messages.ERROR)
+                return
+            if form is None:
+                obj.save()
+                return
+            changed = [
+                name
+                for name in form.changed_data
+                if name in {field.name for field in OrgApiKey._meta.concrete_fields}
+            ]
+            if changed:
+                obj.save(update_fields=[*changed, "updated_at"])
+
+    def response_change(self, request, obj):
+        # A save refused above leaves only its error message: no "changed
+        # successfully" after it, and back to the list, as the key is gone.
+        if getattr(request, "_org_api_key_save_refused", False):
+            return HttpResponseRedirect(
+                reverse(
+                    f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist"
+                )
+            )
+        return super().response_change(request, obj)
 
 
 @admin.register(AuthToken)
@@ -627,9 +692,11 @@ class SOSLoginAdmin(admin.ModelAdmin):
         users, total_count = [], 0
 
         if query:
+            matches = User.objects.filter(is_active=True)
+            if not request.user.is_superuser:
+                matches = matches.filter(is_staff=False, is_superuser=False)
             matches = (
-                User.objects.filter(is_active=True)
-                .filter(
+                matches.filter(
                     Q(email__icontains=query)
                     | Q(name__icontains=query)
                     | Q(organization__name__icontains=query)

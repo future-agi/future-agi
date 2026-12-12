@@ -10,12 +10,19 @@ import {
 } from "src/utils/test-utils";
 import ColumnsPickerPopover from "../ColumnsPickerPopover";
 import {
-  DEFAULT_CONFIG,
+  BUILTIN_COLUMNS,
   MAX_COLUMN_ENTRIES,
   moveColumn,
   removeColumn,
   resolveColumns,
 } from "../columnModel";
+
+// Every built-in shown, in the canonical order (the default view hides three).
+const PLAIN = Object.freeze({
+  v: 1,
+  columns: BUILTIN_COLUMNS.map((col) => ({ id: col.id })),
+  hidden: [],
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -25,7 +32,7 @@ function buildProps(overrides = {}) {
   const resolved = resolveColumns({
     config: overrides.config || {
       v: 1,
-      columns: [...DEFAULT_CONFIG.columns, { id: "metadata:tenant" }],
+      columns: [...PLAIN.columns, { id: "metadata:tenant" }],
       hidden: [],
     },
     declarations: overrides.declarations || [
@@ -58,7 +65,7 @@ function buildProps(overrides = {}) {
 // Re-renders on every move, as the real hook does, so focus is checked
 // against the moved row.
 function MovablePicker() {
-  const [config, setConfig] = React.useState(DEFAULT_CONFIG);
+  const [config, setConfig] = React.useState(PLAIN);
   const { movableIds } = resolveColumns({
     config,
     declarations: [],
@@ -80,7 +87,7 @@ function StalePicker() {
   const [config, setConfig] = React.useState({
     v: 1,
     columns: [
-      ...DEFAULT_CONFIG.columns,
+      ...PLAIN.columns,
       { id: "metadata:a" },
       { id: "metadata:b" },
       { id: "metadata:c" },
@@ -140,9 +147,9 @@ describe("ColumnsPickerPopover", () => {
   it("does not duplicate keyboard stops for fitting built-in, custom, or stale labels", () => {
     const props = buildProps({
       config: {
-        ...DEFAULT_CONFIG,
+        ...PLAIN,
         columns: [
-          ...DEFAULT_CONFIG.columns,
+          ...PLAIN.columns,
           { id: "metadata:tenant" },
           { id: "metadata:deleted" },
         ],
@@ -172,9 +179,9 @@ describe("ColumnsPickerPopover", () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(108);
     const props = buildProps({
       config: {
-        ...DEFAULT_CONFIG,
+        ...PLAIN,
         columns: [
-          ...DEFAULT_CONFIG.columns,
+          ...PLAIN.columns,
           { id: `metadata:${name}` },
           { id: `metadata:${staleName}` },
         ],
@@ -389,7 +396,7 @@ describe("ColumnsPickerPopover", () => {
     const user = userEvent.setup();
     render(
       <ColumnsPickerPopover
-        {...buildProps({ config: DEFAULT_CONFIG, declarations: [] })}
+        {...buildProps({ config: PLAIN, declarations: [] })}
       />,
     );
     const dialog = screen.getByRole("dialog", { name: "Choose columns" });
@@ -417,7 +424,7 @@ describe("ColumnsPickerPopover", () => {
     expect(within(dialog).getByRole("status")).toBeEmptyDOMElement();
     expect(
       within(dialog).getByRole("button", {
-        name: "Retry loading custom properties",
+        name: "Try again loading custom properties",
       }),
     ).toBeInTheDocument();
   });
@@ -494,7 +501,7 @@ describe("ColumnsPickerPopover", () => {
     expect(within(dialog).queryByText("No longer declared")).toBeNull();
     await user.click(
       within(dialog).getByRole("button", {
-        name: "Retry loading custom properties",
+        name: "Try again loading custom properties",
       }),
     );
     expect(props.onRetryDeclarations).toHaveBeenCalledTimes(1);
@@ -506,9 +513,9 @@ describe("ColumnsPickerPopover", () => {
       status: "error",
       available: true,
       config: {
-        ...DEFAULT_CONFIG,
+        ...PLAIN,
         columns: [
-          ...DEFAULT_CONFIG.columns,
+          ...PLAIN.columns,
           { id: "metadata:tenant" },
           { id: "metadata:feature" },
         ],
@@ -533,7 +540,9 @@ describe("ColumnsPickerPopover", () => {
       "no_match",
     );
     expect(
-      screen.getByRole("button", { name: "Retry loading custom properties" }),
+      screen.getByRole("button", {
+        name: "Try again loading custom properties",
+      }),
     ).toBeEnabled();
     expect(screen.queryByText("No matching columns")).not.toBeInTheDocument();
   });
@@ -547,7 +556,9 @@ describe("ColumnsPickerPopover", () => {
       screen.getByRole("checkbox", { name: "tenant", exact: true }),
     ).toBeEnabled();
     expect(
-      screen.getByRole("button", { name: "Retry loading custom properties" }),
+      screen.getByRole("button", {
+        name: "Try again loading custom properties",
+      }),
     ).toBeDisabled();
     rerender(
       <ColumnsPickerPopover
@@ -578,7 +589,7 @@ describe("ColumnsPickerPopover", () => {
     await user.type(search, "lat");
     await user.click(
       within(dialog).getByRole("button", {
-        name: "Retry loading custom properties",
+        name: "Try again loading custom properties",
       }),
     );
     rerender(<ColumnsPickerPopover {...successProps} />);
@@ -598,7 +609,7 @@ describe("ColumnsPickerPopover", () => {
     const heading = within(dialog).getByText("Custom properties");
     const retry = () =>
       within(dialog).getByRole("button", {
-        name: "Retry loading custom properties",
+        name: "Try again loading custom properties",
       });
 
     await user.click(retry());
@@ -623,7 +634,7 @@ describe("ColumnsPickerPopover", () => {
     const dialog = screen.getByRole("dialog", { name: "Choose columns" });
     expect(
       within(dialog).getByRole("button", {
-        name: "Retry loading custom properties",
+        name: "Try again loading custom properties",
       }),
     ).toBeDisabled();
     expect(within(dialog).getByRole("progressbar")).toBeInTheDocument();
@@ -641,7 +652,7 @@ describe("ColumnsPickerPopover", () => {
   it("points to Custom Properties when nothing is declared", () => {
     render(
       <ColumnsPickerPopover
-        {...buildProps({ config: DEFAULT_CONFIG, declarations: [] })}
+        {...buildProps({ config: PLAIN, declarations: [] })}
       />,
     );
     const dialog = screen.getByRole("dialog", { name: "Choose columns" });
@@ -650,7 +661,7 @@ describe("ColumnsPickerPopover", () => {
     ).toBeInTheDocument();
     expect(
       within(dialog).getByRole("link", {
-        name: "Declare one in Custom Properties",
+        name: "Declare one in Custom properties",
       }),
     ).toHaveAttribute("href", "/dashboard/gateway/custom-properties");
     // Search remains available even when there are no custom declarations.
@@ -663,7 +674,7 @@ describe("ColumnsPickerPopover", () => {
     render(
       <ColumnsPickerPopover
         {...buildProps({
-          config: DEFAULT_CONFIG,
+          config: PLAIN,
           declarations: [{ name: "application" }, { name: "service" }],
         })}
       />,
@@ -679,14 +690,14 @@ describe("ColumnsPickerPopover", () => {
     ).toBeNull();
     expect(
       within(dialog).getByRole("link", {
-        name: "Declare one in Custom Properties",
+        name: "Declare one in Custom properties",
       }),
     ).toBeInTheDocument();
   });
 
   it("disables columns that cannot be added once the column limit is reached", () => {
     const names = Array.from(
-      { length: MAX_COLUMN_ENTRIES - DEFAULT_CONFIG.columns.length },
+      { length: MAX_COLUMN_ENTRIES - PLAIN.columns.length },
       (_, i) => `p${i}`,
     );
     render(
@@ -695,7 +706,7 @@ describe("ColumnsPickerPopover", () => {
           config: {
             v: 1,
             columns: [
-              ...DEFAULT_CONFIG.columns,
+              ...PLAIN.columns,
               ...names.map((name) => ({ id: `metadata:${name}` })),
             ],
             hidden: [],

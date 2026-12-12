@@ -60,6 +60,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			if usesSelectedTextView(c.g) {
 				c.g = selectedTextCheck{Guardrail: c.g}
 			}
+			c.action = orgCheckAction(c.check, c.g)
 			checks = append(checks, c)
 		}
 		if len(checks) == 0 {
@@ -67,15 +68,20 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		}
 		ranChecks = true
 		input := selectedCheckInput(rc, stage == StagePost)
+		inputFor := func(Guardrail) *CheckInput { return input }
+		failOpen := p.engine != nil && p.engine.FailOpen()
+		if cfg.FailOpen != nil {
+			failOpen = *cfg.FailOpen
+		}
 		var outcomes []*CheckResult
 		blockIdx := -1
 		sequential := strings.EqualFold(strings.TrimSpace(cfg.PipelineMode), "sequential")
 		if monitor {
 			outcomes = p.simulateKeyPolicy(ctx, checks, input, timeout, sequential)
 		} else if sequential {
-			outcomes, blockIdx = p.runOrgChecksSequential(ctx, checks, input, timeout, cfg.FailOpen)
+			outcomes, blockIdx = p.runOrgChecksSequential(ctx, checks, inputFor, timeout, failOpen)
 		} else {
-			outcomes, blockIdx = p.runOrgChecksParallel(ctx, checks, input, timeout, cfg.FailOpen)
+			outcomes, blockIdx = p.runOrgChecksParallel(ctx, checks, inputFor, timeout, failOpen)
 		}
 		result := &PipelineResult{}
 		if blockIdx >= 0 {
@@ -132,7 +138,7 @@ func selectedPolicyRevision(resolved *resolvedKeyPolicies) string {
 	}
 	body, err := json.Marshal(struct {
 		Policies     []*tenant.KeyGuardrailPolicy
-		FailOpen     bool
+		FailOpen     *bool
 		PipelineMode string
 		TimeoutMs    int
 	}{policies, resolved.config.FailOpen, resolved.config.PipelineMode, resolved.config.TimeoutMs})

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nasdaq-data-link"
+version: "1.0.0"
+name: "Nasdaq Data Link"
+description: "Curated core financial, macroeconomic, and institutional alternative datasets from Nasdaq Data Link."
+vendor:
+  name: "Nasdaq"
+  domains:
+    - "data.nasdaq.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "alternative-data"
+  - "quant"
+tags:
+  - "nasdaq"
+  - "quandl"
+  - "tables"
+  - "time-series"
+docsUrl: "https://docs.data.nasdaq.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.data.nasdaq.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

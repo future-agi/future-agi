@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "aws-lambda"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aws-lambda/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "AWS Lambda API credential"
+      help: "Credential from your AWS Lambda developer dashboard."
+      helpUrl: "https://docs.aws.amazon.com/lambda/latest/api/welcome.html"
+  verify:
+    tool: "list_functions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aws.amazon.com/lambda/latest/api/welcome.html"
+    format: "openapi-3"
+    sha256: "03aec40b0707076df4ee9669d48fb7327de8af18462481320805f457892aec99"
+    licence: "Vendor API specification at amazonaws.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aws.amazon.com/lambda/latest/api/welcome.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

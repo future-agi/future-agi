@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "azure-blob-storage"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/azure-blob-storage/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Azure Blob Storage API key"
+      help: "API credential from your Azure Blob Storage developer settings."
+      helpUrl: "https://learn.microsoft.com/en-us/rest/api/storagerp/"
+  verify:
+    tool: "list_azblob_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://learn.microsoft.com/en-us/rest/api/storagerp/"
+    format: "openapi-3"
+    sha256: "8459d23f482500d44ba15cf3544466a0a9e33789d6f8f13404dc204f377ac567"
+    licence: "Vendor API specification at azure.microsoft.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://learn.microsoft.com/en-us/rest/api/storagerp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

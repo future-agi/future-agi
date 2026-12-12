@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "oracle-fusion-erp"
+version: "1.0.0"
+name: "Oracle Fusion Cloud ERP"
+description: "Enterprise Oracle Fusion Financials API for payables invoices, receivables, GL balances, and POs."
+vendor:
+  name: "Oracle"
+  domains:
+    - "oracle.com"
+    - "oraclecloud.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "procurement"
+tags:
+  - "oracle-fusion"
+  - "payables"
+  - "receivables"
+  - "gl"
+docsUrl: "https://docs.oracle.com/en/cloud/saas/financials/24a/farfa/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.oracle.com/en/cloud/saas/financials/24a/farfa/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

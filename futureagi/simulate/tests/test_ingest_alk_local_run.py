@@ -7,11 +7,12 @@ import io
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from minio.error import S3Error
 
 from simulate.models import (
     CallExecution,
@@ -91,6 +92,11 @@ class _InMemoryStorage:
                 return None
 
         return _Resp(raw)
+
+    def stat_object(self, bucket_name: str, object_name: str) -> Any:
+        if (bucket_name, object_name) not in self.objects:
+            raise S3Error(Mock(), "NoSuchKey", "missing", object_name, "req", "host")
+        return Mock()
 
     def remove_object(self, bucket_name: str, object_name: str) -> None:
         self.objects.pop((bucket_name, object_name), None)

@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "bamboohr"
+version: "1.0.0"
+name: "BambooHR"
+description: "Access employee directory, worker profiles, time-off requests, and HR metadata via BambooHR."
+vendor:
+  name: "BambooHR"
+  domains:
+    - "bamboohr.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hr"
+tags:
+  - "hr"
+  - "hr-security"
+docsUrl: "https://documentation.bamboohr.com/reference/get-employee"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.bamboohr.com/reference/get-employee"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://documentation.bamboohr.com/reference/get-employee"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

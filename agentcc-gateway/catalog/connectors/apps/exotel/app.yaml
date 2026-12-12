@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "exotel"
+version: "1.0.0"
+name: "Exotel"
+description: "Leading APAC cloud telephony and CPaaS API powering IVR flows, number masking, and SMS."
+vendor:
+  name: "Exotel"
+  domains:
+    - "exotel.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cloud-telephony"
+  - "voice-api"
+  - "cpaas"
+tags:
+  - "india-telecom"
+  - "ivr"
+  - "number-masking"
+  - "sms"
+docsUrl: "https://developer.exotel.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.exotel.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ecwid"
+version: "1.0.0"
+name: "Ecwid by Lightspeed"
+description: "Embeddable omnichannel online store API managing products, orders, discounts, and variations."
+vendor:
+  name: "Lightspeed"
+  domains:
+    - "ecwid.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce"
+  - "embeddable-store"
+  - "smb-retail"
+tags:
+  - "ecwid"
+  - "storefront"
+  - "coupons"
+  - "orders"
+docsUrl: "https://docs.ecwid.com/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ecwid.com/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { useForm, Controller } from "react-hook-form";
 
 import Card from "@mui/material/Card";
@@ -44,7 +45,7 @@ const NOTIFICATIONS = [
 
 // ----------------------------------------------------------------------
 
-export default function AccountNotifications() {
+export default function AccountNotifications({ onSave } = {}) {
   const { enqueueSnackbar } = useSnackbar();
 
   const methods = useForm({
@@ -62,12 +63,24 @@ export default function AccountNotifications() {
 
   const values = watch();
 
-  const onSubmit = handleSubmit(async () => {
+  const onSubmit = handleSubmit(async (data) => {
+    if (typeof onSave !== "function") {
+      enqueueSnackbar(
+        "Notification preference updates are not supported in this view.",
+        { variant: "warning" },
+      );
+      return;
+    }
     try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      enqueueSnackbar("Update success!");
+      await onSave(data);
+      enqueueSnackbar("Notification preferences saved.", {
+        variant: "success",
+      });
     } catch (error) {
       logger.error("Failed to update notifications", error);
+      enqueueSnackbar("Failed to update notification preferences.", {
+        variant: "error",
+      });
     }
   });
 
@@ -142,3 +155,7 @@ export default function AccountNotifications() {
     </FormProvider>
   );
 }
+
+AccountNotifications.propTypes = {
+  onSave: PropTypes.func,
+};

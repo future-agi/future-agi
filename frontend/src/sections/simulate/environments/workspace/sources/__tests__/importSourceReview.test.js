@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { checkableRuleIds, reviewItems } from "../importSourceReview";
+import {
+  SOURCE_DIAGNOSTIC_MESSAGES,
+  checkableRuleIds,
+  reviewItems,
+} from "../importSourceReview";
+import { RESOLVABLE_CODES } from "../../designReview/designReview.utils";
 
 // Trimmed from real review previews captured on a local stack.
 const src = "src_3bdd80a23023454a80e42c4e1d405463";
@@ -123,5 +128,33 @@ describe("reviewItems", () => {
     };
     expect(reviewItems(preview, {})).toEqual([]);
     expect(checkableRuleIds(preview)).toEqual([]);
+  });
+});
+
+describe("SOURCE_DIAGNOSTIC_MESSAGES", () => {
+  const KNOWN_FAILURE_CODES = [
+    "source_processor_unavailable",
+    "source_prepare_dispatch_failed",
+    "source_read_timed_out",
+    "source_text_unstorable",
+    "source_request_invalid",
+    "source_processor_invalid",
+    "source_snapshot_invalid",
+    "source_no_extractable_text",
+    "source_unsupported_type",
+    "source_too_large",
+    "source_parse_failed",
+    "source_content_flagged",
+    "source_parser_dependency_missing",
+  ];
+
+  it("has user copy for every known failure code and every resolvable code", () => {
+    for (const code of KNOWN_FAILURE_CODES) {
+      expect(RESOLVABLE_CODES.has(code)).toBe(false);
+      expect(SOURCE_DIAGNOSTIC_MESSAGES[code]).toBeTruthy();
+    }
+    for (const code of RESOLVABLE_CODES) {
+      expect(SOURCE_DIAGNOSTIC_MESSAGES[code]).toBeTruthy();
+    }
   });
 });

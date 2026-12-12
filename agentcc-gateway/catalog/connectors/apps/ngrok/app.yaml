@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: ngrok
+version: 1.0.0
+name: ngrok
+description: "Inspect and manage ngrok endpoints, traffic and account settings."
+vendor:
+  name: ngrok
+  domains: [ngrok.com]
+eeCategory: developer
+group: other
+categories: [developer, networking]
+tags: [tunnels, traffic]
+docsUrl: https://ngrok.com/docs/mcp-server/index.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://ngrok.com/docs/mcp-server/index.md
+    fetchedAt: 2026-11-21

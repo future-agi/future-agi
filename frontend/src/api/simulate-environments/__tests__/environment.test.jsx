@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+import {
+  BUILD_STATUS,
+  ENV_STATUS,
+  PARKED_REFETCH_MS,
+} from "src/sections/simulate/environments/myEnvironments.constants";
 import { environmentName } from "src/pages/dashboard/harness/harnessShared";
 
 vi.mock("src/api/harness/harness", () => ({ getHarnessJob: vi.fn() }));
@@ -391,6 +395,7 @@ describe("harnessJobToEnvironment", () => {
     expect(harnessJobToEnvironment(design).env.versioning).toEqual({
       enabled: false,
       nudges_enabled: true,
+      untilAgent: true,
     });
 
     design.job.metadata.release_composition = { suite: { id: "suite-1" } };
@@ -541,6 +546,20 @@ describe("useEnvironment status when the detail is older than the job poll", () 
     );
     expect(env.status).toBe(ENV_STATUS.CANCELLING);
     expect(canRunHeader("harness", env, true)).toBe(false);
+  });
+
+  it("keeps live needs_input buildStatus from the job poll over a stale building detail", async () => {
+    const env = await renderEnv({
+      ...RUNNING_JOB,
+      job: { ...RUNNING_JOB.job, job_id: "job-fin" },
+      status: {
+        state: "parked",
+        stage: "awaiting_user_input",
+        updated_at: "2026-09-15T09:05:00Z",
+      },
+    });
+    expect(env.status).toBe(ENV_STATUS.NEEDS_INPUT);
+    expect(env.buildStatus).toBe(BUILD_STATUS.NEEDS_INPUT);
   });
 });
 
@@ -860,6 +879,34 @@ describe("harnessJobQuery", () => {
     expect(asked).toEqual([undefined, { eventsAfter: 3 }, undefined]);
   });
 
+  it("reads a design's chat from the start on its first read", async () => {
+    const design = (conversation) => ({
+      ...answer(conversation),
+      status: { stage: "generating_scenarios" },
+      job: { metadata: { design: {} } },
+    });
+    const { sequences, asked } = await held(
+      design({ events: events(4, 5), history: starts(4, true) }),
+      design({ events: events(1, 3), events_has_newer: true }),
+      design({ events: events(4, 5), events_has_newer: false }),
+    );
+    expect(sequences).toEqual([1, 2, 3, 4, 5]);
+    expect(asked).toEqual([undefined, { eventsAfter: 0 }, { eventsAfter: 3 }]);
+  });
+
+  it("leaves a finished design's older chat unread", async () => {
+    const done = (conversation) => ({
+      ...answer(conversation),
+      status: { stage: "completed" },
+      job: { metadata: { design: {} } },
+    });
+    const { asked } = await held(
+      done({ events: events(4, 5), history: starts(4, true) }),
+      done({ events: [], history: {} }),
+    );
+    expect(asked).toEqual([undefined, { eventsAfter: 5 }]);
+  });
+
   it("reads the job whole where the provider refuses the cursor", async () => {
     const { sequences, asked } = await held(
       answer({ events: events(1, 2) }),
@@ -962,6 +1009,47 @@ describe("jobRefetchInterval", () => {
     conversation,
   });
 
+  it("keeps polling until an automatic adaptation records its run outcome", () => {
+    const pending = {
+      status: { state: "completed", stage: "completed" },
+      job: {
+        metadata: {
+          adaptation: { mode: "run" },
+          adaptation_result: { composition_id: "env-1" },
+        },
+      },
+    };
+    expect(jobRefetchInterval(pending)).toBe(2000);
+    for (const outcome of [
+      { run: { run_test_id: "rt-1", test_execution_id: "te-1" } },
+      { run_failure: { code: "usage_limit_reached" } },
+      { run_failure: {} },
+      { compose: { message: "no matching tools" } },
+      { compose: {} },
+    ]) {
+      expect(
+        jobRefetchInterval({
+          ...pending,
+          job: {
+            metadata: {
+              ...pending.job.metadata,
+              adaptation_result: {
+                ...pending.job.metadata.adaptation_result,
+                ...outcome,
+              },
+            },
+          },
+        }),
+      ).toBe(false);
+    }
+    expect(
+      jobRefetchInterval({
+        ...pending,
+        status: { state: "failed", stage: "failed" },
+      }),
+    ).toBe(false);
+  });
+
   it("polls fast while a chat turn is in flight", () => {
     const busy = completed({ conversation_id: "c-busy", state: "responding" });
     expect(jobRefetchInterval(busy, 0)).toBe(1000);
@@ -982,10 +1070,40 @@ describe("jobRefetchInterval", () => {
 
   it("polls slowly while the design waits for approval", () => {
     const parked = { status: { stage: "awaiting_approval" } };
-    expect(jobRefetchInterval(parked, 0)).toBe(30000);
+    expect(jobRefetchInterval(parked, 0)).toBe(PARKED_REFETCH_MS);
     expect(jobRefetchInterval({ status: { stage: "authoring" } }, 0)).toBe(
       2000,
     );
+  });
+
+  it("polls slowly at PARKED_REFETCH_MS while parked for user input", () => {
+    expect(
+      jobRefetchInterval(
+        { status: { state: "parked", stage: "awaiting_user_input" } },
+        0,
+      ),
+    ).toBe(PARKED_REFETCH_MS);
+    expect(
+      jobRefetchInterval({ status: { stage: "needs_input" } }, 0),
+    ).toBe(PARKED_REFETCH_MS);
+    expect(
+      jobRefetchInterval(
+        {
+          status: {
+            stage: "awaiting_user_input",
+            cancel_requested_at: "2026-12-11T09:00:00Z",
+          },
+        },
+        0,
+      ),
+    ).toBe(2000);
+  });
+
+  it("stops polling for terminal canceled and failed stages", () => {
+    expect(jobRefetchInterval({ status: { stage: "canceled" } }, 0)).toBe(
+      false,
+    );
+    expect(jobRefetchInterval({ status: { stage: "failed" } }, 0)).toBe(false);
   });
 
   it("does not poll a finished environment whose chat was never busy here", () => {
@@ -1080,7 +1198,9 @@ describe("building environment scenario counts", () => {
     const { result } = renderHook(() => useEnvironment("job-live-28"), {
       wrapper: Wrapper,
     });
-    await waitFor(() => expect(result.current.env?.testSubject?.name).toBe("agent"));
+    await waitFor(() =>
+      expect(result.current.env?.testSubject?.name).toBe("agent"),
+    );
     expect(result.current.env?.counts?.scenarios).toBe(28);
   });
 

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "equinix-metal"
+version: "1.0.0"
+name: "Equinix Metal"
+description: "Provision Equinix Metal bare metal devices, Layer 2 VLANs, BGP sessions, and IP blocks."
+vendor:
+  name: "Equinix"
+  domains:
+    - "deploy.equinix.com"
+    - "equinix.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bare-metal"
+  - "networking"
+  - "infrastructure"
+tags:
+  - "equinix"
+  - "bare-metal"
+  - "bgp"
+  - "vlans"
+docsUrl: "https://deploy.equinix.com/developers/api/metal/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://deploy.equinix.com/developers/api/metal/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "formant-robotics"
+version: "1.0.0"
+name: "Formant"
+description: "Monitor autonomous mobile robot (AMR) fleets, remote teleoperation, and ROS telemetry in Formant."
+vendor:
+  name: "Formant"
+  domains:
+    - "formant.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "robotics"
+  - "teleoperation"
+  - "fleet"
+tags:
+  - "formant"
+  - "amr"
+  - "teleop"
+  - "telemetry"
+docsUrl: "https://docs.formant.io/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.formant.io/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

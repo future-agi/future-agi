@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "coupa"
+version: "1.0.0"
+name: "Coupa"
+description: "Enterprise Business Spend Management platform for e-procurement, invoicing, expenses, and sourcing."
+vendor:
+  name: "Coupa"
+  domains:
+    - "coupa.com"
+    - "coupahost.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "spend-mgmt"
+  - "ap-automation"
+tags:
+  - "coupa"
+  - "source-to-pay"
+  - "requisitions"
+  - "po"
+docsUrl: "https://compass.coupa.com/en-us/products/core-platform/integration-playbooks-and-resources/integration-knowledge-articles/coupa-rest-api-documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://compass.coupa.com/en-us/products/core-platform/integration-playbooks-and-resources/integration-knowledge-articles/coupa-rest-api-documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

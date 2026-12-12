@@ -1,0 +1,740 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.lightdash.com",
+    "sha256": "980e5527b7fcbbb8e5521d67d0264fef0c11f6acb61afc5e0d80421829c8eb23"
+  },
+  "tools": [
+    {
+      "name": "list_saved_charts",
+      "title": "List Lightdash saved charts",
+      "description": "Retrieve a paginated list of saved charts from Lightdash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_uuid}/saved"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum saved charts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_saved_chart",
+      "title": "Get Lightdash saved chart",
+      "description": "Fetch full details for one Lightdash saved chart by saved_chart_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_uuid}/saved/{saved_chart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "saved_chart_id": {
+            "type": "string",
+            "description": "Lightdash saved chart identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "saved_chart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_saved_chart",
+      "title": "Create Lightdash saved chart",
+      "description": "Create a new saved chart record in Lightdash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_uuid}/saved"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Chart name"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "dbt Explore model name"
+          },
+          "metric_query": {
+            "type": "object",
+            "description": "Metrics and dimensions query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "name",
+          "table_name",
+          "metric_query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_saved_chart",
+      "title": "Update Lightdash saved chart",
+      "description": "Update fields on an existing Lightdash saved chart.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_uuid}/saved/{saved_chart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "saved_chart_id": {
+            "type": "string",
+            "description": "Lightdash saved chart identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Chart name"
+          },
+          "table_name": {
+            "type": "string",
+            "description": "dbt Explore model name"
+          },
+          "metric_query": {
+            "type": "object",
+            "description": "Metrics and dimensions query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "saved_chart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_saved_chart",
+      "title": "Delete Lightdash saved chart",
+      "description": "Permanently delete a saved chart from Lightdash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_uuid}/saved/{saved_chart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "saved_chart_id": {
+            "type": "string",
+            "description": "Lightdash saved chart identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "saved_chart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lightdash_dashboards",
+      "title": "List Lightdash lightdash dashboards",
+      "description": "Retrieve a paginated list of lightdash dashboards from Lightdash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_uuid}/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lightdash dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lightdash_dashboard",
+      "title": "Get Lightdash lightdash dashboard",
+      "description": "Fetch full details for one Lightdash lightdash dashboard by lightdash_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_uuid}/dashboards/{lightdash_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "lightdash_dashboard_id": {
+            "type": "string",
+            "description": "Lightdash lightdash dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "lightdash_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lightdash_dashboard",
+      "title": "Create Lightdash lightdash dashboard",
+      "description": "Create a new lightdash dashboard record in Lightdash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_uuid}/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dashboard name"
+          },
+          "space_uuid": {
+            "type": "string",
+            "description": "Space UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "name",
+          "space_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lightdash_dashboard",
+      "title": "Update Lightdash lightdash dashboard",
+      "description": "Update fields on an existing Lightdash lightdash dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_uuid}/dashboards/{lightdash_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "lightdash_dashboard_id": {
+            "type": "string",
+            "description": "Lightdash lightdash dashboard identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dashboard name"
+          },
+          "space_uuid": {
+            "type": "string",
+            "description": "Space UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "lightdash_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lightdash_spaces",
+      "title": "List Lightdash lightdash spaces",
+      "description": "Retrieve a paginated list of lightdash spaces from Lightdash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_uuid}/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lightdash spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lightdash_space",
+      "title": "Get Lightdash lightdash space",
+      "description": "Fetch full details for one Lightdash lightdash space by lightdash_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_uuid}/spaces/{lightdash_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "lightdash_space_id": {
+            "type": "string",
+            "description": "Lightdash lightdash space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "lightdash_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lightdash_space",
+      "title": "Create Lightdash lightdash space",
+      "description": "Create a new lightdash space record in Lightdash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_uuid}/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Space name"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Private space flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lightdash_space",
+      "title": "Update Lightdash lightdash space",
+      "description": "Update fields on an existing Lightdash lightdash space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_uuid}/spaces/{lightdash_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "lightdash_space_id": {
+            "type": "string",
+            "description": "Lightdash lightdash space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Space name"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Private space flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "lightdash_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lightdash_schedulers",
+      "title": "List Lightdash lightdash schedulers",
+      "description": "Retrieve a paginated list of lightdash schedulers from Lightdash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/schedulers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lightdash schedulers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lightdash_scheduler",
+      "title": "Get Lightdash lightdash scheduler",
+      "description": "Fetch full details for one Lightdash lightdash scheduler by lightdash_scheduler_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/schedulers/{lightdash_scheduler_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lightdash_scheduler_id": {
+            "type": "string",
+            "description": "Lightdash lightdash scheduler identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "lightdash_scheduler_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lightdash_scheduler",
+      "title": "Create Lightdash lightdash scheduler",
+      "description": "Create a new lightdash scheduler record in Lightdash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/schedulers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Delivery scheduler name"
+          },
+          "cron": {
+            "type": "string",
+            "description": "Cron schedule"
+          },
+          "format": {
+            "type": "string",
+            "description": "csv or image"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "name",
+          "cron",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compile_lightdash_project",
+      "title": "Compile Lightdash dbt project",
+      "description": "Refresh and compile dbt YAML metrics into Lightdash Explores.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_uuid}/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_explore_query",
+      "title": "Run Lightdash Explore query",
+      "description": "Execute a metric query on a dbt Explore model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_uuid}/explores/{explore_id}/runQuery"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_uuid": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "explore_id": {
+            "type": "string",
+            "description": "Explore model name"
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Metric IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.lightdash.cloud",
+        "required": [
+          "project_uuid",
+          "explore_id",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

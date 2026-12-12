@@ -1,0 +1,71 @@
+schema: "connector-manifest/v1#provider"
+app: "moodle-lms"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/moodle-lms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Moodle API key"
+      help: "API credential from your Moodle developer settings."
+      helpUrl: "https://docs.moodle.org/dev/Web_services"
+    - in: "header"
+      name: "X-Moodle-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "moodle.org"
+      hostMatch: "self_hosted"
+      placeholder: "https://moodle.your-company.com"
+      label: "Moodle site URL"
+      help: "Your self-hosted Moodle site URL, e.g. https://moodle.your-company.com."
+      helpUrl: "https://docs.moodle.org/dev/Web_services"
+  verify:
+    tool: "list_moodle_courses"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.moodle.org/dev/Web_services"
+    format: "openapi-3"
+    sha256: "f3362ff869e528a60b34dfa9836301744ed0d35998948ae28f90dd8e916cb534"
+    licence: "Vendor API specification at moodle.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.moodle.org/dev/Web_services"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

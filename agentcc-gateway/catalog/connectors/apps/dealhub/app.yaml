@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dealhub"
+version: "1.0.0"
+name: "DealHub"
+description: "Guided CPQ, interactive DealRoom, and subscription quoting platform for revenue teams."
+vendor:
+  name: "DealHub"
+  domains:
+    - "dealhub.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "cpq"
+  - "deal-rooms"
+  - "sales"
+tags:
+  - "cpq"
+  - "quotes"
+  - "dealroom"
+  - "approvals"
+docsUrl: "https://developers.dealhub.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.dealhub.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

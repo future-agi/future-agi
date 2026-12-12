@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mosaic-tech"
+version: "1.0.0"
+name: "Mosaic Strategic Finance"
+description: "Strategic finance platform connecting ERP, CRM, and HRIS for real-time SaaS metrics and planning."
+vendor:
+  name: "HiBob"
+  domains:
+    - "mosaic.tech"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "saas-metrics"
+  - "finance"
+tags:
+  - "mosaic"
+  - "strategic-finance"
+  - "arr"
+  - "forecasts"
+docsUrl: "https://docs.mosaic.tech/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.mosaic.tech/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
