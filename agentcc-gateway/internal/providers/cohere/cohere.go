@@ -130,7 +130,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody)
+		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var cr2 cohereResponse
@@ -199,7 +199,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("cohere: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseCohereError(resp.StatusCode, respBody)
+			errs <- parseCohereError(resp.StatusCode, respBody, p.apiKey)
 			return
 		}
 
@@ -304,7 +304,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody)
+		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var cr2 cohereEmbedResponse
@@ -351,7 +351,7 @@ func (p *Provider) Rerank(ctx context.Context, req *models.RerankRequest) (*mode
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseCohereError(resp.StatusCode, respBody)
+		return nil, parseCohereError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var cr2 cohereRerankResponse

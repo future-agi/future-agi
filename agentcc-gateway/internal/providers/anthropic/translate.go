@@ -10,6 +10,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // --- Anthropic native types ---
@@ -730,7 +731,7 @@ func mapStopReason(reason string) string {
 	}
 }
 
-func parseAnthropicError(status int, body []byte) *models.APIError {
+func parseAnthropicError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp anthropicErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		return &models.APIError{
@@ -741,10 +742,7 @@ func parseAnthropicError(status int, body []byte) *models.APIError {
 		}
 	}
 
-	msg := string(body)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
 }
 

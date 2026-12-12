@@ -14,6 +14,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // sharedDownloadClient is a package-level HTTP client with connection pooling
@@ -759,7 +760,7 @@ func mapStopReason(reason string) string {
 	}
 }
 
-func parseBedrockError(status int, body []byte) *models.APIError {
+func parseBedrockError(status int, body []byte, secrets ...string) *models.APIError {
 	// Try Bedrock error format.
 	var errResp struct {
 		Message string `json:"message"`
@@ -774,10 +775,7 @@ func parseBedrockError(status int, body []byte) *models.APIError {
 		}
 	}
 
-	msg := string(body)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("bedrock error (HTTP %d): %s", status, msg))
 }
 

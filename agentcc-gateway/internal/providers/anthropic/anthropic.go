@@ -142,7 +142,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseAnthropicError(resp.StatusCode, respBody)
+		return nil, parseAnthropicError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var ar2 anthropicResponse
@@ -212,14 +212,14 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("anthropic: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseAnthropicError(resp.StatusCode, respBody)
+			errs <- parseAnthropicError(resp.StatusCode, respBody, p.apiKey)
 			return
 		}
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-		state := newStreamState()
+		state := newStreamState(p.apiKey)
 		var currentEvent string
 
 		for scanner.Scan() {

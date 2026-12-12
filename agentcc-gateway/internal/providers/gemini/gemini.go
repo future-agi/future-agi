@@ -414,7 +414,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return nil, parseGeminiError(resp.StatusCode, respBody)
+		return nil, parseGeminiError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var gr2 geminiResponse
@@ -497,14 +497,14 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseGeminiError(resp.StatusCode, respBody)
+			errs <- parseGeminiError(resp.StatusCode, respBody, p.apiKey)
 			return
 		}
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-		state := newStreamState(model)
+		state := newStreamState(model, p.apiKey)
 
 		for scanner.Scan() {
 			line := scanner.Text()

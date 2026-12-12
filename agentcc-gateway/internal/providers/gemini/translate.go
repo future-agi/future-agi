@@ -1011,7 +1011,7 @@ func mapGeminiFinishReasonWithToolCalls(reason string, hasToolCalls bool) string
 	return mapGeminiFinishReason(reason)
 }
 
-func parseGeminiError(status int, body []byte) *models.APIError {
+func parseGeminiError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp geminiErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
 		return &models.APIError{
@@ -1022,10 +1022,7 @@ func parseGeminiError(status int, body []byte) *models.APIError {
 		}
 	}
 
-	msg := string(body)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("gemini error (HTTP %d): %s", status, msg))
 }
 
