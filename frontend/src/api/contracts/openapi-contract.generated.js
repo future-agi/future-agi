@@ -5819,6 +5819,120 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/connectors/catalog/": {
+      get: {
+        operationId: "agentcc_connectors_catalog_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          category: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          q: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 100,
+            },
+          },
+          kind: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+            },
+          },
+          tier: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 32,
+            },
+          },
+          connected: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["true", "false"],
+            },
+          },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              default: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+              default: 50,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorCatalogListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/connectors/catalog/{app_id}/": {
+      get: {
+        operationId: "agentcc_connectors_catalog_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectorCatalogAppResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/custom-properties/": {
       get: {
         operationId: "agentcc_custom-properties_list",
@@ -7135,6 +7249,171 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/mcp-registry/": {
+      get: {
+        operationId: "agentcc_mcp-registry_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRegistryListResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "agentcc_mcp-registry_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPRegistryCreateRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/MCPRegistryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/mcp-registry/{entry_id}/": {
+      get: {
+        operationId: "agentcc_mcp-registry_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRegistryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      patch: {
+        operationId: "agentcc_mcp-registry_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/MCPRegistryPatchRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRegistryResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_mcp-registry_delete",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/MCPRegistryDeleteResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/org-configs/": {
       get: {
         operationId: "agentcc_org-configs_list",
@@ -7596,6 +7875,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "string",
               maxLength: 255,
+            },
+          },
+          account_pool_id: {
+            required: false,
+            schema: {
+              type: "string",
             },
           },
           request_id: {
@@ -9609,6 +9894,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/FalconErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -9652,6 +9940,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/FalconErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
           502: {
             $ref: "#/definitions/FalconErrorResponse",
           },
@@ -9678,6 +9969,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           502: {
@@ -9728,6 +10022,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             type: "string",
           },
+          409: {
+            type: "string",
+          },
           502: {
             type: "string",
           },
@@ -9754,6 +10051,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           502: {
@@ -81341,6 +81641,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
+        source: {
+          title: "Source",
+          description:
+            "Origin of the provider key entry ('model_hub' or 'gateway').",
+          type: "string",
+          enum: ["model_hub", "gateway"],
+          default: "model_hub",
+        },
       },
     },
     ApiKeySuccessResponse: {
@@ -85561,6 +85869,75 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           readOnly: true,
+        },
+      },
+    },
+    ConnectorCatalogAppResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    ConnectorCatalogListResponse: {
+      required: [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results",
+        "catalog",
+      ],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+        current_page: {
+          title: "Current page",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+        },
+        catalog: {
+          $ref: "#/definitions/ConnectorCatalogMeta",
         },
       },
     },
@@ -95126,6 +95503,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95135,6 +95513,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95144,6 +95523,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95153,6 +95533,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95162,6 +95543,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95171,6 +95553,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95180,6 +95563,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95189,6 +95573,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95198,6 +95583,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95207,6 +95593,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95216,6 +95603,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95225,6 +95613,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95234,6 +95623,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -95243,6 +95633,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
           },
         },
         model_map: {
@@ -95250,6 +95641,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "object",
+            "x-nullable": true,
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
@@ -109353,6 +109745,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
         },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+        oauth_client_secret: {
+          title: "Oauth client secret",
+          type: "string",
+          default: "",
+          "x-nullable": true,
+        },
       },
     },
     MCPConnectorDetailResponse: {
@@ -109463,6 +109867,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         auth_header_value: {
           title: "Auth header value",
           type: "string",
+        },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          maxLength: 500,
+        },
+        oauth_client_secret: {
+          title: "Oauth client secret",
+          type: "string",
+          "x-nullable": true,
         },
         is_active: {
           title: "Is active",
@@ -109736,6 +110150,167 @@ export const OPENAPI_CONTRACT = Object.freeze({
         scope: {
           title: "Scope",
           type: "string",
+        },
+      },
+    },
+    MCPRegistryCreateRequest: {
+      required: ["name", "version"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern:
+            "^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\\n)",
+          maxLength: 64,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 1000,
+        },
+        remote_url: {
+          title: "Remote url",
+          description:
+            "Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.",
+          type: "string",
+          default: "",
+          maxLength: 2048,
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          enum: ["streamable-http", "sse"],
+          default: "streamable-http",
+        },
+        review_status: {
+          title: "Review status",
+          type: "string",
+          enum: ["pending", "approved", "rejected"],
+          default: "approved",
+        },
+      },
+      additionalProperties: false,
+    },
+    MCPRegistryDeleteResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPRegistryDeleteResult",
+        },
+      },
+    },
+    MCPRegistryListResponse: {
+      required: [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results",
+      ],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        next: {
+          title: "Next",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        previous: {
+          title: "Previous",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        total_pages: {
+          title: "Total pages",
+          type: "integer",
+        },
+        current_page: {
+          title: "Current page",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/MCPRegistryEntry",
+          },
+        },
+      },
+    },
+    MCPRegistryPatchRequest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          pattern:
+            "^[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\\n)",
+          maxLength: 255,
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\\n)",
+          maxLength: 64,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 1000,
+        },
+        remote_url: {
+          title: "Remote url",
+          description:
+            "Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.",
+          type: "string",
+          maxLength: 2048,
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          enum: ["streamable-http", "sse"],
+        },
+        review_status: {
+          title: "Review status",
+          type: "string",
+          enum: ["pending", "approved", "rejected"],
+        },
+      },
+      additionalProperties: false,
+      minProperties: 1,
+    },
+    MCPRegistryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/MCPRegistryEntry",
         },
       },
     },
@@ -132279,6 +132854,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -132395,23 +132984,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -133046,6 +133621,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -133162,23 +133751,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -144749,6 +145324,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ConnectorCatalogMeta: {
+      required: ["version", "sha256", "source_commit"],
+      type: "object",
+      properties: {
+        version: {
+          title: "Version",
+          type: "string",
+        },
+        sha256: {
+          title: "Sha256",
+          type: "string",
+        },
+        source_commit: {
+          title: "Source commit",
+          type: "string",
+        },
+      },
+    },
     FalconConversationDetail: {
       type: "object",
       properties: {
@@ -146761,13 +147354,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         sdk_urls: {
           $ref: "#/definitions/SdkUrls",
         },
-        account_exists: {
-          title: "Account exists",
+        public_signup_open: {
+          title: "Public signup open",
           type: "boolean",
           "x-nullable": true,
         },
-        public_signup_open: {
-          title: "Public signup open",
+        account_exists: {
+          title: "Account exists",
           type: "boolean",
           "x-nullable": true,
         },
@@ -165015,6 +165608,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 100,
         },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          maxLength: 500,
+        },
+        has_oauth_client_secret: {
+          title: "Has oauth client secret",
+          type: "boolean",
+          readOnly: true,
+        },
         is_active: {
           title: "Is active",
           type: "boolean",
@@ -165241,6 +165844,112 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Redirect url",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    MCPRegistryDeleteResult: {
+      required: ["deleted", "id"],
+      type: "object",
+      properties: {
+        deleted: {
+          title: "Deleted",
+          type: "boolean",
+        },
+        id: {
+          title: "Id",
+          type: "integer",
+        },
+      },
+    },
+    MCPRegistryEntry: {
+      required: [
+        "id",
+        "name",
+        "version",
+        "description",
+        "remote_url",
+        "transport",
+        "source",
+        "review_status",
+        "mirror",
+        "editable",
+        "server_json",
+        "probe",
+        "reviewed_at",
+        "created_at",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "integer",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        remote_url: {
+          title: "Remote url",
+          type: "string",
+        },
+        transport: {
+          title: "Transport",
+          type: "string",
+          minLength: 1,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["official", "org", "futureagi"],
+        },
+        review_status: {
+          title: "Review status",
+          type: "string",
+          enum: ["pending", "approved", "rejected"],
+        },
+        mirror: {
+          title: "Mirror",
+          type: "boolean",
+        },
+        editable: {
+          title: "Editable",
+          type: "boolean",
+        },
+        server_json: {
+          title: "Server json",
+          type: "object",
+        },
+        probe: {
+          title: "Probe",
+          type: "object",
+          "x-nullable": true,
+        },
+        reviewed_at: {
+          title: "Reviewed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
         },
       },
     },

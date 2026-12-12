@@ -201,6 +201,7 @@ import type {
   AgentccBlocklistApi,
   AgentccBlocklistsList200,
   AgentccBlocklistsListParams,
+  AgentccConnectorsCatalogListParams,
   AgentccCustomPropertiesList200,
   AgentccCustomPropertiesListParams,
   AgentccCustomPropertySchemaApi,
@@ -220,6 +221,7 @@ import type {
   AgentccGuardrailPoliciesListParams,
   AgentccGuardrailPolicyApi,
   AgentccListResultResponseApi,
+  AgentccMcpRegistryListParams,
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
@@ -379,6 +381,8 @@ import type {
   ConfigPlanListResponseApi,
   ConfigPlanResponseApi,
   ConnectedAgentResponseApi,
+  ConnectorCatalogAppResponseApi,
+  ConnectorCatalogListResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
   ConversationEvidenceRequestApi,
@@ -1036,6 +1040,11 @@ import type {
   MCPOAuthTokenErrorResponseApi,
   MCPOAuthTokenRequestApi,
   MCPOAuthTokenResponseApi,
+  MCPRegistryCreateRequestApi,
+  MCPRegistryDeleteResponseApi,
+  MCPRegistryListResponseApi,
+  MCPRegistryPatchRequestApi,
+  MCPRegistryResponseApi,
   MCPSessionListResponseApi,
   MCPSessionRevokeResponseApi,
   MCPToolCallRequestApi,
@@ -14099,6 +14108,154 @@ export const agentccBlocklistsRemoveWords = async (
   );
 };
 
+export type agentccConnectorsCatalogListResponse200 = {
+  data: ConnectorCatalogListResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsCatalogListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsCatalogListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsCatalogListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsCatalogListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsCatalogListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccConnectorsCatalogListResponseSuccess =
+  agentccConnectorsCatalogListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsCatalogListResponseError = (
+  | agentccConnectorsCatalogListResponse400
+  | agentccConnectorsCatalogListResponse401
+  | agentccConnectorsCatalogListResponse403
+  | agentccConnectorsCatalogListResponse404
+  | agentccConnectorsCatalogListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsCatalogListResponse =
+  | agentccConnectorsCatalogListResponseSuccess
+  | agentccConnectorsCatalogListResponseError;
+
+export const getAgentccConnectorsCatalogListUrl = (
+  params?: AgentccConnectorsCatalogListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/connectors/catalog/?${stringifiedParams}`
+    : `/agentcc/connectors/catalog/`;
+};
+
+export const agentccConnectorsCatalogList = async (
+  params?: AgentccConnectorsCatalogListParams,
+  options?: RequestInit,
+): Promise<agentccConnectorsCatalogListResponse> => {
+  return apiMutator<agentccConnectorsCatalogListResponse>(
+    getAgentccConnectorsCatalogListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsCatalogReadResponse200 = {
+  data: ConnectorCatalogAppResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsCatalogReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsCatalogReadResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsCatalogReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsCatalogReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsCatalogReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccConnectorsCatalogReadResponseSuccess =
+  agentccConnectorsCatalogReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsCatalogReadResponseError = (
+  | agentccConnectorsCatalogReadResponse400
+  | agentccConnectorsCatalogReadResponse401
+  | agentccConnectorsCatalogReadResponse403
+  | agentccConnectorsCatalogReadResponse404
+  | agentccConnectorsCatalogReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsCatalogReadResponse =
+  | agentccConnectorsCatalogReadResponseSuccess
+  | agentccConnectorsCatalogReadResponseError;
+
+export const getAgentccConnectorsCatalogReadUrl = (appId: string) => {
+  return `/agentcc/connectors/catalog/${appId}/`;
+};
+
+export const agentccConnectorsCatalogRead = async (
+  appId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsCatalogReadResponse> => {
+  return apiMutator<agentccConnectorsCatalogReadResponse>(
+    getAgentccConnectorsCatalogReadUrl(appId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccCustomPropertiesListResponse200 = {
   data: AgentccCustomPropertiesList200;
   status: 200;
@@ -17073,6 +17230,366 @@ export const agentccGuardrailPoliciesApply = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccGuardrailPolicyApi),
+    },
+  );
+};
+
+export type agentccMcpRegistryListResponse200 = {
+  data: MCPRegistryListResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRegistryListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccMcpRegistryListResponseSuccess =
+  agentccMcpRegistryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryListResponseError = (
+  | agentccMcpRegistryListResponse400
+  | agentccMcpRegistryListResponse401
+  | agentccMcpRegistryListResponse403
+  | agentccMcpRegistryListResponse404
+  | agentccMcpRegistryListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryListResponse =
+  | agentccMcpRegistryListResponseSuccess
+  | agentccMcpRegistryListResponseError;
+
+export const getAgentccMcpRegistryListUrl = (
+  params?: AgentccMcpRegistryListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp-registry/?${stringifiedParams}`
+    : `/agentcc/mcp-registry/`;
+};
+
+export const agentccMcpRegistryList = async (
+  params?: AgentccMcpRegistryListParams,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryListResponse> => {
+  return apiMutator<agentccMcpRegistryListResponse>(
+    getAgentccMcpRegistryListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpRegistryCreateResponse201 = {
+  data: MCPRegistryResponseApi;
+  status: 201;
+};
+
+export type agentccMcpRegistryCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpRegistryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type agentccMcpRegistryCreateResponseSuccess =
+  agentccMcpRegistryCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryCreateResponseError = (
+  | agentccMcpRegistryCreateResponse400
+  | agentccMcpRegistryCreateResponse401
+  | agentccMcpRegistryCreateResponse403
+  | agentccMcpRegistryCreateResponse404
+  | agentccMcpRegistryCreateResponse409
+  | agentccMcpRegistryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryCreateResponse =
+  | agentccMcpRegistryCreateResponseSuccess
+  | agentccMcpRegistryCreateResponseError;
+
+export const getAgentccMcpRegistryCreateUrl = () => {
+  return `/agentcc/mcp-registry/`;
+};
+
+export const agentccMcpRegistryCreate = async (
+  mCPRegistryCreateRequestApi: MCPRegistryCreateRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryCreateResponse> => {
+  return apiMutator<agentccMcpRegistryCreateResponse>(
+    getAgentccMcpRegistryCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPRegistryCreateRequestApi),
+    },
+  );
+};
+
+export type agentccMcpRegistryReadResponse200 = {
+  data: MCPRegistryResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRegistryReadResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryReadResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryReadResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryReadResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccMcpRegistryReadResponseSuccess =
+  agentccMcpRegistryReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryReadResponseError = (
+  | agentccMcpRegistryReadResponse400
+  | agentccMcpRegistryReadResponse401
+  | agentccMcpRegistryReadResponse403
+  | agentccMcpRegistryReadResponse404
+  | agentccMcpRegistryReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryReadResponse =
+  | agentccMcpRegistryReadResponseSuccess
+  | agentccMcpRegistryReadResponseError;
+
+export const getAgentccMcpRegistryReadUrl = (entryId: string) => {
+  return `/agentcc/mcp-registry/${entryId}/`;
+};
+
+export const agentccMcpRegistryRead = async (
+  entryId: string,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryReadResponse> => {
+  return apiMutator<agentccMcpRegistryReadResponse>(
+    getAgentccMcpRegistryReadUrl(entryId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpRegistryPartialUpdateResponse200 = {
+  data: MCPRegistryResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpRegistryPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409>;
+};
+
+export type agentccMcpRegistryPartialUpdateResponseSuccess =
+  agentccMcpRegistryPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryPartialUpdateResponseError = (
+  | agentccMcpRegistryPartialUpdateResponse400
+  | agentccMcpRegistryPartialUpdateResponse401
+  | agentccMcpRegistryPartialUpdateResponse403
+  | agentccMcpRegistryPartialUpdateResponse404
+  | agentccMcpRegistryPartialUpdateResponse409
+  | agentccMcpRegistryPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryPartialUpdateResponse =
+  | agentccMcpRegistryPartialUpdateResponseSuccess
+  | agentccMcpRegistryPartialUpdateResponseError;
+
+export const getAgentccMcpRegistryPartialUpdateUrl = (entryId: string) => {
+  return `/agentcc/mcp-registry/${entryId}/`;
+};
+
+export const agentccMcpRegistryPartialUpdate = async (
+  entryId: string,
+  mCPRegistryPatchRequestApi: MCPRegistryPatchRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryPartialUpdateResponse> => {
+  return apiMutator<agentccMcpRegistryPartialUpdateResponse>(
+    getAgentccMcpRegistryPartialUpdateUrl(entryId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(mCPRegistryPatchRequestApi),
+    },
+  );
+};
+
+export type agentccMcpRegistryDeleteResponse200 = {
+  data: MCPRegistryDeleteResponseApi;
+  status: 200;
+};
+
+export type agentccMcpRegistryDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpRegistryDeleteResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpRegistryDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpRegistryDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpRegistryDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404>;
+};
+
+export type agentccMcpRegistryDeleteResponseSuccess =
+  agentccMcpRegistryDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpRegistryDeleteResponseError = (
+  | agentccMcpRegistryDeleteResponse400
+  | agentccMcpRegistryDeleteResponse401
+  | agentccMcpRegistryDeleteResponse403
+  | agentccMcpRegistryDeleteResponse404
+  | agentccMcpRegistryDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpRegistryDeleteResponse =
+  | agentccMcpRegistryDeleteResponseSuccess
+  | agentccMcpRegistryDeleteResponseError;
+
+export const getAgentccMcpRegistryDeleteUrl = (entryId: string) => {
+  return `/agentcc/mcp-registry/${entryId}/`;
+};
+
+export const agentccMcpRegistryDelete = async (
+  entryId: string,
+  options?: RequestInit,
+): Promise<agentccMcpRegistryDeleteResponse> => {
+  return apiMutator<agentccMcpRegistryDeleteResponse>(
+    getAgentccMcpRegistryDeleteUrl(entryId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -21770,9 +22287,14 @@ export type falconAiMcpConnectorsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type falconAiMcpConnectorsPartialUpdateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409>;
 };
 
 export type falconAiMcpConnectorsPartialUpdateResponseSuccess =
@@ -21782,6 +22304,7 @@ export type falconAiMcpConnectorsPartialUpdateResponseSuccess =
 export type falconAiMcpConnectorsPartialUpdateResponseError = (
   | falconAiMcpConnectorsPartialUpdateResponse403
   | falconAiMcpConnectorsPartialUpdateResponse404
+  | falconAiMcpConnectorsPartialUpdateResponse409
   | falconAiMcpConnectorsPartialUpdateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -21887,6 +22410,11 @@ export type falconAiMcpConnectorsAuthenticateCreateResponse404 = {
   status: 404;
 };
 
+export type falconAiMcpConnectorsAuthenticateCreateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsAuthenticateCreateResponse502 = {
   data: FalconErrorResponseApi;
   status: 502;
@@ -21894,7 +22422,7 @@ export type falconAiMcpConnectorsAuthenticateCreateResponse502 = {
 
 export type falconAiMcpConnectorsAuthenticateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 502>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 502>;
 };
 
 export type falconAiMcpConnectorsAuthenticateCreateResponseSuccess =
@@ -21904,6 +22432,7 @@ export type falconAiMcpConnectorsAuthenticateCreateResponseSuccess =
 export type falconAiMcpConnectorsAuthenticateCreateResponseError = (
   | falconAiMcpConnectorsAuthenticateCreateResponse403
   | falconAiMcpConnectorsAuthenticateCreateResponse404
+  | falconAiMcpConnectorsAuthenticateCreateResponse409
   | falconAiMcpConnectorsAuthenticateCreateResponse502
   | falconAiMcpConnectorsAuthenticateCreateResponseDefault
 ) & {
@@ -21956,6 +22485,11 @@ export type falconAiMcpConnectorsDiscoverCreateResponse404 = {
   status: 404;
 };
 
+export type falconAiMcpConnectorsDiscoverCreateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsDiscoverCreateResponse502 = {
   data: FalconErrorResponseApi;
   status: 502;
@@ -21963,7 +22497,7 @@ export type falconAiMcpConnectorsDiscoverCreateResponse502 = {
 
 export type falconAiMcpConnectorsDiscoverCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 502>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 502>;
 };
 
 export type falconAiMcpConnectorsDiscoverCreateResponseSuccess =
@@ -21973,6 +22507,7 @@ export type falconAiMcpConnectorsDiscoverCreateResponseSuccess =
 export type falconAiMcpConnectorsDiscoverCreateResponseError = (
   | falconAiMcpConnectorsDiscoverCreateResponse403
   | falconAiMcpConnectorsDiscoverCreateResponse404
+  | falconAiMcpConnectorsDiscoverCreateResponse409
   | falconAiMcpConnectorsDiscoverCreateResponse502
   | falconAiMcpConnectorsDiscoverCreateResponseDefault
 ) & {
@@ -22018,6 +22553,11 @@ export type falconAiMcpConnectorsOauthCallbackListResponse400 = {
   status: 400;
 };
 
+export type falconAiMcpConnectorsOauthCallbackListResponse409 = {
+  data: string;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsOauthCallbackListResponse502 = {
   data: string;
   status: 502;
@@ -22025,7 +22565,7 @@ export type falconAiMcpConnectorsOauthCallbackListResponse502 = {
 
 export type falconAiMcpConnectorsOauthCallbackListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 502>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409 | 502>;
 };
 
 export type falconAiMcpConnectorsOauthCallbackListResponseSuccess =
@@ -22034,6 +22574,7 @@ export type falconAiMcpConnectorsOauthCallbackListResponseSuccess =
   };
 export type falconAiMcpConnectorsOauthCallbackListResponseError = (
   | falconAiMcpConnectorsOauthCallbackListResponse400
+  | falconAiMcpConnectorsOauthCallbackListResponse409
   | falconAiMcpConnectorsOauthCallbackListResponse502
   | falconAiMcpConnectorsOauthCallbackListResponseDefault
 ) & {
@@ -22105,6 +22646,11 @@ export type falconAiMcpConnectorsTestCreateResponse404 = {
   status: 404;
 };
 
+export type falconAiMcpConnectorsTestCreateResponse409 = {
+  data: FalconErrorResponseApi;
+  status: 409;
+};
+
 export type falconAiMcpConnectorsTestCreateResponse502 = {
   data: FalconErrorResponseApi;
   status: 502;
@@ -22112,7 +22658,7 @@ export type falconAiMcpConnectorsTestCreateResponse502 = {
 
 export type falconAiMcpConnectorsTestCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 502>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 502>;
 };
 
 export type falconAiMcpConnectorsTestCreateResponseSuccess =
@@ -22122,6 +22668,7 @@ export type falconAiMcpConnectorsTestCreateResponseSuccess =
 export type falconAiMcpConnectorsTestCreateResponseError = (
   | falconAiMcpConnectorsTestCreateResponse403
   | falconAiMcpConnectorsTestCreateResponse404
+  | falconAiMcpConnectorsTestCreateResponse409
   | falconAiMcpConnectorsTestCreateResponse502
   | falconAiMcpConnectorsTestCreateResponseDefault
 ) & {
