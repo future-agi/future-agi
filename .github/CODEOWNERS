@@ -4,18 +4,18 @@
 # review but do not block a merge.
 # Last match wins: the directory lines come first so the specific lines below
 # keep their meaning, and this file's own line stays last.
-/.github/workflows/ @nik13 @atharva-bhange @hadarishav
-/.github/scripts/ @nik13 @atharva-bhange @hadarishav
-/futureagi/pyproject.toml @nik13 @atharva-bhange @hadarishav
-/scripts/check_python_lint_delta.py @nik13 @atharva-bhange @hadarishav
-/.github/workflows/python-lint.yml @nik13 @atharva-bhange @hadarishav
-/.github/scripts/check_committed_files.py @nik13 @atharva-bhange @hadarishav
-/.github/scripts/test_check_committed_files.py @nik13 @atharva-bhange @hadarishav
-/.github/large-file-allowlist.txt @nik13 @atharva-bhange @hadarishav
+/.github/workflows/ @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/scripts/ @nik13 @atharva-bhange @hadarishav @arjunfagi
+/futureagi/pyproject.toml @nik13 @atharva-bhange @hadarishav @arjunfagi
+/scripts/check_python_lint_delta.py @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/workflows/python-lint.yml @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/scripts/check_committed_files.py @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/scripts/test_check_committed_files.py @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/large-file-allowlist.txt @nik13 @atharva-bhange @hadarishav @arjunfagi
 # The merge-queue runner route decides which pool runs a merge group's code;
 # changes need a code owner's review (effective once dev requires code-owner review).
-/.github/workflows/backend-queue-ci.yml @nik13 @atharva-bhange @hadarishav
-/.github/workflows/backend-queue-gce.yml @nik13 @atharva-bhange @hadarishav
-/.github/scripts/gce_route.py @nik13 @atharva-bhange @hadarishav
-/.github/scripts/test_gce_route.py @nik13 @atharva-bhange @hadarishav
-/.github/CODEOWNERS @nik13 @atharva-bhange @hadarishav
+/.github/workflows/backend-queue-ci.yml @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/workflows/backend-queue-gce.yml @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/scripts/gce_route.py @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/scripts/test_gce_route.py @nik13 @atharva-bhange @hadarishav @arjunfagi
+/.github/CODEOWNERS @nik13 @atharva-bhange @hadarishav @arjunfagi
