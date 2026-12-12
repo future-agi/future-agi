@@ -522,6 +522,51 @@ class _OAuthRegistrationJSONErrorMiddleware:
             await response(scope, receive, send)
 
 
+def _protected_resource_metadata_url(public_url: str) -> str:
+    """Build the protected-resource metadata URL advertised in 401 challenges.
+
+    Mounted under ``public_url`` so path-split reverse proxies (for example
+    ``/api/*`` stripped to ``/*``) forward metadata lookups to the backend's
+    ``/.well-known/oauth-protected-resource/mcp`` route.
+    """
+    return f"{public_url.rstrip('/')}/.well-known/oauth-protected-resource/mcp"
+
+
+def _mounted_well_known_routes(
+    base_url: str | None,
+    auth_routes: list[Route],
+    resource_routes: list[Route],
+) -> list[Route]:
+    """Expose path-stripped and RFC 8414 well-known aliases for prefixed URLs."""
+    base_path = urlsplit(base_url or "").path.rstrip("/")
+    if not base_path:
+        return []
+    existing = {route.path for route in auth_routes + resource_routes}
+    extra: list[Route] = []
+    stripped_resource_path = "/.well-known/oauth-protected-resource/mcp"
+    if resource_routes and stripped_resource_path not in existing:
+        extra.append(
+            Route(
+                stripped_resource_path,
+                endpoint=resource_routes[0].endpoint,
+                methods=["GET", "OPTIONS"],
+            )
+        )
+    prefixed_auth_path = f"/.well-known/oauth-authorization-server{base_path}"
+    if prefixed_auth_path not in existing:
+        for route in auth_routes:
+            if route.path == "/.well-known/oauth-authorization-server":
+                extra.append(
+                    Route(
+                        prefixed_auth_path,
+                        endpoint=route.endpoint,
+                        methods=["GET", "OPTIONS"],
+                    )
+                )
+                break
+    return extra
+
+
 def get_mcp_oauth_app():
     """Get cached Starlette app with MCP OAuth routes.
 
@@ -606,7 +651,10 @@ def get_mcp_oauth_app():
 
         from mcp_server.oauth_registration_limit import RegistrationLimit
 
-        app = Starlette(routes=auth_routes + resource_routes)
+        extra_routes = _mounted_well_known_routes(
+            base_url, auth_routes, resource_routes
+        )
+        app = Starlette(routes=auth_routes + resource_routes + extra_routes)
         for route in auth_routes:
             if route.path == "/register":
                 route.app = _OAuthRegistrationJSONErrorMiddleware(route.app)
@@ -685,7 +733,7 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     www_auth = "Bearer"
     public_url = absolute_mcp_public_url()
     if public_url:
-        resource_metadata = f"{public_url}/.well-known/oauth-protected-resource/mcp"
+        resource_metadata = _protected_resource_metadata_url(public_url)
         www_auth = f'Bearer resource_metadata="{resource_metadata}"'
 
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
