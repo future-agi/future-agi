@@ -143,11 +143,14 @@ def test_key_preflight_runtime_refuses(settings, problem, operation):
     check(str(error) == "Connector credential key unavailable", "key error not static")
 
 
-def test_persistent_key_roundtrip_and_shared_helpers_unchanged(settings):
+def test_persistent_key_roundtrip_and_shared_helpers_unchanged(settings, monkeypatch):
     value = "enc::" + secrets.token_urlsafe(32)
     check(
         decrypt_falcon_token(encrypt_falcon_token(value)) == value, "roundtrip failed"
     )
+    # The shared helper accepts an ephemeral key in explicit test mode only.
+    monkeypatch.setenv("ENV_TYPE", "test")
+    settings.ENV_TYPE = "test"
     settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
     # Other applications' existing policy is not changed by Falcon's preflight.
     check(
