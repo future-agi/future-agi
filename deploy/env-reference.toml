@@ -2009,6 +2009,12 @@ use the install's `.env` for Standalone's `app`, a Compose override for the
     text = "ClickHouse inserts of received spans that the trace collector runs at once, across batches and within a large one. More drains bursts faster; each insert takes about two 8 to 16 MiB buffers out of the ingest budget's allowance."
 
     [[part.section.row]]
+    keys = ["FI_INGEST_BATCH_SIZE"]
+    default = "`5000`"
+    setups = ["S", "D", "H"]
+    text = "Maximum pending span rows buffered by the trace collector before flushing a batch to ClickHouse (batches also flush on `FI_BATCH_MAX_AGE`, default `5s`). Raise alongside `FI_COLLECTOR_GOMEMLIMIT`, `FI_INGEST_BUDGET_MIB`, and `FI_INSERT_CONCURRENCY` when tuning for larger bursts."
+
+    [[part.section.row]]
     keys = ["FI_MAX_PROJECT_VERSION_KEYS"]
     default = "`256`"
     setups = ["S", "D", "H"]
