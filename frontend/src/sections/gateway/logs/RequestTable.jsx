@@ -1,525 +1,836 @@
-import EmptyState from "src/components/empty-state";
-import React, { useCallback, useMemo } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TableSortLabel,
-  Typography,
-  Skeleton,
-  Stack,
-  Tooltip,
-  Chip,
-  Alert,
-  Button,
-} from "@mui/material";
+import Box from "@mui/material/Box";
+import Alert from "@mui/material/Alert";
+import Button from "@mui/material/Button";
+import Typography from "@mui/material/Typography";
+import { useTheme } from "@mui/material/styles";
+import { useNavigate } from "react-router-dom";
+import { paths } from "src/routes/paths";
 import { TablePaginationCustom } from "src/components/table";
-import Section from "src/components/section";
-import Iconify from "src/components/iconify";
-import StatusBadge from "src/components/status-badge/StatusBadge";
-import { statusColors } from "src/utils/runStatus";
-import useRequestLogs from "./hooks/useRequestLogs";
+import Tooltip from "@mui/material/Tooltip";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
+import StackedRowCards from "../components/StackedRowCards";
+import useCardLayout from "../components/useCardLayout";
+import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
+
 import {
-  formatCost,
-  isUnpriced,
-  UNPRICED_LABEL,
-  UNPRICED_TOOLTIP,
-} from "../utils/formatters";
+  GatewayEmptyState,
+  GatewayGrid,
+  GatewayStatusChip,
+} from "../components/frame";
+import { GatewayIcon } from "../shell/gateway-icons";
+import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
-import { providerDisplayName } from "../providers/providerDisplayName";
+import useRequestLogs from "./hooks/useRequestLogs";
+import { MIN_LOG_SEARCH_LENGTH } from "./explorerFilters";
+import { BUILTIN_COLUMNS } from "./columns/columnModel";
+import { MetadataValue } from "./columns/MetadataCell";
+
+import { GatewayValue } from "./columns/GatewayCell";
+
+import EventTime from "../components/EventTime";
 import {
-  BUILTIN_COLUMNS,
-  CUSTOM_COLUMN_TEXT_WIDTH,
-} from "./columns/columnModel";
-import MetadataCell from "./columns/MetadataCell";
-import ClippedColumnLabel from "./columns/ClippedColumnLabel";
+  EVENT_TIME_CELL_STYLE,
+  EVENT_TIME_COLUMN_MIN_WIDTH,
+  eventTimeIso,
+} from "../utils/eventTime";
+import { formatMs, statusOf } from "./logStatus";
+import { callEndOf } from "./callEnd";
+import { NO_CHARGE, formatLogCostCell, noChargeComputed } from "./logCost";
+import { providerLabel } from "../utils/providerLabel";
+import { deniedLayerOf, deniedToolOf, denialReason } from "./enforcement";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
+// The Logs table: one dense row per request on the Future AGI grid (AG Grid
+// with theme/ag-theme.js), newest first. Columns come from the column model
+// (built-ins, Agent & billing, declared custom properties) and the Columns
+// picker owns their order and visibility, so the grid keeps no column state
+// of its own. Sorting and paging happen on the server: only the five fields
+// the API can order by are sortable, and the grid never reorders a page.
 
-// Column definitions live in ./columns/columnModel. With no `columns` prop the
-// table renders the ten built-ins in their original order.
+// Grid headers and the card selector share the same API sort fields.
+const SORT_COLUMNS = {
+  startedAt: { field: "started_at", desc: "Newest first", asc: "Oldest first" },
+  latencyMs: {
+    field: "latency_ms",
+    desc: "Slowest first",
+    asc: "Fastest first",
+  },
+  cost: {
+    field: "cost",
+    desc: "Most expensive first",
+    asc: "Least expensive first",
+  },
+  totalTokens: {
+    field: "total_tokens",
+    desc: "Most tokens first",
+    asc: "Fewest tokens first",
+  },
+  statusCode: {
+    field: "status_code",
+    desc: "Status, high to low",
+    asc: "Status, low to high",
+  },
+};
+
+const SORT_FIELDS = Object.fromEntries(
+  Object.entries(SORT_COLUMNS).map(([key, { field }]) => [key, field]),
+);
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const DEFAULT_SORT = "-started_at";
+const KEEP_PAGE_ORDER = () => 0;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+// Filters that are not about which rows match.
+const NOT_FILTERS = new Set(["page", "pageSize", "sort", "view"]);
 
-const CHIP_ROLE = {
-  success: "success",
-  warning: "warning",
-  error: "danger",
-  info: "info",
-  primary: "discovery",
-  secondary: "discovery",
-  default: "neutral",
+const textSx = {
+  display: "block",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
 };
 
-function getStatusChipColor(code) {
-  if (code === 246) return "warning"; // guardrail warn
-  if (code === 446) return "error"; // guardrail block
-  if (code >= 200 && code < 300) return "success";
-  if (code >= 400 && code < 500) return "error";
-  if (code >= 500 && code < 600) return "error";
-  return "default";
-}
-
-function getLatencyColor(ms) {
-  if (ms < 500) return "success.dark";
-  if (ms <= 2000) return "warning.dark";
-  return "error.main";
-}
-
-function formatTimestamp(iso) {
-  if (!iso) return "N/A";
-  try {
-    const d = new Date(iso);
-    return d.toLocaleString(undefined, {
-      month: "short",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    });
-  } catch {
-    return "N/A";
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Memoised row component
-// ---------------------------------------------------------------------------
-
-/** Built-in cell renderers keyed by the built-in column key; bodies unchanged. */
-function renderBuiltinCell(colKey, log, ctx) {
-  switch (colKey) {
-    case "startedAt":
-      return (
-        <TableCell sx={{ whiteSpace: "nowrap" }}>
-          <Typography variant="body2">
-            {formatTimestamp(log.started_at)}
-          </Typography>
-        </TableCell>
-      );
-    case "model":
-      return (
-        <TableCell>
-          <Typography variant="body2" noWrap>
-            {log.model || "-"}
-          </Typography>
-        </TableCell>
-      );
-    case "provider":
-      // Named as on the provider pages; filters and sorting keep the raw ID.
-      return (
-        <TableCell>
-          <Typography variant="body2" noWrap>
-            {log.provider ? providerDisplayName({ name: log.provider }) : "-"}
-          </Typography>
-        </TableCell>
-      );
-    case "application":
-      return (
-        <TableCell>
-          <Typography variant="body2" noWrap>
-            {log.metadata?.[REQUEST_TAG.APPLICATION] || "-"}
-          </Typography>
-        </TableCell>
-      );
-    case "service":
-      return (
-        <TableCell>
-          <Typography variant="body2" noWrap>
-            {log.metadata?.[REQUEST_TAG.SERVICE] || "-"}
-          </Typography>
-        </TableCell>
-      );
-    case "statusCode":
-      return (
-        <TableCell>
-          <StatusBadge
-            status={log.status_code}
-            label={String(log.status_code ?? "-")}
-            role={CHIP_ROLE[getStatusChipColor(log.status_code)]}
-          />
-          {log.metadata?.metadata_error && (
-            <Tooltip title={log.metadata.metadata_error}>
-              <Typography
-                variant="caption"
-                color="warning.main"
-                display="block"
-              >
-                Metadata error
-              </Typography>
-            </Tooltip>
-          )}
-        </TableCell>
-      );
-    case "latencyMs":
-      return (
-        <TableCell>
-          <Typography
-            variant="body2"
-            sx={{
-              color:
-                ctx.latencyMs != null
-                  ? getLatencyColor(ctx.latencyMs)
-                  : undefined,
-              fontWeight: 500,
-            }}
-          >
-            {ctx.latencyMs != null ? `${ctx.latencyMs}ms` : "-"}
-          </Typography>
-        </TableCell>
-      );
-    case "cost":
-      if (isUnpriced(log)) {
-        return (
-          <TableCell>
-            <Tooltip title={UNPRICED_TOOLTIP} placement="top" arrow>
-              <Chip
-                label={UNPRICED_LABEL}
-                size="small"
-                variant="outlined"
-                color="warning"
-              />
-            </Tooltip>
-          </TableCell>
-        );
-      }
-      return (
-        <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
-          <Typography variant="body2">{formatCost(log.cost)}</Typography>
-        </TableCell>
-      );
-    case "totalTokens":
-      return (
-        <TableCell>
-          <Tooltip
-            title={`Total: ${log.total_tokens ?? 0}`}
-            placement="top"
-            arrow
-          >
-            <Typography variant="body2">
-              {log.input_tokens ?? 0} / {log.output_tokens ?? 0}
-            </Typography>
-          </Tooltip>
-        </TableCell>
-      );
-    case "sessionId":
-      return (
-        <TableCell>
-          <Stack direction="row" spacing={0.5} alignItems="center">
-            <Typography variant="body2" noWrap sx={{ maxWidth: 100 }}>
-              {log.session_id || "-"}
-            </Typography>
-
-            {/* Flag icons */}
-            {log.cache_hit && (
-              <Tooltip title="Cache Hit" arrow>
-                <Iconify
-                  icon="solar:refresh-linear"
-                  width={16}
-                  sx={{ color: "info.main" }}
-                />
-              </Tooltip>
-            )}
-            {ctx.guardrailTriggered && (
-              <Tooltip title="Guardrail Triggered" arrow>
-                <Iconify
-                  icon="solar:shield-linear"
-                  width={16}
-                  sx={{ color: "warning.dark" }}
-                />
-              </Tooltip>
-            )}
-            {ctx.fallbackUsed && (
-              <Tooltip title="Fallback Used" arrow>
-                <Iconify
-                  icon="solar:transfer-horizontal-linear"
-                  width={16}
-                  sx={{ color: "secondary.main" }}
-                />
-              </Tooltip>
-            )}
-          </Stack>
-        </TableCell>
-      );
-    default:
-      return <TableCell>-</TableCell>;
-  }
-}
-
-const RequestRow = React.memo(function RequestRow({ log, columns, onClick }) {
-  const latencyMs = log.latency_ms;
-  const guardrailTriggered = log.guardrail_triggered;
-  const fallbackUsed = log.fallback_used;
-  const isGuardrailBlock = log.status_code === 446;
-  const isGuardrailWarn = log.status_code === 246;
-  const isError =
-    !isGuardrailBlock &&
-    !isGuardrailWarn &&
-    (log.is_error || (log.status_code && log.status_code >= 400));
-
-  const isErrorRow = isError || isGuardrailBlock;
-  const isWarnRow = isGuardrailWarn;
-  const ctx = { latencyMs, guardrailTriggered, fallbackUsed };
-
+function Text({ children, title, sx }) {
+  const value =
+    children === null || children === undefined || children === ""
+      ? EMPTY
+      : children;
   return (
-    <TableRow
-      hover
-      onClick={() => onClick(log.id)}
-      sx={(theme) => ({
-        cursor: "pointer",
-        ...(isErrorRow && {
-          boxShadow: `inset 3px 0 0 0 ${statusColors(theme, "danger").solid}`,
-          "& > td": {
-            backgroundColor: `${statusColors(theme, "danger").bg} !important`,
-          },
-        }),
-        ...(isWarnRow && {
-          boxShadow: `inset 3px 0 0 0 ${statusColors(theme, "warning").solid}`,
-          "& > td": {
-            backgroundColor: `${statusColors(theme, "warning").bg} !important`,
-          },
-        }),
-      })}
-    >
-      {columns.map((col) =>
-        col.kind === "metadata" ? (
-          <MetadataCell key={col.id} metadata={log.metadata} name={col.name} />
-        ) : (
-          <React.Fragment key={col.id}>
-            {renderBuiltinCell(col.key, log, ctx)}
-          </React.Fragment>
-        ),
-      )}
-    </TableRow>
+    <Box component="span" title={title} sx={{ ...textSx, ...sx }}>
+      {value}
+    </Box>
   );
-});
+}
 
-RequestRow.propTypes = {
-  log: PropTypes.object.isRequired,
-  columns: PropTypes.arrayOf(PropTypes.object).isRequired,
-  onClick: PropTypes.func.isRequired,
+Text.propTypes = {
+  children: PropTypes.node,
+  title: PropTypes.string,
+  sx: PropTypes.object,
 };
 
-// ---------------------------------------------------------------------------
-// Main component
-// ---------------------------------------------------------------------------
+function Flag({ icon, label, color }) {
+  return (
+    <Tooltip title={label} placement="top" arrow>
+      <Box
+        component="span"
+        role="img"
+        aria-label={label}
+        sx={{ display: "inline-flex", color }}
+      >
+        <GatewayIcon name={icon} size={14} />
+      </Box>
+    </Tooltip>
+  );
+}
+
+Flag.propTypes = {
+  icon: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  color: PropTypes.string,
+};
+
+// A request the gateway refused names who refused it, in the category
+// filter's and the drawer's words (enforcement.js CATEGORY_LABELS), with its
+// HTTP status after it as the quieter detail; a denied tool call has no
+// status. The two may wrap over the cell's two lines (the column's minimum
+// holds the widest, __tests__/RequestTable.refusalStatus.test.jsx), and the
+// title carries both whole.
+function RefusalStatus({ status }) {
+  const title = status.code
+    ? `${status.refusal} (HTTP ${status.code})`
+    : status.refusal;
+  return (
+    <Box
+      component="span"
+      title={title}
+      sx={{
+        typography: "s2",
+        lineHeight: "14px",
+        whiteSpace: "normal",
+        minWidth: 0,
+        overflow: "hidden",
+        display: "-webkit-box",
+        WebkitLineClamp: 2,
+        WebkitBoxOrient: "vertical",
+      }}
+    >
+      <Box
+        component="span"
+        sx={{
+          fontWeight: 500,
+          color: status.tone === "error" ? "error.main" : "warning.dark",
+        }}
+      >
+        {status.refusal}
+      </Box>
+      {status.code && (
+        <>
+          {" "}
+          <Box
+            component="span"
+            sx={{ color: "text.secondary", whiteSpace: "nowrap" }}
+          >
+            {status.code}
+          </Box>
+        </>
+      )}
+    </Box>
+  );
+}
+
+RefusalStatus.propTypes = { status: PropTypes.object.isRequired };
+
+// A success is the usual row, so it reads as quiet digits; the chip is kept
+// for what needs the eye: a 4xx, a 5xx, a guardrail block. A refusal reads
+// as who refused it (RefusalStatus). A call that ended
+// before its answer finished carries how it ended, in the drawer's words.
+// The cell's spans take the click themselves (a chip would pass pointer
+// events through to what lies under it), so a click on "Denied" opens the
+// row like a click anywhere else on it.
+function StatusCell({ data }) {
+  const status = statusOf(data);
+  const callEnd = callEndOf(data);
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 0.75,
+        height: "100%",
+        "& span": { pointerEvents: "auto" },
+      }}
+    >
+      {status.refusal ? (
+        <RefusalStatus status={status} />
+      ) : status.tone === "healthy" ? (
+        <Box
+          component="span"
+          sx={{
+            typography: "s2",
+            color: "text.secondary",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {status.label}
+        </Box>
+      ) : (
+        <GatewayStatusChip
+          tone={status.tone}
+          label={status.label}
+          showIcon={false}
+        />
+      )}
+      {callEnd && (
+        <Flag icon="alertCircle" label={callEnd.label} color="warning.dark" />
+      )}
+      {status.blocked && (
+        <Flag
+          icon="guardrails"
+          label={
+            status.withheld
+              ? "Answer withheld by a guardrail"
+              : "Blocked by a guardrail"
+          }
+          color="error.main"
+        />
+      )}
+      {!status.blocked && data.guardrail_triggered && (
+        <Flag
+          icon="guardrails"
+          label="Guardrail triggered"
+          color="warning.dark"
+        />
+      )}
+      {data.cache_hit && (
+        <Flag icon="cache" label="Served from cache" color="text.secondary" />
+      )}
+      {data.fallback_used && (
+        <Flag icon="fallbacks" label="Fallback used" color="text.secondary" />
+      )}
+    </Box>
+  );
+}
+
+StatusCell.propTypes = { data: PropTypes.object.isRequired };
+
+const BUILTIN_RENDERERS = {
+  // The ruled event time (utils/eventTime.js): absolute, the year only when
+  // it is not this year, a <time> titled with the full timestamp. The cell
+  // may break the text over two lines rather than cut it.
+  startedAt: ({ data }) => (
+    <Box
+      sx={{
+        ...EVENT_TIME_CELL_STYLE,
+        height: "100%",
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      <EventTime value={data.started_at} />
+    </Box>
+  ),
+  // A denied tool call has no model: its cell names the MCP tool refused
+  // and the layer that refused it ("Refused by Run guard"), the reason on
+  // hover.
+  model: ({ data }) => {
+    const tool = !data.model && deniedToolOf(data);
+    const layer = tool && deniedLayerOf(data);
+    if (layer) {
+      const reason = denialReason({
+        error_code: data.error_code,
+        denied_by: data.metadata?.denied_by,
+      });
+      return (
+        <Text title={`${tool}. Refused by ${layer}. ${reason}`}>
+          {tool}
+          <Box component="span" sx={{ color: "text.secondary" }}>
+            {` · Refused by ${layer}`}
+          </Box>
+        </Text>
+      );
+    }
+    const model = tool || data.model;
+    return <Text title={model}>{model}</Text>;
+  },
+  provider: ({ data }) => {
+    const label = providerLabel(data.provider, data.billing_mode);
+    return <Text title={label || undefined}>{label}</Text>;
+  },
+  application: ({ data }) => (
+    <Text>{data.metadata?.[REQUEST_TAG.APPLICATION]}</Text>
+  ),
+  service: ({ data }) => <Text>{data.metadata?.[REQUEST_TAG.SERVICE]}</Text>,
+  statusCode: StatusCell,
+  latencyMs: ({ data }) => (
+    <Text sx={{ fontVariantNumeric: "tabular-nums" }}>
+      {formatMs(data.latency_ms)}
+    </Text>
+  ),
+  // A request the gateway found no price for is unknown, not free; one no
+  // charge was computed for (refused before it was priced) is not $0.00
+  // either (logCost.js).
+  cost: ({ data }) =>
+    isUnpriced(data) ? (
+      <Text title={NO_PRICE}>{EMPTY}</Text>
+    ) : noChargeComputed(data) ? (
+      <Text title={NO_CHARGE}>{EMPTY}</Text>
+    ) : (
+      <Text
+        title={costTooltip(data.cost) ?? undefined}
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {formatLogCostCell(data.cost)}
+      </Text>
+    ),
+  totalTokens: ({ data }) => (
+    <Text
+      title={`Total ${data.total_tokens ?? 0} tokens`}
+      sx={{ fontVariantNumeric: "tabular-nums" }}
+    >
+      {`${data.input_tokens ?? 0} / ${data.output_tokens ?? 0}`}
+    </Text>
+  ),
+  sessionId: ({ data }) => (
+    <Text title={data.session_id}>{data.session_id}</Text>
+  ),
+};
+
+// The grid's own minimum width per built-in (the column model's widths size
+// the old table's cells) and its share of the spare room: model ids are long,
+// application and service are often empty. Each minimum holds its header (the
+// label, 32 px of padding and, on a sortable column, the 24 px sort arrow;
+// this grid has no menu button) and its widest value, such as a timestamp or
+// "$0.000999"; the ten add up to 1,184 px, so the table fits at 1440 px
+// (logs/__tests__/RequestTable.fit.test.jsx). A timestamp is the ruled event
+// time and breaks over two lines before it is cut
+// (__tests__/RequestTable.timeFit.test.jsx); a long model id ends in an ellipsis there, its cell's title holding it.
+const GRID_MIN_WIDTH = {
+  // At least the event-time column minimum plus the cell padding.
+  startedAt: Math.max(168, EVENT_TIME_COLUMN_MIN_WIDTH + 32),
+  model: 144,
+  provider: 96,
+  application: 110,
+  service: 88,
+  // A refusal's label and code over two lines ("Rate limited by" / "your
+  // gateway 429"); the 20 px over a bare code come from Model, which flexes.
+  statusCode: 132,
+  latencyMs: 112,
+  cost: 120,
+  totalTokens: 108,
+  sessionId: 106,
+};
+// Provider takes a little more of the spare room: a managed request reads
+// "Future AGI managed", which fits in full at 1440
+// px with the default columns; at its minimum the cell's title holds it.
+const FLEX = { model: 2.4, startedAt: 1.2, provider: 1.3 };
+
+// The Columns picker owns which columns show (with saved views); AG Grid's own
+// Choose Columns, reachable by right-clicking a header, would hide columns
+// behind it. The header menu keeps its other items.
+const withoutColumnChooser = ({ defaultItems }) =>
+  defaultItems.filter((item) => item !== "columnChooser");
+
+// The ten columns' minimums (1,184 px) fit the grid at 1440 px only: at 1280
+// and 1024 px the columns run past the grid's right edge. From tablet width
+// up, Timestamp, which every layout keeps first (columnModel's locked
+// column), stays pinned at the left while the rest scroll, at a fixed width
+// (a pinned column with flex takes a share of the whole grid); the grid
+// shades the right edge while columns lie past it. A phone pins nothing: a
+// pinned column would take most of its little room. null unpins: AG Grid
+// keeps a pin a column def leaves undefined.
+const PINNED_TIME = {
+  pinned: "left",
+  width: GRID_MIN_WIDTH.startedAt,
+  flex: 0,
+};
+
+// Whether the window is a phone's (narrower than md), from the window's own
+// width, following a resize.
+function usePhoneWidth() {
+  const theme = useTheme();
+  const below = theme.breakpoints.values.md;
+  const read = useCallback(
+    () => typeof window !== "undefined" && window.innerWidth < below,
+    [below],
+  );
+  const [phone, setPhone] = useState(read);
+  useEffect(() => {
+    const onResize = () => setPhone(read());
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [read]);
+  return phone;
+}
+
+// Reserve Tab for the run controls while moving within this cell; let the
+// grid handle the move to another cell once the controls are exhausted.
+function tabWithinRunCell({ event }) {
+  if (event.key !== "Tab") return false;
+  const cell = event.target?.closest(".ag-cell");
+  if (!cell) return false;
+  const controls = Array.from(
+    cell.querySelectorAll("a[href], button:not(:disabled)"),
+  );
+  const current = controls.indexOf(event.target);
+  const next =
+    current === -1
+      ? event.shiftKey
+        ? controls.at(-1)
+        : controls[0]
+      : controls[current + (event.shiftKey ? -1 : 1)];
+  if (!next) return false;
+  event.preventDefault();
+  next.focus();
+  return true;
+}
+
+function toColDef(
+  col,
+  sort,
+  { pinTime = false, runMetadataById, observedRunMetadata } = {},
+) {
+  const base = {
+    colId: col.id,
+    headerName: col.label,
+    minWidth: (col.kind === "builtin" && GRID_MIN_WIDTH[col.key]) || col.width,
+    flex: FLEX[col.key] || 1,
+    sortable: false,
+    suppressHeaderMenuButton: true,
+    ...(col.kind === "builtin" &&
+      col.key === "startedAt" &&
+      (pinTime ? PINNED_TIME : { pinned: null })),
+  };
+  if (col.kind === "metadata") {
+    return {
+      ...base,
+      flex: 0,
+      width: col.width,
+      // eGridCell: the keyboard focuses the grid cell, and the value's
+      // tooltip follows it.
+      cellRenderer: ({ data, eGridCell }) => (
+        <MetadataValue
+          metadata={data.metadata}
+          name={col.name}
+          cell={eGridCell}
+        />
+      ),
+    };
+  }
+  if (col.kind === "gateway") {
+    return {
+      ...base,
+
+      ...(col.key === "agentRunId" && {
+        suppressKeyboardEvent: tabWithinRunCell,
+      }),
+
+      cellRenderer: ({ data }) => (
+        <GatewayValue
+          column={col.key}
+          log={data}
+          runMetadataById={runMetadataById}
+          observedRunMetadata={observedRunMetadata}
+        />
+      ),
+    };
+  }
+  const field = SORT_FIELDS[col.key];
+  const active = field && sort.replace(/^-/, "") === field;
+  return {
+    ...base,
+    cellRenderer: BUILTIN_RENDERERS[col.key],
+    ...(field && {
+      sortable: true,
+      comparator: KEEP_PAGE_ORDER,
+      sortingOrder: ["desc", "asc"],
+      sort: active ? (sort.startsWith("-") ? "desc" : "asc") : undefined,
+    }),
+  };
+}
+
+// Sorting on the cards, where there are no column headers.
+
+const CARD_SORTS = Object.values(SORT_COLUMNS).flatMap(
+  ({ field, desc, asc }) => [
+    { value: `-${field}`, label: desc },
+    { value: field, label: asc },
+  ],
+);
+
+function LogCards({ rows, sort, onSort, onOpen, cardsRef }) {
+  const known = CARD_SORTS.some((o) => o.value === sort);
+  return (
+    <Box
+      ref={cardsRef}
+      sx={{ display: "flex", flexDirection: "column", gap: 1, pb: 1 }}
+    >
+      <TextField
+        select
+        size="small"
+        label="Sort by"
+        value={known ? sort : DEFAULT_SORT}
+        onChange={(event) => onSort(event.target.value)}
+        sx={{
+          "& .MuiInputBase-root": { height: 44, borderRadius: "6px" },
+          "& .MuiInputBase-root .MuiSelect-select": {
+            minHeight: 44,
+            boxSizing: "border-box",
+            display: "flex",
+            alignItems: "center",
+          },
+        }}
+      >
+        {CARD_SORTS.map((o) => (
+          <MenuItem key={o.value} value={o.value}>
+            {o.label}
+          </MenuItem>
+        ))}
+      </TextField>
+      <StackedRowCards
+        aria-label="Requests"
+        rows={rows}
+        getId={(row) => row.id}
+        onOpen={(row) => onOpen(row.id)}
+        renderTitle={(row) =>
+          row.path || row.model || deniedToolOf(row) || EMPTY
+        }
+        renderMeta={(row) => [
+          <EventTime key="time" value={row.started_at} />,
+          [row.path && row.model ? row.model : null, formatMs(row.latency_ms)]
+            .filter(Boolean)
+            .join(" · "),
+          BUILTIN_RENDERERS.cost({ data: row }),
+        ]}
+        renderStatus={(row) => <StatusCell data={row} />}
+      />
+    </Box>
+  );
+}
+
+LogCards.propTypes = {
+  rows: PropTypes.array.isRequired,
+  sort: PropTypes.string.isRequired,
+  onSort: PropTypes.func.isRequired,
+  onOpen: PropTypes.func.isRequired,
+
+  cardsRef: PropTypes.object,
+};
+
+function hasFilters(filters) {
+  return Object.entries(filters).some(
+    ([key, value]) =>
+      !NOT_FILTERS.has(key) &&
+      value !== "" &&
+      value != null &&
+      (key !== "search" ||
+        String(value).trim().length >= MIN_LOG_SEARCH_LENGTH),
+  );
+}
+
+// Keep explicit run metadata once learned, even when another page or filter
+// omits it. The Runs pages group the same log API's requests; their first
+// observed request time is not authoritative run metadata.
+function useObservedRunMetadata(rows) {
+  const known = useRef(new Map());
+  const next = useMemo(() => {
+    let metadata = known.current;
+    for (const row of rows ?? []) {
+      if (row.agent_run_id == null || row.agent_run_id === "") continue;
+      const runId = String(row.agent_run_id);
+      const previous = metadata.get(runId);
+      const observedName =
+        typeof row.agent_run_name === "string" ? row.agent_run_name.trim() : "";
+      const name =
+        previous?.name || (observedName !== runId.trim() ? observedName : "");
+      const startedAt =
+        previous?.startedAt || eventTimeIso(row.agent_run_started_at);
+      if (
+        (!name && !startedAt) ||
+        (name === previous?.name && startedAt === previous?.startedAt)
+      ) {
+        continue;
+      }
+      if (metadata === known.current) metadata = new Map(metadata);
+      metadata.set(runId, { name, startedAt });
+    }
+    return metadata;
+  }, [rows]);
+  useEffect(() => {
+    known.current = next;
+  }, [next]);
+  return next;
+}
 
 const RequestTable = ({
   filters,
   setFilter,
   setFilters,
   onSelectLog,
+  onClearFilters,
+  onRetryRefresh,
   columns = BUILTIN_COLUMNS,
+  runMetadataById,
+  refetchInterval,
+  onGridReady,
+  cardsRef,
+  onResults,
 }) => {
-  // Pagination state derived from filters (URL params)
   const page = parseInt(filters.page, 10) || 1;
   const pageSize = parseInt(filters.pageSize, 10) || 25;
-  const sort = filters.sort || "-started_at";
+  const sort = filters.sort || DEFAULT_SORT;
 
-  const { data, isLoading, error, refetch } = useRequestLogs({
-    filters,
-    page,
-    pageSize,
-  });
+  const { data, isLoading, isFetching, isPlaceholderData, error, refetch } =
+    useRequestLogs({
+      filters,
+      page,
+      pageSize,
+      refetchInterval,
+    });
 
-  const results = data?.result?.results ?? data?.results ?? [];
+  const results = data?.result?.results ?? data?.results;
   const totalCount = data?.result?.count ?? data?.count ?? 0;
+  const observedRunMetadata = useObservedRunMetadata(results);
 
-  // --- Sort handler ---------------------------------------------------------
-  const handleSort = useCallback(
-    (columnId) => {
-      const fieldMap = {
-        startedAt: "started_at",
-        statusCode: "status_code",
-        latencyMs: "latency_ms",
-        cost: "cost",
-        totalTokens: "total_tokens",
-      };
-      const apiField = fieldMap[columnId] || columnId;
-      const currentField = sort.replace(/^-/, "");
-      const isDesc = sort.startsWith("-");
+  // KEEP_PAGE_ORDER means these rows are also the visible grid order. Bind
+  // them to their query: keepPreviousData must never enable traversal of a
+  // new filter/sort/page using the old page's rows.
+  const resultsKey = JSON.stringify(filters);
+  const resultsReady = Boolean(
+    Array.isArray(results) &&
+      !isLoading &&
+      !isFetching &&
+      !isPlaceholderData &&
+      !error,
+  );
+  // failed: the list could not be read at all (the error tile shows).
+  const resultsFailed = Boolean(error && !results);
+  useEffect(() => {
+    onResults?.(results, {
+      queryKey: resultsKey,
+      ready: resultsReady,
+      failed: resultsFailed,
+    });
+  }, [onResults, results, resultsKey, resultsReady, resultsFailed]);
 
-      const newSort =
-        currentField === apiField
-          ? isDesc
-            ? apiField
-            : `-${apiField}`
-          : `-${apiField}`;
+  const navigate = useNavigate();
+  const phone = usePhoneWidth();
+  const cards = useCardLayout();
 
-      setFilters({ ...filters, sort: newSort, page: "1" });
-    },
-    [sort, filters, setFilters],
+  const columnDefs = useMemo(
+    () =>
+      columns.map((col) =>
+        toColDef(col, sort, {
+          pinTime: !phone,
+          runMetadataById,
+          observedRunMetadata,
+        }),
+      ),
+    [columns, sort, phone, runMetadataById, observedRunMetadata],
   );
 
-  // --- Pagination handlers --------------------------------------------------
-  const handlePageChange = useCallback(
-    (_event, newPage) => {
-      setFilter("page", String(newPage + 1)); // MUI is 0-indexed
-    },
-    [setFilter],
-  );
-
-  const handleRowsPerPageChange = useCallback(
+  // The grid tells us which column the user sorted; the server does the rest.
+  const handleSortChanged = useCallback(
     (event) => {
-      setFilters({
-        ...filters,
-        pageSize: String(event.target.value),
-        page: "1",
-      });
+      const state = event.api.getColumnState().find((c) => c.sort);
+      const key = state && columns.find((c) => c.id === state.colId)?.key;
+      const field = key && SORT_FIELDS[key];
+      const next = field
+        ? `${state.sort === "desc" ? "-" : ""}${field}`
+        : DEFAULT_SORT;
+      if (next === sort) return;
+      setFilters({ ...filters, sort: next, page: "1" });
     },
-    [filters, setFilters],
+    [columns, filters, setFilters, sort],
   );
 
-  // --- Current sort state for header indicators -----------------------------
-  const sortField = sort.replace(/^-/, "");
-  const sortDir = sort.startsWith("-") ? "desc" : "asc";
-
-  const fieldMap = useMemo(
-    () => ({
-      startedAt: "started_at",
-      statusCode: "status_code",
-      latencyMs: "latency_ms",
-      cost: "cost",
-      totalTokens: "total_tokens",
-    }),
-    [],
+  const handleRowClicked = useCallback(
+    (event) => {
+      // A link inside the row (a run id) opens its own page.
+      if (event.event?.target?.closest?.("a, button")) return;
+      onSelectLog(event.data.id);
+    },
+    [onSelectLog],
   );
 
-  // =========================================================================
-  // Render
-  // =========================================================================
+  if (error && !results) {
+    return (
+      <GatewayEmptyState
+        icon="alertCircle"
+        title="Request logs could not be loaded"
+        description={
+          error.message || "The gateway did not respond. Try again in a moment."
+        }
+        actionLabel="Try again"
+        onAction={() => refetch()}
+      />
+    );
+  }
+
+  const filtered = hasFilters(filters);
 
   return (
-    <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
-      {/* Error state */}
-      {error && (
+    <Box
+      sx={{
+        // The grid fills the page and scrolls inside itself. The cards are
+        // as long as they are: squeezed to the room left on the screen, they
+        // would run out of this box and under the frame's floating-button
+        // room (GatewayPageFrame), which then takes the last cards' taps.
+        flex: cards ? "1 0 auto" : 1,
+        minHeight: 0,
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      {(isFetching || isPlaceholderData) && (
+        <Typography
+          role="status"
+          typography="s2"
+          color="text.secondary"
+          sx={{ py: 1 }}
+        >
+          Updating requests…
+          {isPlaceholderData
+            ? " Showing previous results until the new query completes."
+            : ""}
+        </Typography>
+      )}
+      {error && results && (
         <Alert
-          severity="error"
+          severity="warning"
           action={
-            <Button color="inherit" size="small" onClick={() => refetch()}>
-              Retry
+            <Button
+              color="inherit"
+              disabled={isFetching}
+              onClick={() => (onRetryRefresh ?? refetch)()}
+            >
+              Try again
             </Button>
           }
         >
-          Failed to load request logs: {error.message || "Unknown error"}
+          Request logs could not be refreshed. Showing stale data from the last
+          successful load.
         </Alert>
       )}
+      {cards && isLoading ? (
+        <StackedCardsSkeleton />
+      ) : cards && !isLoading && results && results.length > 0 ? (
+        <LogCards
+          cardsRef={cardsRef}
+          rows={results}
+          sort={sort}
+          onSort={(next) => setFilters({ ...filters, sort: next, page: "1" })}
+          onOpen={onSelectLog}
+        />
+      ) : (
+        <GatewayGrid
+          rowData={isLoading ? undefined : results || []}
+          loading={isLoading}
+          columnDefs={columnDefs}
+          getRowId={(params) => String(params.data.id)}
+          onRowClicked={handleRowClicked}
+          onGridReady={onGridReady}
+          onSortChanged={handleSortChanged}
+          getMainMenuItems={withoutColumnChooser}
+          rowHeight={32}
+          headerHeight={36}
+          suppressMovableColumns
+          scrollCue
+          rowStyle={{ cursor: "pointer" }}
+          emptyState={
+            filtered
+              ? {
+                  icon: "search",
 
-      <TableContainer sx={{ maxHeight: "calc(100vh - 360px)" }}>
-        <Table stickyHeader size="small">
-          {/* ---- Header ---- */}
-          <TableHead>
-            <TableRow>
-              {columns.map((col) => (
-                <TableCell
-                  key={col.id}
-                  sx={{
-                    width: col.width,
-                    // An overflowing auto-layout table shrinks columns below `width`.
-                    ...(col.kind === "metadata" && { minWidth: col.width }),
-                    fontWeight: 600,
-                  }}
-                  data-column={col.id}
-                >
-                  {col.kind === "metadata" ? (
-                    <ClippedColumnLabel
-                      label={col.label}
-                      placement="top"
-                      variant="inherit"
-                      sx={{ maxWidth: CUSTOM_COLUMN_TEXT_WIDTH }}
-                    />
-                  ) : col.sortable ? (
-                    <TableSortLabel
-                      active={sortField === (fieldMap[col.key] || col.key)}
-                      direction={
-                        sortField === (fieldMap[col.key] || col.key)
-                          ? sortDir
-                          : "desc"
-                      }
-                      onClick={() => handleSort(col.key)}
-                    >
-                      {col.label}
-                    </TableSortLabel>
-                  ) : (
-                    col.label
-                  )}
-                </TableCell>
-              ))}
-            </TableRow>
-          </TableHead>
+                  title: "No matching requests",
+                  description:
+                    "No request matches these filters. Clear them, or widen the time range.",
+                  actionLabel: "Clear filters",
+                  onAction: onClearFilters,
 
-          <TableBody>
-            {/* ---- Loading skeleton ---- */}
-            {isLoading &&
-              Array.from({ length: 10 }).map((_, idx) => (
-                <TableRow key={`skeleton-${idx}`}>
-                  {columns.map((col) => (
-                    <TableCell key={col.id}>
-                      {col.key === "statusCode" ? (
-                        <Skeleton
-                          variant="rectangular"
-                          width={40}
-                          height={20}
-                          sx={{ borderRadius: 1 }}
-                        />
-                      ) : (
-                        <Skeleton variant="text" width="80%" />
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))}
+                  sx: {
+                    "& .MuiButton-root": { minHeight: { xs: 44, sm: 32 } },
+                  },
+                }
+              : {
+                  icon: "logs",
+                  title: "No requests yet",
+                  description:
+                    "Every request sent through the gateway shows up here within a few seconds.",
 
-            {/* ---- Data rows ---- */}
-            {!isLoading &&
-              results.length > 0 &&
-              results.map((log) => (
-                <RequestRow
-                  key={log.id}
-                  log={log}
-                  columns={columns}
-                  onClick={onSelectLog}
-                />
-              ))}
-
-            {/* ---- Empty state ---- */}
-            {!isLoading && !error && results.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={columns.length}>
-                  <EmptyState
-                    icon="solar:magnifier-close-linear"
-                    title="No requests found"
-                    description="Try adjusting your filters or check that your gateway is forwarding logs."
-                    sx={{ pt: 6, pb: 6 }}
-                  />
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </TableContainer>
-
-      {/* ---- Pagination ---- */}
-      <TablePaginationCustom
-        count={totalCount}
-        page={page - 1}
-        rowsPerPage={pageSize}
-        rowsPerPageOptions={PAGE_SIZE_OPTIONS}
-        onPageChange={handlePageChange}
-        onRowsPerPageChange={handleRowsPerPageChange}
-      />
-    </Section>
+                  // The overview holds the endpoint snippet and the setup
+                  // steps that send the first request (D2: one action).
+                  actionLabel: "Send a first request",
+                  onAction: () => navigate(paths.dashboard.gateway.overview),
+                }
+          }
+        />
+      )}
+      {results && results.length > 0 && (
+        <TablePaginationCustom
+          count={totalCount}
+          page={Math.max(0, page - 1)}
+          rowsPerPage={pageSize}
+          rowsPerPageOptions={PAGE_SIZE_OPTIONS}
+          onPageChange={(_event, next) => setFilter("page", String(next + 1))}
+          onRowsPerPageChange={(event) =>
+            setFilters({
+              ...filters,
+              pageSize: String(event.target.value),
+              page: "1",
+            })
+          }
+          sx={{ flexShrink: 0, borderTop: 0 }}
+        />
+      )}
+    </Box>
   );
 };
 
@@ -528,7 +839,18 @@ RequestTable.propTypes = {
   setFilter: PropTypes.func.isRequired,
   setFilters: PropTypes.func.isRequired,
   onSelectLog: PropTypes.func.isRequired,
+  onClearFilters: PropTypes.func,
+  onRetryRefresh: PropTypes.func,
   columns: PropTypes.arrayOf(PropTypes.object),
+  // Optional run records keyed by string id, independent of request results.
+  // The request logs API currently supplies only the run id.
+  runMetadataById: PropTypes.instanceOf(Map),
+  refetchInterval: PropTypes.oneOfType([PropTypes.number, PropTypes.bool]),
+  onGridReady: PropTypes.func,
+  cardsRef: PropTypes.object,
+  // Called with the rows the table lists, each time they change.
+  onResults: PropTypes.func,
 };
 
+export { SORT_FIELDS };
 export default RequestTable;

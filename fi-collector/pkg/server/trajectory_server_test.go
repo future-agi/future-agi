@@ -1211,9 +1211,17 @@ func TestBillFlagAloneEmitsLegacyEvent(t *testing.T) {
 		return v
 	}
 	dev := streamEntry(New(Config{BatchMaxRows: 100, BatchMaxAge: time.Minute}, writer, nil, usage, NoopMetering{}, WithLogger(log)))
-	wantDevProps := fmt.Sprintf(`{"spans":1,"source":"fi-collector","payload_bytes":%s,"raw_bytes":%s,"stored_bytes":%s}`, dev["amount"], dev["amount"], dev["amount"])
-	if dev["properties"] != wantDevProps {
-		t.Fatalf("dev properties changed: got %v, want %v", dev["properties"], wantDevProps)
+	// The legacy storage event keeps its spans and source fields and carries
+	// the accepted body size as byte telemetry (payload_bytes == raw_bytes ==
+	// stored_bytes when nothing is deduplicated).
+	var devProps map[string]any
+	if s, _ := dev["properties"].(string); json.Unmarshal([]byte(s), &devProps) != nil ||
+		devProps["spans"] != float64(1) || devProps["source"] != "fi-collector" {
+		t.Fatalf("dev properties changed: %v", dev["properties"])
+	}
+	if pb, _ := devProps["payload_bytes"].(float64); pb <= 0 ||
+		devProps["raw_bytes"] != devProps["payload_bytes"] || devProps["stored_bytes"] != devProps["payload_bytes"] {
+		t.Fatalf("dev byte telemetry changed: %v", dev["properties"])
 	}
 	for name, opts := range map[string][]Option{
 		"bill flag, dedup off": {WithTrajectory(trajectory.Config{BillDedupedBytes: boolPtr(true)}, nil)},

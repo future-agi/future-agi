@@ -499,13 +499,11 @@ const EvalsListView = () => {
     !chartsLoading &&
     (chartsTransportError || (Boolean(chartsRead) && !chartsRenderable));
 
-  // Selected rows
-  const selectedItems = useMemo(() => {
-    return Object.keys(rowSelection)
-      .filter((key) => rowSelection[key])
-      .map((key) => items[parseInt(key, 10)])
-      .filter(Boolean);
-  }, [rowSelection, items]);
+  // Selected rows (DataTable keys selection by record id, never page index)
+  const selectedItems = useMemo(
+    () => items.filter((item) => Boolean(rowSelection[item.id])),
+    [rowSelection, items],
+  );
 
   // Column definitions — TanStack format
   const columns = useMemo(
