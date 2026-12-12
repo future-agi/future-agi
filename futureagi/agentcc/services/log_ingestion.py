@@ -1,7 +1,7 @@
 import json
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import structlog
@@ -154,7 +154,7 @@ def _send_email_alerts(org, logs):
     from agentcc.models import AgentccEmailAlert
     from agentcc.services.email_sender import send_alert_email_activity
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     )
@@ -425,7 +425,60 @@ def _database_error_fields(exc: Exception) -> dict[str, str | None]:
     }
 
 
+def _gateway_log_storage_mode(org) -> str:
+    """Resolve the organization's gateway_log_storage_mode.
+
+    - Defaults to ``"raw_050"`` (store / standard retention) for every fresh or
+      upgraded organization without an explicit retention policy row, and when
+      the retention policy model is not installed (e.g. OSS builds), so Logs,
+      Analytics, and Overview populate immediately on the first LLM call.
+    - Returns ``"off"`` when the organization explicitly opted into Zero Data
+      Retention (``"off"`` / ``"zdr"``) OR when the policy lookup fails
+      unexpectedly (fail-closed so a DB fault never silently stores ZDR
+      payloads).
+    - Returns the configured storage mode (e.g. ``"raw_050"``, ``"observe_100"``)
+      when explicitly configured.
+    """
+    try:
+        from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+    except ImportError:
+        return "raw_050"
+    try:
+        policy = (
+            OrganizationRetentionPolicy.objects.filter(
+                organization=org,
+                data_type="gateway_logs",
+                deleted=False,
+            )
+            .only("gateway_log_storage_mode")
+            .first()
+        )
+        if policy is None:
+            return "raw_050"
+        raw_mode = getattr(policy, "gateway_log_storage_mode", "") or ""
+        mode = str(raw_mode).strip().lower()
+        if mode in ("off", "zdr"):
+            return "off"
+        return mode or "raw_050"
+    except Exception:
+        logger.warning(
+            "gateway_log_storage_mode_lookup_failed_failing_closed",
+            org_id=str(getattr(org, "id", "")),
+            exc_info=True,
+        )
+        return "off"
+
+
 def _ingest_org_logs(org, logs):
+    storage_mode = _gateway_log_storage_mode(org)
+    if storage_mode == "off":
+        logger.info(
+            "gateway_request_logs_skipped_zdr_off",
+            org_id=str(getattr(org, "id", "")),
+            log_count=len(logs),
+        )
+        return 0
+
     objects = []
     entries = []
     for entry in logs:
@@ -494,7 +547,9 @@ def _ingest_org_logs(org, logs):
                 id__in=[obj.id for obj in objects]
             ).values_list("id", flat=True)
         )
-        entries = [e for o, e in zip(objects, entries) if o.id in saved_ids]
+        entries = [
+            e for o, e in zip(objects, entries, strict=True) if o.id in saved_ids
+        ]
         objects = [o for o in objects if o.id in saved_ids]
 
     try:
@@ -562,7 +617,7 @@ def _ingest_org_logs(org, logs):
         and (entry.get("api_key_id") or entry.get("auth_key_id"))
     }
     if api_key_ids:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         AgentccAPIKey.no_workspace_objects.filter(
             gateway_key_id__in=api_key_ids,
         ).update(last_used_at=now)

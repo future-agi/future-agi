@@ -5891,11 +5891,11 @@ export const AgentccGatewaysUpdateConfigResponse = zod.object({
  * Stateless proxy to the Go gateway (configured via env vars).
 No DB model — returns a virtual singleton gateway with live health.
  */
-export const AgentccGatewaysUpdateGuardrailParams = zod.object({
+export const AgentccGatewaysUpdateGuardrailCreateParams = zod.object({
   id: zod.string(),
 });
 
-export const AgentccGatewaysUpdateGuardrailBody = zod.object({
+export const AgentccGatewaysUpdateGuardrailCreateBody = zod.object({
   name: zod.string().min(1),
   config: zod.record(
     zod.string(),
@@ -5903,7 +5903,34 @@ export const AgentccGatewaysUpdateGuardrailBody = zod.object({
   ),
 });
 
-export const AgentccGatewaysUpdateGuardrailResponse = zod.object({
+export const AgentccGatewaysUpdateGuardrailCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.boolean().optional(),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+    gateway_warning: zod.string().optional(),
+    action: zod.string().optional(),
+    provider: zod.string().optional(),
+    guardrail: zod.string().optional(),
+    budget: zod.string().optional(),
+    server: zod.string().optional(),
+    enabled: zod.boolean().optional(),
+  }),
+});
+
+/**
+ * Remove an org-wide guardrail rule from all stored shapes and push.
+ */
+export const AgentccGatewaysUpdateGuardrailDeleteParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccGatewaysUpdateGuardrailDeleteBody = zod.object({
+  name: zod.string().min(1),
+});
+
+export const AgentccGatewaysUpdateGuardrailDeleteResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     status: zod.boolean().optional(),

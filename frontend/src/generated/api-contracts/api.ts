@@ -15034,37 +15034,37 @@ export const agentccGatewaysUpdateConfig = async (
   );
 };
 
-export type agentccGatewaysUpdateGuardrailResponse200 = {
+export type agentccGatewaysUpdateGuardrailCreateResponse200 = {
   data: GatewayMutationResponseApi;
   status: 200;
 };
 
-export type agentccGatewaysUpdateGuardrailResponse400 = {
+export type agentccGatewaysUpdateGuardrailCreateResponse400 = {
   data: AgentccErrorResponseApi;
   status: 400;
 };
 
-export type agentccGatewaysUpdateGuardrailResponseDefault = {
+export type agentccGatewaysUpdateGuardrailCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<HTTPStatusCodes, 200 | 400>;
 };
 
-export type agentccGatewaysUpdateGuardrailResponseSuccess =
-  agentccGatewaysUpdateGuardrailResponse200 & {
+export type agentccGatewaysUpdateGuardrailCreateResponseSuccess =
+  agentccGatewaysUpdateGuardrailCreateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type agentccGatewaysUpdateGuardrailResponseError = (
-  | agentccGatewaysUpdateGuardrailResponse400
-  | agentccGatewaysUpdateGuardrailResponseDefault
+export type agentccGatewaysUpdateGuardrailCreateResponseError = (
+  | agentccGatewaysUpdateGuardrailCreateResponse400
+  | agentccGatewaysUpdateGuardrailCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
 
-export type agentccGatewaysUpdateGuardrailResponse =
-  | agentccGatewaysUpdateGuardrailResponseSuccess
-  | agentccGatewaysUpdateGuardrailResponseError;
+export type agentccGatewaysUpdateGuardrailCreateResponse =
+  | agentccGatewaysUpdateGuardrailCreateResponseSuccess
+  | agentccGatewaysUpdateGuardrailCreateResponseError;
 
-export const getAgentccGatewaysUpdateGuardrailUrl = (id: string) => {
+export const getAgentccGatewaysUpdateGuardrailCreateUrl = (id: string) => {
   return `/agentcc/gateways/${id}/update-guardrail/`;
 };
 
@@ -15072,18 +15072,77 @@ export const getAgentccGatewaysUpdateGuardrailUrl = (id: string) => {
  * Stateless proxy to the Go gateway (configured via env vars).
 No DB model — returns a virtual singleton gateway with live health.
  */
-export const agentccGatewaysUpdateGuardrail = async (
+export const agentccGatewaysUpdateGuardrailCreate = async (
   id: string,
   gatewayNamedConfigRequestApi: GatewayNamedConfigRequestApi,
   options?: RequestInit,
-): Promise<agentccGatewaysUpdateGuardrailResponse> => {
-  return apiMutator<agentccGatewaysUpdateGuardrailResponse>(
-    getAgentccGatewaysUpdateGuardrailUrl(id),
+): Promise<agentccGatewaysUpdateGuardrailCreateResponse> => {
+  return apiMutator<agentccGatewaysUpdateGuardrailCreateResponse>(
+    getAgentccGatewaysUpdateGuardrailCreateUrl(id),
     {
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(gatewayNamedConfigRequestApi),
+    },
+  );
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse200 = {
+  data: GatewayMutationResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponseSuccess =
+  agentccGatewaysUpdateGuardrailDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysUpdateGuardrailDeleteResponseError = (
+  | agentccGatewaysUpdateGuardrailDeleteResponse400
+  | agentccGatewaysUpdateGuardrailDeleteResponse404
+  | agentccGatewaysUpdateGuardrailDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysUpdateGuardrailDeleteResponse =
+  | agentccGatewaysUpdateGuardrailDeleteResponseSuccess
+  | agentccGatewaysUpdateGuardrailDeleteResponseError;
+
+export const getAgentccGatewaysUpdateGuardrailDeleteUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/update-guardrail/`;
+};
+
+/**
+ * Remove an org-wide guardrail rule from all stored shapes and push.
+ */
+export const agentccGatewaysUpdateGuardrailDelete = async (
+  id: string,
+  gatewayNameRequestApi: GatewayNameRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysUpdateGuardrailDeleteResponse> => {
+  return apiMutator<agentccGatewaysUpdateGuardrailDeleteResponse>(
+    getAgentccGatewaysUpdateGuardrailDeleteUrl(id),
+    {
+      ...options,
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayNameRequestApi),
     },
   );
 };

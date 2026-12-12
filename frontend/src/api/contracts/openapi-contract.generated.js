@@ -6259,7 +6259,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     "/agentcc/gateways/{id}/update-guardrail/": {
       post: {
-        operationId: "agentcc_gateways_update_guardrail",
+        operationId: "agentcc_gateways_update-guardrail_create",
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
@@ -6271,6 +6271,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/GatewayMutationResponse",
           },
           400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      delete: {
+        operationId: "agentcc_gateways_update-guardrail_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayNameRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMutationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          404: {
             $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
