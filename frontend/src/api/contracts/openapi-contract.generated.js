@@ -66321,9 +66321,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             blocked: {
               type: "boolean",
             },
-            remaining_attempts: {
-              type: "integer",
-            },
             block_time: {
               type: "integer",
             },
@@ -121254,9 +121251,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             blocked: {
               type: "boolean",
             },
-            remaining_attempts: {
-              type: "integer",
-            },
             block_time: {
               type: "integer",
             },
@@ -124689,6 +124683,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -124805,23 +124813,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {
@@ -125456,6 +125450,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        slack_webhook_url: {
+          title: "Slack webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
+        webhook_url: {
+          title: "Webhook url",
+          type: "string",
+          format: "uri",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -125572,23 +125580,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
-        slack_webhook_url: {
-          title: "Slack webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
-          "x-nullable": true,
-        },
         slack_notes: {
           title: "Slack notes",
           type: "string",
-          "x-nullable": true,
-        },
-        webhook_url: {
-          title: "Webhook url",
-          type: "string",
-          format: "uri",
-          maxLength: 200,
           "x-nullable": true,
         },
         is_mute: {

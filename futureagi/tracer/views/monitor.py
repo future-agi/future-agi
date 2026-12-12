@@ -420,6 +420,33 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     )
                 )
                 data = self._scope_safe_update_data(request, instance, partial=partial)
+                allow_resubscribe = bool(data.pop("allow_resubscribe", False))
+                if (
+                    "notification_emails" in data
+                    and isinstance(data["notification_emails"], list)
+                    and not allow_resubscribe
+                ):
+                    current_lower = {
+                        e.strip().lower()
+                        for e in (instance.notification_emails or [])
+                        if isinstance(e, str)
+                    }
+                    unsubscribed_lower = {
+                        entry.get("email", "").strip().lower()
+                        for entry in (instance.logs or [])
+                        if isinstance(entry, dict)
+                        and entry.get("type") == "UNSUBSCRIBE"
+                        and isinstance(entry.get("email"), str)
+                    } - current_lower
+                    if unsubscribed_lower:
+                        data["notification_emails"] = [
+                            e
+                            for e in data["notification_emails"]
+                            if not (
+                                isinstance(e, str)
+                                and e.strip().lower() in unsubscribed_lower
+                            )
+                        ]
 
                 serializer = self.get_serializer(instance, data=data, partial=partial)
                 if not serializer.is_valid():
