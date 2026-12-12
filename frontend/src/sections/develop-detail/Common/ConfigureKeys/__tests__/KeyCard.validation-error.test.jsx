@@ -101,7 +101,7 @@ describe("KeyCard provider validation error surfacing", () => {
       onKeySaved,
     });
 
-    const input = screen.getByRole("textbox");
+    const input = screen.getByLabelText("API Key");
     fireEvent.focus(input);
     fireEvent.change(input, {
       target: { value: "invalid-openai-key-sample" },

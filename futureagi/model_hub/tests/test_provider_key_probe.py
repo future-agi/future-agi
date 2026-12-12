@@ -76,8 +76,7 @@ def test_validate_provider_api_key_rejects_401_403_google_400_and_network_error(
         side_effect=requests.exceptions.Timeout("timed out"),
     ):
         assert (
-            validate_provider_api_key("anthropic", "sk-ant-timeout")
-            == "not_verified"
+            validate_provider_api_key("anthropic", "sk-ant-timeout") == "not_verified"
         )
 
 

@@ -288,7 +288,7 @@ def test_get_run_status_returns_stored_per_index_provider_401_error(
 def test_api_key_create_saves_unreachable_provider_as_not_verified(
     monkeypatch, api_client, user, organization, workspace
 ):
-    """OME-1798: saving a key when the upstream provider probe times out returns
+    """saving a key when the upstream provider probe times out returns
     200 with verification_status='not_verified' instead of rejecting with 400."""
     monkeypatch.setenv("VALIDATE_PROVIDER_KEYS_ON_SAVE", "true")
     api_client.force_authenticate(user=user)
