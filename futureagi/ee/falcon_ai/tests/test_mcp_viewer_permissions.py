@@ -417,3 +417,50 @@ def test_viewer_role_in_either_workspace_blocks_write_tool(
         read_result = _run_wrapper(read_wrapper, ctx, use_async=use_async)
         assert not read_result.is_error
         assert read_result.content == "ok:list_issues"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+def test_a_name_listed_twice_is_read_only_only_when_every_listing_is(
+    user, workspace, mcp_server, use_async
+):
+    org = user.organization
+    connector = _connector(org, workspace, creator=user)
+    read_listing = {
+        "name": "list_issues",
+        "description": "List open issues",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
+    }
+    write_listing = {**read_listing, "annotations": {"readOnlyHint": False}}
+    # The read-only listing comes first, so the first match alone would pass.
+    MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+        discovered_tools=[read_listing, write_listing]
+    )
+    connector.refresh_from_db()
+    viewer = _workspace_user(
+        org,
+        [(workspace, OrganizationRoles.WORKSPACE_VIEWER, Level.WORKSPACE_VIEWER)],
+    )
+    member = _workspace_user(
+        org,
+        [(workspace, OrganizationRoles.WORKSPACE_MEMBER, Level.WORKSPACE_MEMBER)],
+    )
+    viewer_ctx = ToolContext(user=viewer, organization=org, workspace=workspace)
+    member_ctx = ToolContext(user=member, organization=org, workspace=workspace)
+
+    with restored_workspace_context(workspace=workspace, organization=org, user=viewer):
+        assert load_mcp_tools(org, workspace, user=viewer) == []
+        wrapper = MCPToolWrapper(connector, read_listing)
+        result = _run_wrapper(wrapper, viewer_ctx, use_async=use_async)
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert mcp_server.calls == []
+
+    with restored_workspace_context(workspace=workspace, organization=org, user=member):
+        member_names = [t.name for t in load_mcp_tools(org, workspace, user=member)]
+        assert "mcp_repo_list_issues" in member_names
+        wrapper = MCPToolWrapper(connector, read_listing)
+        result = _run_wrapper(wrapper, member_ctx, use_async=use_async)
+        assert not result.is_error
+        assert result.content == "ok:list_issues"

@@ -95,13 +95,6 @@ def _enabled_tool_schemas(connector):
             yield schema
 
 
-def _find_enabled_tool_schema(connector, tool_name: str) -> dict | None:
-    for schema in _enabled_tool_schemas(connector):
-        if isinstance(schema, dict) and schema.get("name") == tool_name:
-            return schema
-    return None
-
-
 def _is_read_only_tool(tool_schema: object) -> bool:
     """Return True only when MCP annotations explicitly declare readOnlyHint=True."""
     if not isinstance(tool_schema, dict):
@@ -113,6 +106,20 @@ def _is_read_only_tool(tool_schema: object) -> bool:
         annotations.get("readOnlyHint") is True
         and annotations.get("destructiveHint") is not True
     )
+
+
+def _tool_name_is_read_only(connector, tool_name: str) -> bool:
+    """Whether the connector's enabled tool ``tool_name`` is read-only.
+
+    A server can list one name more than once; the name is read-only only when
+    every enabled schema with it is, and not at all when none is enabled.
+    """
+    schemas = [
+        schema
+        for schema in _enabled_tool_schemas(connector)
+        if schema.get("name") == tool_name
+    ]
+    return bool(schemas) and all(_is_read_only_tool(schema) for schema in schemas)
 
 
 def _caller_connector_permissions(
@@ -196,9 +203,7 @@ class MCPToolWrapper(BaseTool):
             return {"type": "object", "properties": {}}
         return schema
 
-    def _caller_has_access(
-        self, connector, context, *, tool_schema: dict | None = None
-    ) -> bool:
+    def _caller_has_access(self, connector, context) -> bool:
         """Whether the turn's user can still run this tool in the connector's
         workspace and the turn's own workspace."""
         can_access, can_write = _caller_connector_permissions(
@@ -210,12 +215,7 @@ class MCPToolWrapper(BaseTool):
             return False
         if can_write:
             return True
-        live_schema = (
-            tool_schema
-            if tool_schema is not None
-            else _find_enabled_tool_schema(connector, self._remote_tool_name)
-        )
-        return _is_read_only_tool(live_schema)
+        return _tool_name_is_read_only(connector, self._remote_tool_name)
 
     def _check_attempt(self, context: ToolContext) -> None:
         """Recheck connector/workspace/background authorization and the caller's
@@ -404,7 +404,9 @@ def load_mcp_tools(
                     continue
                 read_only_only = not can_write
             for tool_schema in _enabled_tool_schemas(connector):
-                if read_only_only and not _is_read_only_tool(tool_schema):
+                if read_only_only and not _tool_name_is_read_only(
+                    connector, tool_schema.get("name", "")
+                ):
                     continue
                 tool_name = tool_schema.get("name", "")
                 try:
