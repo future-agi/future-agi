@@ -203,7 +203,7 @@ test('managed mock rejects YAML aliases before registration', async () => {
 // Offline-only capability cases; deliberately use base test with no fixtures.
 const backgroundEnvironment = {
   AGENTCC_INTERNAL_API_KEY: 'local-dev-only-shared-secret-replace-me',
-  AGENTCC_ADMIN_TOKEN: 'local-dev-only-admin-token-replace-me',
+  AGENTCC_ADMIN_TOKEN: E2E.gatewayAdminToken,
   AGENTCC_INTERNAL_URL: 'http://agentcc-gateway:8080',
   AGENTCC_GATEWAY_INTERNAL_URL: 'http://agentcc-gateway:8080', MODEL_SERVING_URL: 'http://mock-llm:8080',
   ENV_TYPE: 'local', EE_LICENSE_KEY: '', NO_STARTUP_DB_MUTATIONS: 'true', OTEL_ENABLED: 'false',

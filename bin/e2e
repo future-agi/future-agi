@@ -59,6 +59,33 @@ fi
 export FUTURE_AGI_TELEMETRY_DISABLED=true
 export FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9
 
+# The gateway refuses an admin token that is or contains a value published in
+# this repository, such as the Compose default, so every stack gets its own
+# random token. It is generated once per Compose project and kept outside the
+# checkout, so separate `up` and `test` invocations (CI runs them as separate
+# steps) share it. An exported AGENTCC_ADMIN_TOKEN wins. Compose reads the
+# exported value; Playwright reads it as E2E_GATEWAY_ADMIN_TOKEN.
+compose_project() {
+  local i
+  for ((i = 0; i < ${#COMPOSE[@]} - 1; i++)); do
+    if [[ "${COMPOSE[i]}" == -p ]]; then printf '%s' "${COMPOSE[i + 1]}"; return; fi
+  done
+}
+random_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+if [[ -z "${AGENTCC_ADMIN_TOKEN:-}" ]]; then
+  admin_token_dir="${HOME}/.cache/futureagi-e2e/$(compose_project)"
+  admin_token_file="$admin_token_dir/agentcc-admin-token"
+  mkdir -p "$admin_token_dir"
+  chmod 700 "$admin_token_dir"
+  if [[ ! -s "$admin_token_file" ]]; then
+    (umask 077 && random_hex > "$admin_token_file")
+  fi
+  AGENTCC_ADMIN_TOKEN="$(cat "$admin_token_file")"
+  [[ ${#AGENTCC_ADMIN_TOKEN} -ge 32 ]] || die "Could not create a gateway admin token in $admin_token_file"
+fi
+export AGENTCC_ADMIN_TOKEN
+export E2E_GATEWAY_ADMIN_TOKEN="$AGENTCC_ADMIN_TOKEN"
+
 BUILD_TARGETS="backend|frontend|collector|executor|all|standalone|standalone-app"
 
 backend_port() { grep '^BACKEND_PORT=' "$ENV_FILE" | cut -d= -f2; }
