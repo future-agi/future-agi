@@ -19,6 +19,7 @@ from django.utils import timezone
 from minio.error import S3Error
 
 from simulate.models import HostedHarnessAttempt
+from simulate.services.private_key_redaction import redact_private_keys
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_storage_client
 
@@ -232,7 +233,7 @@ def _redact(text: str, secret_fragments: Iterable[str]) -> str:
     redacted = _normalize_log_text(text)
     for secret in secret_fragments:
         redacted = redacted.replace(secret, "[REDACTED]")
-    redacted = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", redacted)
+    redacted = redact_private_keys(redacted)
     redacted = _URL_CREDENTIALS.sub(r"\1[REDACTED]\2", redacted)
     redacted = _BEARER_TOKEN.sub(r"\1[REDACTED]", redacted)
     redacted = _QUERY_TOKEN.sub(r"\1[REDACTED]", redacted)
