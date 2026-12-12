@@ -392,6 +392,137 @@ def bearer_is_support_session(user, token: str) -> bool:
     return not own_sign_in
 
 
+def workspace_read_only_when(predicate):
+    """Declare that POST on a view is a read-only workspace query when predicate(request) is true."""
+
+    def decorate(view_cls):
+        existing = getattr(view_cls, "_workspace_read_only_predicates", ())
+        view_cls._workspace_read_only_predicates = (*existing, predicate)
+        return view_cls
+
+    return decorate
+
+
+def allows_no_workspace(*methods):
+    """Opt a handler or view method in to running without a workspace selected."""
+    all_methods = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+    if len(methods) == 1 and callable(methods[0]):
+        target = methods[0]
+        existing = getattr(target, "_allows_no_workspace_methods", frozenset())
+        target._allows_no_workspace_methods = existing | all_methods
+        return target
+    normalized = frozenset(m.upper() for m in methods) if methods else all_methods
+
+    def decorate(target):
+        existing = getattr(target, "_allows_no_workspace_methods", frozenset())
+        target._allows_no_workspace_methods = existing | normalized
+        return target
+
+    return decorate
+
+
+def allows_no_organization(*methods):
+    """Opt a handler or view method in to running without an organization selected."""
+    all_methods = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+    if len(methods) == 1 and callable(methods[0]):
+        target = methods[0]
+        existing = getattr(target, "_allows_no_organization_methods", frozenset())
+        target._allows_no_organization_methods = existing | all_methods
+        return target
+    normalized = frozenset(m.upper() for m in methods) if methods else all_methods
+
+    def decorate(target):
+        existing = getattr(target, "_allows_no_organization_methods", frozenset())
+        target._allows_no_organization_methods = existing | normalized
+        return target
+
+    return decorate
+
+
+def _resolve_handler_for_no_workspace(request):
+    from django.urls import Resolver404, resolve
+
+    match = getattr(request, "resolver_match", None)
+    if match is None:
+        path = getattr(request, "path", None)
+        if not path:
+            return None, None
+        try:
+            match = resolve(path)
+        except Resolver404:
+            return None, None
+    func = match.func
+    view_cls = getattr(func, "cls", None) or getattr(func, "view_class", None)
+    actions = getattr(func, "actions", None)
+    method_name = (getattr(request, "method", "") or "").lower()
+    handler = None
+    if view_cls is not None:
+        if isinstance(actions, dict) and method_name in actions:
+            handler = getattr(view_cls, actions[method_name], None)
+        else:
+            handler = getattr(view_cls, method_name, None)
+    return view_cls, handler
+
+
+def _view_allows_no_workspace(request) -> bool:
+    method = (getattr(request, "method", "") or "").upper()
+    view_cls, handler = _resolve_handler_for_no_workspace(request)
+    for target in (handler, view_cls):
+        if target is None:
+            continue
+        allowed = getattr(target, "_allows_no_workspace_methods", None)
+        if allowed and method in allowed:
+            return True
+    return False
+
+
+NO_ACTIVE_ORGANIZATION = "no_active_organization"
+
+
+def _view_allows_no_organization(request) -> bool:
+    method = (getattr(request, "method", "") or "").upper()
+    view_cls, handler = _resolve_handler_for_no_workspace(request)
+    if getattr(view_cls, "allows_no_organization", False):
+        return True
+    for target in (handler, view_cls):
+        if target is None:
+            continue
+        allowed = getattr(target, "_allows_no_organization_methods", None)
+        if allowed and method in allowed:
+            return True
+    return False
+
+
+def _require_an_organization(request):
+    """Refuse a signed-in request that resolved no organization."""
+    if getattr(request, "organization", None) is not None:
+        return
+    if _view_allows_no_organization(request):
+        return
+    raise PermissionDenied(
+        "This account has no active organization membership.",
+        code=NO_ACTIVE_ORGANIZATION,
+    )
+
+
+class ServiceEnvelopeEvalAuthentication(BaseAuthentication):
+    """The gateway service credential is valid only on standalone eval."""
+
+    def authenticate_header(self, request):
+        return "ServiceEnvelope"
+
+    def authenticate(self, request):
+        if "X-FA-Envelope" not in request.headers:
+            return None
+        from accounts.services.eval_envelope import authenticate_eval
+        from tfc.service_envelope import EnvelopeRejected
+
+        try:
+            return authenticate_eval(request)
+        except (EnvelopeRejected, PermissionDenied) as exc:
+            raise AuthenticationFailed("service_envelope_rejected") from exc
+
+
 class APIKeyAuthentication(BaseAuthentication):
     # Only the RL front door's authenticator turns this on: a trainer key is refused
     # everywhere else, so a trainer holding one cannot reach the held-out test split.
@@ -525,13 +656,24 @@ class APIKeyAuthentication(BaseAuthentication):
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
         try:
-            org_api_key = OrgApiKey.objects.select_related(
-                "organization", "workspace", "minted_by"
-            ).get(
-                api_key=api_key,
-                secret_key=secret_key,
-                deleted=False,
+            from accounts.api_key_lookup import find_api_key
+            from accounts.api_key_policy import (
+                is_retired_key,
+                org_key_retirement_enforced,
+                refuse_scoped_key_request,
             )
+
+            org_api_key = find_api_key(
+                OrgApiKey.objects.select_related(
+                    "organization", "workspace", "minted_by"
+                ).filter(deleted=False),
+                api_key,
+                secret_key,
+            )
+            if org_api_key is None:
+                raise OrgApiKey.DoesNotExist()
+            if org_key_retirement_enforced() and is_retired_key(org_api_key):
+                raise AuthenticationFailed("Invalid API key or secret key")
 
             self._reject_if_expired(org_api_key)
 
@@ -543,6 +685,18 @@ class APIKeyAuthentication(BaseAuthentication):
 
             # Validate that the API key is enabled
             if not org_api_key.enabled:
+                if org_api_key.type in ("user", "mcp") and org_api_key.user_id:
+                    from accounts.models.organization_membership import (
+                        OrganizationMembership,
+                    )
+
+                    if not OrganizationMembership.no_workspace_objects.filter(
+                        user_id=org_api_key.user_id,
+                        organization_id=org_api_key.organization_id,
+                        is_active=True,
+                        deleted=False,
+                    ).exists():
+                        raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
                 raise AuthenticationFailed("API key is disabled")
 
             # A system key acts as its organization's earliest linked user and is
@@ -553,6 +707,7 @@ class APIKeyAuthentication(BaseAuthentication):
             user = api_key_user(org_api_key, minter_acts=True)
             if user is None:
                 raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
+            refuse_scoped_key_request(request, org_api_key)
 
             self._set_api_key_context(request, user, org_api_key)
             record_client_seen(
@@ -590,11 +745,21 @@ class APIKeyAuthentication(BaseAuthentication):
         require_active_membership = getattr(request, "org_api_key", None) is not None
         # --- Step 1: Resolve current organization ---
         organization = self._resolve_organization(request, user)
+        from tfc.utils.tenant_scope import align_legacy_organization
+
+        align_legacy_organization(user, organization)
 
         if not organization:
-            if not request.path.startswith(NO_ORGANIZATION_READ_PREFIX) or (
-                _is_workspace_write(request)
-                and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)
+            if (
+                not _view_allows_no_organization(request)
+                and not (request.path == "/" and not _is_workspace_write(request))
+                and (
+                    not request.path.startswith(NO_ORGANIZATION_READ_PREFIX)
+                    or (
+                        _is_workspace_write(request)
+                        and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)
+                    )
+                )
             ):
                 logger.info(
                     "access_denied",
@@ -1151,16 +1316,24 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
             raise AuthenticationFailed("Invalid Basic auth format")
 
         # Look up OrgApiKey using the Langfuse credentials
-        try:
-            org_api_key = OrgApiKey.objects.select_related(
-                "organization", "workspace"
-            ).get(
-                api_key=public_key,
-                secret_key=secret_key,
-                deleted=False,
-            )
-        except OrgApiKey.DoesNotExist as e:
-            raise AuthenticationFailed("Invalid API key or secret key") from e
+        from accounts.api_key_lookup import find_api_key
+        from accounts.api_key_policy import (
+            is_retired_key,
+            org_key_retirement_enforced,
+            refuse_scoped_key_request,
+        )
+
+        org_api_key = find_api_key(
+            OrgApiKey.objects.select_related("organization", "workspace").filter(
+                deleted=False
+            ),
+            public_key,
+            secret_key,
+        )
+        if org_api_key is None:
+            raise AuthenticationFailed("Invalid API key or secret key")
+        if org_key_retirement_enforced() and is_retired_key(org_api_key):
+            raise AuthenticationFailed("Invalid API key or secret key")
 
         self._reject_if_expired(org_api_key)
 
@@ -1168,6 +1341,18 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
             raise AuthenticationFailed("API key has no organization")
 
         if not org_api_key.enabled:
+            if org_api_key.type in ("user", "mcp") and org_api_key.user_id:
+                from accounts.models.organization_membership import (
+                    OrganizationMembership,
+                )
+
+                if not OrganizationMembership.no_workspace_objects.filter(
+                    user_id=org_api_key.user_id,
+                    organization_id=org_api_key.organization_id,
+                    is_active=True,
+                    deleted=False,
+                ).exists():
+                    raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
             raise AuthenticationFailed("API key is disabled")
 
         self._refuse_key_type(request, org_api_key)
@@ -1177,6 +1362,7 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         user = api_key_user(org_api_key)
         if user is None:
             raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
+        refuse_scoped_key_request(request, org_api_key)
 
         self._set_api_key_context(request, user, org_api_key)
         return user, None
@@ -1868,5 +2054,20 @@ def custom_exception_handler(exc, context):
                 else None
             ),
         )
+
+    if response is not None:
+        from tfc.utils.refusals import RefusalError
+
+        if isinstance(exc, RefusalError):
+            response.data = exc.response().data
+            for header, value in exc.headers.items():
+                response[header] = value
+            return response
+
+    if response is not None:
+        from accounts.api_key_policy import APIKeyRetired
+
+        if isinstance(exc, APIKeyRetired):
+            response.data["create_url"] = exc.create_url
 
     return response
