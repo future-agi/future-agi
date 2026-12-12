@@ -131,6 +131,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "requeue_budget_grouping",
         "requeue_failed_grouping",
         "requeue_investigations",
+        "register_harness_release",
         # Clears the stop on demo seeds that stopped after a lasting failure.
         "restart_demo_seeding",
         # Records one organization's demo seed request (the sign-up seed's),
@@ -468,10 +469,13 @@ def _seed_prompt_labels_after_migrate(sender, **kwargs):
     try:
         from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
 
-        summary = reconcile_all()
+        using = kwargs.get("using") or "default"
+        summary = reconcile_all(using=using)
         logger.info("oss_upgrade_data_reconciled", summary=summary)
     except Exception:
         logger.exception("oss_upgrade_data_reconcile_failed")
+        if sender is not None:
+            raise
 
 
 class ModelHubConfig(AppConfig):

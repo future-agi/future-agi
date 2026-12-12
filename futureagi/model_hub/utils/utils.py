@@ -61,9 +61,12 @@ except ImportError:
     )
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
+    VERTEX_SIGN_IN_FAILED,
+    CustomModelCredentialError,
     bedrock_api_keys,
     check_litellm_payload_credentials,
     service_account_info,
+    vertex_sign_in_failed,
 )
 from sockets.targets import relay_delivery
 from tfc.utils.types import ClickhouseDatatypes
@@ -585,6 +588,13 @@ def validate_model_working(model_name, api_key, provider):
         # to keep it out of Sentry (event_level=ERROR) while preserving a
         # breadcrumb. See CORE-BACKEND-119X. Value-free: provider errors can
         # carry the base URL or an upstream body.
+        if vertex_sign_in_failed(e):
+            # A fixed message; Google's token endpoint reply is not shown.
+            logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
+            return Exception(VERTEX_SIGN_IN_FAILED)
+        if isinstance(e, CustomModelCredentialError):
+            # Our own fixed message (e.g. an invalid saved Vertex AI location).
+            return Exception(str(e))
         logger.warning(
             "model validation failed", provider=provider, error_type=type(e).__name__
         )

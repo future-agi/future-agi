@@ -192,6 +192,7 @@ from model_hub.utils.unsaved_eval_definition import (
 )
 from model_hub.utils.workspace_scope import knowledge_base_in_scope
 from model_hub.views.utils.evals import (
+    EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
     run_eval_func,
     run_eval_func_task,
@@ -3755,6 +3756,27 @@ class EvalTemplateCreateV2View(APIView):
             if jev_error is not None:
                 return jev_error
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+                validate_eval_knowledge_base_ids,
+            )
+
+            try:
+                if req.knowledge_bases:
+                    validate_eval_knowledge_base_ids(
+                        req.knowledge_bases,
+                        organization=organization,
+                        workspace=workspace,
+                    )
+                validate_eval_config_knowledge_bases(
+                    config,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
+
             # Build eval_tags — category tags only (not type)
             eval_tags = list(req.tags) if req.tags else []
 
@@ -4623,6 +4645,23 @@ class EvalTemplateUpdateView(APIView):
                 )
                 if jev_error is not None:
                     return jev_error
+
+                if req.knowledge_bases is not None:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_eval_knowledge_base_ids,
+                    )
+
+                    try:
+                        validate_eval_knowledge_base_ids(
+                            req.knowledge_bases,
+                            organization=organization,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
 
                 # Publish draft → make visible in UI
                 if req.publish:
@@ -9117,9 +9156,7 @@ class EvalPlayGroundAPIView(APIView):
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
                 )
-                return self._gm.bad_request(
-                    "Evaluation could not be completed. Please check your provider key and model configuration."
-                )
+                return self._gm.bad_request(EVALUATION_FAILED_REASON)
 
         except Exception as exc:
             logger.exception(
@@ -9532,6 +9569,24 @@ class UpdateEvalTemplateView(APIView):
                         "config"
                     )
                     config = configuration
+
+                if function_eval or "config" in raw_data:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_added_eval_config_knowledge_bases,
+                    )
+
+                    try:
+                        validate_added_eval_config_knowledge_bases(
+                            validated_data.get("config"),
+                            eval_template.config,
+                            organization=org,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
 
                 if "eval_type_id" in raw_data:
                     config["eval_type_id"] = eval_type_id

@@ -10523,6 +10523,20 @@ class EditAndRunUserEvalView(APIView):
                 if jev_error is not None:
                     return jev_error
 
+                # The knowledge base is checked before the template copy and
+                # swap below, so a refusal writes nothing.
+                new_kb_id = request_data.get("kb_id")
+                if new_kb_id and str(new_kb_id) != str(eval_metric.kb_id or ""):
+                    from model_hub.utils.eval_knowledge_base import (
+                        resolve_eval_knowledge_base,
+                    )
+
+                    resolve_eval_knowledge_base(
+                        new_kb_id,
+                        organization=getattr(request, "organization", None),
+                        workspace=getattr(request, "workspace", None),
+                    )
+
                 dry_run = bool(request_data.get("dry_run", False))
                 confirm_overwrite = request_data.get("confirm_overwrite", None)
                 if dry_run or (run and confirm_overwrite is False):

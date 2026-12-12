@@ -215,9 +215,7 @@ def _fallback_model_endpoint_policy() -> Any:
     raw = os.environ.get(DENY_PRIVATE_MODEL_ENDPOINTS_ENV, "")
     if raw.strip().lower() in _TRUTHY:
         return EndpointPolicy.PUBLIC_ONLY
-    if _private_connectors_allowed():
-        return EndpointPolicy.PRIVATE_ALLOWED
-    return EndpointPolicy.PUBLIC_ONLY
+    return EndpointPolicy.PRIVATE_ALLOWED
 
 
 def model_endpoint_policy() -> Any:

@@ -76,6 +76,49 @@ describe("stoppedStep", () => {
     );
     expect(step.label).toBe("Generating scenarios");
   });
+
+  const hold = {
+    agent_check_hold: { agent_version_id: "v2", version_label: "v2" },
+  };
+
+  it("says a build stopped while held never started, and runs no phase", () => {
+    const step = stoppedStep({ stage: "canceled" }, { metadata: hold });
+    expect(step.held).toBe("canceled");
+    const rows = phaseRows(step, { stopped: true, readsAgent: true });
+    expect(rows[0]).toMatchObject({
+      state: "stopped",
+      note: "Stopped before it started, while the agent version was being checked",
+    });
+    expect(rows.slice(1).map((row) => row.note)).toEqual(
+      rows.slice(1).map(() => "Not run"),
+    );
+    const waits = Object.values(tabWaits(step, { stopped: true }));
+    expect(waits.length).toBeGreaterThan(0);
+    waits.forEach((wait) => expect(wait.held).toBe(true));
+  });
+
+  it("says a build whose held check failed never started", () => {
+    const step = stoppedStep({
+      stage: "failed",
+      failure: {
+        stage: "waiting_for_agent_check",
+        code: "credentials_rejected",
+      },
+    });
+    expect(step.held).toBe("failed");
+    expect(phaseRows(step, { stopped: true, readsAgent: true })[0].note).toBe(
+      "Never started: the agent version failed its check",
+    );
+  });
+
+  it("places a cancel after the hold was released as before", () => {
+    const step = stoppedStep(
+      { stage: "canceled" },
+      { outputs: [{ kind: "contract" }], metadata: {} },
+    );
+    expect(step.held).toBeUndefined();
+    expect(step.label).toBe("Generating environment");
+  });
 });
 
 describe("buildStartTime", () => {

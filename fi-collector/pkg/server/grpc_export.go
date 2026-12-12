@@ -171,9 +171,12 @@ func (sl *grpcSlot) moveTo(pool *semaphore.Weighted) bool {
 func (s *Server) grpcTap(ctx context.Context, info *tap.Info) (context.Context, error) {
 	if s.requireCreds && !auth.HasGRPCCredentials(info.Header) {
 		s.tapRefused(ctx)
+		// The interceptor never sees this call: count it with the auth
+		// refusals for /metrics too.
+		s.auth.CountMissingGRPCCredentials()
 		r := &rejection{reason: "no_credentials"}
 		if ok, held := s.countRejection("grpc", codes.Unauthenticated.String(), r); ok {
-			s.logRejection("grpc", codes.Unauthenticated.String(), r, held)
+			s.logRejection("grpc", codes.Unauthenticated.String(), r, held, auth.MissingGRPCCredentialsHint(info.Header)...)
 		}
 		return nil, status.Error(codes.Unauthenticated, "missing X-Api-Key or X-Secret-Key")
 	}

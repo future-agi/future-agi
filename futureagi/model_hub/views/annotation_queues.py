@@ -156,7 +156,6 @@ from model_hub.utils.annotation_queue_helpers import (
     preview_payload_for_source,
     queue_item_source_is_available,
     queue_notes_in_their_own_organization,
-    queue_project_workspace_ids,
     queue_scores_in_their_own_organization,
     resolve_source_content,
     resolve_source_object,
@@ -199,10 +198,6 @@ from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
 
-try:
-    from tracer.models.span_notes import span_notes_readable_in
-except ImportError:
-    from model_hub._compat.ext_symbols import span_notes_readable_in
 from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
@@ -1657,137 +1652,247 @@ def _item_note_rows(item):
     )
 
 
-def _span_note_anchor_scope(item, span, *, project_workspaces=None):
-    """PG ownership required in addition to an authorized CH notes target.
+def _user_exclusively_in_org(user, organization) -> bool:
+    """True when *user* belongs exclusively to *organization* (no membership
+    in any other organization and no differing legacy ``user.organization_id``).
 
-    Callers resolve ``span`` through ``_span_notes_target_for_queue_item`` first.
-    A collector id alone is not authority for its independently owned PG copy.
-    Unpinned legacy items use the resolved source project, never a queue fallback.
-    The project must be one the queue may reach by the shared workspace rule
-    (``queue_project_workspace_ids``: a queue with no workspace reads in its
-    organization's default workspace), and the lookup pins that project's own
-    workspace, none included. Every key goes into one ``filter()`` call: the
-    sibling project keys keep the project join inner when that workspace is
-    none. ``project_workspaces`` is the queue's map when a page batches it.
+    Multi-org users persist and clear queue-scoped ``QueueItemNote`` rows
+    without overwriting or deleting the unscoped legacy ``SpanNotes`` mirror
+    keyed on ``(span_id, user)``.
+
+    Every membership row in another organization counts, including removed,
+    inactive and not-yet-accepted ones: ``SpanNotes`` has no organization
+    column, so a user who belongs, or belonged, to any other organization is
+    not mirrored.
     """
-    project_id = getattr(span, "project_id", None)
-    if item is None or span is None or not project_id:
-        return None
-    queue = item.queue
-    if item.organization_id != queue.organization_id or (
-        item.project_id and str(item.project_id) != str(project_id)
-    ):
-        return None
-    if project_workspaces is None:
-        project_workspaces = queue_project_workspace_ids(queue, [project_id])
-    if str(project_id) not in project_workspaces:
-        return None
-    return {
-        "id": span.id,
-        "project_id": project_id,
-        "deleted": False,
-        "project__deleted": False,
-        "project__organization_id": queue.organization_id,
-        "project__workspace_id": project_workspaces[str(project_id)],
-    }
+    user_id = getattr(user, "pk", None)
+    org_id = getattr(organization, "pk", None) or organization
+    if user_id is None or org_id is None:
+        return False
+    user_org_id = getattr(user, "organization_id", None)
+    if user_org_id is not None and str(user_org_id) != str(org_id):
+        return False
+    from accounts.models.organization_membership import OrganizationMembership
+
+    has_other_org = (
+        OrganizationMembership._base_manager.filter(user_id=user_id)
+        .exclude(organization_id=org_id)
+        .exists()
+    )
+    return not has_other_org
 
 
-def _span_note_rows_by_item(targets):
-    """Read a page's legacy notes in one ownership-joined query, including authors."""
-    from django.db.models import F
+def _proven_org_span_notes(
+    span_id,
+    organization,
+    *,
+    workspace=None,
+    pinned_project_ids=None,
+):
+    """Return legacy ``SpanNotes`` rows on *span_id* whose tenant ownership can
+    be proven for *organization* (and *workspace* when provided).
 
-    targets = list(targets)
-    rows = {item.pk: [] for item, _ in targets}
-    # One project lookup per queue on the page, never one per item or note.
-    reach = {}
-    for item, span in targets:
-        project_id = getattr(span, "project_id", None)
-        if span is not None and project_id:
-            queue_projects = reach.setdefault(str(item.queue_id), (item.queue, set()))
-            queue_projects[1].add(str(project_id))
-    project_workspaces = {
-        queue_id: queue_project_workspace_ids(queue, project_ids)
-        for queue_id, (queue, project_ids) in reach.items()
-    }
-    item_ids_by_anchor = {}
-    anchors_by_organization = {}
-    for item, span in targets:
-        scope = _span_note_anchor_scope(
-            item,
-            span,
-            project_workspaces=project_workspaces.get(str(item.queue_id), {}),
+    ``SpanNotes`` carries no organization, workspace, or project column and the
+    same ``span_id`` can exist across multiple tenants and projects. A legacy
+    row is returned only when its author has positive membership evidence in
+    *organization* (active membership, legacy primary org, or accepted invite)
+    and has never held a membership in any other organization (failing closed
+    on foreign or multi-org authors). When *workspace* is given, non-admin
+    authors with workspace memberships must be exclusively compatible with
+    *workspace*.
+
+    Legacy notes are shown only when their author belongs, or belonged, to
+    the caller's organization alone: membership rows in other organizations
+    count whether they are active, removed or still waiting on an invite.
+    """
+    org_id = getattr(organization, "pk", None) or organization
+    if not span_id or org_id is None:
+        return SpanNotes.objects.none()
+    if pinned_project_ids is not None and not pinned_project_ids:
+        return SpanNotes.objects.none()
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import (
+        OrganizationMembership,
+        org_admin_q,
+    )
+
+    accepted_invite = OrganizationInvite._base_manager.filter(
+        organization_id=OuterRef("organization_id"),
+        accepted_by_id=OuterRef("user_id"),
+        status=InviteStatus.ACCEPTED,
+        deleted=False,
+    )
+    in_org_membership = Exists(
+        OrganizationMembership.no_workspace_objects.filter(
+            Q(is_active=True)
+            | Q(user__organization_id=org_id)
+            | Q(Exists(accepted_invite)),
+            user_id=OuterRef("created_by_user_id"),
+            organization_id=org_id,
+            deleted=False,
         )
-        if scope is None:
-            continue
-        key = tuple(
-            str(scope[field])
-            for field in (
-                "id",
-                "project_id",
-                "project__organization_id",
-                "project__workspace_id",
+    )
+    any_membership = Exists(
+        OrganizationMembership._base_manager.filter(
+            user_id=OuterRef("created_by_user_id"),
+        )
+    )
+    other_org_membership = Exists(
+        OrganizationMembership._base_manager.filter(
+            user_id=OuterRef("created_by_user_id"),
+        ).exclude(organization_id=org_id)
+    )
+    qs = SpanNotes.objects.filter(
+        Q(in_org_membership)
+        | (Q(created_by_user__organization_id=org_id) & ~Q(any_membership)),
+        Q(created_by_user__organization_id__isnull=True)
+        | Q(created_by_user__organization_id=org_id),
+        ~Q(other_org_membership),
+        span_id=span_id,
+    )
+
+    if workspace is not None:
+        from accounts.models.workspace import WorkspaceMembership
+
+        is_org_admin = Exists(
+            OrganizationMembership.no_workspace_objects.filter(
+                org_admin_q(),
+                user_id=OuterRef("created_by_user_id"),
+                organization_id=org_id,
+                is_active=True,
+                deleted=False,
             )
         )
-        if key not in item_ids_by_anchor:
-            anchor = Q(**{f"span__{field}": value for field, value in scope.items()})
-            organization_id = str(scope["project__organization_id"])
-            if organization_id in anchors_by_organization:
-                anchors_by_organization[organization_id] |= anchor
-            else:
-                anchors_by_organization[organization_id] = anchor
-        item_ids_by_anchor.setdefault(key, []).append(item.pk)
-    if not item_ids_by_anchor:
-        return rows
-    # The anchor proves the span is the queue's; the note's own author must be
-    # the organization's too, since another organization's project can hold a
-    # span with the same id.
-    predicate = Q(pk__in=[])
-    for organization_id, anchors in anchors_by_organization.items():
-        predicate |= anchors & span_notes_readable_in(organization_id)
-    notes = (
-        SpanNotes.no_workspace_objects.filter(predicate, deleted=False)
-        .annotate(
-            _note_project_id=F("span__project_id"),
-            _note_organization_id=F("span__project__organization_id"),
-            _note_workspace_id=F("span__project__workspace_id"),
+        any_ws_membership = Exists(
+            WorkspaceMembership._base_manager.filter(
+                user_id=OuterRef("created_by_user_id"),
+                workspace__organization_id=org_id,
+            )
         )
+        if getattr(workspace, "is_default", False):
+            in_target_ws = Exists(
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                    workspace__is_default=True,
+                    deleted=False,
+                )
+            )
+            in_other_ws = Exists(
+                WorkspaceMembership._base_manager.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                    workspace__is_default=False,
+                )
+            )
+        else:
+            in_target_ws = Exists(
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace_id=workspace.pk,
+                    deleted=False,
+                )
+            )
+            in_other_ws = Exists(
+                WorkspaceMembership._base_manager.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                ).exclude(workspace_id=workspace.pk)
+            )
+        qs = qs.filter(
+            Q(is_org_admin)
+            | ~Q(any_ws_membership)
+            | (Q(in_target_ws) & ~Q(in_other_ws))
+        )
+
+    return qs
+
+
+def _other_project_note_author_ids(
+    organization_id,
+    span_id,
+    *,
+    trace_id=None,
+    allowed_project_ids=None,
+):
+    """Annotator IDs who wrote a ``QueueItemNote`` on this span/trace in a
+    project outside *allowed_project_ids*, so their mirrored ``SpanNotes`` row
+    does not surface on another project's copy of the same span ID.
+    """
+    if organization_id is None or not allowed_project_ids:
+        return set()
+    source_q = Q(queue_item__observation_span_id=str(span_id))
+    if trace_id:
+        source_q |= Q(queue_item__trace_id=str(trace_id))
+    other_item_project = Q(queue_item__project_id__isnull=False)
+    other_item_project &= ~Q(queue_item__project_id__in=allowed_project_ids)
+    other_queue_project = Q(
+        queue_item__project_id__isnull=True,
+        queue_item__queue__project_id__isnull=False,
+    )
+    other_queue_project &= ~Q(queue_item__queue__project_id__in=allowed_project_ids)
+    project_q = other_item_project | other_queue_project
+    return set(
+        QueueItemNote.no_workspace_objects.filter(
+            source_q,
+            project_q,
+            organization_id=organization_id,
+            queue_item__organization_id=organization_id,
+            queue_item__deleted=False,
+            deleted=False,
+            annotator_id__isnull=False,
+        ).values_list("annotator_id", flat=True)
+    )
+
+
+def _span_note_rows(span, *, organization=None, workspace=None):
+    """Return proven-tenant SpanNotes for the given span.
+
+    *span* is a ``CHSpan`` resolved from CH via
+    ``_span_notes_target_for_queue_item`` (or a Django ``ObservationSpan`` on the
+    legacy path); both expose a string ``.id`` that the ``SpanNotes.span`` FK
+    accepts as a ``span_id=`` filter value.
+    """
+    if span is None or organization is None:
+        return []
+    return list(
+        _proven_org_span_notes(span.id, organization, workspace=workspace)
         .select_related("created_by_user")
         .order_by("-created_at")
     )
-    for note in notes:
-        key = tuple(
-            str(value)
-            for value in (
-                note.span_id,
-                note._note_project_id,
-                note._note_organization_id,
-                note._note_workspace_id,
-            )
-        )
-        for item_id in item_ids_by_anchor.get(key, ()):
-            rows[item_id].append(note)
-    return rows
-
-
-def _span_note_rows(span, *, item):
-    """The single-item form uses the same PG ownership gate as a page."""
-    return _span_note_rows_by_item([(item, span)])[item.pk]
 
 
 def _item_note_payloads(item, span_notes_target=None, viewer_user_id=None):
-    """Return whole-item notes from queue storage plus legacy span notes.
+    """Return whole-item notes from queue storage plus proven legacy span notes.
 
     When ``viewer_user_id`` is provided, the requester's own SpanNote is
     filtered out — they shouldn't see "their" note in a read-only list
     when the editable field above it is per-queue and empty (the
     SpanNote was written via another queue or the legacy inline endpoint
     and is not associated with this queue). Other annotators' SpanNotes
-    remain visible as cross-queue historical context.
+    remain visible only when their author belongs exclusively to this
+    item's organization (and compatible workspace) and has no queue note
+    on another project's copy of the same span.
     """
     queue_notes = _item_note_rows(item)
     seen_user_ids = {note.annotator_id for note in queue_notes if note.annotator_id}
     payloads = [_serialize_queue_item_note(note) for note in queue_notes]
-    for span_note in _span_note_rows(span_notes_target, item=item):
+    reading_org_id = item.queue.organization_id or item.organization_id
+    reading_workspace = item.workspace or item.queue.workspace
+    target_project_id = item.project_id or item.queue.project_id
+    if span_notes_target is not None and target_project_id is not None:
+        seen_user_ids |= _other_project_note_author_ids(
+            reading_org_id,
+            span_notes_target.id,
+            trace_id=item.trace_id,
+            allowed_project_ids=[str(target_project_id)],
+        )
+    for span_note in _span_note_rows(
+        span_notes_target,
+        organization=reading_org_id,
+        workspace=reading_workspace,
+    ):
         if span_note.created_by_user_id in seen_user_ids:
             continue
         if viewer_user_id and span_note.created_by_user_id == viewer_user_id:
@@ -5012,19 +5117,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             .order_by("queue__name", "order")
         )
 
-        # Legacy notes must share each item's authorized CH source, then prove
-        # their own PG anchor. Batch the ownership join across the entire page.
-        items = list(items)
-        notes_ch_cache = CollectorSourceCache.for_items(items, request=request)
-        span_notes_by_item = _span_note_rows_by_item(
-            (
-                item,
-                _span_notes_target_for_queue_item(
-                    item, ch_cache=notes_ch_cache, request=request
-                ),
-            )
-            for item in items
-        )
 
         # Helper to build labels list and existing scores for a queue
         def _build_queue_entry(
@@ -5106,17 +5198,43 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 else span_notes_source_id
             )
             if span_notes_lookup_id:
-                # A default queue with no item has no authorized item source.
-                # Do not fall back to its client-supplied span id in that case,
-                # or when it differs from the item's authorized root/span.
-                db_notes = (
-                    span_notes_by_item.get(item.pk, []) if item is not None else []
+                source_pin = pinned_by_type.get(source_type_for_scores)
+                entry_workspace = queue.workspace or getattr(request, "workspace", None)
+                db_notes = list(
+                    _proven_org_span_notes(
+                        span_notes_lookup_id,
+                        queue.organization_id,
+                        workspace=entry_workspace,
+                        pinned_project_ids=source_pin,
+                    )
+                    .select_related("created_by_user")
+                    .order_by("-created_at")
                 )
                 seen_user_ids = {
                     note.annotator_id for note in queue_note_rows if note.annotator_id
                 }
+                item_project_id = item.project_id if item is not None else None
+                entry_project_id = item_project_id or queue.project_id
+                allowed_projects = (
+                    [str(entry_project_id)]
+                    if entry_project_id is not None
+                    else source_pin
+                )
+                item_trace_id = item.trace_id if item is not None else None
+                entry_trace_id = (
+                    source_id_for_scores
+                    if source_type_for_scores == "trace"
+                    else item_trace_id
+                )
+                if allowed_projects:
+                    seen_user_ids |= _other_project_note_author_ids(
+                        queue.organization_id,
+                        span_notes_lookup_id,
+                        trace_id=entry_trace_id,
+                        allowed_project_ids=allowed_projects,
+                    )
                 # SpanNotes is span-level, independent of any queue. We
-                # surface them as read-only context but:
+                # surface proven-tenant notes as read-only context but:
                 #   1. Don't prefill the editable existing_notes box —
                 #      that previously leaked a note written via Queue A
                 #      into every other queue containing the same span.
@@ -7000,47 +7118,42 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     deleted=False,
                 ).update(deleted=True, deleted_at=now, updated_at=now)
 
-        if span_notes_target is not None and item_notes is not None:
-            # QueueItemNote above is authoritative, including CH-only sources.
-            # The optional legacy mirror needs its OWN live PG ownership anchor.
-            # Lock the span/project join through this submit transaction so a
-            # concurrent ownership change cannot race the mirror write/clear.
+        if (
+            span_notes_target is not None
+            and item_notes is not None
+            and _user_exclusively_in_org(request.user, request.organization)
+        ):
+            # `span_notes_target` is a Django ObservationSpan (span-source items)
+            # or a CHSpan (trace-source items, root loaded from CH); both expose a
+            # string `.id`. SpanNotes.span is a db_constraint=False soft FK, so the
+            # write must NOT gate on a PG ObservationSpan lookup — a CH-only
+            # collector span has no PG row, and the PG tracer tables are dropped.
+            # Write the soft id directly; the try/except stays defensive.
             from django.db import IntegrityError
 
-            from tracer.models.observation_span import ObservationSpan
-
-            anchor_scope = _span_note_anchor_scope(item, span_notes_target)
-            anchor = (
-                ObservationSpan.no_workspace_objects.select_for_update()
-                .filter(**anchor_scope)
-                .first()
-                if anchor_scope is not None
-                else None
-            )
-            # Foreign and missing anchors both silently skip the legacy mirror.
-            if anchor is not None:
-                if item_notes:
-                    try:
-                        SpanNotes.no_workspace_objects.update_or_create(
-                            span_id=anchor.pk,
-                            created_by_user=request.user,
-                            defaults={
-                                "notes": item_notes,
-                                "created_by_annotator": request.user.email,
-                            },
-                        )
-                    except IntegrityError as e:
-                        logger.warning(
-                            "span_notes_integrity_error",
-                            span_id=str(anchor.pk),
-                            queue_item_id=str(item.id),
-                            error=str(e),
-                        )
-                else:
-                    SpanNotes.no_workspace_objects.filter(
-                        span_id=anchor.pk,
+            target_id = span_notes_target.id
+            if item_notes:
+                try:
+                    SpanNotes.objects.update_or_create(
+                        span_id=target_id,
                         created_by_user=request.user,
-                    ).delete()
+                        defaults={
+                            "notes": item_notes,
+                            "created_by_annotator": request.user.email,
+                        },
+                    )
+                except IntegrityError as e:
+                    logger.warning(
+                        "span_notes_integrity_error",
+                        span_id=str(target_id),
+                        queue_item_id=str(item.id),
+                        error=str(e),
+                    )
+            else:
+                SpanNotes.objects.filter(
+                    span_id=target_id,
+                    created_by_user=request.user,
+                ).delete()
 
         # Update item status to in_progress if pending
         if item.status == QueueItemStatus.PENDING.value:
