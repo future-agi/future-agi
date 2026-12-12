@@ -646,3 +646,31 @@ def test_blocked_preflight_reports_the_files_it_read(user, workspace):
     secret = next(c for c in checks if c["id"] == "source.secret_in_repo")
     assert secret["status"] == "block"
     assert readiness["report"]["scanned_files"] == 3
+
+
+_TWO_ENTRYPOINTS = {
+    "pyproject.toml": '[project]\nname = "multi"\n',
+    "main_cli.py": "print('cli')\n",
+    "main_server.py": "print('server')\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("agent", "warned"),
+    [
+        ({"connector": "vapi", "mode": "provider_import"}, False),
+        ({"connector": "retell", "mode": "environment_backed"}, False),
+        ({"connector": "retell_chat", "mode": "provider_import"}, False),
+        ({"connector": "auto"}, True),
+    ],
+    ids=["vapi", "retell", "retell-chat", "code"],
+)
+def test_a_hosted_provider_build_has_no_entrypoint_choice(
+    user, workspace, agent, warned
+):
+    checks = _preflight(
+        user, workspace, _tarball(_TWO_ENTRYPOINTS), {"config": {}, **agent}
+    )
+
+    entry = [c for c in checks if c.get("reason_code") == "entrypoint_ambiguous"]
+    assert bool(entry) is warned

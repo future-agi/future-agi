@@ -390,5 +390,5 @@ def test_private_github_without_installation_says_how_to_connect():
 
     assert [str(message) for message in errors["installation_id"]] == [
         "This repository is private. Install the Future AGI GitHub App on it and "
-        "enter its installation ID, or connect GitHub under Integrations."
+        "enter its installation ID."
     ]

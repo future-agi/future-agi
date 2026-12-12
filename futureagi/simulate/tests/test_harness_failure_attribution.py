@@ -1379,3 +1379,119 @@ class TestToolNotBoundAttribution:
                 }
             ]
         }
+
+
+_AMBIGUOUS = (
+    "failed real-runtime validation: provider_import/spawn_failed: "
+    "provider_import_public_capability_ambiguous: configure public_capability; "
+    "found ['target_http', 'world_door']"
+)
+_TOOL_MISSING = (
+    "failed real-runtime validation: provider_tool_implementation_missing: vapi tool "
+    "'book' is not declared by the submitted environment"
+)
+_KEY_REJECTED = (
+    "failed real-runtime validation: provider_import/spawn_failed: "
+    "provider_api_error: vapi returned HTTP 401"
+)
+_REPAIR_EXHAUSTED = GuestFailureRecord(
+    cause="repair_exhausted", reason_code="repair_exhausted"
+)
+
+
+class TestProviderConfigFailures:
+    @pytest.mark.parametrize(
+        ("message", "code", "fields"),
+        [
+            (
+                _AMBIGUOUS,
+                "entrypoint_ambiguous",
+                {"options": ["target_http", "world_door"]},
+            ),
+            (_TOOL_MISSING, "tool_not_bound", {}),
+            (_KEY_REJECTED, "credentials_rejected", {}),
+            (
+                "provider_import/spawn_failed: external_service_request_rejected: "
+                "HTTP 403",
+                "credentials_rejected",
+                {},
+            ),
+        ],
+        ids=["capability-ambiguous", "tool-missing", "key-401", "rejected-403"],
+    )
+    @pytest.mark.parametrize("guest", [_REPAIR_EXHAUSTED, None])
+    def test_a_provider_config_error_is_the_users_to_fix(
+        self, message, code, fields, guest
+    ):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=guest or GuestFailureRecord(cause="unknown"),
+            preflight_reason=None,
+            message=message,
+        )
+
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == code
+        assert verdict.fields == fields
+        assert verdict.evidence_source == "guest"
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 500",
+            "provider_import/spawn_failed: provider_api_error: vapi returned HTTP 429",
+            "provider_import_public_capability_invalid: 'x' is not an HTTP capability",
+            "provider_lifecycle_connector_mismatch: job=vapi, manifest=retell",
+            "",
+        ],
+    )
+    def test_other_authoring_failures_stay_internal(self, message):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=message,
+        )
+
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
+    def test_the_stored_verdict_reads_the_failure_message(self, settings):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        attempt = SimpleNamespace(
+            terminal_failure={
+                "code": "authoring_runtime_validation_failed",
+                "message": _AMBIGUOUS,
+            },
+            incident_ref=None,
+        )
+
+        verdict, _ = _apply_failure_attribution(
+            attempt, exit_code=78, guest=_REPAIR_EXHAUSTED
+        )
+
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert attempt.terminal_failure["public_code"] == "entrypoint_ambiguous"
+        assert attempt.terminal_failure["public_fields"] == {
+            "options": ["target_http", "world_door"]
+        }
+        assert attempt.incident_ref is None
+
+    def test_another_failure_code_ignores_the_message(self, settings):
+        from simulate.services.hosted_harness_gateway import _apply_failure_attribution
+
+        settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+        attempt = SimpleNamespace(
+            terminal_failure={"code": "guest_crashed", "message": _TOOL_MISSING},
+            incident_ref=None,
+        )
+
+        verdict, _ = _apply_failure_attribution(
+            attempt, exit_code=78, guest=_REPAIR_EXHAUSTED
+        )
+
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL

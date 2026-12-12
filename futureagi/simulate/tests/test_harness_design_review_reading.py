@@ -29,6 +29,7 @@ from simulate.services.harness_design_review import (
     review_wanted,
     reviewable,
     stored_review,
+    unreviewed_build,
 )
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.services.hosted_harness_gateway import _seed_profile_for
@@ -136,6 +137,15 @@ class TestGate:
     def test_a_runtime_is_judged_by_its_connector(self, hosted_on):
         assert review_applies(_runtime(SourceKind.PROVIDER, "retell"))
         assert not review_applies(_runtime(SourceKind.PROVIDER, "remote"))
+
+    def test_a_clone_build_on_a_connected_agent_is_not_reviewed(self, hosted_on):
+        runtime = _runtime(SourceKind.PROVIDER, "vapi", "connect_only")
+        clone = {"agent": {"connector": "vapi", "mode": "provider_import"}}
+        direct = {"agent": {"connector": "vapi", "mode": "connect_only"}}
+
+        assert not review_wanted(clone, runtime)
+        assert unreviewed_build(clone) and not unreviewed_build(direct)
+        assert review_wanted(direct, runtime)
 
     def test_nothing_is_reviewed_without_the_review_switches(self, settings):
         settings.HARNESS_DESIGN_REVIEW_ENABLED = False

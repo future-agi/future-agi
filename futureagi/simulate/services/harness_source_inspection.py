@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 import yaml
 
+from simulate.credential_validation import is_reserved_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
@@ -143,6 +144,22 @@ _INSPECTION_EXTRA_SUFFIXES: tuple[str, ...] = (
     ".md",
 )
 _INSPECTION_EXTRA_NAMES: frozenset[str] = frozenset()
+
+# Supplied by the harness to the agent's world; mirrors ALK credentials.py
+# ``_HARNESS_PROVIDED``.
+_HARNESS_PROVIDED_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "DATABASE_URL",
+        "POSTGRES_HOST",
+        "POSTGRES_PORT",
+        "POSTGRES_DB",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "REDIS_URL",
+        "TOOLS_API_URL",
+        "MCP_URL",
+    }
+)
 
 # Lockfiles are auto-generated dependency graphs; skipping them for secret scanning
 # preserves the <1.5 s budget and avoids noise on integrity hashes.
@@ -956,6 +973,8 @@ def inspect_source(
         name: locs
         for name, locs in sorted(env_reads_map.items())
         if name not in _IGNORED_WARNING_ENV_VARS
+        and name not in _HARNESS_PROVIDED_ENV_VARS
+        and not is_reserved_environment_name(name)
     }
     if non_ignored_env:
         env_evidence: list[tuple[str, int]] = []
