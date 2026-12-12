@@ -103,7 +103,7 @@ export default function AddPoolAccountDialog({
   defaultStrategy = "cache_sticky_balanced",
 }) {
   const theme = useTheme();
-  const [providerId, setProviderId] = useState("anthropic");
+  const [providerId, setProviderId] = useState("openai");
   const [scope, setScope] = useState("workspace_pool");
   const [label, setLabel] = useState("");
   const [oauthAccessToken, setOauthAccessToken] = useState("");
@@ -717,8 +717,8 @@ export default function AddPoolAccountDialog({
               <Collapse in={showCliConnect}>
                 <Stack spacing={1.25} sx={{ px: 1.5, pb: 1.5 }}>
                   <Typography variant="s3" color="text.secondary">
-                    Run this in your terminal for device-flow or local Claude
-                    Code / Codex CLI sessions:
+                    Run this in your terminal for device-flow or local Codex CLI
+                    sessions:
                   </Typography>
                   <Stack
                     direction="row"

@@ -39,7 +39,8 @@ const ApiKeyBar = ({ searchQuery, setSearchQuery, handleCreateClick }) => {
                 color="background.paper"
               />
             }
-            sx={{ typography: "s1" }}
+            // A 44px touch target below sm; wider screens keep the theme height.
+            sx={{ typography: "s1", minHeight: { xs: 44, sm: 0 } }}
           >
             Create API key
           </Button>

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "relevance-ai"
+version: "1.0.0"
+name: "Relevance AI"
+description: "AI workforce platform for multi-agent orchestration, tools, and knowledge tables."
+vendor:
+  name: "Relevance AI"
+  domains:
+    - "relevanceai.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-agents"
+  - "knowledge-tables"
+  - "ai-tools"
+tags:
+  - "relevance-ai"
+  - "agents"
+  - "tools"
+  - "knowledge"
+docsUrl: "https://relevanceai.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://relevanceai.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

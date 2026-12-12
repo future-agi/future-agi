@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "klevu"
+version: "1.0.0"
+name: "Klevu"
+description: "AI ecommerce search and smart category merchandising platform boosting shopper product discovery."
+vendor:
+  name: "Athos Commerce"
+  domains:
+    - "klevu.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-search"
+  - "product-discovery"
+  - "merchandising"
+tags:
+  - "nlp-search"
+  - "category-merch"
+  - "recommendations"
+  - "retail"
+docsUrl: "https://docs.klevu.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.klevu.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

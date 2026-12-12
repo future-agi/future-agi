@@ -84,11 +84,14 @@ export function removedItems(review) {
     .filter(Boolean);
 }
 
+// Blocking diagnostics the reviewer can resolve in the UI; any other blocking
+// diagnostic on a needs_repair review is treated as a read failure.
 export const REPAIRABLE_DIAGNOSTIC_CODES = new Set([
   "source_privacy_unresolved",
   "source_schema_ambiguous",
   "source_schema_needs_repair",
 ]);
+export const RESOLVABLE_CODES = REPAIRABLE_DIAGNOSTIC_CODES;
 
 export const isFailureDiagnostic = (diagnostic) =>
   diagnostic?.severity === "blocking" &&
@@ -220,7 +223,7 @@ export function sourceRows(items = [], review, loadFailed = false) {
           ? "failed"
           : needsRepair
             ? "needs_review"
-            : state === "needs_repair" && !found.length
+            : state === "needs_repair" && reviewFailed && !found.length
               ? "not_read"
               : "read");
     return {

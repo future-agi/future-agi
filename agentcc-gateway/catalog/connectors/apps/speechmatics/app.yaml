@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "speechmatics"
+version: "1.0.0"
+name: "Speechmatics"
+description: "Enterprise automatic speech recognition across 50+ languages with sentiment."
+vendor:
+  name: "Speechmatics"
+  domains:
+    - "speechmatics.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "speech-to-text"
+  - "audio-ai"
+  - "transcription"
+tags:
+  - "speechmatics"
+  - "asr"
+  - "diarization"
+  - "speech"
+docsUrl: "https://docs.speechmatics.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.speechmatics.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

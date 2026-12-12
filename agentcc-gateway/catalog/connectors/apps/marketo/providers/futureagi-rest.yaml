@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "marketo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/marketo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Adobe Marketo Engage API key"
+      help: "API credential from your Adobe Marketo Engage developer settings."
+      helpUrl: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/rest/rest-api"
+  verify:
+    tool: "list_marketo_leads"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/rest/rest-api"
+    format: "openapi-3"
+    sha256: "f9424bffb84cf8e9d3dc4aa30369b5137d9d96d0f76fa8cdfd847bd47fc26e9b"
+    licence: "Vendor API specification at marketo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/rest/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

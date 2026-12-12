@@ -2,6 +2,7 @@ from django.contrib.auth.password_validation import (
     validate_password as django_validate_password,
 )
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import EmailValidator
 from django.db import models
 from rest_framework import serializers
 
@@ -227,3 +228,38 @@ class UserOnboardingSerializer(serializers.Serializer):
             return []
         # Remove duplicates and strip whitespace
         return list({goal.strip() for goal in value if goal.strip()})
+
+
+class UserCreateSerializer(serializers.Serializer):
+    email = serializers.EmailField(
+        validators=[EmailValidator()], max_length=255, required=True
+    )
+    password = serializers.CharField(
+        min_length=8, max_length=128, required=True, write_only=True
+    )
+    organization_name = serializers.CharField(max_length=255, required=True)
+    send_credential = serializers.BooleanField(required=True)
+
+    def validate_email(self, value):
+        return value.lower()
+
+    def validate_password(self, value):
+        return value
+
+    def validate_organization_name(self, value):
+        return value.strip()
+
+
+class PasswordValidationSerializer(serializers.Serializer):
+    password = serializers.CharField(
+        min_length=8, max_length=128, required=True, write_only=True
+    )
+
+    def validate_password(self, value):
+        return value
+
+
+class SOSLoginSerializer(serializers.Serializer):
+    email = serializers.EmailField(
+        validators=[EmailValidator()], max_length=255, required=True
+    )

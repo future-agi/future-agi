@@ -2040,6 +2040,66 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(composer).toHaveValue("change the prompt");
   });
 
+  it("says a build whose held check failed never started, and offers no retry", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: { ...BUILDING_JOB.job, job_id: "job-held-failed" },
+      status: {
+        stage: "failed",
+        created_at: NOW,
+        failure: {
+          stage: "waiting_for_agent_check",
+          code: "credentials_rejected",
+          message:
+            "This version failed its check: Rejected by the provider: VAPI_API_KEY",
+        },
+      },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-held-failed");
+
+    const strip = await screen.findByTestId("build-stop-strip");
+    expect(strip).toHaveTextContent(
+      "Never started: the agent version failed its check",
+    );
+    expect(strip).not.toHaveTextContent("Stopped at Understanding agent");
+    expect(
+      screen.getAllByText(
+        "Build stopped before it started. Build again from the agent to continue.",
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("Build stopped. Retry the build to continue."),
+    ).toBeNull();
+  });
+
+  it("tells the builder panel a held build has not started", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        job_id: "job-held",
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          agent_check_hold: { agent_version_id: "v2", version_label: "v2" },
+        },
+      },
+      status: { stage: "waiting_for_agent_check", created_at: NOW },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-held");
+
+    expect(
+      await screen.findByText("Waiting for v2's check before the build starts"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The build starts once the agent version's check passes. Once the environment is built, you can ask the builder for changes here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/The build is running\./)).toBeNull();
+  });
+
   it("keeps the build strip through the release checks", async () => {
     let currentJob = {
       ...BUILDING_JOB,

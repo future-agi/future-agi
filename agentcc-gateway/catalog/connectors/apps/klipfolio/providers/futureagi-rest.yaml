@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "klipfolio"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/klipfolio/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "kf-api-key"
+      secret: true
+      label: "Klipfolio API key"
+      help: "API credential from your Klipfolio developer settings."
+      helpUrl: "https://apidocs.klipfolio.com"
+  verify:
+    tool: "list_klip_widgets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.klipfolio.com"
+    format: "openapi-3"
+    sha256: "5eb471623545024f371e352c82a011e64fde7a34b83a8a9986c882975840325a"
+    licence: "Vendor API specification at klipfolio.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.klipfolio.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

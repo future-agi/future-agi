@@ -1,0 +1,607 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://bluenotary.us/api-docs/",
+    "sha256": "ffae5ae8bac6a0509201a0a006d5783dcae3b15179775d22567494ac0e8f83a4"
+  },
+  "tools": [
+    {
+      "name": "list_bn_sessions",
+      "title": "List BlueNotary bn sessions",
+      "description": "Retrieve a paginated list of bn sessions from BlueNotary.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/scheduled/completed/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bn sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bn_session",
+      "title": "Get BlueNotary bn session",
+      "description": "Fetch full details for one BlueNotary bn session by bn_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions/{bn_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/scheduled/completed/canceled"
+          },
+          "bn_session_id": {
+            "type": "string",
+            "description": "BlueNotary bn session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "bn_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bn_session",
+      "title": "Create BlueNotary bn session",
+      "description": "Create a new bn session record in BlueNotary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/scheduled/completed/canceled"
+          },
+          "signer_email": {
+            "type": "string",
+            "description": "Signer email address"
+          },
+          "signer_name": {
+            "type": "string",
+            "description": "Signer full legal name"
+          },
+          "document_urls": {
+            "type": "array",
+            "description": "PDFs requiring notarization",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "signer_email",
+          "signer_name",
+          "document_urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bn_session",
+      "title": "Delete BlueNotary bn session",
+      "description": "Permanently delete a bn session from BlueNotary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sessions/{bn_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/scheduled/completed/canceled"
+          },
+          "bn_session_id": {
+            "type": "string",
+            "description": "BlueNotary bn session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "bn_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bn_documents",
+      "title": "List BlueNotary bn documents",
+      "description": "Retrieve a paginated list of bn documents from BlueNotary.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signed": {
+            "type": "boolean",
+            "description": "Filter notarized PDFs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bn documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bn_document",
+      "title": "Get BlueNotary bn document",
+      "description": "Fetch full details for one BlueNotary bn document by bn_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{bn_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signed": {
+            "type": "boolean",
+            "description": "Filter notarized PDFs"
+          },
+          "bn_document_id": {
+            "type": "string",
+            "description": "BlueNotary bn document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "bn_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bn_document",
+      "title": "Create BlueNotary bn document",
+      "description": "Create a new bn document record in BlueNotary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signed": {
+            "type": "boolean",
+            "description": "Filter notarized PDFs"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "RON session UUID"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Source PDF URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "session_id",
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bn_document",
+      "title": "Delete BlueNotary bn document",
+      "description": "Permanently delete a bn document from BlueNotary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/documents/{bn_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signed": {
+            "type": "boolean",
+            "description": "Filter notarized PDFs"
+          },
+          "bn_document_id": {
+            "type": "string",
+            "description": "BlueNotary bn document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "bn_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bn_kba_checks",
+      "title": "List BlueNotary bn kba checks",
+      "description": "Retrieve a paginated list of bn kba checks from BlueNotary.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kba-checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "passed/failed/pending"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bn kba checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bn_kba_check",
+      "title": "Get BlueNotary bn kba check",
+      "description": "Fetch full details for one BlueNotary bn kba check by bn_kba_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kba-checks/{bn_kba_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "passed/failed/pending"
+          },
+          "bn_kba_check_id": {
+            "type": "string",
+            "description": "BlueNotary bn kba check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "bn_kba_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bn_kba_checks",
+      "title": "Search BlueNotary bn kba checks",
+      "description": "Search and filter BlueNotary bn kba checks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/kba-checks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "passed/failed/pending"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bn kba checks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bn_notary_journals",
+      "title": "List BlueNotary bn notary journals",
+      "description": "Retrieve a paginated list of bn notary journals from BlueNotary.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bn notary journals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bn_notary_journal",
+      "title": "Get BlueNotary bn notary journal",
+      "description": "Fetch full details for one BlueNotary bn notary journal by bn_notary_journal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journals/{bn_notary_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "bn_notary_journal_id": {
+            "type": "string",
+            "description": "BlueNotary bn notary journal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "bn_notary_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bn_notary_journals",
+      "title": "Search BlueNotary bn notary journals",
+      "description": "Search and filter BlueNotary bn notary journals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/journals/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bn notary journals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dispatch_bn_session",
+      "title": "Dispatch BlueNotary RON Invite",
+      "description": "Email live notary session invite and ID verification link to signer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sessions/{session_id}/dispatch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "BlueNotary session UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bn_audit_zip",
+      "title": "Download BlueNotary Audit Bundle",
+      "description": "Retrieve notarized PDFs, tamper-evident certificate, and session log.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sessions/{session_id}/audit-bundle"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "BlueNotary session UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bluenotary.us",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

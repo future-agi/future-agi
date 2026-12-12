@@ -290,6 +290,37 @@ Linux). That works, but it is slower and the first boot can take 20+ minutes.
 `bin/install` warns when this happens. `./bin/install --from-source` always
 builds native images.
 
+### Hosted Simulate / RL environments
+
+Running, customizing, or designing hosted Simulate RL environments on a
+self-hosted install requires all of the following prerequisites (see also the
+optional `sandbox` extra in the container/extras section below and the full
+[Configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)):
+
+- **Public HTTPS callback URL:** Set `HARNESS_PUBLIC_BASE_URL=https://api.your-domain.example`
+  in `.env` (or, on self-hosted installs without `CLOUD_DEPLOYMENT`, configure a
+  public `https://` `FI_API_PUBLIC_URL` or `BASE_URL`, which Simulate
+  automatically uses as a trusted fallback). For local development without a
+  public hostname, point `HARNESS_PUBLIC_BASE_URL` at an HTTPS tunnel forwarding
+  to the backend API.
+- **Sandbox runtime extra & provider credentials:** Rebuild or install the
+  backend with the optional `sandbox` extra (`--build-arg EXTRAS=sandbox` in
+  `futureagi/Dockerfile.oss`, or `COMPOSE_PROFILES=sandbox`), then set
+  `HOSTED_SANDBOX_PROVIDER` (`daytona` or `e2b`) and its credentials/runtime
+  template (`DAYTONA_API_KEY` + `ALK_DAYTONA_SNAPSHOT` or
+  `ALK_DAYTONA_DOCKERFILE`, or `E2B_API_KEY` + `ALK_E2B_TEMPLATE_REFERENCE`).
+- **Simulator model provider:** Configure `SIMULATOR_LLM_PROVIDER` (default
+  `vertex`) and the corresponding model credentials or AI Gateway BYOK provider
+  key.
+- **Repository / folder code connections (optional):** Code connections (GitHub
+  and folder upload in Simulate agent pickers) are off by default on self-hosted
+  installs. Operators who want Simulate to read agent source code can set
+  `HARNESS_AGENT_READING_ENABLED=true` in `.env` and restart the backend.
+- While any required hosted runner prerequisite is missing, environment run-plan
+  preflight checks and Build from scratch report the missing items in plain
+  language with a link to the configuration reference and disable launch instead
+  of failing at runtime.
+
 ### Download size
 
 What a fresh install downloads, compressed. Per-image sizes, their budgets and

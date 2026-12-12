@@ -1043,7 +1043,9 @@ describe("BuildEnvironmentDrawer setup", () => {
     ).toBeEnabled();
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
     expect(screen.getByDisplayValue("kept name")).toBeInTheDocument();
-    expect(screen.getByText("acme/agent at main")).toBeInTheDocument();
+    expect(
+      screen.getByText("acme/agent at main · agent.py"),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("0 of 1 set", { exact: false }),
     ).toBeInTheDocument();
@@ -1088,7 +1090,9 @@ describe("BuildEnvironmentDrawer setup", () => {
     render({ way: "upload" });
     expect(screen.getByText("Upload a ZIP")).toBeInTheDocument();
     expect(screen.queryByText("Upload a folder or ZIP")).toBeNull();
-    expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
+    expect(
+      screen.getByText("data-analyst-agent.zip · agent.py"),
+    ).toBeInTheDocument();
   });
 
   it("starts a way afresh when it is picked from the list", () => {

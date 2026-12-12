@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "rippling"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rippling/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Rippling API credential"
+      help: "Credential from your Rippling developer dashboard."
+      helpUrl: "https://developer.rippling.com/documentation/rest-api/introduction"
+  verify:
+    tool: "list_workers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.rippling.com/documentation/rest-api/introduction"
+    format: "openapi-3"
+    sha256: "de52f156cd6d2548d6bed3a417197d1dce5f541eda3416da5217a9a9194f3db6"
+    licence: "Vendor API specification at rippling.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.rippling.com/documentation/rest-api/introduction"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

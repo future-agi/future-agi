@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "outline-wiki"
+version: "1.0.0"
+name: "Outline"
+description: "Fast collaborative Markdown wiki organized into nested collections and shares."
+vendor:
+  name: "Outline"
+  domains:
+    - "getoutline.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wiki"
+  - "knowledge-base"
+  - "documentation"
+tags:
+  - "outline"
+  - "markdown"
+  - "collections"
+  - "wiki"
+docsUrl: "https://www.getoutline.com/developers"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.getoutline.com/developers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

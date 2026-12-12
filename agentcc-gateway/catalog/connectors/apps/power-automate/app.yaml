@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "power-automate"
+version: "1.0.0"
+name: "Microsoft Power Automate"
+description: "Microsoft enterprise cloud flows, desktop RPA flows, and approval connectors."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "make.powerautomate.com"
+    - "microsoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "enterprise-automation"
+  - "ipaas"
+  - "rpa"
+tags:
+  - "power-automate"
+  - "flows"
+  - "microsoft"
+  - "approvals"
+docsUrl: "https://learn.microsoft.com/en-us/power-automate"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/power-automate"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

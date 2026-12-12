@@ -61,6 +61,12 @@ _DEFAULT_DIAGNOSTIC_MESSAGES: dict[str, str] = {
     "source_prepare_dispatch_failed": (
         "Reading the sources couldn't be scheduled. Try again in a moment."
     ),
+    "source_read_timed_out": (
+        "Reading this file took too long. Split it into smaller files, or try again."
+    ),
+    "source_text_unstorable": (
+        "Some text in this file couldn't be saved. Re-export or save a fresh copy and upload it again."
+    ),
     "source_processor_invalid": (
         "The source reader returned an unexpected response. Try again, or remove this file."
     ),

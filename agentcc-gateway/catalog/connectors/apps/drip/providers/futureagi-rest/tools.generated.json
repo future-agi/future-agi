@@ -1,0 +1,788 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.drip.com/",
+    "sha256": "931c82b239471d319039a34699ff22a9c2fca26c5fc2cb613ecf40903aa7425d"
+  },
+  "tools": [
+    {
+      "name": "list_drip_subscribers",
+      "title": "List Drip drip subscribers",
+      "description": "Retrieve a paginated list of drip subscribers from Drip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drip subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drip_subscriber",
+      "title": "Get Drip drip subscriber",
+      "description": "Fetch full details for one Drip drip subscriber by subscriber_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "Drip drip subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drip_subscriber",
+      "title": "Create Drip drip subscriber",
+      "description": "Create a new drip subscriber record in Drip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Applied tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drip_subscriber",
+      "title": "Update Drip drip subscriber",
+      "description": "Update fields on an existing Drip drip subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/{account_id}/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "Drip drip subscriber identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Applied tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drip_subscriber",
+      "title": "Delete Drip drip subscriber",
+      "description": "Permanently delete a drip subscriber from Drip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{account_id}/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "Drip drip subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drip_workflows",
+      "title": "List Drip drip workflows",
+      "description": "Retrieve a paginated list of drip workflows from Drip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drip workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drip_workflow",
+      "title": "Get Drip drip workflow",
+      "description": "Fetch full details for one Drip drip workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Drip drip workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drip_workflow",
+      "title": "Create Drip drip workflow",
+      "description": "Create a new drip workflow record in Drip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Automation workflow title"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or paused"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drip_workflow",
+      "title": "Update Drip drip workflow",
+      "description": "Update fields on an existing Drip drip workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/{account_id}/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Drip drip workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Automation workflow title"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or paused"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drip_broadcasts",
+      "title": "List Drip drip broadcasts",
+      "description": "Retrieve a paginated list of drip broadcasts from Drip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drip broadcasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drip_broadcast",
+      "title": "Get Drip drip broadcast",
+      "description": "Fetch full details for one Drip drip broadcast by broadcast_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "broadcast_id": {
+            "type": "string",
+            "description": "Drip drip broadcast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drip_broadcast",
+      "title": "Create Drip drip broadcast",
+      "description": "Create a new drip broadcast record in Drip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Broadcast email title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "name",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drip_broadcast",
+      "title": "Delete Drip drip broadcast",
+      "description": "Permanently delete a drip broadcast from Drip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{account_id}/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "broadcast_id": {
+            "type": "string",
+            "description": "Drip drip broadcast identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shopper_events",
+      "title": "List Drip shopper events",
+      "description": "Retrieve a paginated list of shopper events from Drip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shopper events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shopper_event",
+      "title": "Get Drip shopper event",
+      "description": "Fetch full details for one Drip shopper event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/{account_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Drip shopper event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shopper_event",
+      "title": "Create Drip shopper event",
+      "description": "Create a new shopper event record in Drip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "action": {
+            "type": "string",
+            "description": "Custom event action"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "email",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shopper_event",
+      "title": "Delete Drip shopper event",
+      "description": "Permanently delete a shopper event from Drip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/{account_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Drip shopper event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_drip_workflow",
+      "title": "Activate Drip automation workflow",
+      "description": "Turn on a paused or draft Drip ecommerce automation workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/workflows/{workflow_id}/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_drip_subscriber_flow",
+      "title": "Enroll subscriber in Drip workflow",
+      "description": "Place a subscriber into a specific Drip automated email workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/{account_id}/workflows/{workflow_id}/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Drip account id parameter"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getdrip.com",
+        "required": [
+          "account_id",
+          "workflow_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

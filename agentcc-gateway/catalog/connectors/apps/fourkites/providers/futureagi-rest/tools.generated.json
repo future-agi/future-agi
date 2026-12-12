@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.fourkites.com/",
+    "sha256": "3298101b77b9f64c5b520f03ca86b48b3e9c47368531d7a3d4d87ac2bbfe6bab"
+  },
+  "tools": [
+    {
+      "name": "list_fk_loads",
+      "title": "List FourKites fk loads",
+      "description": "Retrieve a paginated list of fk loads from FourKites.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/loads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fk loads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fk_load",
+      "title": "Get FourKites fk load",
+      "description": "Fetch full details for one FourKites fk load by load_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/loads/{load_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "FourKites fk load identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fk_loads",
+      "title": "Search FourKites fk loads",
+      "description": "Search and filter FourKites fk loads by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/loads/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fk loads"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fk_load",
+      "title": "Create FourKites fk load",
+      "description": "Create a new fk load record in FourKites.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/loads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_number": {
+            "type": "string",
+            "description": "Shipper TMS load number"
+          },
+          "scac": {
+            "type": "string",
+            "description": "Carrier SCAC code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "load_number",
+          "scac"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fk_load",
+      "title": "Update FourKites fk load",
+      "description": "Update fields on an existing FourKites fk load.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/loads/{load_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "FourKites fk load identifier"
+          },
+          "load_number": {
+            "type": "string",
+            "description": "Shipper TMS load number"
+          },
+          "scac": {
+            "type": "string",
+            "description": "Carrier SCAC code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fk_load",
+      "title": "Delete FourKites fk load",
+      "description": "Permanently delete a fk load from FourKites.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/loads/{load_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "FourKites fk load identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reefer_readings",
+      "title": "List FourKites reefer readings",
+      "description": "Retrieve a paginated list of reefer readings from FourKites.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/loads/{load_id}/temperatures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "FourKites load ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reefer readings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "load_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reefer_reading",
+      "title": "Get FourKites reefer reading",
+      "description": "Fetch full details for one FourKites reefer reading by reading_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/loads/{load_id}/temperatures/{reading_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "FourKites load ID"
+          },
+          "reading_id": {
+            "type": "string",
+            "description": "FourKites reefer reading identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "load_id",
+          "reading_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_reefer_readings",
+      "title": "Search FourKites reefer readings",
+      "description": "Search and filter FourKites reefer readings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/loads/{load_id}/temperatures/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "FourKites load ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for reefer readings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "load_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dock_checkins",
+      "title": "List FourKites dock checkins",
+      "description": "Retrieve a paginated list of dock checkins from FourKites.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/yard/checkins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dock checkins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dock_checkin",
+      "title": "Get FourKites dock checkin",
+      "description": "Fetch full details for one FourKites dock checkin by checkin_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/yard/checkins/{checkin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkin_id": {
+            "type": "string",
+            "description": "FourKites dock checkin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "checkin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dock_checkin",
+      "title": "Create FourKites dock checkin",
+      "description": "Create a new dock checkin record in FourKites.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/yard/checkins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trailer_number": {
+            "type": "string",
+            "description": "Trailer identifier"
+          },
+          "yard_id": {
+            "type": "string",
+            "description": "FourKites yard ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "trailer_number",
+          "yard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dock_checkin",
+      "title": "Update FourKites dock checkin",
+      "description": "Update fields on an existing FourKites dock checkin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/yard/checkins/{checkin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkin_id": {
+            "type": "string",
+            "description": "FourKites dock checkin identifier"
+          },
+          "trailer_number": {
+            "type": "string",
+            "description": "Trailer identifier"
+          },
+          "yard_id": {
+            "type": "string",
+            "description": "FourKites yard ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "checkin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_detention_alerts",
+      "title": "List FourKites detention alerts",
+      "description": "Retrieve a paginated list of detention alerts from FourKites.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/alerts/detention"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum detention alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_detention_alert",
+      "title": "Get FourKites detention alert",
+      "description": "Fetch full details for one FourKites detention alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/alerts/detention/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "FourKites detention alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_detention_alert",
+      "title": "Update FourKites detention alert",
+      "description": "Update fields on an existing FourKites detention alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/alerts/detention/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "FourKites detention alert identifier"
+          },
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Dispatcher acknowledgement flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_load_stops",
+      "title": "Update FourKites stop sequence",
+      "description": "Modify scheduled stop windows or consignee addresses on an active load.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v2/loads/{load_id}/stops"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "load_id": {
+            "type": "string",
+            "description": "FourKites load ID"
+          },
+          "stops": {
+            "type": "array",
+            "description": "Ordered pickup and delivery stop objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "load_id",
+          "stops"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lane_dwell_stats",
+      "title": "Get FourKites facility dwell metrics",
+      "description": "Retrieve historical detention and dock turnaround averages by warehouse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/analytics/facilities/{facility_id}/dwell"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "description": "Warehouse facility ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fourkites.com",
+        "required": [
+          "facility_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

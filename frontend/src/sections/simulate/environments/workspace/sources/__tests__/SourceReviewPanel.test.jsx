@@ -459,12 +459,38 @@ describe("Prebuild source review", () => {
     mount();
     expect(
       await screen.findByText(
-        "The source reader is temporarily unavailable. Try again in a moment.",
+        "The document reader is unavailable right now. Try again in a moment.",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Approve sources and start build" }),
     ).toBeEnabled();
+  });
+
+  it("shows specific copy for source_processor_unavailable instead of the generic fallback", async () => {
+    serverReview = {
+      ...repair,
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        diagnostics: [
+          {
+            code: "source_processor_unavailable",
+            severity: "blocking",
+            span: {},
+          },
+        ],
+      },
+    };
+    mount();
+    expect(
+      await screen.findByText(
+        "The document reader is unavailable right now. Try again in a moment.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Review the file and prepare it again."),
+    ).toBeNull();
   });
 
   it("an accepted review ticks only accepted_rule_ids", async () => {
@@ -1168,7 +1194,7 @@ describe("Prebuild source review", () => {
       await screen.findByText("Password-protected PDFs can't be read."),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/The source reader is temporarily unavailable/i),
+      screen.getByText(/The document reader is unavailable right now/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("Review the file and prepare it again."),

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -10,7 +11,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import DataError, transaction
 from django.db.models import F
 from django.utils import timezone
 from minio.error import S3Error
@@ -32,6 +33,7 @@ from simulate.services.harness_source_preview import (
     diagnostic_message,
     is_failed_source_review,
     public_source_preview,
+    safe_diagnostics,
 )
 from simulate.services.harness_source_summary import resolve_legacy_filenames
 from simulate.services.harness_versioning import archives, drafts
@@ -44,6 +46,8 @@ State = HarnessSourceReview.State
 _REVIEWABLE = {State.READY, State.NEEDS_REPAIR}
 _PREPARE_DISPATCH_ERROR = "source_prepare_dispatch_failed"
 _ACCEPT_DISPATCH_ERROR = "source_accept_dispatch_failed"
+
+logger = logging.getLogger(__name__)
 
 
 def _build_selection(owner, kind):
@@ -627,9 +631,18 @@ def _blocking(
     return entry
 
 
+def _failure_code(exc: Exception) -> tuple[str, bool]:
+    """Classify a background preparation or acceptance failure as (code, retryable)."""
+    if isinstance(exc, DataError):
+        return "source_text_unstorable", False
+    if isinstance(exc, HostedHarnessError):
+        return exc.code, exc.retryable
+    return "source_processor_unavailable", True
+
+
 def _error_diagnostics(exc: Exception, code: str) -> list[dict[str, Any]]:
     if isinstance(exc, HostedHarnessError) and isinstance(exc.details, dict):
-        existing = sources.safe_diagnostics(exc.details.get("diagnostics") or [])
+        existing = safe_diagnostics(list(exc.details.get("diagnostics") or []))
         if existing:
             return existing
     raw_message = exc.message if isinstance(exc, HostedHarnessError) else ""
@@ -641,12 +654,16 @@ def _fail_preparation(
     digest: str,
     code: str,
     previous: dict,
-    *,
-    diagnostics: list[dict[str, Any]] | None = None,
+    diagnostics: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = (),
 ) -> None:
     """Leave the review reviewable with the error, its earlier draft (if any) back in place."""
     preview = previous.get("preview") or {}
-    added = diagnostics if diagnostics else [_blocking(code)]
+    sanitized = (
+        safe_diagnostics(list(diagnostics))
+        if isinstance(diagnostics, (list, tuple))
+        else []
+    )
+    added = sanitized if sanitized else [_blocking(code)]
     HarnessSourceReview.objects.filter(
         pk=review_id, state=State.READING, staged_digest=digest
     ).update(
@@ -710,12 +727,14 @@ def process_preparation(review_id, *, retry_available=False) -> None:
         draft = sources.prepare_draft(captured, pending["schema"], **pending["options"])
         _finish_preparation(row, digest, staged["retained_inputs"], pending, draft)
     except Exception as exc:
-        code = (
-            exc.code
-            if isinstance(exc, HostedHarnessError)
-            else "source_processor_unavailable"
+        code, retryable = _failure_code(exc)
+        logger.warning(
+            "Environment source review %s preparation failed: %s (%s)",
+            row.id,
+            code,
+            type(exc).__name__,
+            exc_info=not isinstance(exc, (HostedHarnessError, DataError)),
         )
-        retryable = not isinstance(exc, HostedHarnessError) or exc.retryable
         if retryable and retry_available:
             raise
         _fail_preparation(
@@ -764,6 +783,10 @@ def _finish_preparation(row, digest, retained, pending, draft) -> None:
     if pending["repair_request"] is not None:
         staged["repair_request"] = pending["repair_request"]
     _store_staging(row, staged)
+    preview = {
+        **sources.safe_source_preview(draft, origins),
+        **pending["choices"],
+    }
     if not HarnessSourceReview.objects.filter(
         pk=row.id,
         state=State.READING,
@@ -775,12 +798,20 @@ def _finish_preparation(row, digest, retained, pending, draft) -> None:
         revision=row.revision + 1,
         staged_digest=row.staged_digest,
         draft_digest=draft["draft_digest"],
-        preview={
-            **sources.safe_source_preview(draft, origins),
-            **pending["choices"],
-        },
+        preview=preview,
     ):
         raise _conflict()
+    blocking_diagnostics = [
+        (item["code"], (item.get("span") or {}).get("source_id"))
+        for item in preview.get("diagnostics", [])
+        if item.get("severity") == "blocking"
+    ]
+    if blocking_diagnostics:
+        logger.info(
+            "Environment source review %s prepared with blocking diagnostics: %s",
+            row.id,
+            blocking_diagnostics,
+        )
 
 
 def _stage_review(
@@ -1580,12 +1611,14 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
             )
         _record_acceptance(row.id, attempt, user, staged, applied)
     except Exception as exc:
-        code = (
-            exc.code
-            if isinstance(exc, HostedHarnessError)
-            else "source_processor_unavailable"
+        code, retryable = _failure_code(exc)
+        logger.warning(
+            "Environment source review %s acceptance failed: %s (%s)",
+            row.id,
+            code,
+            type(exc).__name__,
+            exc_info=not isinstance(exc, (HostedHarnessError, DataError)),
         )
-        retryable = not isinstance(exc, HostedHarnessError) or exc.retryable
         if retryable and retry_available:
             raise
         _fail_acceptance(row.id, attempt, code)

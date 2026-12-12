@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "courtlistener"
+version: "1.0.0"
+name: "CourtListener"
+description: "Search federal and state court opinions, PACER/RECAP dockets, judges, and alerts via CourtListener."
+vendor:
+  name: "Free Law Project"
+  domains:
+    - "courtlistener.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "legal-research"
+  - "court-dockets"
+  - "public-data"
+tags:
+  - "courtlistener"
+  - "pacer"
+  - "recap"
+  - "case-law"
+docsUrl: "https://www.courtlistener.com/help/api/rest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.courtlistener.com/help/api/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

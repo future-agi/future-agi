@@ -1,0 +1,73 @@
+schema: "connector-manifest/v1#provider"
+app: "finix"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/finix/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Finix API key"
+      help: "API credential from your Finix developer settings."
+      helpUrl: "https://finix.com/docs/api/"
+    - in: "header"
+      name: "X-Finix-API-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "live-payments-api.com"
+        - "finix.com"
+      hostMatch: "subdomain"
+      placeholder: "https://finix.live-payments-api.com"
+      label: "Finix API URL"
+      help: "Your Finix API base URL, e.g. https://finix.live-payments-api.com."
+      helpUrl: "https://finix.com/docs/api/"
+  verify:
+    tool: "list_finix_identities"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://finix.com/docs/api/"
+    format: "openapi-3"
+    sha256: "b3b89c6abac60abe3fb77ca7dd7a424638ee6e6c5c3793d1bf54ca8f4deb90ca"
+    licence: "Vendor API specification at finix.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://finix.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

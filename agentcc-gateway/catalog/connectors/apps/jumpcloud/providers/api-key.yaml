@@ -1,0 +1,57 @@
+# JumpCloud's MCP server for admins, with a JumpCloud API key sent as
+# "Authorization: Bearer jca_...". Each datacenter region has its own host, so
+# the org picks it: {mcpHost} admits exactly the three hosts JumpCloud lists
+# (US, EU, IN). Because the URL is not fixed, the OSS framework does not
+# receive this server.
+schema: "connector-manifest/v1#provider"
+app: jumpcloud
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://{mcpHost}/v1
+  urlVariables:
+    mcpHost:
+      description: "Your JumpCloud datacenter region's MCP host: mcp (US), mcp.eu (EU) or mcp.in (IN), then .jumpcloud.com."
+      pattern: '^mcp(\.eu|\.in)?\.jumpcloud\.com$'
+      default: mcp.jumpcloud.com
+      scope: org
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: API key
+      help: "A JumpCloud API key. The MCP server needs it in the Authorization header as a Bearer token, not in x-api-key. Calls mirror the key's permissions."
+      helpUrl: https://jumpcloud.com/support/get-started-jumpcloud-mcp-server
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://jumpcloud.com/support/get-started-jumpcloud-mcp-server
+    fetchedAt: 2026-11-19
+  - fact: transport.urlVariables.mcpHost
+    url: https://jumpcloud.com/support/get-started-jumpcloud-mcp-server
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://jumpcloud.com/support/get-started-jumpcloud-mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://jumpcloud.com/support/get-started-jumpcloud-mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://jumpcloud.com/support/get-started-jumpcloud-mcp-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude }

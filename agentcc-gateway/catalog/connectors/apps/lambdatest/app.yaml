@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lambdatest"
+version: "1.0.0"
+name: "LambdaTest"
+description: "Orchestrate LambdaTest browser automation builds, sessions, HyperExecute jobs, and secure tunnels."
+vendor:
+  name: "LambdaTest"
+  domains:
+    - "lambdatest.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "qa-testing"
+  - "browser-testing"
+  - "hyperexecute"
+tags:
+  - "lambdatest"
+  - "selenium"
+  - "playwright"
+  - "tunnels"
+docsUrl: "https://www.lambdatest.com/support/api-doc/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.lambdatest.com/support/api-doc/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

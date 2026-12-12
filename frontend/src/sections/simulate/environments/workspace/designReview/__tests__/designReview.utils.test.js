@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  RESOLVABLE_CODES,
+  approveBlockedBy,
   canRetrySources,
   isApplyingSourceReview,
   isFailureDiagnostic,
@@ -66,7 +68,7 @@ describe("source failure classification and diagnostic messages", () => {
     ).toBe("This PDF is password-protected and can't be read.");
     expect(
       sourceDiagnosticMessage({ code: "source_processor_unavailable" }),
-    ).toMatch(/temporarily unavailable/i);
+    ).toMatch(/unavailable right now/i);
     expect(
       sourceDiagnosticMessage({ code: "source_no_extractable_text" }),
     ).toMatch(/no readable text/i);
@@ -75,7 +77,13 @@ describe("source failure classification and diagnostic messages", () => {
     );
     expect(
       sourceDiagnosticMessage({ code: "source_prepare_dispatch_failed" }),
-    ).toMatch(/Couldn't start reading/i);
+    ).toMatch(/Reading couldn't start/i);
+    expect(sourceDiagnosticMessage({ code: "source_read_timed_out" })).toMatch(
+      /took too long/i,
+    );
+    expect(sourceDiagnosticMessage({ code: "source_text_unstorable" })).toMatch(
+      /couldn't be saved/i,
+    );
     expect(sourceDiagnosticMessage({ code: "unknown_code" })).not.toBe(
       "Review the file and prepare it again.",
     );
@@ -96,9 +104,9 @@ describe("source failure classification and diagnostic messages", () => {
         ],
       },
     };
-    expect(isFailureDiagnostic(parserFailureWithDraft.preview.diagnostics[0])).toBe(
-      true,
-    );
+    expect(
+      isFailureDiagnostic(parserFailureWithDraft.preview.diagnostics[0]),
+    ).toBe(true);
     expect(sourcesFailed(parserFailureWithDraft)).toBe(true);
     expect(canRetrySources(parserFailureWithDraft)).toBe(true);
 
@@ -375,10 +383,7 @@ describe("resolveDesignReviewState single source of truth", () => {
     ["load error", { reviewError: true }],
     ["parked", { review: baseReview, parked: true }],
     ["agent changed", { review: { ...baseReview, agent_changed: true } }],
-    [
-      "empty world",
-      { review: { ...baseReview, rules: [], use_cases: [] } },
-    ],
+    ["empty world", { review: { ...baseReview, rules: [], use_cases: [] } }],
     ["editing a rule", { review: baseReview, editingOpen: true }],
     [
       "source choices incomplete",
@@ -403,14 +408,18 @@ describe("resolveDesignReviewState single source of truth", () => {
         review: { ...baseReview, status: "superseded" },
       },
     ],
-  ])("never reports Awaiting approval when %s disables Approve", (_label, input) => {
-    const state = resolveDesignReviewState(input);
-    expect(state.approveDisabled).toBe(true);
-    expect(state.headerStatus).not.toBe(ENV_STATUS.AWAITING_APPROVAL);
-    expect(withReviewHeaderStatus({ id: "e1", awaitingApproval: true }, state).awaitingApproval).toBe(
-      false,
-    );
-  });
+  ])(
+    "never reports Awaiting approval when %s disables Approve",
+    (_label, input) => {
+      const state = resolveDesignReviewState(input);
+      expect(state.approveDisabled).toBe(true);
+      expect(state.headerStatus).not.toBe(ENV_STATUS.AWAITING_APPROVAL);
+      expect(
+        withReviewHeaderStatus({ id: "e1", awaitingApproval: true }, state)
+          .awaitingApproval,
+      ).toBe(false);
+    },
+  );
 
   it("maps an unknown non-open review status to Needs changes / Not ready", () => {
     const state = resolveDesignReviewState({
@@ -506,7 +515,11 @@ describe("resolveDesignReviewState single source of truth", () => {
         tools: 0,
         rules: 2,
         useCases: 1,
-        sourceSummary: { state: "unavailable", hasPolicy: false, policyRules: 0 },
+        sourceSummary: {
+          state: "unavailable",
+          hasPolicy: false,
+          policyRules: 0,
+        },
       }),
     ).toContain("The sources couldn't be loaded. Retry under Sources.");
 
@@ -548,8 +561,18 @@ describe("resolveDesignReviewState single source of truth", () => {
     const d1 = "11111111-2222-3333-4444-555555555555";
     const d2 = "99999999-2222-3333-4444-555555555555";
     const twoItems = [
-      { key: `document:${d1}`, kind: "document", name: "a.pdf", purpose: "policy" },
-      { key: `document:${d2}`, kind: "document", name: "b.pdf", purpose: "reference" },
+      {
+        key: `document:${d1}`,
+        kind: "document",
+        name: "a.pdf",
+        purpose: "policy",
+      },
+      {
+        key: `document:${d2}`,
+        kind: "document",
+        name: "b.pdf",
+        purpose: "reference",
+      },
     ];
     const repairRows = sourceRows([twoItems[0]], {
       state: "needs_repair",
@@ -750,4 +773,53 @@ describe("resolveSourceReviewState for standalone source reviews", () => {
       headerStatus: ENV_STATUS.CANCELLING,
     });
   });
+});
+
+describe("source read failures", () => {
+  const items = [
+    {
+      key: "document:11111111-2222-3333-4444-555555555555",
+      kind: "document",
+      name: "policy.pdf",
+    },
+  ];
+
+  it.each([
+    "source_read_timed_out",
+    "source_text_unstorable",
+    "source_request_invalid",
+    "source_processor_invalid",
+    "source_snapshot_invalid",
+  ])("marks rows failed and blocks Approve for %s", (code) => {
+    const sourceReview = {
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        diagnostics: [{ code, severity: "blocking", span: {} }],
+      },
+    };
+    expect(sourceRows(items, sourceReview).map((row) => row.status)).toEqual([
+      "failed",
+    ]);
+    expect(approveBlockedBy({ sourceReview })).toBe("sourceFailed");
+  });
+
+  it.each([...RESOLVABLE_CODES])(
+    "keeps %s as a resolvable choice rather than a read failure",
+    (code) => {
+      const sourceReview = {
+        state: "needs_repair",
+        draft_digest: "sha256:abc",
+        preview: {
+          diagnostics: [{ code, severity: "blocking", span: {} }],
+        },
+      };
+      expect(sourceRows(items, sourceReview).map((row) => row.status)).toEqual([
+        "read",
+      ]);
+      expect(
+        approveBlockedBy({ sourceReview, acceptable: { ready: false } }),
+      ).toBe("sourceChoices");
+    },
+  );
 });

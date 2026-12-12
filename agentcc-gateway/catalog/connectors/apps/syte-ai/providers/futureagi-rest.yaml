@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "syte-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/syte-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Syte-Sig"
+      secret: true
+      label: "Syte Visual AI API key"
+      help: "API credential from your Syte Visual AI developer settings."
+      helpUrl: "https://docs.syte.ai/"
+  verify:
+    tool: "list_visual_skus"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.syte.ai/"
+    format: "openapi-3"
+    sha256: "f9a7f166ac288db3c3e0e475429eba7a0dd1d0d0b91c898b48c8c34250aefa7e"
+    licence: "Vendor API specification at syte.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.syte.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,199 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.pandadoc.com/reference/about",
+    "sha256": "bcff2ebe85bf3b2778c0557fecdcd9b747ad4af90b7192de5cf66bd0012ee2df"
+  },
+  "tools": [
+    {
+      "name": "list_documents",
+      "title": "List PandaDoc documents",
+      "description": "List sales proposals and contracts in PandaDoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Search query"
+          },
+          "status": {
+            "type": "integer",
+            "description": "Numeric status code"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandadoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_document_details",
+      "title": "Get PandaDoc document details",
+      "description": "Retrieve signing status, recipients, and pricing table of a PandaDoc document.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1/documents/{id}/details"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Document ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-origin": "https://api.pandadoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_document",
+      "title": "Create PandaDoc document",
+      "description": "Create a new document from a PandaDoc template with recipient bindings.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "template_uuid": {
+            "type": "string",
+            "description": "Template UUID"
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Recipient objects {email, role}",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "template_uuid",
+          "recipients"
+        ],
+        "x-origin": "https://api.pandadoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_document",
+      "title": "Send PandaDoc document for signature",
+      "description": "Move a draft PandaDoc document to sent status and email recipients.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v1/documents/{id}/send"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "message": {
+            "type": "string",
+            "description": "Email body"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-origin": "https://api.pandadoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_templates",
+      "title": "List PandaDoc templates",
+      "description": "List reusable proposal and contract templates in PandaDoc.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Template search"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pandadoc.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

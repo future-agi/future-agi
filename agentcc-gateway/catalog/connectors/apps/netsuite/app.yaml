@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "netsuite"
+version: "1.0.0"
+name: "Oracle NetSuite"
+description: "Cloud ERP suite for multi-subsidiary general ledger, order-to-cash, procurement, and SuiteQL."
+vendor:
+  name: "Oracle"
+  domains:
+    - "netsuite.com"
+    - "oracle.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "financials"
+tags:
+  - "netsuite"
+  - "suiteql"
+  - "gl"
+  - "subsidiaries"
+docsUrl: "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/chapter_1540391670.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.oracle.com/en/cloud/saas/netsuite/ns-online-help/chapter_1540391670.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -6,10 +6,8 @@ through here so that every mint leaves a record.
 This is a convention, not an invariant. `issue_sos_tokens` remains callable
 directly, so a future caller could mint a pair with no audit line; the ruff
 banned-api rule on that import is what keeps the convention honest in CI.
-Both rows of a pair carry `SOS_ORIGIN`, so the session never adds a sign-in
-factor, mints a key or approves a connected app. The rows do not record who
-minted them: making the audit unforgeable needs an `issued_by` column on
-AuthToken, which is tracked as follow-up work.
+Making it unforgeable needs the provenance on the row itself (an `is_sos` /
+`issued_by` column on AuthToken), which is tracked as follow-up work.
 """
 
 from typing import TypedDict
@@ -20,7 +18,9 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 
 from accounts.models.user import User
-from accounts.services.token_service import CredentialStateChanged, issue_sos_tokens
+from accounts.services.handoff_exchange import KIND_SOS
+from accounts.services.handoff_exchange import issue as issue_handoff_code
+from accounts.services.token_service import issue_sos_tokens  # noqa: TID251
 
 logger = structlog.get_logger(__name__)
 
@@ -64,6 +64,11 @@ def build_sos_handoff_url(
     Exactly one of the two is non-None. Callers decide how to surface the
     error — a redirect with a message for the browser flow, JSON for the
     copy-link flow.
+
+    The URL carries only a one-time handoff code (CR-07d), never the tokens:
+    the copy-link flow hands this URL to a person, so it can land in tickets
+    and chat as well as history and logs. The code redeems once and lives at
+    most 60 seconds, which also bounds a pasted link.
     """
     try:
         target = User.objects.select_related("organization").get(
@@ -82,10 +87,15 @@ def build_sos_handoff_url(
     if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 
-    try:
-        tokens = start_sos_session(target, source=source, operator=operator)
-    except CredentialStateChanged:
-        return None, "This user's sign-in state just changed. Search again and retry."
+    tokens = start_sos_session(target, source=source, operator=operator)
 
-    params = urlencode({"access": tokens["access"], "refresh": tokens["refresh"]})
+    try:
+        code = issue_handoff_code(
+            KIND_SOS, {"access": tokens["access"], "refresh": tokens["refresh"]}
+        )
+    except Exception as exc:
+        logger.error("sos_handoff_code_failed", error_class=type(exc).__name__)
+        return None, "Could not create the SOS handoff link. Try again."
+
+    params = urlencode({"code": code})
     return f"{settings.APP_BASE_URL}/sos?{params}", None

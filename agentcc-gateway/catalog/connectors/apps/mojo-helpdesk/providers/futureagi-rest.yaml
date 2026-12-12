@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "mojo-helpdesk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mojo-helpdesk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Mojo Helpdesk API key"
+      help: "API credential from your Mojo Helpdesk developer settings."
+      helpUrl: "https://api-docs.mojohelpdesk.com/"
+  verify:
+    tool: "list_mojo_tickets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api-docs.mojohelpdesk.com/"
+    format: "openapi-3"
+    sha256: "7c26e4e1b1132695db4b87978d82d6d54a0daf525def76898cfad4599a6d8c70"
+    licence: "Vendor API specification at mojohelpdesk.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api-docs.mojohelpdesk.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

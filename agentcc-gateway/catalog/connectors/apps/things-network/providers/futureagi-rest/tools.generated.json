@@ -1,0 +1,760 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.thethingsindustries.com/docs/reference/api/",
+    "sha256": "0a8593b6553e8cd6919e9eeaeeabf86ea0da72de0af2ea9a14a0444f4e7ec3f4"
+  },
+  "tools": [
+    {
+      "name": "list_lora_apps",
+      "title": "List The Things Stack lora apps",
+      "description": "Retrieve a paginated list of lora apps from The Things Stack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lora apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lora_app",
+      "title": "Get The Things Stack lora app",
+      "description": "Fetch full details for one The Things Stack lora app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "The Things Stack lora app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lora_app",
+      "title": "Create The Things Stack lora app",
+      "description": "Create a new lora app record in The Things Stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "LoRaWAN application slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "application_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lora_app",
+      "title": "Delete The Things Stack lora app",
+      "description": "Permanently delete a lora app from The Things Stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "The Things Stack lora app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_end_devices",
+      "title": "List The Things Stack end devices",
+      "description": "Retrieve a paginated list of end devices from The Things Stack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/applications/{app_id}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum end devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_end_device",
+      "title": "Get The Things Stack end device",
+      "description": "Fetch full details for one The Things Stack end device by dev_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/applications/{app_id}/devices/{dev_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "dev_id": {
+            "type": "string",
+            "description": "The Things Stack end device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id",
+          "dev_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_end_device",
+      "title": "Create The Things Stack end device",
+      "description": "Create a new end device record in The Things Stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/applications/{app_id}/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "End-device slug"
+          },
+          "dev_eui": {
+            "type": "string",
+            "description": "16-hex IEEE DevEUI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id",
+          "device_id",
+          "dev_eui"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_end_device",
+      "title": "Update The Things Stack end device",
+      "description": "Update fields on an existing The Things Stack end device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/applications/{app_id}/devices/{dev_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "dev_id": {
+            "type": "string",
+            "description": "The Things Stack end device identifier"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "End-device slug"
+          },
+          "dev_eui": {
+            "type": "string",
+            "description": "16-hex IEEE DevEUI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id",
+          "dev_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_end_device",
+      "title": "Delete The Things Stack end device",
+      "description": "Permanently delete a end device from The Things Stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/applications/{app_id}/devices/{dev_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "dev_id": {
+            "type": "string",
+            "description": "The Things Stack end device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id",
+          "dev_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lora_gateways",
+      "title": "List The Things Stack lora gateways",
+      "description": "Retrieve a paginated list of lora gateways from The Things Stack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lora gateways per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lora_gateway",
+      "title": "Get The Things Stack lora gateway",
+      "description": "Fetch full details for one The Things Stack lora gateway by gw_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/gateways/{gw_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gw_uid": {
+            "type": "string",
+            "description": "The Things Stack lora gateway identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "gw_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lora_gateway",
+      "title": "Create The Things Stack lora gateway",
+      "description": "Create a new lora gateway record in The Things Stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/gateways"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gateway_id": {
+            "type": "string",
+            "description": "LoRaWAN gateway slug"
+          },
+          "frequency_plan_id": {
+            "type": "string",
+            "description": "US_902_928_FSB_2 or EU_863_870"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "gateway_id",
+          "frequency_plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lora_gateway",
+      "title": "Update The Things Stack lora gateway",
+      "description": "Update fields on an existing The Things Stack lora gateway.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3/gateways/{gw_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gw_uid": {
+            "type": "string",
+            "description": "The Things Stack lora gateway identifier"
+          },
+          "gateway_id": {
+            "type": "string",
+            "description": "LoRaWAN gateway slug"
+          },
+          "frequency_plan_id": {
+            "type": "string",
+            "description": "US_902_928_FSB_2 or EU_863_870"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "gw_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lora_gateway",
+      "title": "Delete The Things Stack lora gateway",
+      "description": "Permanently delete a lora gateway from The Things Stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/gateways/{gw_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gw_uid": {
+            "type": "string",
+            "description": "The Things Stack lora gateway identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "gw_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lora_webhooks",
+      "title": "List The Things Stack lora webhooks",
+      "description": "Retrieve a paginated list of lora webhooks from The Things Stack.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/as/webhooks/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lora webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lora_webhook",
+      "title": "Get The Things Stack lora webhook",
+      "description": "Fetch full details for one The Things Stack lora webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/as/webhooks/{app_id}/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "The Things Stack lora webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lora_webhook",
+      "title": "Create The Things Stack lora webhook",
+      "description": "Create a new lora webhook record in The Things Stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/as/webhooks/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "base_url": {
+            "type": "string",
+            "description": "Uplink consumer HTTPS URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id",
+          "base_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lora_webhook",
+      "title": "Delete The Things Stack lora webhook",
+      "description": "Permanently delete a lora webhook from The Things Stack.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3/as/webhooks/{app_id}/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "LoRaWAN application ID"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "The Things Stack lora webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "queue_lora_downlink",
+      "title": "Queue LoRaWAN Class A/C downlink",
+      "description": "Push an encoded f_port downlink command to a LoRaWAN sensor node.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3/as/applications/{app_id}/devices/{dev_id}/down/push"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "dev_id": {
+            "type": "string",
+            "description": "Device ID"
+          },
+          "f_port": {
+            "type": "integer",
+            "description": "LoRaWAN FPort 1-223"
+          },
+          "frm_payload": {
+            "type": "string",
+            "description": "Base64 command bytes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "app_id",
+          "dev_id",
+          "f_port",
+          "frm_payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_gateway_stats",
+      "title": "Inspect LoRaWAN gateway status",
+      "description": "Retrieve gateway uptime, packet count, and RF SNR health metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3/gs/gateways/{gateway_id}/connection/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gateway_id": {
+            "type": "string",
+            "description": "LoRaWAN gateway ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu1.cloud.thethings.network",
+        "required": [
+          "gateway_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

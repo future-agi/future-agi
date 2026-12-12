@@ -8,15 +8,18 @@ export const SOURCE_DIAGNOSTIC_MESSAGES = {
   source_parser_dependency_missing:
     "The document reader is temporarily unavailable. Try again in a moment.",
   source_processor_unavailable:
-    "The source reader is temporarily unavailable. Try again in a moment.",
-  source_prepare_dispatch_failed:
-    "Couldn't start reading this source. Try again in a moment.",
-  source_processor_invalid:
-    "The source reader returned an unexpected error. Try again, or remove this source.",
+    "The document reader is unavailable right now. Try again in a moment.",
+  source_prepare_dispatch_failed: "Reading couldn't start. Try again.",
+  source_read_timed_out:
+    "Reading this file took too long. Split it into smaller files, or try again.",
+  source_text_unstorable:
+    "Some text in this file couldn't be saved. Re-export or save a fresh copy and upload it again.",
   source_request_invalid:
-    "This source couldn't be prepared with the current build settings. Try again, or remove it.",
+    "This file couldn't be sent to the reader. Remove it and add it again.",
+  source_processor_invalid:
+    "The document reader returned an unreadable response. Try again.",
   source_snapshot_invalid:
-    "The prepared source couldn't be verified. Try again in a moment.",
+    "The saved source snapshot couldn't be verified. Remove the file and add it again.",
   source_content_unavailable:
     "The uploaded file could not be found. Upload it again, or remove it from this build.",
   source_too_large:

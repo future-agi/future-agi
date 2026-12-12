@@ -1,0 +1,570 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.bfl.ml/",
+    "sha256": "53d7b43a16ecc0ad2c44d1eb24e8de1f105bd844c20a88ffec45d70dcdc67654"
+  },
+  "tools": [
+    {
+      "name": "list_flux_renders",
+      "title": "List Black Forest Labs flux renders",
+      "description": "Retrieve a paginated list of flux renders from Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-pro-1.1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flux renders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flux_render",
+      "title": "Get Black Forest Labs flux render",
+      "description": "Fetch full details for one Black Forest Labs flux render by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-pro-1.1/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Black Forest Labs flux render identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flux_render",
+      "title": "Create Black Forest Labs flux render",
+      "description": "Create a new flux render record in Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flux-pro-1.1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "FLUX Pro image prompt"
+          },
+          "width": {
+            "type": "integer",
+            "description": "Image width multiple of 32"
+          },
+          "height": {
+            "type": "integer",
+            "description": "Image height multiple of 32"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flux_ultra_jobs",
+      "title": "List Black Forest Labs flux ultra jobs",
+      "description": "Retrieve a paginated list of flux ultra jobs from Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-pro-1.1-ultra"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flux ultra jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flux_ultra_job",
+      "title": "Get Black Forest Labs flux ultra job",
+      "description": "Fetch full details for one Black Forest Labs flux ultra job by ultra_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-pro-1.1-ultra/{ultra_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ultra_id": {
+            "type": "string",
+            "description": "Black Forest Labs flux ultra job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "ultra_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flux_ultra_job",
+      "title": "Create Black Forest Labs flux ultra job",
+      "description": "Create a new flux ultra job record in Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flux-pro-1.1-ultra"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "High-resolution FLUX Ultra prompt"
+          },
+          "raw": {
+            "type": "boolean",
+            "description": "Enable candid raw photography mode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flux_finetunes",
+      "title": "List Black Forest Labs flux finetunes",
+      "description": "Retrieve a paginated list of flux finetunes from Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/finetune"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flux finetunes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flux_finetune",
+      "title": "Get Black Forest Labs flux finetune",
+      "description": "Fetch full details for one Black Forest Labs flux finetune by finetune_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/finetune/{finetune_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finetune_id": {
+            "type": "string",
+            "description": "Black Forest Labs flux finetune identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "finetune_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flux_finetune",
+      "title": "Create Black Forest Labs flux finetune",
+      "description": "Create a new flux finetune record in Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/finetune"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finetune_comment": {
+            "type": "string",
+            "description": "Brand or subject LoRA name"
+          },
+          "trigger_word": {
+            "type": "string",
+            "description": "Activation token string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "finetune_comment",
+          "trigger_word"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flux_finetune",
+      "title": "Delete Black Forest Labs flux finetune",
+      "description": "Permanently delete a flux finetune from Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/finetune/{finetune_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finetune_id": {
+            "type": "string",
+            "description": "Black Forest Labs flux finetune identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "finetune_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flux_depth_edits",
+      "title": "List Black Forest Labs flux depth edits",
+      "description": "Retrieve a paginated list of flux depth edits from Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-pro-1.0-depth"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flux depth edits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flux_depth_edit",
+      "title": "Get Black Forest Labs flux depth edit",
+      "description": "Fetch full details for one Black Forest Labs flux depth edit by depth_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-pro-1.0-depth/{depth_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "depth_id": {
+            "type": "string",
+            "description": "Black Forest Labs flux depth edit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "depth_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flux_depth_edit",
+      "title": "Create Black Forest Labs flux depth edit",
+      "description": "Create a new flux depth edit record in Black Forest Labs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flux-pro-1.0-depth"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "control_image_url": {
+            "type": "string",
+            "description": "Depth map reference image URL"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Scene restyle prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "control_image_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "poll_flux_result",
+      "title": "Poll FLUX task result",
+      "description": "Retrieve generation state and signed output image URL for a FLUX task.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/get_result"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "BFL task UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_flux_fill",
+      "title": "Run FLUX Pro Fill inpainting",
+      "description": "Inpaint or outpaint masked canvas regions using FLUX.1 Fill Pro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flux-pro-1.0-fill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Base image URL"
+          },
+          "mask_url": {
+            "type": "string",
+            "description": "Mask PNG URL"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Fill description prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "image_url",
+          "mask_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_flux_canny",
+      "title": "Run FLUX Pro Canny edge guidance",
+      "description": "Generate edge-conditioned artwork preserving Canny outlines via FLUX.1 Canny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flux-pro-1.0-canny"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "control_image_url": {
+            "type": "string",
+            "description": "Canny reference image URL"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Guided art prompt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bfl.ml",
+        "required": [
+          "control_image_url",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

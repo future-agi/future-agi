@@ -59,6 +59,40 @@ fi
 export FUTURE_AGI_TELEMETRY_DISABLED=true
 export FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9
 
+# The gateway refuses an admin token or internal API key that is or contains a
+# value published in this repository, such as the Compose defaults, so every
+# stack gets its own random values. Each is generated once per Compose project
+# and kept outside the checkout, so separate `up` and `test` invocations (CI
+# runs them as separate steps) share it. A value already exported wins. Compose
+# reads the exported AGENTCC_* values; Playwright reads them as E2E_GATEWAY_*.
+compose_project() {
+  local i
+  for ((i = 0; i < ${#COMPOSE[@]} - 1; i++)); do
+    if [[ "${COMPOSE[i]}" == -p ]]; then printf '%s' "${COMPOSE[i + 1]}"; return; fi
+  done
+}
+random_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+stack_secret() { # file name; prints the stored value, creating it on first use
+  local dir="${HOME}/.cache/futureagi-e2e/$(compose_project)" value
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  if [[ ! -s "$dir/$1" ]]; then
+    (umask 077 && random_hex > "$dir/$1")
+  fi
+  value="$(cat "$dir/$1")"
+  [[ ${#value} -ge 32 ]] || die "Could not create $1 in $dir"
+  printf '%s' "$value"
+}
+if [[ -z "${AGENTCC_ADMIN_TOKEN:-}" ]]; then
+  AGENTCC_ADMIN_TOKEN="$(stack_secret agentcc-admin-token)"
+fi
+if [[ -z "${AGENTCC_INTERNAL_API_KEY:-}" ]]; then
+  AGENTCC_INTERNAL_API_KEY="$(stack_secret agentcc-internal-api-key)"
+fi
+export AGENTCC_ADMIN_TOKEN AGENTCC_INTERNAL_API_KEY
+export E2E_GATEWAY_ADMIN_TOKEN="$AGENTCC_ADMIN_TOKEN"
+export E2E_GATEWAY_INTERNAL_KEY="$AGENTCC_INTERNAL_API_KEY"
+
 BUILD_TARGETS="backend|frontend|collector|executor|all|standalone|standalone-app"
 
 backend_port() { grep '^BACKEND_PORT=' "$ENV_FILE" | cut -d= -f2; }

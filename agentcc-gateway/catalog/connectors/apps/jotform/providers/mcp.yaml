@@ -1,0 +1,70 @@
+# Jotform's hosted MCP server (Streamable HTTP) with OAuth from Jotform's
+# authorization server, which registers clients dynamically at its
+# register-public-client endpoint. A connection acts as the Jotform user who
+# signs in. The scopes are the two the server advertises. EE reads a
+# pre-registered client from its environment and cannot register one, so it
+# gets none.
+schema: "connector-manifest/v1#provider"
+app: jotform
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.jotform.com
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://oauth2.jotform.com/authorize
+    tokenUrl: https://oauth2.jotform.com/token
+    scopes: [readOnly, full]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://oauth2.jotform.com/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.jotform.com/developers/mcp/
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://www.jotform.com/developers/mcp/
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://mcp.jotform.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.jotform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.jotform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.jotform.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.jotform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://mcp.jotform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.jotform.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude }
