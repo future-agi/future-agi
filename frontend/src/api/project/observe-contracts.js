@@ -13,15 +13,20 @@ import { z } from "zod";
 // keep all generated metadata validation while accepting the null gaps that
 // the backend and chart renderers explicitly support.
 const nullableGraphPoint = TracerTraceGetGraphMethodsResponse.shape.result.shape.data.element.extend({
-  timestamp: z.string(),
   value: z.number().nullable(),
   primary_traffic: z.number().nullable().optional(),
 });
-// Validate metric fields even on a point with an empty timestamp; discard
-// only that unplottable point, not its valid siblings, its cohort or the graph.
+// The generated point requires a non-empty timestamp. A list of points takes
+// any string instead, so a point whose timestamp is blank still has all of its
+// other fields validated. That point alone is then removed, since it has no
+// place on the time axis; the rest of its series, its skill-version cohort and
+// the graph are kept.
 const plottablePoints = (point) =>
-  z.array(point)
-    .transform((points) => points.filter((item) => item.timestamp.trim() !== ""));
+  z
+    .array(point.extend({ timestamp: z.string() }))
+    .transform((points) =>
+      points.filter(({ timestamp }) => timestamp.trim() !== ""),
+    );
 // The generated schema closes `metric_statistic` to today's enum. A newer
 // server may name a statistic this tab predates (for example p95); rejecting
 // it would fail the whole graph until a reload. Accept any string: the label
