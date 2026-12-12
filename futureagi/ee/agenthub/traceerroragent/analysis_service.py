@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db import transaction
 from django.db.models import Avg, Count, Max, Q
@@ -14,6 +14,9 @@ from tracer.models.trace_error_analysis import (
     TraceErrorAnalysis,
     TraceErrorDetail,
 )
+
+if TYPE_CHECKING:
+    from django.db.models import QuerySet
 
 logger = structlog.get_logger(__name__)
 
@@ -36,7 +39,7 @@ class TraceErrorAnalysisService:
                 project = Project.objects.get(id=self.project_id)
 
                 # Create main analysis record
-                analysis = TraceErrorAnalysis.objects.create(
+                analysis: TraceErrorAnalysis = TraceErrorAnalysis.objects.create(
                     trace_id=trace_id,
                     project=project,
                     agent_version="1.0",
@@ -222,7 +225,10 @@ class TraceErrorAnalysisService:
     def get_analysis_by_trace(self, trace_id: str) -> TraceErrorAnalysis | None:
         """Get analysis result for a specific trace"""
         try:
-            return TraceErrorAnalysis.objects.filter(trace_id=trace_id).first()
+            return cast(
+                TraceErrorAnalysis | None,
+                TraceErrorAnalysis.objects.filter(trace_id=trace_id).first(),
+            )
         except Exception as e:
             logger.error(f"Error getting analysis for trace {trace_id}: {str(e)}")
             return None
@@ -377,10 +383,14 @@ class TraceErrorAnalysisService:
             logger.error(f"Error getting memory: {str(e)}")
             return None
 
-    def search_analyses(self, filters: dict[str, Any]) -> list[TraceErrorAnalysis]:
+    def search_analyses(
+        self, filters: dict[str, Any]
+    ) -> "QuerySet[TraceErrorAnalysis] | list[TraceErrorAnalysis]":
         """Search analyses with filters"""
         try:
-            queryset = TraceErrorAnalysis.objects.filter(project_id=self.project_id)
+            queryset: QuerySet[TraceErrorAnalysis] = TraceErrorAnalysis.objects.filter(
+                project_id=self.project_id
+            )
 
             # Apply filters
             if filters.get("min_score"):

@@ -105,7 +105,10 @@ test('@DSX-WALK-RES-63: Open experiment Traces, filter and page recorded trials,
     const model = `${name}-model`;
     const custom = await actor.api.post<Envelope<{ data: { id: string } }>>('/model-hub/custom_models/create/', {
       model_provider: 'openai', model_name: model, input_token_cost: 0, output_token_cost: 0,
-      config_json: { key: 'e2e-res63-placeholder', // gitleaks:allow api_base: `${new MockUpstream().baseUrl(name)}/v1` },
+      config_json: {
+        key: 'e2e-res63-placeholder', // gitleaks:allow
+        api_base: `${new MockUpstream().baseUrl(name)}/v1`,
+      },
     });
     await attach(`model-${tag}`, { id: custom.result.data.id });
     const prompt = await actor.api.post<Envelope<{ id: string }>>('/model-hub/prompt-templates/create-draft/', {

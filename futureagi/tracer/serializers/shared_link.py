@@ -57,6 +57,9 @@ class SharedLinkListSerializer(serializers.ModelSerializer):
         return obj.access_list.filter(deleted=False).count()
 
     def get_share_url(self, obj):
+        # A stored trace or session link holds no token, so it has no URL.
+        if not obj.token:
+            return None
         request = self.context.get("request")
         if request:
             return request.build_absolute_uri(f"/shared/{obj.token}")
@@ -114,6 +117,10 @@ class SharedLinkDetailSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_share_url(self, obj):
+        # A trace or session link has a URL only in the response that issues
+        # its token; once stored it holds no token, so it has none.
+        if not obj.token:
+            return None
         request = self.context.get("request")
         if request:
             return request.build_absolute_uri(f"/shared/{obj.token}")

@@ -19,10 +19,10 @@ interface Access { available: boolean; reasons: string[]; can_view: boolean; wor
 interface Envelope<T> { status: boolean; result: T }
 interface EndpointRow { id: string; name: string; workspace_id: string | null }
 
-test('SET-E2E-004: the Webhooks section exists exactly where this install can send webhooks', {
+test('SET-E2E-012: the Webhooks section exists exactly where this install can send webhooks', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SET-E2E-004', area: 'settings',
+    id: 'SET-E2E-012', area: 'settings',
     userGoal: 'An admin sees the Webhooks section only on an install where webhooks work, never as "coming soon"',
     steps: [
       'open Settings > Integrations',

@@ -3618,6 +3618,27 @@ class EvalTemplateCreateV2View(APIView):
             if jev_error is not None:
                 return jev_error
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+                validate_eval_knowledge_base_ids,
+            )
+
+            try:
+                if req.knowledge_bases:
+                    validate_eval_knowledge_base_ids(
+                        req.knowledge_bases,
+                        organization=organization,
+                        workspace=workspace,
+                    )
+                validate_eval_config_knowledge_bases(
+                    config,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
+
             # Build eval_tags — category tags only (not type)
             eval_tags = list(req.tags) if req.tags else []
 
@@ -4359,6 +4380,23 @@ class EvalTemplateUpdateView(APIView):
                 )
                 if jev_error is not None:
                     return jev_error
+
+                if req.knowledge_bases is not None:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_eval_knowledge_base_ids,
+                    )
+
+                    try:
+                        validate_eval_knowledge_base_ids(
+                            req.knowledge_bases,
+                            organization=organization,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
 
                 # Publish draft → make visible in UI
                 if req.publish:
@@ -8717,6 +8755,24 @@ class UpdateEvalTemplateView(APIView):
                         "config"
                     )
                     config = configuration
+
+                if function_eval or "config" in raw_data:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_added_eval_config_knowledge_bases,
+                    )
+
+                    try:
+                        validate_added_eval_config_knowledge_bases(
+                            validated_data.get("config"),
+                            eval_template.config,
+                            organization=org,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
 
                 if "eval_type_id" in raw_data:
                     config["eval_type_id"] = eval_type_id

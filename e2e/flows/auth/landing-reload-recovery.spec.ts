@@ -1,4 +1,4 @@
-// AUTH-E2E-018 follow-up: the landing reload must never show the application
+// AUTH-E2E-022 follow-up: the landing reload must never show the application
 // error page because a route chunk was slow. Under load the Develop route chunk
 // (and its graph) can take longer than CHUNK_IMPORT_TIMEOUT_MS on two documents
 // of the same tab: the first time the app reloads itself once, silently; the
@@ -55,10 +55,10 @@ function consoleShape(text: string): string {
 
 test.use({ scopeEvidence: 'digest', trace: 'off', screenshot: 'off', video: 'off' });
 
-test('AUTH-E2E-018b: a slow route chunk on the landing reload never shows the application error page', {
+test('AUTH-E2E-022b: a slow route chunk on the landing reload never shows the application error page', {
   tag: ['@flow', '@workspace-landing', '@landing-reload'],
   annotation: flowAnnotation({
-    id: 'AUTH-E2E-018b', area: 'auth',
+    id: 'AUTH-E2E-022b', area: 'auth',
     userGoal: 'Sign in as a member with no workspace membership, land on Datasets, reload on a slow connection and still get the page, never the error screen',
     steps: [
       'seed the member-without-membership landing case and sign in through the password form',

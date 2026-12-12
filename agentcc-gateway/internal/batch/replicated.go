@@ -485,6 +485,7 @@ func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, e
 func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 	b := &Batch{
 		ID:          m.ID,
+		OrgID:       m.Owner,
 		Owner:       m.Owner,
 		Status:      m.Status,
 		Total:       m.Total,

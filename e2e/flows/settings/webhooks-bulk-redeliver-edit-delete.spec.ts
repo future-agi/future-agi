@@ -35,10 +35,10 @@ interface DeliveryRow { id: string; status: string; attempts_count: number }
 const subsOf = (subs: EndpointSettings['subscriptions']) => subs.map((sub) => [sub.event_type, {
   ...sub.filters, ...(sub.filters.statuses ? { statuses: [...sub.filters.statuses].sort() } : {}) }]);
 
-test('SET-E2E-005: an admin redelivers the failed deliveries in bulk, edits the headers and deletes the webhook', {
+test('SET-E2E-013: an admin redelivers the failed deliveries in bulk, edits the headers and deletes the webhook', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SET-E2E-005', area: 'settings',
+    id: 'SET-E2E-013', area: 'settings',
     userGoal: 'An admin recovers the deliveries an outage failed, changes what the webhook sends, and removes it',
     steps: [
       'open a webhook whose endpoint answers 500 twice and send two tests from the endpoint page',
