@@ -31,6 +31,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
+from operator import itemgetter
 from typing import Any
 
 import structlog
@@ -60,7 +61,7 @@ from tracer.models.observability_provider import ProviderChoices
 
 logger = structlog.get_logger(__name__)
 
-READER_VERSION = 1
+READER_VERSION = 2
 
 EMPTY_TOOL_RECORD = "No tool calls were recorded for this call."
 EMPTY_TRACE_RECORD = "The agent recorded no traces for this call."
@@ -625,6 +626,8 @@ def _scenario(read: _Read) -> Evidence:
 def _tool_calls(read: _Read) -> Evidence:
     kind = Kind.TOOL_CALLS
     if read.run_kind == RunKind.PROVIDER_VOICE_VAPI:
+        if artifact_tools := _vapi_tools(read.provider_data):
+            return _tool_record(kind, "vapi_artifact_messages", artifact_tools)
         rows = read.call.transcripts.filter(deleted=False).order_by("start_time_ms")
         if not rows.exists():
             return _missing(kind, Cause.NO_RECORD)
@@ -1055,6 +1058,60 @@ def conversation_turns(call: CallExecution) -> list[dict[str, Any]]:
         turns = _voice_turns(call, with_time=True)
     masked: list[dict[str, Any]] = _masked(turns)[0]
     return masked
+
+
+def _vapi_tools(provider_data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Keep only tool fields, ordered by a shared clock or otherwise by artifact order."""
+    vapi = _mapping(provider_data.get("vapi"))
+    messages = _mapping(vapi.get("artifact")).get("messages")
+    if not isinstance(messages, list):
+        return []
+
+    def fields(item: Mapping[str, Any], *keys: str) -> dict[str, Any]:
+        return {key: item[key] for key in keys if key in item}
+
+    tools = []
+    for item in messages:
+        message = _mapping(item)
+        if message.get("role") not in _VOICE_TOOL_ROLES:
+            continue
+        record = fields(message, "role", "time", "endTime", "secondsFromStart")
+        if message["role"] == "tool_call_result":
+            if "result" not in message:
+                continue
+            record.update(fields(message, "toolCallId", "name", "result"))
+        else:
+            calls = message.get("toolCalls")
+            if not isinstance(calls, list):
+                continue
+            invocations = []
+            for call in calls:
+                if not isinstance(call, dict):
+                    continue
+                function = _mapping(call.get("function"))
+                name = function.get("name")
+                if not isinstance(name, str) or not name.strip():
+                    continue
+                invocations.append(
+                    {
+                        **fields(call, "id", "type"),
+                        "function": fields(function, "name", "arguments"),
+                    }
+                )
+            if not invocations:
+                continue
+            record["toolCalls"] = invocations
+        tools.append(record)
+
+    for clock in ("time", "secondsFromStart"):
+        if all(
+            isinstance(tool.get(clock), int | float)
+            and not isinstance(tool[clock], bool)
+            for tool in tools
+        ):
+            tools.sort(key=itemgetter(clock))
+            break
+    return tools
 
 
 def _chat_tools(messages: list[ChatMessageModel]) -> list[Any]:

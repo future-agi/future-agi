@@ -576,6 +576,118 @@ def test_scenario_is_the_authored_scenario(voice_call, scenario):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("as_json", [False, True])
+def test_vapi_tool_evidence_prefers_masked_artifact_arguments_over_display_names(
+    voice_call, as_json
+):
+    _turn(voice_call, "tool_calls", "lookup_order", 600)
+    arguments = {"order_id": 42, "api_key": FAKE_ARG}
+    invocation = {
+        "id": "c1",
+        "function": {
+            "name": "lookup_order",
+            "arguments": json.dumps(arguments) if as_json else arguments,
+        },
+        "metadata": "not tool evidence",
+    }
+    result = {
+        "role": "tool_call_result",
+        "toolCallId": "c1",
+        "name": "lookup_order",
+        "result": {"amount": 150},
+        "time": 900,
+    }
+    voice_call.provider_call_data["vapi"]["artifact"] = {
+        "messages": [
+            {"role": "user", "message": "Find my order."},
+            {"role": "tool_calls", "toolCalls": [invocation], "secondsFromStart": 0.6},
+            result,
+        ]
+    }
+
+    evidence = _one(voice_call, Kind.TOOL_CALLS)
+
+    assert evidence.state == State.PRESENT
+    assert evidence.source == "vapi_artifact_messages"
+    calls, returned = evidence.content
+    assert calls["secondsFromStart"] == 0.6
+    (tool,) = calls["toolCalls"]
+    assert tool["id"] == returned["toolCallId"] == "c1"
+    assert tool["function"]["name"] == "lookup_order"
+    kept = tool["function"]["arguments"]
+    if as_json:
+        assert '"order_id": 42' in kept
+    else:
+        assert kept["order_id"] == 42
+    assert returned == result
+    assert "metadata" not in tool
+    assert FAKE_ARG not in json.dumps(evidence.content)
+    assert evidence.marks == (reader.SECRETS_MASKED,)
+    assert evidence.digest == canonical_digest(evidence.content)
+
+
+@pytest.mark.django_db
+def test_vapi_artifact_keeps_call_order_without_transcript_rows(voice_call):
+    second = {"id": "c2", "function": {"name": "refund", "arguments": {}}}
+    calls = {"role": "tool_calls", "toolCalls": [LOOKUP, second], "time": 600}
+    voice_call.provider_call_data["vapi"]["artifact"] = {"messages": [calls]}
+
+    assert _one(voice_call, Kind.TOOL_CALLS).content == [calls]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("call_times", "result_times", "call_first"),
+    [
+        ({"time": 2000}, {"time": 3000}, True),
+        ({"time": 2000, "secondsFromStart": 2.5}, {"secondsFromStart": 3}, True),
+        (
+            {"time": 2000, "secondsFromStart": 2},
+            {"time": 2000, "secondsFromStart": 3},
+            False,
+        ),
+        ({"secondsFromStart": 2}, {"time": 3000}, False),
+        ({"time": False}, {"time": 3000}, False),
+    ],
+)
+def test_vapi_artifact_orders_tool_messages_by_a_shared_clock(
+    voice_call, call_times, result_times, call_first
+):
+    calls = {"role": "tool_calls", "toolCalls": [LOOKUP], **call_times}
+    result = {
+        "role": "tool_call_result",
+        "toolCallId": LOOKUP["id"],
+        "result": {"amount": 150},
+        **result_times,
+    }
+    voice_call.provider_call_data["vapi"]["artifact"] = {
+        "messages": [result, {"role": "user", "message": "Find my order."}, calls]
+    }
+
+    expected = [calls, result] if call_first else [result, calls]
+    assert _one(voice_call, Kind.TOOL_CALLS).content == expected
+
+
+@pytest.mark.django_db
+def test_vapi_unusable_artifact_falls_back_to_tool_rows(voice_call):
+    voice_call.provider_call_data["vapi"]["artifact"] = {
+        "messages": [
+            None,
+            {"role": "tool_calls", "toolCalls": [None, {"function": {}}]},
+            {"role": "tool_call_result"},
+        ]
+    }
+    _turn(voice_call, "tool_calls", "lookup_order", 600)
+
+    evidence = _one(voice_call, Kind.TOOL_CALLS)
+
+    assert evidence.source == "call_transcript_tool_rows"
+    assert evidence.content == [
+        {"role": "tool_calls", "content": "lookup_order", "at_ms": 600}
+    ]
+
+
+@pytest.mark.django_db
 def test_vapi_tool_calls_are_the_transcript_rows_with_tool_roles(voice_call):
     _turn(voice_call, "assistant", "Let me check.", 0)
     _turn(voice_call, "tool_calls", '[{"name": "lookup_order"}]', 600)
