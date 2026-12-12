@@ -1730,6 +1730,60 @@ class TestCheckIntegrationErrorAlerts:
         assert lookups.call_count == 1
         assert len(mail.outbox) == 1
 
+    def test_error_emails_skip_removed_admins(
+        self, error_connection, organization, user
+    ):
+        """An Owner or Admin whose membership was removed is not emailed; a
+        current Admin and a legacy account with no row still are."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from integrations.temporal import activities
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        def make(email, role):
+            return User.objects.create_user(
+                email=email,
+                password="testpassword123",
+                name=email,
+                organization=organization,
+                organization_role=role,
+            )
+
+        current = make("current-admin@futureagi.com", OrganizationRoles.ADMIN)
+        OrganizationMembership.all_objects.create(
+            user=current,
+            organization=organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+        )
+        deactivated = make("deactivated-owner@futureagi.com", OrganizationRoles.OWNER)
+        OrganizationMembership.all_objects.create(
+            user=deactivated,
+            organization=organization,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+            is_active=False,
+        )
+        deleted = make("deleted-admin@futureagi.com", OrganizationRoles.ADMIN)
+        OrganizationMembership.all_objects.create(
+            user=deleted,
+            organization=organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+            is_active=False,
+            deleted=True,
+        )
+        make("legacy-admin@futureagi.com", OrganizationRoles.ADMIN)
+
+        emails = activities._admin_emails(error_connection)
+
+        assert set(emails) == {
+            user.email,
+            "current-admin@futureagi.com",
+            "legacy-admin@futureagi.com",
+        }
+
     @patch("integrations.temporal.activities._send_error_notification")
     def test_failed_send_leaves_a_newer_claim_alone(self, mock_send, error_connection):
         """Review round 2: a slow run that fails after another run re-claimed

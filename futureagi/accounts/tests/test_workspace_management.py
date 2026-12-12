@@ -2999,6 +2999,81 @@ class TestManageTeamViewGet:
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_removed_member_is_not_listed(self, auth_client, organization, deleted):
+        """A member whose membership was removed is not shown as Active."""
+        target, _ = _removed_org_admin(
+            organization, f"removed-listed-{deleted}@futureagi.com", deleted=deleted
+        )
+
+        response = auth_client.get("/accounts/team/users/")
+
+        assert response.status_code == status.HTTP_200_OK
+        ids = [row["id"] for row in response.json()["result"]["results"]]
+        assert str(target.id) not in ids
+
+    def test_removed_member_is_not_found_by_id(self, auth_client, organization):
+        target, _ = _removed_org_admin(organization, "removed-byid@futureagi.com")
+
+        response = auth_client.get(f"/accounts/team/users/{target.id}/")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_active_member_is_still_listed(self, auth_client, member_user):
+        response = auth_client.get("/accounts/team/users/")
+
+        assert response.status_code == status.HTTP_200_OK
+        rows = {row["id"]: row for row in response.json()["result"]["results"]}
+        assert rows[str(member_user.id)]["status"] == "Active"
+
+    def test_active_account_with_an_inactive_row_is_not_listed(
+        self, auth_client, user, organization
+    ):
+        # Only an inactive account is still waiting to join; an active one
+        # whose row here is inactive was removed, even if it never activated.
+        account, _ = _never_joined_invitee(
+            organization, user, "invitee-unlisted@futureagi.com", is_active=True
+        )
+
+        response = auth_client.get("/accounts/team/users/")
+
+        assert response.status_code == status.HTTP_200_OK
+        ids = [row["id"] for row in response.json()["result"]["results"]]
+        assert str(account.id) not in ids
+
+    def test_pending_invitee_is_listed_with_its_status(
+        self, auth_client, user, organization
+    ):
+        invitee, _ = _never_joined_invitee(
+            organization, user, "invitee-pending@futureagi.com", is_active=False
+        )
+
+        response = auth_client.get("/accounts/team/users/", {"is_active": "false"})
+
+        assert response.status_code == status.HTTP_200_OK
+        rows = {row["id"]: row for row in response.json()["result"]["results"]}
+        assert rows[str(invitee.id)]["status"] == "Request Pending"
+
+    def test_removed_member_cannot_pass_the_owner_check(
+        self, api_client, organization, workspace
+    ):
+        """An account whose only membership row was soft-deleted does not
+        fall back to its legacy Owner role."""
+        target, _ = _removed_org_admin(
+            organization, "removed-owner@futureagi.com", deleted=True
+        )
+        User.objects.filter(pk=target.pk).update(
+            organization_role=OrganizationRoles.OWNER
+        )
+        api_client.force_authenticate(user=target)
+
+        response = api_client.get("/accounts/team/users/")
+
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
+
 
 @pytest.mark.integration
 @pytest.mark.api
