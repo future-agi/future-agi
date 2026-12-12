@@ -32,6 +32,7 @@ const checked: AskCheckResponseApi = {
   questions: [
     {
       name: "refund-limit",
+      fingerprint: "0".repeat(64),
       kinds: ["scenario"],
       ready: 1,
       unmeasured: 0,

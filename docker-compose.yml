@@ -224,6 +224,7 @@ services:
       # The gateway loads UI-created keys and org settings from the API with
       # the admin token, and posts its request logs there.
       AGENTCC_CONTROL_PLANE_URL: http://127.0.0.1:8000
+      FI_BASE_URL: http://127.0.0.1:8000
       AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       AGENTCC_SYNC_ON_STARTUP: "true"
       # Re-read keys and org settings every minute too, so a gateway that

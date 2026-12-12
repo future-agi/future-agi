@@ -23,7 +23,6 @@ import asyncio
 import json
 import traceback
 from functools import partial
-from itertools import chain
 from uuid import uuid4
 
 import structlog
@@ -33,6 +32,8 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
 
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from model_hub.utils.eval_input_validation import MissingEvalInputError
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
@@ -45,7 +46,10 @@ from simulate.temporal.types.activities import (
     RunToolCallEvaluationOutput,
 )
 from simulate.utils.eval_summary import derive_kpi_output_type
-from simulate.utils.processing_outcomes import build_skipped_eval_output_payload
+from simulate.utils.processing_outcomes import (
+    build_skipped_eval_output_payload,
+    record_missing_eval_input,
+)
 from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
 from simulate.utils.stored_transcript_roles import call_actor_label
 from simulate.utils.test_execution_utils import (
@@ -56,6 +60,7 @@ from simulate.utils.verdicts import has_stored_verdict, store_eval_row
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.utils.case import to_camel_case, to_snake_case
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.storage_client import server_reachable_url
 
 logger = structlog.get_logger(__name__)
@@ -619,7 +624,7 @@ def assert_recording_slot_available(
         if available
         else "This call has no recordings."
     )
-    raise ValueError(
+    raise EvalConfigError(
         f"'{mapping_key}' is mapped to '{source_value}', but this call has no such "
         f"recording — combined-only providers produce no stereo or per-channel "
         f"audio. {hint} Choose a recording that meets this eval's input requirements."
@@ -831,9 +836,8 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
     from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Cell, Column
     from model_hub.tasks.user_evaluation import trigger_error_localization_for_simulate
-    from model_hub.views.utils.evals import run_eval_func
+    from model_hub.views.utils.evals import failed_evaluation_reason, run_eval_func
     from simulate.models import Scenarios
-    from tfc.utils.error_codes import get_specific_error_message
 
     try:
         close_old_connections()
@@ -844,13 +848,20 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         mapping = effective_simulation_mapping(eval_template, eval_config.mapping or {})
 
         # Get scenario column order
-        scenario_ids = call_execution.test_execution.scenario_ids
+        scenario_ids = call_execution.test_execution.scenario_ids or []
         scenario_column_order_qs = (
             Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
             .select_related("dataset")
             .values_list("dataset__column_order", flat=True)
+            if scenario_ids
+            else ()
         )
-        scenario_column_order_list = list(chain.from_iterable(scenario_column_order_qs))
+        scenario_column_order_list = [
+            col
+            for order in scenario_column_order_qs
+            if isinstance(order, (list, tuple))
+            for col in order
+        ]
 
         # Get agent_version with fallback
         # Prefer test_execution.agent_definition, fallback to run_test.agent_definition
@@ -900,8 +911,8 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
 
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
-        metadata = call_execution.call_metadata
-        row_id = metadata.get("row_id") if metadata else None
+        metadata = call_execution.call_metadata or {}
+        row_id = getattr(call_execution, "row_id", None) or metadata.get("row_id")
         if row_id and cell_column_ids:
             for cell in Cell.objects.filter(
                 row=row_id, column__in=cell_column_ids, deleted=False
@@ -926,10 +937,14 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                 scenario_by_dataset[scn.dataset_id] = scn
 
         # Pre-fetch test scenario names (used in mismatch error messages)
-        test_scenarios = list(
-            Scenarios.objects.filter(id__in=scenario_ids, deleted=False).values_list(
-                "name", flat=True
+        test_scenarios = (
+            list(
+                Scenarios.objects.filter(
+                    id__in=scenario_ids, deleted=False
+                ).values_list("name", flat=True)
             )
+            if scenario_ids
+            else []
         )
         test_scenarios_str = (
             ", ".join(test_scenarios) if test_scenarios else "unknown scenarios"
@@ -1022,7 +1037,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
 
                 eval_config.status = StatusType.FAILED.value
                 eval_config.save(update_fields=["status", "updated_at"])
-                raise ValueError(error_message)
+                raise EvalConfigError(error_message)
 
         # A recording variable that resolved empty (e.g. stereo on a
         # combined-only provider) fails here with an actionable message instead
@@ -1104,12 +1119,17 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         )
 
         if isinstance(eval_result, str):
-            if (
-                "insufficient_credits" in eval_result.lower()
-                or "limit reached" in eval_result.lower()
-            ):
-                raise ValueError(eval_result)
-            raise ValueError("Evaluation failed. Please contact Future AGI support.")
+            # The string is not recorded: each failure gets the backend's own
+            # fixed text, which the shared reason keeps.
+            from tfc.utils.error_codes import get_error_message
+
+            if "insufficient_credits" in eval_result.lower():
+                raise EvalConfigError(get_error_message("INSUFFICIENT_CREDITS"))
+            if "limit reached" in eval_result.lower():
+                raise EvalConfigError(get_error_message("RATE_LIMIT_REACHED"))
+            raise EvalConfigError(
+                "Evaluation failed. Please contact Future AGI support."
+            )
 
         # Store evaluation result
         if eval_result:
@@ -1158,14 +1178,29 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
     except EvaluationDenied as denial:
         record_evaluation_denial(call_execution, eval_config, denial)
         raise
+    except MissingEvalInputError as missing:
+        # An empty input on this call: not graded, and not an error.
+        record_missing_eval_input(call_execution, eval_config, missing)
+        logger.info(
+            "simulate_eval_input_missing",
+            call_execution_id=str(call_execution.id),
+            eval_config_id=str(eval_config.id),
+            fields=list(missing.fields),
+        )
     except Exception as e:
-        logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
+        # The judge's text can quote a provider's reply: log the class only.
+        logger.error(
+            "simulate_evaluation_failed",
+            eval_config_id=str(eval_config.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
 
         if not call_execution.eval_outputs:
             call_execution.eval_outputs = {}
 
         error_result = {
-            "reason": get_specific_error_message(e),
+            "reason": failed_evaluation_reason(e),
             "error": "error",
             "name": eval_config.name,
             "timestamp": timezone.now().isoformat(),
@@ -1406,8 +1441,13 @@ def _run_evaluations_standalone(
             except EvaluationDenied as denial:
                 logger.warning("simulation_evaluation_denied", code=denial.code)
             except Exception as e:
-                logger.error(f"Error running evaluation {eval_config.id}: {str(e)}")
-                traceback.print_exc()
+                # The judge's text can quote a provider's reply: log the class only.
+                logger.error(
+                    "simulate_evaluation_loop_failed",
+                    eval_config_id=str(eval_config.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
         # Check completion — sets call_metadata.eval_completed = True
         _check_eval_completion(
@@ -1618,10 +1658,10 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
             )
         return
     from model_hub.models.choices import EvalOutputType
+    from model_hub.views.utils.evals import failed_evaluation_reason
     from sdk.utils.helpers import _get_api_call_type
     from simulate.models import AgentDefinition
     from tfc.constants.api_calls import APICallStatusChoices
-    from tfc.utils.error_codes import get_specific_error_message
     from tracer.models.observability_provider import ProviderChoices
 
     try:
@@ -1997,16 +2037,19 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
 
             except Exception as e:
                 logger.error(
-                    f"Error evaluating tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                    "simulate_tool_evaluation_failed",
+                    call_execution_id=str(call_execution.id),
+                    tool_call_index=idx + 1,
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
                 )
-                traceback.print_exc()
 
                 if idx in tool_eval_ids_map:
                     tool_eval_id = tool_eval_ids_map[idx]["tool_eval_id"]
                     tool_name = tool_eval_ids_map[idx]["tool_name"]
                     call_execution.tool_outputs[tool_eval_id] = {
                         "value": "",
-                        "reason": get_specific_error_message(str(e)),
+                        "reason": failed_evaluation_reason(e),
                         "type": EvalOutputType.PASS_FAIL.value,
                         "name": f"{tool_name} #{idx + 1}",
                         "error": True,
@@ -2021,7 +2064,11 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
         )
 
     except Exception as e:
+        # The evaluation body can raise with a judge's text in the message, so
+        # only the class and frame locations are logged.
         logger.error(
-            f"Error in _run_tool_evaluation_standalone for call {call_execution.id}: {str(e)}"
+            "simulate_tool_evaluation_run_failed",
+            call_execution_id=str(call_execution.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
-        traceback.print_exc()
