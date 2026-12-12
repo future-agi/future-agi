@@ -60771,6 +60771,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiErrorResponse",
           },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
           },
@@ -87107,6 +87110,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: ["minute", "hour", "day", "week", "month"],
           default: "day",
         },
+        query_mode: {
+          title: "Query mode",
+          description:
+            "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+          type: "string",
+          enum: ["time_series", "distribution"],
+        },
         metrics: {
           type: "array",
           items: {
@@ -87281,7 +87291,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         chart_config: {
           title: "Chart config",
           description:
-            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
           type: "object",
         },
         created_by: {
@@ -191316,6 +191326,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Series truncated",
           type: "boolean",
         },
+        unscored_count: {
+          title: "Unscored count",
+          type: "integer",
+          minimum: 0,
+        },
         query_complete: {
           title: "Query complete",
           type: "boolean",
@@ -220861,13 +220876,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DashboardQuerySeriesPoint: {
-      required: ["timestamp", "value"],
+      required: ["value"],
       type: "object",
       properties: {
         timestamp: {
           title: "Timestamp",
           type: "string",
           minLength: 1,
+        },
+        bucket_start: {
+          title: "Bucket start",
+          type: "number",
+        },
+        bucket_end: {
+          title: "Bucket end",
+          type: "number",
         },
         value: {
           title: "Value",

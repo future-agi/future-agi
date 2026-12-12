@@ -107,10 +107,30 @@ def dispatch(identifier, *, attempt=None):
     return True
 
 
+_SKIPPED_MESSAGE = (
+    "No approved source is visible to the tested agent, so scenario generation "
+    "was skipped."
+)
+
+
+def _nothing_visible_to_agent(row) -> bool:
+    """Every source of the accepted review is evaluator-only, as its acceptance
+    recorded. Generation builds cases only from what the tested agent sees."""
+    visibility = {
+        source.get("visibility") for source in (row.preview or {}).get("sources", [])
+    }
+    return visibility == {"evaluator_only"}
+
+
 def reserve(row, user, *, refuse_unsaved_edits=False):
     """Queue the review's generation once. With ``refuse_unsaved_edits`` (a repeated
     accept), queueing it again is refused for unsaved scenario edits, as an import is.
+
+    Nothing is queued, and ``None`` returned, when the tested agent sees none of the
+    review's sources: the import still stands with its evaluator-only facts.
     """
+    if _nothing_visible_to_agent(row):
+        return None
     if refuse_unsaved_edits:
         held = Generation.objects.filter(review=row).first()
         if held is None or (
@@ -157,9 +177,10 @@ def state_for_request(request, review_id, *, retry=False):
         raise _conflict()
     item = Generation.objects.filter(review=row).first()
     if item is None:
+        message = "No scenario generation has been started."
         raise HostedHarnessError(
             "source_generation_not_found",
-            "No scenario generation has been started.",
+            _SKIPPED_MESSAGE if _nothing_visible_to_agent(row) else message,
             status_code=404,
         )
     if retry:

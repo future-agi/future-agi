@@ -5,8 +5,7 @@ from datetime import datetime
 from django.db import transaction
 
 from accounts.models.workspace import Workspace
-from tfc.constants.levels import Level
-from tfc.permissions.utils import get_effective_workspace_level
+from tfc.permissions.utils import is_workspace_admin
 from tracer.models.feed_escalation import FeedEscalationPolicy
 from tracer.services.feed_escalation_policy import (
     ALGORITHM_VERSION,
@@ -31,10 +30,7 @@ class PolicyConflict(Exception):
 
 
 def can_edit_policy(user, workspace) -> bool:
-    level = get_effective_workspace_level(
-        user, workspace.id, organization=workspace.organization
-    )
-    return level is not None and level >= Level.WORKSPACE_ADMIN
+    return is_workspace_admin(user, workspace)
 
 
 def provision_policy(sender, instance, created, raw=False, **kwargs):
