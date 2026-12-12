@@ -19,6 +19,13 @@ RUNNER_RESERVED_ENVIRONMENT = {
 
 PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
 MAX_AGENT_ENV_NAMES = 200
+ENCRYPTED_PREFIX = "enc::"
+STORED_PREFIX_ERROR = "Credential value cannot start with the reserved storage prefix."
+
+
+def has_encrypted_prefix(value: object) -> bool:
+    """Whether ``value`` is a string starting with the stored ciphertext prefix."""
+    return isinstance(value, str) and value.lstrip().startswith(ENCRYPTED_PREFIX)
 
 
 def is_reserved_environment_name(name: object) -> bool:
@@ -75,6 +82,8 @@ def check_variable_values(values: Mapping[str, object]) -> list[str]:
     )
     if secret_bytes > 1_048_576:
         return ["environment values may not exceed 1 MiB"]
+    if any(has_encrypted_prefix(value) for value in values.values()):
+        return [STORED_PREFIX_ERROR]
     return []
 
 

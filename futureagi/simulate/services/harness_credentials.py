@@ -6,6 +6,7 @@ from typing import Any
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 
+from agentcc.services.credential_manager import reject_encrypted_prefix
 from simulate.models import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -144,6 +145,8 @@ def mint_secret_refs(
             f"unsupported secret purpose {purpose!r}; expected one of "
             f"{', '.join(sorted(ALLOWED_MINT_SECRET_PURPOSES))}"
         )
+    for secret_value in secret_values.values():
+        reject_encrypted_prefix(secret_value)
     refs = {}
     for alias, secret_value in secret_values.items():
         key = f"harness-{alias.lower()}-{uuid.uuid4().hex}"

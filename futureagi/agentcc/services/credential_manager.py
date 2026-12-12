@@ -7,11 +7,113 @@ and for masking display values.
 """
 
 import re
+from collections.abc import Callable, Collection, Iterable
+from typing import Any
 
 from agentcc.contracts.gateway_admin import ProviderConfig
 from integrations.services.credentials import CredentialManager
 
 ENCRYPTED_PREFIX = "enc::"
+STORED_PREFIX_ERROR = "Credential value cannot start with the reserved storage prefix."
+
+
+class StoredCiphertext(str):
+    """Ciphertext loaded from storage or saved by a model encryption hook."""
+
+
+def has_encrypted_prefix(value: object) -> bool:
+    """Whether ``value`` is a string starting with the stored ciphertext prefix."""
+    return isinstance(value, str) and value.lstrip().startswith(ENCRYPTED_PREFIX)
+
+
+def reject_encrypted_prefix(value: object) -> None:
+    """Raise ``ValueError`` if ``value`` starts with the stored ciphertext prefix."""
+    if has_encrypted_prefix(value):
+        raise ValueError(STORED_PREFIX_ERROR)
+
+
+def mark_loaded_ciphertexts(
+    instance: object,
+    field_names: Collection[str],
+    encrypted_fields: tuple[str, ...],
+) -> None:
+    """Wrap loaded ``enc::`` columns so re-saves and copies skip re-encryption."""
+    loaded = set(field_names)
+    for field_name in encrypted_fields:
+        if field_name not in loaded:
+            continue
+        value = getattr(instance, field_name, None)
+        if (
+            isinstance(value, str)
+            and not isinstance(value, StoredCiphertext)
+            and value.startswith(ENCRYPTED_PREFIX)
+        ):
+            setattr(instance, field_name, StoredCiphertext(value))
+
+
+def prepare_encrypted_fields(
+    instance: object,
+    encrypted_fields: tuple[str, ...],
+    deferred_fields: set[str],
+    update_fields: Iterable[str] | None,
+) -> tuple[dict[str, str], dict[str, StoredCiphertext], frozenset[str] | None]:
+    """Encrypt unsaved string fields and coerce stored ciphertexts to ``str``."""
+    selected = frozenset(update_fields) if update_fields is not None else None
+    originals: dict[str, str] = {}
+    saved: dict[str, StoredCiphertext] = {}
+    for field_name in encrypted_fields:
+        if field_name in deferred_fields:
+            continue
+        if selected is not None and field_name not in selected:
+            continue
+        value = getattr(instance, field_name, None)
+        if not isinstance(value, str) or not value:
+            continue
+        originals[field_name] = value
+        wrapped = (
+            value
+            if isinstance(value, StoredCiphertext)
+            else StoredCiphertext(encrypt_token(value))
+        )
+        setattr(instance, field_name, str(wrapped))
+        saved[field_name] = wrapped
+    return originals, saved, selected
+
+
+def save_with_encrypted_fields(
+    instance: Any,
+    encrypted_fields: tuple[str, ...],
+    save_fn: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> None:
+    """Encrypt raw fields, run ``save_fn``, and mark saved values as stored."""
+    if "update_fields" in kwargs:
+        raw_update_fields = kwargs["update_fields"]
+    elif len(args) >= 4:
+        raw_update_fields = args[3]
+    else:
+        raw_update_fields = None
+    originals, saved, selected = prepare_encrypted_fields(
+        instance,
+        encrypted_fields,
+        instance.get_deferred_fields(),
+        raw_update_fields,
+    )
+    if selected is not None:
+        if "update_fields" in kwargs:
+            kwargs = {**kwargs, "update_fields": selected}
+        elif len(args) >= 4:
+            args = (*args[:3], selected, *args[4:])
+    try:
+        save_fn(*args, **kwargs)
+    except Exception:
+        for field_name, original in originals.items():
+            setattr(instance, field_name, original)
+        raise
+    for field_name, wrapped in saved.items():
+        setattr(instance, field_name, wrapped)
+
 
 # Provider credential fields that are a key or other secret. A region alone is
 # not one, so it can neither stand in for a key nor carry a move to a new
@@ -178,7 +280,7 @@ def mask_secret_keys(value, placeholder):
 
 def encrypt_token(token: str) -> str:
     """Encrypt a single string token. Returns ``enc::``-prefixed ciphertext."""
-    if not token or token.startswith(ENCRYPTED_PREFIX):
+    if not token:
         return token
     blob = CredentialManager.encrypt({"v": token})
     return ENCRYPTED_PREFIX + (

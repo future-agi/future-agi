@@ -642,12 +642,20 @@ class HostedHarnessSecret(BaseModel):
             )
         ]
 
-    def save(self, *args, **kwargs):
-        from agentcc.services.credential_manager import encrypt_token
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        from agentcc.services.credential_manager import mark_loaded_ciphertexts
 
-        if self.encrypted_value and not self.encrypted_value.startswith("enc::"):
-            self.encrypted_value = encrypt_token(self.encrypted_value)
-        super().save(*args, **kwargs)
+        instance = super().from_db(db, field_names, values)
+        mark_loaded_ciphertexts(instance, field_names, ("encrypted_value",))
+        return instance
+
+    def save(self, *args, **kwargs):
+        from agentcc.services.credential_manager import save_with_encrypted_fields
+
+        save_with_encrypted_fields(
+            self, ("encrypted_value",), super().save, args, kwargs
+        )
 
     def get_value(self) -> str:
         from agentcc.services.credential_manager import decrypt_token

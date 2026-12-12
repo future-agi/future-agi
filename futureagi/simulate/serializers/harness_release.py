@@ -7,6 +7,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
 )
+from simulate.credential_validation import check_credential_values
 from simulate.serializers.harness_image_world import (
     HarnessReleaseContainerImageSerializer,
 )
@@ -219,6 +220,12 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
             "the binding is drafted and checked without a session, then the measurable cases run."
         ),
     )
+
+    def validate_credential_values(self, value):
+        problems = check_credential_values(value)
+        if problems:
+            raise serializers.ValidationError(problems)
+        return value
 
     def validate(self, attrs):
         if not attrs.get("suite_id") and not attrs.get("environment_id"):
