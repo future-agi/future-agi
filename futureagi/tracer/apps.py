@@ -2,6 +2,7 @@ import structlog
 from django.apps import AppConfig
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError
 
 
 def _encrypt_monitor_webhooks_after_migrate(sender, using="default", **kwargs):
@@ -14,7 +15,7 @@ def _encrypt_monitor_webhooks_after_migrate(sender, using="default", **kwargs):
             structlog.get_logger(__name__).info(
                 "encrypted_legacy_monitor_webhooks", updated=updated
             )
-    except Exception:
+    except (DatabaseError, ImproperlyConfigured, ValueError):
         structlog.get_logger(__name__).exception(
             "encrypt_legacy_monitor_webhooks_failed"
         )

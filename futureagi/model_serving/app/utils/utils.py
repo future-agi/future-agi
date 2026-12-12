@@ -107,8 +107,10 @@ def _resolve_pinned_ip(hostname: str, port: int) -> str:
         addrs = []
         for info in infos:
             sockaddr = info[4]
-            if sockaddr and sockaddr[0] not in addrs:
-                addrs.append(sockaddr[0])
+            if sockaddr:
+                addr_str = str(sockaddr[0])
+                if addr_str not in addrs:
+                    addrs.append(addr_str)
         if not addrs:
             raise AudioFetchBlockedError(
                 "Audio URL host resolved to no addresses"
@@ -161,24 +163,25 @@ def _fetch_pinned_once(
         if parsed.query:
             target_path = f"{target_path}?{parsed.query}"
 
-        pool_cls = (
-            urllib3.HTTPSConnectionPool
-            if scheme == "https"
-            else urllib3.HTTPConnectionPool
-        )
-        pool_kwargs: dict[str, object] = {
-            "host": pinned_ip,
-            "port": port,
-            "maxsize": 1,
-            "retries": False,
-        }
+        pool: urllib3.HTTPConnectionPool
         if scheme == "https":
-            pool_kwargs["server_hostname"] = hostname
-            pool_kwargs["assert_hostname"] = hostname
-            pool_kwargs["cert_reqs"] = "CERT_REQUIRED"
-            pool_kwargs["ca_certs"] = certifi.where()
-
-        pool = pool_cls(**pool_kwargs)
+            pool = urllib3.HTTPSConnectionPool(
+                host=pinned_ip,
+                port=port,
+                maxsize=1,
+                retries=False,
+                server_hostname=hostname,
+                assert_hostname=hostname,
+                cert_reqs="CERT_REQUIRED",
+                ca_certs=certifi.where(),
+            )
+        else:
+            pool = urllib3.HTTPConnectionPool(
+                host=pinned_ip,
+                port=port,
+                maxsize=1,
+                retries=False,
+            )
         try:
             resp = pool.request(
                 "GET",
@@ -300,7 +303,9 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
 
             elif 500 <= status_code < 600:
                 logger.error(
-                    f"Server error (status {status_code}). Retrying in {2**attempt} seconds..."
+                    "audio_download_server_error",
+                    status_code=status_code,
+                    retry_seconds=2**attempt,
                 )
                 time.sleep(2**attempt)
             else:

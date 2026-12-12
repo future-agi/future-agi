@@ -1629,6 +1629,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             if f.storage_key and f.storage_key.startswith(
                 storage_client.PRIVATE_PREFIXES
             ):
+                from minio.error import MinioException
+
                 try:
                     url = storage_client.get_presigned_object_url(
                         UPLOAD_BUCKET_NAME,
@@ -1639,7 +1641,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                             or "application/octet-stream",
                         },
                     )
-                except Exception:
+                except (MinioException, OSError, RuntimeError, ValueError):
+                    logger.warning(
+                        "falcon_file_presign_failed",
+                        storage_key=f.storage_key,
+                        exc_info=True,
+                    )
                     url = f.storage_url
             result.append(
                 {
