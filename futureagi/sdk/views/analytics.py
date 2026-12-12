@@ -40,6 +40,7 @@ from simulate.utils.eval_summary import (
 )
 from simulate.utils.numeric_scores import finite_float
 from simulate.utils.sql_query import get_kpi_metrics_query
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -93,6 +94,30 @@ def _compute_latency_percentiles_sql(execution_id):
     }
 
 
+def _get_scoped_execution(request, execution_id, organization):
+    """Fetch one execution within the request's organization and workspace."""
+    return TestExecution.objects.select_related("run_test").get(
+        run_test_workspace_filter(request, "run_test"),
+        id=execution_id,
+        run_test__organization=organization,
+    )
+
+
+def _get_scoped_call_execution(
+    request,
+    call_execution_id,
+    organization,
+    *,
+    select_related=("test_execution__run_test",),
+):
+    """Fetch one call execution within the request's organization and workspace."""
+    return CallExecution.objects.select_related(*select_related).get(
+        run_test_workspace_filter(request, "test_execution__run_test"),
+        id=call_execution_id,
+        test_execution__run_test__organization=organization,
+    )
+
+
 class SimulationMetricsView(APIView):
     """
     GET /simulation/metrics/
@@ -139,10 +164,12 @@ class SimulationMetricsView(APIView):
             call_execution_id = data.get("call_execution_id")
 
             if call_execution_id:
-                return self._handle_call_execution(call_execution_id, organization)
+                return self._handle_call_execution(
+                    request, call_execution_id, organization
+                )
 
             if execution_id:
-                return self._handle_execution(execution_id, organization)
+                return self._handle_execution(request, execution_id, organization)
 
             return self._handle_run_test(request, run_test_name, organization)
 
@@ -152,12 +179,9 @@ class SimulationMetricsView(APIView):
                 get_error_message("ANALYTICS_METRICS_ERROR")
             )
 
-    def _handle_call_execution(self, call_execution_id, organization):
+    def _handle_call_execution(self, request, call_execution_id, organization):
         try:
-            call = CallExecution.objects.select_related("test_execution__run_test").get(
-                id=call_execution_id,
-                test_execution__run_test__organization=organization,
-            )
+            call = _get_scoped_call_execution(request, call_execution_id, organization)
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_CALL_EXECUTION_NOT_FOUND")
@@ -166,11 +190,9 @@ class SimulationMetricsView(APIView):
         output = CallMetricsSerializer(call).data
         return self._gm.success_response(output)
 
-    def _handle_execution(self, execution_id, organization):
+    def _handle_execution(self, request, execution_id, organization):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_scoped_execution(request, execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -326,7 +348,7 @@ class SimulationRunsView(APIView):
 
             if call_execution_id:
                 return self._handle_call_execution(
-                    call_execution_id, organization, eval_names
+                    request, call_execution_id, organization, eval_names
                 )
 
             if execution_id:
@@ -344,13 +366,15 @@ class SimulationRunsView(APIView):
                 get_error_message("ANALYTICS_RUNS_ERROR")
             )
 
-    def _handle_call_execution(self, call_execution_id, organization, eval_names):
+    def _handle_call_execution(
+        self, request, call_execution_id, organization, eval_names
+    ):
         try:
-            call = CallExecution.objects.select_related(
-                "test_execution__run_test", "scenario"
-            ).get(
-                id=call_execution_id,
-                test_execution__run_test__organization=organization,
+            call = _get_scoped_call_execution(
+                request,
+                call_execution_id,
+                organization,
+                select_related=("test_execution__run_test", "scenario"),
             )
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
@@ -364,9 +388,7 @@ class SimulationRunsView(APIView):
         self, request, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_scoped_execution(request, execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -520,7 +542,7 @@ class SimulationAnalyticsView(APIView):
 
             if execution_id:
                 return self._handle_execution(
-                    execution_id, organization, eval_names, include_summary
+                    request, execution_id, organization, eval_names, include_summary
                 )
 
             return self._handle_run_test(
@@ -534,12 +556,10 @@ class SimulationAnalyticsView(APIView):
             )
 
     def _handle_execution(
-        self, execution_id, organization, eval_names, include_summary
+        self, request, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = TestExecution.objects.select_related("run_test").get(
-                id=execution_id, run_test__organization=organization
-            )
+            execution = _get_scoped_execution(request, execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
