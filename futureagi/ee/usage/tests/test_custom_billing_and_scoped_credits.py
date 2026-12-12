@@ -56,6 +56,19 @@ from ee.usage.views.custom_billing import CustomBillingSummaryView
 pytestmark = pytest.mark.django_db
 
 
+@pytest.fixture(autouse=True)
+def _enable_cloud_netting_for_startup_tests(request, monkeypatch):
+    if (
+        request.cls is not None
+        and request.cls.__name__ == "TestSelfHostedScopedCreditsHidden"
+    ):
+        return
+    monkeypatch.setattr(
+        "ee.usage.services.scoped_credits.scoped_credit_netting_available",
+        lambda: True,
+    )
+
+
 def _make_org(name: str = "Acme AI"):
     return Organization.objects.create(name=name)
 

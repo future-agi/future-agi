@@ -493,13 +493,17 @@ def preview_run(
     the verdict and estimate are filled. A ``split`` the run could not take is refused
     as the run would refuse it; one it could take names the scenarios it would run."""
     from simulate.selectors.run_cost import _unavailable_estimate, estimate_run
+    from simulate.services.harness_releases import composition_of, unscorable_scenarios
     from simulate.services.harness_tool_reach import (
         _version_documents,
         _version_scenarios,
         run_verdict,
     )
     from simulate.services.harness_versioning.diffs import scenario_key
-    from simulate.services.hosted_harness import _resolve_scenario_modality
+    from simulate.services.hosted_harness import (
+        _resolve_scenario_modality,
+        all_run_keys,
+    )
 
     pins = resolve_run_pins(environment, picks=picks)
     # The run would be refused, so the preview is too.
@@ -509,9 +513,45 @@ def preview_run(
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
+    composition_selection: dict[str, Any] | None = None
+    if (composition := composition_of(environment)) is not None:
+        # Ready releases don't use authored readiness. Their binding proof is the
+        # authority used by run admission, including for an explicitly ticked subset.
+        requested = [
+            key
+            for key in (
+                scenario_keys
+                if scenario_keys is not None
+                else all_run_keys(environment, picks=picks, hidden=hidden)
+            )
+            if key not in hidden
+        ]
+        unscorable = unscorable_scenarios(composition)
+        held = [key for key in requested if key in unscorable]
+        scenario_keys = [key for key in requested if key not in unscorable]
+        code = "scenario_unscorable"
+        composition_selection = {
+            "requested": len(requested),
+            "running": len(scenario_keys),
+            "held_back": {
+                "count": len(held),
+                "keys": held,
+                "truncated": False,
+                "names": {},
+                "by": {code: len(held)} if held else {},
+                "by_key": dict.fromkeys(held, code),
+                "reason_by_key": {key: unscorable[key] for key in held},
+            },
+            "reasons": {code: "Cannot be scored with this agent"} if held else {},
+        }
     verdict: dict[str, Any] = dict(
         run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden)
     )
+    if composition_selection is not None:
+        verdict["held_back"] += composition_selection["held_back"]["count"]
+        if not scenario_keys and composition_selection["requested"]:
+            verdict["runnable"] = False
+            verdict["blocked_code"] = "all_cases_blocked"
     if verdict["runnable"]:
         blocked_count = _readiness_blocked(
             environment, pins, scenario_keys=scenario_keys, hidden=hidden
@@ -555,7 +595,16 @@ def preview_run(
             pins.cached if pins is not None and _assembles(pins) else None
         ),
         **verdict,
-        **({"scenario_keys": scenario_keys} if split is not None else {}),
+        **(
+            {"scenario_keys": scenario_keys}
+            if split is not None or composition_selection is not None
+            else {}
+        ),
+        **(
+            {"selection": composition_selection}
+            if composition_selection is not None
+            else {}
+        ),
         "cost": cost,
     }
 

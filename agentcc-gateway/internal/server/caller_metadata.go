@@ -273,7 +273,7 @@ var reservedMetadataPrefixes = []string{
 	"cache_", "guardrail_", "credit_", "credits_", "rbac_",
 	"auto_", "managed_",
 	"agent_", "omega_", "run_", "step", "ledger_",
-	"route_reason.", "prompt_cache_",
+	"route_reason.", "prompt_cache_", "account_pool_",
 }
 
 // reservedMetadataKeys are the gateway's names outside those families, in

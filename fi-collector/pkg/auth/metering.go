@@ -19,7 +19,7 @@ local key = KEYS[1]
 local limit = tonumber(ARGV[1])
 local amount = tonumber(ARGV[2]) or 1
 local current = tonumber(redis.call('GET', key) or '0')
-if limit <= 0 then return current end
+if limit < 0 then return current end
 if (current + amount) > limit then return -1 end
 return current
 `
@@ -29,17 +29,21 @@ return current
 var checkQuota = redis.NewScript(checkQuotaLua)
 
 var freeTierAllowances = map[string]int64{
-	"tracing_events": 50_000,
-	"storage":        50 * 1024 * 1024 * 1024,
+	"tracing_events":    50_000,
+	"storage":           50 * 1024 * 1024 * 1024,
+	"observe_ingest_gb": 1_000_000_000, // Developer 1 GB/month cap
 }
 
 var hardCapPlans = map[string]bool{
-	"free": true,
+	"free":      true,
+	"developer": true,
 }
 
 var eventTypeToDimension = map[string]string{
-	"tracing_event": "tracing_events",
-	"observe_add":   "storage",
+	"tracing_event":        "tracing_events",
+	"observe_add":          "storage",
+	"observe_ingest_bytes": "observe_ingest_gb",
+	"observe_ingest_gb":    "observe_ingest_gb",
 }
 
 // CheckResult holds the outcome of a quota check.
@@ -113,7 +117,7 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 
 	if hardCapPlans[plan] {
 		allowance, hasAllowance := freeTierAllowances[dimension]
-		if hasAllowance && allowance > 0 {
+		if hasAllowance && allowance >= 0 {
 			period := time.Now().UTC().Format("2006-01")
 			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, period)
 
@@ -138,26 +142,45 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 		}
 	}
 
-	// Check budget pause flag. No key (redis.Nil) means not paused; any other
-	// error leaves the flag unknown, so the action is refused.
-	pauseKey := fmt.Sprintf("pause:%s:%s", orgID, dimension)
-	pauseCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
-	paused, err := m.rdb.Get(pauseCtx, pauseKey).Result()
-	cancel()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		m.log.Warn("budget pause check failed, refusing", "err", err, "org", orgID)
-		return quotaUnavailable(dimension)
-	}
-	if err == nil && paused != "" {
-		return CheckResult{
-			Allowed:   false,
-			ErrorCode: "BUDGET_PAUSED",
-			Reason:    fmt.Sprintf("Usage paused — budget limit set for %s", dimension),
-			Dimension: dimension,
+	// Check budget pause flags (per-dimension and org-wide total_spend).
+	// No key (redis.Nil) means not paused; any other error leaves the flag
+	// unknown, so the action is refused (fail closed).
+	for _, pauseDim := range []string{dimension, "total_spend"} {
+		pauseKey := fmt.Sprintf("pause:%s:%s", orgID, pauseDim)
+		pauseCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+		paused, err := m.rdb.Get(pauseCtx, pauseKey).Result()
+		cancel()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			m.log.Warn("budget pause check failed, refusing", "err", err, "org", orgID, "pause_dim", pauseDim)
+			return quotaUnavailable(dimension)
+		}
+		if err == nil && paused != "" {
+			return CheckResult{
+				Allowed:   false,
+				ErrorCode: "BUDGET_PAUSED",
+				Reason:    fmt.Sprintf("Usage paused — budget limit set for %s", pauseDim),
+				Dimension: dimension,
+			}
 		}
 	}
 
 	return CheckResult{Allowed: true, Dimension: dimension}
+}
+
+// CheckIngestBytes enforces the Developer 1 GB/month byte-based admission cap
+// against usage:{org}:observe_ingest_gb:{period} (and total_spend / dimension
+// budget pause flags) for both storage and events tracing modes.
+func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) CheckResult {
+	if payloadBytes <= 0 {
+		return CheckResult{Allowed: true, Dimension: "observe_ingest_gb"}
+	}
+	return m.CheckUsage(ctx, orgID, "observe_ingest_bytes", payloadBytes)
+}
+
+// ObserveIngestKey returns the monthly Redis byte-counter key read by
+// CheckIngestBytes and incremented by UsageEmitter.
+func ObserveIngestKey(orgID string, at time.Time) string {
+	return fmt.Sprintf("usage:%s:observe_ingest_gb:%s", orgID, at.UTC().Format("2006-01"))
 }
 
 // getCachedPlan returns the org's billing plan from the Redis cache, reading

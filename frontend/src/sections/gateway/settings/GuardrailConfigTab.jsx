@@ -12,6 +12,7 @@ import {
   Divider,
 } from "@mui/material";
 import Section from "src/components/section";
+import { HOST_API } from "src/config-global";
 import Iconify from "src/components/iconify";
 import { EnterpriseMark } from "src/components/capability-gate";
 import {
@@ -140,7 +141,7 @@ const MODEL_GUARDRAIL_CHECKS = [
         key: "base_url",
         label: "Base URL",
         type: "text",
-        placeholder: "https://api.futureagi.com",
+        placeholder: HOST_API || "Leave empty to use this platform",
         helperText:
           "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
       },

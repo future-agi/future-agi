@@ -62,3 +62,26 @@ class BillingEventType(str, Enum):  # noqa: UP042 - StrEnum changes str() of eve
 
     # ── Tracing ──
     TRACING_EVENT = "tracing_event"
+
+
+class V2BillingEventType(str, Enum):  # noqa: UP042
+    """Native Pricing V2 metering event types consumed by the V2 usage pipeline."""
+
+    SANDBOX_VCPU_HOURS = "sandbox_vcpu_hours"
+    SANDBOX_RAM_GIB_HOURS = "sandbox_ram_gib_hours"
+    SANDBOX_EGRESS_GB = "sandbox_egress_gb"
+    DEPLOYMENT_VCPU_HOURS = "deployment_vcpu_hours"
+    DEPLOYMENT_RAM_GIB_HOURS = "deployment_ram_gib_hours"
+    DEPLOYMENT_EDGE_REQUESTS = "deployment_edge_requests"
+    OBSERVE_INGEST_BYTES = "observe_ingest_bytes"
+    GATEWAY_LOG_BYTES = "gateway_log_bytes"
+    EVAL_RESULT_BYTES = "eval_result_bytes"
+    SIM_RECORDING_BYTES = "sim_recording_bytes"
+    MCP_BYO_CALLS = "mcp_byo_calls"
+    MCP_MANAGED_CALLS = "mcp_managed_calls"
+    SETUP_HELPER_RUNS = "setup_helper_runs"
+    MEMORY_STORAGE_GB_MONTH = "memory_storage_gb_month"
+    MEMORY_EXTRACTION_TOKENS = "memory_extraction_tokens"
+    MEMORY_DREAMING_TOKENS = "memory_dreaming_tokens"
+    MEMORY_VAULT_TOKENS = "memory_vault_tokens"
+    REAL_CALL_SCORING_MINUTES = "real_call_scoring_minutes"

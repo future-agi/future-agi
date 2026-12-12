@@ -304,6 +304,41 @@ func TestIsBlockedMetadataKeyCostFamily(t *testing.T) {
 	}
 }
 
+func TestIsBlockedMetadataKeyAccountPoolFamily(t *testing.T) {
+	blocked := []string{
+		"account_pool_id",
+		"account_pool_scope",
+		"account_pool_label",
+		"ACCOUNT_POOL_ID",
+		"Account_Pool_Provider",
+	}
+	for _, k := range blocked {
+		if !isBlockedMetadataKey(k) {
+			t.Errorf("%q must be blocked so callers cannot forge account-pool attribution", k)
+		}
+	}
+
+	header, err := json.Marshal(map[string]string{
+		"account_pool_id":    "acc_forged",
+		"account_pool_scope": "workspace",
+		"customer_tag":       "keep-me",
+	})
+	if err != nil {
+		t.Fatalf("marshal metadata header: %v", err)
+	}
+	rc := &models.RequestContext{Metadata: map[string]string{}}
+	parseMetadataHeader(string(header), rc)
+	if _, exists := rc.Metadata["account_pool_id"]; exists {
+		t.Fatalf("account_pool_id leaked through parseMetadataHeader: %#v", rc.Metadata)
+	}
+	if _, exists := rc.Metadata["account_pool_scope"]; exists {
+		t.Fatalf("account_pool_scope leaked through parseMetadataHeader: %#v", rc.Metadata)
+	}
+	if rc.Metadata["customer_tag"] != "keep-me" {
+		t.Fatalf("ordinary caller metadata dropped: %#v", rc.Metadata)
+	}
+}
+
 // The video family is an exact list too: the keys the video lifecycle and the
 // budget and cost plugins hand each other are reserved, and nothing else that
 // merely starts with video_.
