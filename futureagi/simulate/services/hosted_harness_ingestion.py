@@ -1062,7 +1062,7 @@ def _store_event(
                     cause=raw_cause,
                     reason_code=raw_code if raw_code in REASON_ATTRIBUTION else None,
                 )
-            return _apply_failure_attribution(
+            verdict, fields = _apply_failure_attribution(
                 attempt,
                 exit_code=None,
                 platform_cause=(
@@ -1070,6 +1070,7 @@ def _store_event(
                 ),
                 guest=guest_record,
             )
+            return verdict, list(fields)
     return None, []
 
 
@@ -1460,6 +1461,18 @@ def _apply_receipt_to_call(
             call.simulation_call_type = CallExecution.SimulationCallType.VOICE
             call.recording_available = True
             update_fields.append("recording_available")
+            from simulate.services.alk_simulate_ingestion import (
+                _emit_sim_recording_bytes,
+            )
+
+            for rec_kind, rec_art in (("combined", combined), ("stereo", stereo)):
+                if rec_art is not None and rec_art.size:
+                    _emit_sim_recording_bytes(
+                        call_execution=call,
+                        size_bytes=int(rec_art.size),
+                        kind=rec_kind,
+                        object_key=rec_art.object_key,
+                    )
 
         transcript = next(
             (item for item in artifacts if item.kind == "transcript"), None

@@ -14,6 +14,7 @@ from agentcc.serializers.api_key import (
 from agentcc.services import auth_bridge
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
     for_request_organization,
@@ -27,10 +28,20 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
+    viewer_denied_action = "manage gateway API keys"
     _gm = GeneralMethods()
 
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
+        if self.action in (
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "revoke",
+            "sync",
+        ):
+            permission_classes.append(IsNotViewer)
         if self.action == "create":
             # A session support started for the user may not mint a gateway key.
             permission_classes.append(RefusesSupportSession)
@@ -102,7 +113,24 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 models=data.get("allowed_models"),
                 providers=data.get("allowed_providers"),
                 metadata=data.get("metadata"),
+                metadata_enforcement=data["metadata_enforcement"],
                 organization=org,
+            )
+
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.GATEWAY_KEY_CREATED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=api_key.id,
+                changes={"name": api_key.name},
+                metadata={
+                    "key_prefix": api_key.key_prefix,
+                    "gateway_key_id": api_key.gateway_key_id,
+                },
+                actor=request.user,
             )
 
             result = AgentccAPIKeySerializer(api_key).data
@@ -132,6 +160,25 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 return self._gm.bad_request(self._format_errors(serializer.errors))
 
             api_key = auth_bridge.update_key(api_key, **serializer.validated_data)
+            org = getattr(request, "organization", None) or api_key.organization
+            if org is not None:
+                from accounts.models.audit_log import AuditAction, AuditScope
+                from tfc.utils.audit import log_audit
+
+                log_audit(
+                    organization=org,
+                    action=AuditAction.GATEWAY_KEY_UPDATED,
+                    scope=AuditScope.ORGANIZATION,
+                    target_id=api_key.id,
+                    changes={
+                        "updated_fields": sorted(serializer.validated_data.keys())
+                    },
+                    metadata={
+                        "key_prefix": api_key.key_prefix,
+                        "gateway_key_id": api_key.gateway_key_id,
+                    },
+                    actor=request.user,
+                )
             return self._gm.success_response(AgentccAPIKeySerializer(api_key).data)
 
         except Http404:
@@ -148,6 +195,24 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             api_key = self.get_object()
             api_key, gateway_failed = auth_bridge.revoke_key(api_key)
+            org = getattr(request, "organization", None) or api_key.organization
+            if org is not None:
+                from accounts.models.audit_log import AuditAction, AuditScope
+                from tfc.utils.audit import log_audit
+
+                log_audit(
+                    organization=org,
+                    action=AuditAction.GATEWAY_KEY_REVOKED,
+                    scope=AuditScope.ORGANIZATION,
+                    target_id=api_key.id,
+                    changes={"status": api_key.status},
+                    metadata={
+                        "key_prefix": api_key.key_prefix,
+                        "gateway_key_id": api_key.gateway_key_id,
+                        "gateway_failed": gateway_failed,
+                    },
+                    actor=request.user,
+                )
             data = AgentccAPIKeySerializer(api_key).data
             if gateway_failed:
                 data["warning"] = (

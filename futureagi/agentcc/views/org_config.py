@@ -46,6 +46,7 @@ from agentcc.services.guardrail_sync import (
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     credentials_changed,
+    mask_guardrail_secrets,
     mask_mcp_diff_pair,
     mask_org_config_secrets,
     refuse_control_characters,
@@ -97,6 +98,18 @@ def _has_active_data_masking(privacy: object) -> bool:
         return True
     mode = privacy.get("mode")
     if isinstance(mode, str) and mode.lower() not in ("", "none"):
+        return True
+    return False
+
+
+def _has_active_audit_export(audit: object) -> bool:
+    """True when the audit payload enables audit logging or configures export sinks."""
+    if not isinstance(audit, dict) or not audit:
+        return False
+    if audit.get("enabled") is True:
+        return True
+    sinks = audit.get("sinks")
+    if isinstance(sinks, list) and len(sinks) > 0:
         return True
     return False
 
@@ -194,7 +207,8 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # saves, and each host is looked up once.
             lookups = Lookups(org, request.user)
             write_serializer = AgentccOrgConfigWriteSerializer(
-                data=request.data, context={"lookups": lookups}
+                data=request.data,
+                context={"lookups": lookups, "organization": org},
             )
             if not write_serializer.is_valid():
                 return self._gm.bad_request(write_serializer.errors)
@@ -211,6 +225,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
                 check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
 
+            if _has_active_audit_export(data.get("audit")):
+                from tfc.ee_gating import EEFeature, check_ee_feature
+
+                check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
+
             # Checked as sent, before stored credentials are put back in.
             for section in MASKED_SECTIONS:
                 refuse_control_characters(section, data.get(section))
@@ -219,10 +238,12 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}
+            checks_list_input = raw_checks if isinstance(raw_checks, list) else []
+            rules_list_input = raw_rules if isinstance(raw_rules, list) else []
 
             with transaction.atomic():
                 policy = None
-                if checks_map or (isinstance(raw_rules, list) and raw_rules):
+                if checks_map or checks_list_input or rules_list_input:
                     # Keep the same lock order as policy saves: policy, then config.
                     policy, _ = (
                         AgentccGuardrailPolicy.no_workspace_objects.select_for_update().get_or_create(
@@ -264,14 +285,15 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
                 if policy is not None:
                     # The checks map key is the name the gateway and validation use.
-                    checks_list = (
-                        [
+                    if checks_map:
+                        checks_list = [
                             {**copy.deepcopy(cd), "name": name}
                             for name, cd in checks_map.items()
                         ]
-                        if checks_map
-                        else copy.deepcopy(raw_rules)
-                    )
+                    elif checks_list_input:
+                        checks_list = copy.deepcopy(checks_list_input)
+                    else:
+                        checks_list = copy.deepcopy(rules_list_input)
                     policy_serializer = AgentccGuardrailPolicySerializer(
                         policy,
                         data={"checks": checks_list},
@@ -293,6 +315,17 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             if name:
                                 sanitized[name] = {**check_copy, "_policy": policy_id}
                         data["guardrails"] = {**guardrails, "checks": sanitized}
+                    elif checks_list_input:
+                        has_policy_secrets = bool(policy.encrypted_check_configs)
+                        sanitized_checks = [
+                            (
+                                {**check, "_policy": policy_id}
+                                if has_policy_secrets
+                                else dict(check)
+                            )
+                            for check in policy.checks
+                        ]
+                        data["guardrails"] = {**guardrails, "checks": sanitized_checks}
                     else:
                         # rules list — inject _policy metadata into each rule
                         sanitized_rules = []
@@ -483,7 +516,10 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             diff = {
                 "from_version": other.version,
                 "to_version": instance.version,
-                "guardrails": _json_diff(other.guardrails, instance.guardrails),
+                "guardrails": _json_diff(
+                    mask_guardrail_secrets(other.guardrails),
+                    mask_guardrail_secrets(instance.guardrails),
+                ),
                 "routing": _json_diff(other.routing, instance.routing),
                 "rate_limiting": _json_diff(
                     other.rate_limiting or {}, instance.rate_limiting or {}

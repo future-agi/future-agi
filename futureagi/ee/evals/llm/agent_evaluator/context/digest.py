@@ -17,9 +17,6 @@ can splice in the NEW digest while removing the OLD one, preventing
 unbounded digest stacking across iterations.
 """
 
-from typing import List
-
-
 DIGEST_OPEN = "<<<EVAL_CTX_DIGEST_BEGIN>>>"
 DIGEST_CLOSE = "<<<EVAL_CTX_DIGEST_END>>>"
 
@@ -143,7 +140,7 @@ def merge_digest_into_user_message(user_msg: dict, digest_block: str) -> dict:
     return {**user_msg, "content": digest_block + str(content)}
 
 
-def attach_digest_to_anchors(anchors: List, digest: str) -> List:
+def attach_digest_to_anchors(anchors: list, digest: str) -> list:
     """Return a copy of ``anchors`` with the digest spliced into the
     first user message's content. If no user anchor exists (only system
     messages present), synthesize a user message containing just the

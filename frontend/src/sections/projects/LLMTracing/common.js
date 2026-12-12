@@ -539,6 +539,10 @@ export const getCachePrimaryFilter = (userId, projectId) => {
 const LoadingHeader = () =>
   React.createElement(Skeleton, { variant: "text", width: 100, height: 20 });
 
+// Reserve room for the full 12px timestamp, including offsets such as
+// GMT+13:45, with padding on both the AG Grid cell and the renderer.
+export const TIMESTAMP_COLUMN_MIN_WIDTH = 272;
+
 // Rows drawn before the real columns arrive keep this value, so it must match.
 const loadingIoColumn = (field) => ({
   headerComponent: LoadingHeader,
@@ -562,7 +566,7 @@ export const TRACE_DEFAULT_COLUMNS = [
     headerComponent: LoadingHeader,
     field: "start_time",
     flex: 1,
-    minWidth: 170,
+    minWidth: TIMESTAMP_COLUMN_MIN_WIDTH,
   },
   { headerComponent: LoadingHeader, field: "status", flex: 0, minWidth: 100 },
   { headerComponent: LoadingHeader, field: "latency", flex: 0, minWidth: 120 },
@@ -586,6 +590,12 @@ export const SPAN_DEFAULT_COLUMNS = [
     minWidth: 250,
   },
   { headerComponent: LoadingHeader, field: "status", flex: 0, minWidth: 100 },
+  {
+    headerComponent: LoadingHeader,
+    field: "start_time",
+    flex: 1,
+    minWidth: TIMESTAMP_COLUMN_MIN_WIDTH,
+  },
   loadingIoColumn("input"),
   loadingIoColumn("output"),
   { headerComponent: LoadingHeader, field: "duration", flex: 0, minWidth: 120 },
@@ -597,12 +607,6 @@ export const SPAN_DEFAULT_COLUMNS = [
   },
   { headerComponent: LoadingHeader, field: "cost", flex: 0, minWidth: 110 },
   { headerComponent: LoadingHeader, field: "model", flex: 1, minWidth: 130 },
-  {
-    headerComponent: LoadingHeader,
-    field: "start_time",
-    flex: 1,
-    minWidth: 140,
-  },
 ];
 
 // Column-specific width overrides for a polished layout
@@ -619,7 +623,7 @@ const COLUMN_SIZE_MAP = {
   total_cost: { minWidth: 130, flex: 0 },
   cost: { minWidth: 130, flex: 0 },
   model: { minWidth: 120, flex: 1 },
-  start_time: { minWidth: 170, flex: 1 },
+  start_time: { minWidth: TIMESTAMP_COLUMN_MIN_WIDTH, flex: 1 },
   input: { minWidth: 200, flex: 2 },
   output: { minWidth: 200, flex: 2 },
   tags: { minWidth: 150, flex: 1 },
@@ -636,6 +640,14 @@ const COLUMN_NAME_OVERRIDES = {
   total_tokens: "Tokens",
   cost: "Total Cost",
   observation_levels: "Observation Levels",
+};
+
+// Keep the empty dash on the same side as a rendered eval chip.
+export const OBSERVE_EVAL_CELL_STYLE = {
+  display: "flex",
+  alignItems: "center",
+  height: "100%",
+  justifyContent: "flex-start",
 };
 
 export const getTraceListColumnDefs = (col) => {
@@ -707,7 +719,6 @@ export const getTraceListColumnDefs = (col) => {
               if (isCellValueEmpty(value)) {
                 return null;
               }
-              // A raw LLM request or response shows its text; anything else keeps the JSON.
               const llmText = getLlmCellText(colId, value);
               if (llmText) return llmText;
               // Normalize objects to JSON strings for stable comparison
@@ -719,6 +730,9 @@ export const getTraceListColumnDefs = (col) => {
           }
         : {}),
     cellStyle: (params) => {
+      if (col?.groupBy === "Evaluation Metrics" && !isReasonColumn) {
+        return OBSERVE_EVAL_CELL_STYLE;
+      }
       const value = params.value;
       // The tags column keeps its default left alignment so an empty "+ Tag"
       // sits where the chips will, instead of jumping from center to left.
@@ -801,9 +815,35 @@ export const getTraceListColumnDefs = (col) => {
       : {}),
   };
 };
+
+// A trace-list cell is an aggregate object ({score}, {thumbs_up, thumbs_down}
+// or {choice: count}) next to an `annotators` map. A span-list cell is the
+// bare value of one score: a number, a thumbs boolean, a text string or the
+// list of chosen options. Read either into what NewAnnotationCellRenderer
+// draws; 0 and false are real scores, not empty cells.
+const annotationCellValue = (metricData) => {
+  if (metricData === null || metricData === undefined || metricData === "") {
+    return null;
+  }
+  if (typeof metricData === "boolean") return metricData ? "up" : "down";
+  if (Array.isArray(metricData)) {
+    return metricData.length > 0
+      ? Object.fromEntries(metricData.map((choice) => [choice, 1]))
+      : null;
+  }
+  if (typeof metricData !== "object") return metricData;
+  if (metricData.score !== undefined) return metricData.score;
+  const { annotators: _, ...aggregates } = metricData;
+  return Object.keys(aggregates).length > 0 ? aggregates : null;
+};
+
+// `perAnnotator: false` is for rows that hold one value per label with no
+// per-annotator breakdown (the span list): each label gets a single column
+// that reads that value, since per-annotator sub-columns could only be empty.
 export const generateAnnotationColumnsForTracing = (
   items = [],
   expandedMetrics = [],
+  { perAnnotator = true } = {},
 ) => {
   if (!items.length) {
     return [];
@@ -840,13 +880,8 @@ export const generateAnnotationColumnsForTracing = (
             isTextType: outputType === "text",
             showActions: true,
           },
-          valueGetter: (params) => {
-            const metricData = params?.data?.[metricId];
-            if (!metricData) return null;
-            if (metricData.score !== undefined) return metricData.score;
-            const { annotators: _, ...aggregates } = metricData;
-            return Object.keys(aggregates)?.length > 0 ? aggregates : null;
-          },
+          valueGetter: (params) =>
+            annotationCellValue(params?.data?.[metricId]),
           cellRenderer: NewAnnotationCellRenderer,
           cellRendererParams: {
             annotationType: outputType,
@@ -859,7 +894,9 @@ export const generateAnnotationColumnsForTracing = (
 
       // Expanded columns stay flat so AG Grid does not create a tall global
       // grouped-header row that makes unrelated columns look oversized.
-      const metricAnnotators = Object.values(metric?.annotators || {});
+      const metricAnnotators = perAnnotator
+        ? Object.values(metric?.annotators || {})
+        : [];
 
       const avgColumn = {
         headerName: "Avg",
@@ -875,13 +912,7 @@ export const generateAnnotationColumnsForTracing = (
           subLabelType: "average",
           showActions: true,
         },
-        valueGetter: (params) => {
-          const metricData = params?.data?.[metricId];
-          if (!metricData) return null;
-          if (metricData?.score !== undefined) return metricData?.score;
-          const { annotators: _, ...aggregates } = metricData;
-          return Object.keys(aggregates)?.length > 0 ? aggregates : null;
-        },
+        valueGetter: (params) => annotationCellValue(params?.data?.[metricId]),
         cellRenderer: NewAnnotationCellRenderer,
         cellRendererParams: {
           annotationType: outputType,
@@ -939,7 +970,8 @@ export const generateAnnotationColumnsForTracing = (
               isTextType: true,
               showActions: false,
             },
-            valueGetter: () => null,
+            valueGetter: (params) =>
+              annotationCellValue(params?.data?.[metricId]),
             cellRenderer: NewAnnotationCellRenderer,
             cellRendererParams: {
               annotationType: outputType,

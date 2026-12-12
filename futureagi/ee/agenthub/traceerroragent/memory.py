@@ -5,7 +5,6 @@ from typing import Any
 import structlog
 
 logger = structlog.get_logger(__name__)
-from tracer.queries.error_analysis import TraceErrorAnalysisDB
 from tracer.models.trace_error_analysis import ErrorMemory
 from tracer.queries.error_analysis import TraceErrorAnalysisDB
 

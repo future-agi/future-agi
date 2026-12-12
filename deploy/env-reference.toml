@@ -180,6 +180,12 @@ and `CH_PASSWORD` once in use: their rows say what breaks.
     text = "Shared secret the LLM gateway sends its request logs to the app with. Both read it on start, so it can change at any time. Helm: `secrets.agentccWebhookSecret` when set, else the key of that name in `secrets.existingSecret` when that is set, else generated."
 
     [[part.section.row]]
+    keys = ["GATEWAY_POOL_MASTER_KEY"]
+    default = { S = "empty (set a 32-byte key to enable the gateway Connected Accounts vault)", D = "empty (set a 32-byte key to enable the gateway Connected Accounts vault)", H = "`secrets.gatewayPoolMasterKey` when set, else `GATEWAY_POOL_MASTER_KEY` in `secrets.existingSecret`, else generated" }
+    setups = ["S", "D", "H"]
+    text = "Master key (32 random bytes, URL-safe base64) that encrypts the gateway's Connected Accounts vault. Keep it stable across restarts so saved gateway vault entries remain readable; Django also keeps an encrypted Postgres mirror encrypted with `INTEGRATION_ENCRYPTION_KEY`."
+
+    [[part.section.row]]
     keys = ["INTEGRATION_ENCRYPTION_KEY"]
     default = "Empty. With `ENV_TYPE=local`, every process start makes a throwaway key, so saved integration credentials do not survive a restart. Other `ENV_TYPE`s: connecting an integration fails."
     setups = ["S", "D", "H"]
@@ -267,6 +273,18 @@ with the provider's authentication error.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "OpenAI key for the app and the gateway's default route."
+
+    [[part.section.row]]
+    keys = ["FI_PROJECT_NAME"]
+    default = "`agentcc-gateway`"
+    setups = ["S", "D"]
+    text = "Target Observe project name sent as `X-Project-Name` when `agentcc-gateway` exports OTLP traces to `fi-collector`."
+
+    [[part.section.row]]
+    keys = ["MINIO_IMAGE"]
+    default = "digest-pinned MinIO image"
+    setups = ["D"]
+    text = "Override image reference for the bundled S3-compatible object store in Distributed Compose."
 
     [[part.section.row]]
     keys = ["ANTHROPIC_API_KEY"]
@@ -1532,6 +1550,18 @@ values for these settings at startup. Deploy the backend and frontend together.
     setups = ["S", "D", "H"]
     text = "Where the sidebar's Help entry points."
 
+    [[part.section.row]]
+    keys = ["VITE_AG_GRID_LICENSE_KEY"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "Optional AG Grid Enterprise license key injected into runtime config.js at container start."
+
+    [[part.section.row]]
+    keys = ["VITE_OMEGA_CONSOLE_URL"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "Optional URL for the embedded Console iframe (for example `https://console.example.com/?embed=1` or `/omega/console/?embed=1` behind a reverse proxy)."
+
   [[part.section]]
   heading = "SQL workbench"
   body = '''
@@ -1813,6 +1843,12 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     text = "Temporal UI, `127.0.0.1` (`all` or `observability` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
+    keys = ["TEMPORAL_DISABLE_WRITE_ACTIONS"]
+    default = "`true`"
+    setups = ["D"]
+    text = "Disables destructive workflow write actions (terminate, cancel, reset, signal) in the unauthenticated Temporal UI. Set `false` only on a trusted local network."
+
+    [[part.section.row]]
     keys = ["PEERDB_PORT"]
     default = "`9900`"
     setups = ["D"]
@@ -1856,6 +1892,18 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     default = "`128mb`"
     setups = ["S"]
     text = "Memory cap of the app container's Redis (cache and locks; nothing in it must survive a restart). At the cap it evicts the least recently used keys (`allkeys-lru`)."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_GOMEMLIMIT"]
+    default = "`768MiB`"
+    setups = ["S"]
+    text = "Soft Go memory limit (`GOMEMLIMIT`) for the embedded AI Gateway in Standalone. Raise on larger hosts (for example `1GiB` or `2GiB`) to avoid GC pressure during startup or high concurrency."
+
+    [[part.section.row]]
+    keys = ["FI_COLLECTOR_GOMEMLIMIT"]
+    default = "`512MiB`"
+    setups = ["S"]
+    text = "Soft Go memory limit (`GOMEMLIMIT`) for the embedded trace collector in Standalone. The ingest memory budget derives from this value; raise on larger hosts (for example `2GiB`) alongside `FI_INGEST_BUDGET_MIB` and `FI_INSERT_CONCURRENCY` to increase burst throughput."
 
     [[part.section.row]]
     keys = ["SPAN_LIST_PAGE_WALL_MS", "TRACE_LIST_PAGE_WALL_MS", "SESSION_LIST_PAGE_WALL_MS"]
@@ -1995,6 +2043,12 @@ use the install's `.env` for Standalone's `app`, a Compose override for the
     default = "`3` from a 512 MiB collector `GOMEMLIMIT` up, `2` from 384 MiB, else `1`"
     setups = ["S", "D", "H"]
     text = "ClickHouse inserts of received spans that the trace collector runs at once, across batches and within a large one. More drains bursts faster; each insert takes about two 8 to 16 MiB buffers out of the ingest budget's allowance."
+
+    [[part.section.row]]
+    keys = ["FI_INGEST_BATCH_SIZE"]
+    default = "`5000`"
+    setups = ["S", "D", "H"]
+    text = "Maximum pending span rows buffered by the trace collector before flushing a batch to ClickHouse (batches also flush on `FI_BATCH_MAX_AGE`, default `5s`). Raise alongside `FI_COLLECTOR_GOMEMLIMIT`, `FI_INGEST_BUDGET_MIB`, and `FI_INSERT_CONCURRENCY` when tuning for larger bursts."
 
     [[part.section.row]]
     keys = ["FI_MAX_PROJECT_VERSION_KEYS"]
@@ -2224,6 +2278,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` lets org providers use base URLs on private networks (RFC 1918 addresses, Docker service names): a local Ollama or vLLM, see [INSTALLATION.md](repo:INSTALLATION.md#local-models-ollama-vllm). Read by the gateway and the API; a gateway or API from before this setting ignores it and refuses every private address. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add a provider can then reach every service on that network, ClickHouse included (its `default` user has no password while `CH_PASSWORD` is empty, as on installs made before the installer generated one), so turn it on only when they are all trusted."
 
     [[part.section.row]]
+    keys = ["AGENTCC_HOSTED_MCP_QUALIFICATION", "AGENTCC_HOSTED_TOOLS_QUALIFICATION", "AGENTCC_DEPLOYMENT_ENVIRONMENT"]
+    default = "unset (hosted MCP and tools stay fail-closed); Helm: `agentccGateway.hostedMcpQualification`, `agentccGateway.hostedToolsQualification`, `agentccGateway.deploymentEnvironment`"
+    setups = ["H"]
+    text = "Operator-owned 64-hex SHA-256 digests of sealed security qualification records and the typed deployment environment (`staging`, `production`, ...) required to admit hosted MCP, managed servers, connector triggers, and tools on hosted profiles. Leaving any digest empty keeps the corresponding hosted surface closed."
+
+    [[part.section.row]]
     keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
     default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
     setups = ["S", "D", "H"]
@@ -2330,6 +2390,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`60s` (Helm: `60s`, from `agentccGateway.config.control_plane.sync_interval`)"
     setups = ["S", "D", "H"]
     text = "A Go duration (`60s`, `5m`): the gateway also re-reads keys and org settings from the app this often, so a gateway that started before the app (Distributed on a slow host) or several gateway replicas catch up. A gateway from before this setting ignores it and syncs only on start: its `control plane sync enabled` log line shows an `interval` of `0s`. Helm sets it in the gateway's config file, which every gateway reads."
+
+    [[part.section.row]]
+    keys = ["GATEWAY_POOL_STORE_PATH"]
+    default = "`/tmp/account-pools.json` (Helm: `agentccGateway.poolStorePath`)"
+    setups = ["S", "D", "H"]
+    text = "Path inside the gateway container where the encrypted Connected Accounts vault file is written. Must be on a writable filesystem; point it at a persistent volume when you want pod-local durability in addition to Postgres rehydration."
 
     [[part.section.row]]
     keys = ["APP_VERSION"]
@@ -2909,9 +2975,9 @@ Read only by `docker-compose.dev.yml` and `docker-compose.distributed.dev.yml`.
 
     [[part.section.row]]
     keys = ["FI_API_KEY", "FI_SECRET_KEY"]
-    default = "required by the local sandbox server"
-    setups = ["dev"]
-    text = "Organization API key pair the local sandbox server files results with. Never set on the simulation runner."
+    default = "empty (required by the local sandbox server)"
+    setups = ["S", "D", "dev"]
+    text = "Organization API key pair forwarded to `agentcc-gateway` for optional OTLP trace export and used by the local sandbox server. Never set on the simulation runner."
 
 [[part]]
 heading = "5. Internal: set by the compose files"
@@ -2957,8 +3023,8 @@ nothing. Change what they are derived from instead, or use a
     text = "`MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`."
 
     [[part.section.row]]
-    keys = ["FI_PG_WRITE", "FI_PG_READ", "FI_CH_URL", "FI_CH_USERNAME", "FI_CH_PASSWORD", "FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_PASSWORD", "FI_GRPC_ADDR", "FI_HTTP_ADDR", "FI_ADMIN_ADDR", "FI_DEAD_LETTER_FILE", "FI_ERROR_FEED_KAFKA_BROKERS"]
-    label = "`FI_PG_WRITE`, `FI_PG_READ`, `FI_CH_URL`, `FI_CH_USERNAME`, `FI_CH_PASSWORD`, `FI_AUTH_REDIS_ADDR`, `FI_AUTH_REDIS_PASSWORD`, `FI_GRPC_ADDR`, `FI_HTTP_ADDR`, `FI_ADMIN_ADDR`, `FI_DEAD_LETTER_FILE`, `FI_ERROR_FEED_KAFKA_BROKERS` and the other `FI_*` collector settings"
+    keys = ["FI_PG_WRITE", "FI_PG_READ", "FI_CH_URL", "FI_CH_USERNAME", "FI_CH_PASSWORD", "FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_DB", "FI_AUTH_REDIS_PASSWORD", "FI_GRPC_ADDR", "FI_HTTP_ADDR", "FI_ADMIN_ADDR", "FI_DEAD_LETTER_FILE", "FI_ERROR_FEED_KAFKA_BROKERS"]
+    label = "`FI_PG_WRITE`, `FI_PG_READ`, `FI_CH_URL`, `FI_CH_USERNAME`, `FI_CH_PASSWORD`, `FI_AUTH_REDIS_ADDR`, `FI_AUTH_REDIS_DB`, `FI_AUTH_REDIS_PASSWORD`, `FI_GRPC_ADDR`, `FI_HTTP_ADDR`, `FI_ADMIN_ADDR`, `FI_DEAD_LETTER_FILE`, `FI_ERROR_FEED_KAFKA_BROKERS` and the other `FI_*` collector settings"
     default = "the collector's addresses and credentials"
     setups = ["S", "D"]
     text = "`PG_*`, `REDIS_PASSWORD`, `CH_DATABASE`, `CH_USERNAME`, `CH_PASSWORD`, the catalog keys above."

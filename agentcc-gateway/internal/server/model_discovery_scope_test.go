@@ -41,9 +41,9 @@ func TestListAndGetModels_ScopedKeyListsOnlyAuthorizedModels(t *testing.T) {
 	})
 
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	scopedKey, scopedRaw := keyStore.Create("scoped-key", "owner", []string{"openrouter/openai/gpt-4o-mini"}, nil, map[string]string{"org_id": "org-scoped"})
+	scopedKey, scopedRaw := keyStore.Create("scoped-key", "owner", []string{"openrouter/openai/gpt-4o-mini"}, nil, map[string]string{"org_id": "org-scoped"}, "off")
 	scopedKey.KeyType = "byok"
-	unscopedKey, unscopedRaw := keyStore.Create("unscoped-key", "owner", nil, nil, map[string]string{"org_id": "org-scoped"})
+	unscopedKey, unscopedRaw := keyStore.Create("unscoped-key", "owner", nil, nil, map[string]string{"org_id": "org-scoped"}, "off")
 	unscopedKey.KeyType = "byok"
 
 	h := NewHandlers(registry, nil, 1<<20, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenantStore, nil, keyStore)
@@ -133,7 +133,7 @@ func TestListModels_ProviderRestrictionFiltersModels(t *testing.T) {
 	})
 
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	k, raw := keyStore.Create("prov-scoped", "owner", nil, []string{"openai"}, map[string]string{"org_id": "org-prov"})
+	k, raw := keyStore.Create("prov-scoped", "owner", nil, []string{"openai"}, map[string]string{"org_id": "org-prov"}, "off")
 	k.KeyType = "byok"
 
 	h := NewHandlers(registry, nil, 1<<20, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenantStore, nil, keyStore)

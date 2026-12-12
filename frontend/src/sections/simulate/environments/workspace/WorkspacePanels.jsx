@@ -202,6 +202,12 @@ export default function WorkspacePanels({
     (activeGroup.kids.length > 1 || activeGroup.kids[0].id !== activeGroup.id);
 
   const openRun = (run) => {
+    if (run.adaptationJobId) {
+      navigate(
+        paths.dashboard.simulate.environments.adaptation(run.adaptationJobId),
+      );
+      return;
+    }
     const runTestId = env?.platform?.runTestId;
     if (!runTestId || !run?.executionId) return;
     navigate(
@@ -471,6 +477,10 @@ export default function WorkspacePanels({
             <Tab
               key={g.id}
               value={g.id}
+              disabled={
+                Boolean(env.adaptationJobId) &&
+                !g.kids.some((t) => t.id === "runs")
+              }
               label={tabLabel(g.label, g.kids, g.badge)}
             />
           ))}
@@ -478,6 +488,7 @@ export default function WorkspacePanels({
         <IconButton
           size="small"
           aria-label="Settings"
+          disabled={Boolean(env.adaptationJobId)}
           aria-pressed={settingsOpen}
           onClick={() => setSettingsOpen(true)}
           sx={{
@@ -575,6 +586,7 @@ WorkspacePanels.propTypes = {
     actorsTab: PropTypes.oneOf(["edit", "list"]),
     buildStatus: PropTypes.string,
     benchmarkRelease: PropTypes.object,
+    adaptationJobId: PropTypes.string,
   }).isRequired,
   envState: PropTypes.shape({
     agent: PropTypes.shape({ name: PropTypes.string }),

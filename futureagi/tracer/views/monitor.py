@@ -374,13 +374,19 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria"
                 )
 
-            deleted_count = user_alert_objects.update(
-                deleted=True, deleted_at=timezone.now()
+            # Update on the un-annotated queryset: _base_monitor_queryset()
+            # attaches Count/Max aggregates, which Django rejects in UPDATE.
+            deleted_count = (
+                super()
+                .get_queryset()
+                .filter(id__in=matching_ids)
+                .update(deleted=True, deleted_at=timezone.now())
             )
 
             return self._gm.success_response(
@@ -539,12 +545,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 user_alert_objects = user_alert_objects.filter(id__in=ids)
 
-            if not user_alert_objects.exists():
+            matching_ids = list(user_alert_objects.values_list("id", flat=True))
+            if not matching_ids:
                 return self._gm.bad_request(
                     "No User Alerts found for the provided criteria."
                 )
 
-            updated_count = user_alert_objects.update(is_mute=is_mute)
+            # Update on the un-annotated queryset: _base_monitor_queryset()
+            # attaches Count/Max aggregates, which Django rejects in UPDATE.
+            updated_count = (
+                super()
+                .get_queryset()
+                .filter(id__in=matching_ids)
+                .update(is_mute=is_mute)
+            )
 
             action_str = "muted" if is_mute else "unmuted"
             return self._gm.success_response(
@@ -677,8 +691,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             else:
                 return self._gm.bad_request(serializer.errors)
-        except Exception as e:
-            return self._gm.internal_server_error_response(str(e))
+        except Exception:
+            logger.exception("user_alert_monitor_create_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to create alert. Please try again."
+            )
 
     @validated_request(
         request_serializer=UserAlertMonitorSerializer,
