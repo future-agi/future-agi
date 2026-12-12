@@ -46,20 +46,20 @@ describe("EmailAlertDialog", () => {
       />,
     );
 
-    expect(screen.getByText("Edit Email Alert")).toBeInTheDocument();
+    expect(screen.getByText("Edit email alert")).toBeInTheDocument();
     expect(
       screen.getByDisplayValue("Browser settings alert"),
     ).toBeInTheDocument();
     expect(screen.getByText("ops@example.com")).toBeInTheDocument();
     expect(
-      screen.getByRole("checkbox", { name: "Budget Exceeded" }),
+      screen.getByRole("checkbox", { name: "Budget exceeded" }),
     ).toBeChecked();
     expect(await screen.findByLabelText(/SMTP Host/)).toHaveValue(
       "smtp.example.com",
     );
     expect(screen.getByLabelText("SMTP Port")).toHaveValue(2525);
     expect(screen.getByLabelText("Username")).toHaveValue("ops-user");
-    expect(screen.getByLabelText("From Email")).toHaveValue(
+    expect(screen.getByLabelText("From email")).toHaveValue(
       "alerts@example.com",
     );
     expect(screen.getByLabelText("Cooldown (minutes)")).toHaveValue(15);

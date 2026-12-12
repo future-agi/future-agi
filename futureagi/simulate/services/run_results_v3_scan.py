@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from django.db import connections, router
 from django.db.models import TextField
@@ -65,6 +65,7 @@ from simulate.services.run_results_v3_scoring import (
     NATIVE_FAILED,
     NATIVE_PASSED,
     QUEUED_CALL_STATUSES,
+    SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
     UNMEASURED_EVAL_STATUSES,
     EvalScoringSpec,
@@ -76,6 +77,7 @@ from simulate.services.run_results_v3_scoring import (
 )
 from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_sql
 from simulate.types import WORKER_SUBJECT_PREFIX
+from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
 
 # The orderings the scan reproduces, as ``apply_run_call_query`` writes them.
 ORDERINGS = {
@@ -202,6 +204,7 @@ def _not_empty(text: str | None) -> str | None:
 
 _STATUS_UNMEASURED = frozenset(UNMEASURED_EVAL_STATUSES)
 _STATUS_ERRORED = frozenset(ERRORED_EVAL_STATUSES)
+_STATUS_SKIPPED = frozenset(SKIPPED_EVAL_STATUSES)
 
 
 def _status(evals: Any, eval_id: str) -> str:
@@ -215,9 +218,32 @@ def _measured(evals: Any, eval_id: str) -> Truth:
     )
 
 
+def _has_status(evals: Any, eval_id: str, statuses: frozenset[str]) -> Truth:
+    return _and(_has_key(evals, eval_id), _status(evals, eval_id) in statuses)
+
+
 def _errored(evals: Any, eval_id: str) -> Truth:
     """``_eval_errored_q``."""
-    return _and(_has_key(evals, eval_id), _status(evals, eval_id) in _STATUS_ERRORED)
+    return _has_status(evals, eval_id, _STATUS_ERRORED)
+
+
+def _skipped(evals: Any, eval_id: str) -> Truth:
+    """``_eval_skipped_q``."""
+    return _has_status(evals, eval_id, _STATUS_SKIPPED)
+
+
+def _input_missing(evals: Any, eval_id: str) -> Truth:
+    """``_eval_input_missing_q``."""
+    reason = _text(_get(evals, eval_id, "reason_code"))
+    return _and(
+        _has_key(evals, eval_id),
+        None if reason is None else reason == REASON_INPUT_MISSING,
+    )
+
+
+def _not_scored(evals: Any, eval_id: str) -> Truth:
+    """The ``errored_eval`` an outcome reads: an error, or an input that was empty."""
+    return _or(_errored(evals, eval_id), _input_missing(evals, eval_id))
 
 
 _NUMERIC_TEXT = re.compile(NUMERIC_TEXT_PATTERN)
@@ -485,6 +511,7 @@ def _outcome(
     passed: Truth,
     failed_required: Truth = False,
     errored_required: Truth = False,
+    skipped_required: Truth = False,
     *,
     agent_failed: bool = False,
     by_required: bool = False,
@@ -505,7 +532,13 @@ def _outcome(
         return "inconclusive"
     if by_required:
         return _outcome_by_required(
-            harness_status, failed, errored, passed, failed_required, errored_required
+            harness_status,
+            failed,
+            errored,
+            passed,
+            failed_required,
+            errored_required,
+            skipped_required,
         )
     if harness_status in _HARNESS_FAILED or failed is True:
         return "failed"
@@ -525,6 +558,7 @@ def _outcome_by_required(
     passed: Truth,
     failed_required: Truth,
     errored_required: Truth,
+    skipped_required: Truth,
 ) -> str:
     if harness_status in _HARNESS_FAILED:
         return "failed"
@@ -539,17 +573,21 @@ def _outcome_by_required(
     if harness_status in _HARNESS_INCONCLUSIVE:
         return "inconclusive"
     if harness_status in _HARNESS_PASSED:
-        return "inconclusive" if errored_required is True else "passed"
+        return (
+            "inconclusive"
+            if (errored_required is True or skipped_required is True)
+            else "passed"
+        )
     if failed is True:
         return "failed"
-    if errored is True:
+    if errored is True or skipped_required is True:
         return "inconclusive"
     if passed is True:
         return "passed"
     return "inconclusive"
 
 
-_ENTRY_KEYS = ("status", "output", "output_type", "source")
+_ENTRY_KEYS = ("status", "output", "output_type", "source", "reason_code")
 # Entry text a memo may hold before it starts over; it only saves re-judging.
 _MEMO_TEXT_LIMIT = 16 * 1024 * 1024
 
@@ -601,7 +639,7 @@ class _Judge:
         self._natives = _Memo()
 
     def _entry(self, text: str) -> Any:
-        """One entry from its ``[status, output, output_type, source]`` text."""
+        """One entry from its ``[status, output, output_type, source, reason_code]`` text."""
         if (entry := self._parsed.get(text, MISSING)) is MISSING:
             values = _loads(text)
             # Absent keys read as JSON null here; no rule below tells them apart.
@@ -613,13 +651,17 @@ class _Judge:
     def _single(self, eval_id: str, text: str | None) -> dict[str, Any]:
         return {} if text is None else {eval_id: self._entry(text)}
 
-    def _verdict(self, eval_id: str, text: str | None) -> tuple[Verdict, Truth]:
+    def _verdict(self, eval_id: str, text: str | None) -> tuple[Verdict, Truth, Truth]:
         key = (eval_id, text)
-        if (judged := self._verdicts.get(key)) is None:
-            evals = self._single(eval_id, text)
-            judged = self._verdicts.remember(
-                key, text, (self.verdicts[eval_id](evals), _errored(evals, eval_id))
-            )
+        if (cached := self._verdicts.get(key)) is not None:
+            return cast(tuple[Verdict, Truth, Truth], cached)
+        evals = self._single(eval_id, text)
+        judged = (
+            self.verdicts[eval_id](evals),
+            _not_scored(evals, eval_id),
+            _skipped(evals, eval_id),
+        )
+        self._verdicts.remember(key, text, judged)
         return judged
 
     def _score(self, eval_id: str, text: str | None) -> float | None:
@@ -639,9 +681,9 @@ class _Judge:
 
     def judge_entries(
         self, entries: dict[str, str]
-    ) -> tuple[dict[str, float | None], Truth, Truth, Truth, Truth, Truth]:
+    ) -> tuple[dict[str, float | None], Truth, Truth, Truth, Truth, Truth, Truth]:
         """Judge an object of entries: (scores, failed, errored, passed, failed_required,
-        errored_required)."""
+        errored_required, skipped_required)."""
         judged = {
             eval_id: self._verdict(eval_id, entries.get(eval_id))
             for eval_id in self.verdicts
@@ -662,20 +704,21 @@ class _Judge:
         return (
             scores,
             _or(
-                *(verdict[2] for verdict, _ in judged.values()),
+                *(verdict[2] for verdict, _, _ in judged.values()),
                 any(n[0] for n in natives),
             ),
             _or(
-                *(errored for _, errored in judged.values()), any(n[1] for n in natives)
+                *(errored for _, errored, _ in judged.values()),
+                any(n[1] for n in natives),
             ),
             _or(
-                *(verdict[1] for verdict, _ in judged.values()),
+                *(verdict[1] for verdict, _, _ in judged.values()),
                 any(n[2] for n in natives),
             ),
             _or(
                 *(
                     verdict[2]
-                    for eval_id, (verdict, _) in judged.items()
+                    for eval_id, (verdict, _, _) in judged.items()
                     if eval_id in self.required
                 ),
                 False,
@@ -683,7 +726,15 @@ class _Judge:
             _or(
                 *(
                     errored
-                    for eval_id, (_, errored) in judged.items()
+                    for eval_id, (_, errored, _) in judged.items()
+                    if eval_id in self.required
+                ),
+                False,
+            ),
+            _or(
+                *(
+                    skipped
+                    for eval_id, (_, _, skipped) in judged.items()
                     if eval_id in self.required
                 ),
                 False,
@@ -692,7 +743,7 @@ class _Judge:
 
     def judge_value(
         self, evals: Any
-    ) -> tuple[dict[str, float | None], Truth, Truth, Truth, Truth, Truth]:
+    ) -> tuple[dict[str, float | None], Truth, Truth, Truth, Truth, Truth, Truth]:
         """Judge eval outputs that are not an object, or SQL NULL as ``MISSING``."""
         judged = {eval_id: verdict(evals) for eval_id, verdict in self.verdicts.items()}
         scores = {
@@ -705,7 +756,7 @@ class _Judge:
         return (
             scores,
             _or(*(verdict[2] for verdict in judged.values()), False),
-            _or(*(_errored(evals, eval_id) for eval_id in self.verdicts), False),
+            _or(*(_not_scored(evals, eval_id) for eval_id in self.verdicts), False),
             _or(*(verdict[1] for verdict in judged.values()), False),
             _or(
                 *(
@@ -717,7 +768,15 @@ class _Judge:
             ),
             _or(
                 *(
-                    _errored(evals, eval_id)
+                    _not_scored(evals, eval_id)
+                    for eval_id in self.verdicts
+                    if eval_id in self.required
+                ),
+                False,
+            ),
+            _or(
+                *(
+                    _skipped(evals, eval_id)
                     for eval_id in self.verdicts
                     if eval_id in self.required
                 ),
@@ -731,7 +790,7 @@ class _Judge:
 _ENTRIES_START, _ENTRY_SEPARATOR, _KEY_SEPARATOR = "\x1d", "\x1e", "\x1f"
 _SCAN_BATCH_SIZE = 1000
 _SCAN_SQL = """
-SELECT ce.id, ce.status, ce.duration_seconds,
+SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   ce.avg_agent_latency_ms::float8, ce.customer_cost_cents::float8,
   ce.avg_stop_time_after_interruption_ms, ce.ai_interruption_count, ce.row_id,
   ce.scenario_id,
@@ -764,7 +823,8 @@ SELECT ce.id, ce.status, ce.duration_seconds,
       || COALESCE((e.value -> 'status')::text, 'null') || ','
       || COALESCE((e.value -> 'output')::text, 'null') || ','
       || COALESCE((e.value -> 'output_type')::text, 'null') || ','
-      || COALESCE((e.value -> 'source')::text, 'null') || ']',
+      || COALESCE((e.value -> 'source')::text, 'null') || ','
+      || COALESCE((e.value -> 'reason_code')::text, 'null') || ']',
       chr(30))
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
@@ -773,7 +833,7 @@ SELECT ce.id, ce.status, ce.duration_seconds,
   NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''), s.name,
   {scoring}
 FROM (
-  SELECT id, status, duration_seconds, avg_agent_latency_ms, customer_cost_cents,
+  SELECT id, status, surface_measurement_status, duration_seconds, avg_agent_latency_ms, customer_cost_cents,
     avg_stop_time_after_interruption_ms, ai_interruption_count, row_id,
     scenario_id, started_at, conversation_metrics_data,
     created_at, completed_at, ended_at, overall_score,
@@ -942,6 +1002,7 @@ def scan_call_values(
                 (
                     call_id,
                     status,
+                    surface_measurement_status,
                     duration,
                     latency,
                     cost,
@@ -969,7 +1030,15 @@ def scan_call_values(
                 ),
                 scoring_state,
             ) in ((one[:-_SCORING_COLUMNS], one[-_SCORING_COLUMNS:]) for one in calls):
-                scores, failed, errored, passed, failed_required, errored_required = (
+                (
+                    scores,
+                    failed,
+                    errored,
+                    passed,
+                    failed_required,
+                    errored_required,
+                    skipped_required,
+                ) = (
                     judge.judge_entries(_entries(eval_text, keys))
                     if eval_text is not None and eval_text.startswith(_ENTRIES_START)
                     else judge.judge_value(
@@ -986,6 +1055,7 @@ def scan_call_values(
                     passed,
                     failed_required,
                     errored_required,
+                    skipped_required,
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
                 )
@@ -1030,6 +1100,8 @@ def scan_call_values(
                     "result_actors": call_actor_keys(
                         None if actors_text is None else json.loads(actors_text)
                     ),
+                    "surface_measurement_status": surface_measurement_status,
+                    "result_harness_passed": harness_status in _HARNESS_PASSED,
                     "scores": scores,
                 }
                 if scoring:
@@ -1217,7 +1289,8 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
       || COALESCE((e.value -> 'status')::text, 'null') || ','
       || COALESCE((e.value -> 'output')::text, 'null') || ','
       || COALESCE((e.value -> 'output_type')::text, 'null') || ','
-      || COALESCE((e.value -> 'source')::text, 'null') || ']',
+      || COALESCE((e.value -> 'source')::text, 'null') || ','
+      || COALESCE((e.value -> 'reason_code')::text, 'null') || ']',
       chr(30))
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
@@ -1343,7 +1416,15 @@ def scan_run_verdicts(
                 execution = exec_by_uuid[exec_uuid]
                 judge, by_required = judges[execution.run_test_id]
                 if status == "completed":
-                    _, failed, errored, passed, failed_required, errored_required = (
+                    (
+                        _,
+                        failed,
+                        errored,
+                        passed,
+                        failed_required,
+                        errored_required,
+                        skipped_required,
+                    ) = (
                         judge.judge_entries(_entries(eval_text, keys))
                         if eval_text is not None
                         and eval_text.startswith(_ENTRIES_START)
@@ -1352,9 +1433,8 @@ def scan_run_verdicts(
                         )
                     )
                 else:
-                    failed = errored = passed = failed_required = errored_required = (
-                        False
-                    )
+                    failed = errored = passed = False
+                    failed_required = errored_required = skipped_required = False
                 outcome = _outcome(
                     status,
                     harness_status,
@@ -1363,6 +1443,7 @@ def scan_run_verdicts(
                     passed,
                     failed_required,
                     errored_required,
+                    skipped_required,
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
                 )

@@ -1,5 +1,3 @@
-import traceback
-
 import structlog
 
 from simulate.models import (
@@ -9,7 +7,8 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
-from simulate.utils.eval_summary import UNSCORED_OUTPUTS
+from simulate.services.eval_analytics import aggregate_eval_scores
+from simulate.services.run_results_v3_scoring import live_eval_specs
 
 logger = structlog.get_logger(__name__)
 
@@ -44,9 +43,13 @@ def _eval_average_fields(
     return averages
 
 
-def calculate_aggregate_metrics(call_executions):
+def calculate_aggregate_metrics(call_executions, *, live_evals):
     """
     Calculates aggregate metrics from a queryset of call executions.
+
+    ``live_evals`` are the run test's live eval configs with their scoring
+    specs: each evaluation average grades its cells by its binding's settings,
+    as run results do.
     """
     try:
         total_calls = call_executions.count()
@@ -78,7 +81,6 @@ def calculate_aggregate_metrics(call_executions):
         valid_scores, valid_response_times = [], []
         valid_agent_latencies, valid_user_interruption_counts = [], []
         valid_talk_ratios = []
-        eval_scores: dict[tuple[str, str], list[float]] = {}
 
         for call_execution in call_executions:
             if call_execution.overall_score is not None:
@@ -95,26 +97,8 @@ def calculate_aggregate_metrics(call_executions):
             if call_execution.talk_ratio is not None:
                 valid_talk_ratios.append(call_execution.talk_ratio)
 
-            if call_execution.eval_outputs and isinstance(
-                call_execution.eval_outputs, dict
-            ):
-                for metric_id, metric_data in call_execution.eval_outputs.items():
-                    if isinstance(metric_data, dict) and "output" in metric_data:
-                        metric_name = metric_data.get("name", f"metric_{metric_id}")
-                        scores = eval_scores.setdefault(
-                            (str(metric_id), metric_name), []
-                        )
-                        output_type = metric_data.get("output_type")
-                        output_value = metric_data.get("output")
-                        if output_type == "Pass/Fail":
-                            if output_value not in UNSCORED_OUTPUTS:
-                                scores.append(
-                                    100.0 if output_value == "Passed" else 0.0
-                                )
-                        elif output_type == "score" and isinstance(
-                            output_value, (int, float)
-                        ):
-                            scores.append(float(output_value) * 100)
+        # Each graded binding's mean, as run results grade its cells.
+        eval_scores = aggregate_eval_scores(call_executions, live_evals)
 
         avg_score = (
             round(sum(valid_scores) / len(valid_scores), 1) if valid_scores else 0
@@ -171,7 +155,7 @@ def calculate_aggregate_metrics(call_executions):
         )
         return aggregate_metrics_data
     except Exception as e:
-        logger.exception(f"Failed to calculate aggregate metrics: {str(e)}")
+        logger.error("aggregate_metrics_failed", error_type=type(e).__name__)
         return {}
 
 
@@ -200,7 +184,9 @@ def get_test_execution_results(test_execution_id):
         )
 
         # Calculate aggregate metrics
-        aggregate_metrics = calculate_aggregate_metrics(call_executions)
+        aggregate_metrics = calculate_aggregate_metrics(
+            call_executions, live_evals=live_eval_specs(test_execution.run_test_id)
+        )
 
         # Get eval configs
         eval_configs = SimulateEvalConfig.objects.filter(
@@ -230,8 +216,8 @@ def get_test_execution_results(test_execution_id):
         return response_data
 
     except Exception as e:
-        traceback.print_exc()
-        return {"error": f"Failed to retrieve test execution results: {str(e)}"}
+        logger.error("test_execution_results_failed", error_type=type(e).__name__)
+        return {"error": "Failed to retrieve test execution results."}
 
 
 DEFAULT_VOICE_SIM_COL = [

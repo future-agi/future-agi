@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -208,6 +208,7 @@ export function useRunDetail(
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
+  const liveWebMetrics = query.data?.summary?.live_web_metrics ?? null;
   const { data: kpis } = useKpis(executionId, {
     enabled:
       !!execution &&
@@ -250,6 +251,7 @@ export function useRunDetail(
       name: envName ?? null,
       agentVersion: execution.agent_version ?? null,
       startedAt: execution.started_at ?? null,
+      completedAt: execution.completed_at ?? null,
       status:
         execution.status === "cancelling"
           ? "cancelling"
@@ -266,12 +268,18 @@ export function useRunDetail(
                   : summary?.outcomes?.passed > 0
                     ? "passed"
                     : "failed",
-      runState: runStateFor(runStateStatus, execution.stop, {
-        errored: summary?.outcomes?.error ?? 0,
-        passed: summary?.outcomes?.passed ?? 0,
-        failed: summary?.outcomes?.failed ?? 0,
-        connectedCalls: execution?.connected_calls ?? 0,
-      }),
+      runState: runStateFor(
+        runStateStatus,
+        execution.stop,
+        {
+          errored: summary?.outcomes?.error ?? 0,
+          passed: summary?.outcomes?.passed ?? 0,
+          failed: summary?.outcomes?.failed ?? 0,
+          connectedCalls: execution?.connected_calls ?? 0,
+        },
+        execution.status_reason,
+      ),
+      statusReason: execution.status_reason ?? null,
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
       stoppable:
@@ -365,13 +373,14 @@ export function useRunDetail(
       flaky: 0,
       dropped: 0,
       failedCritical: 0,
+      liveWebMetrics,
     }),
-    [execution, summary, kpis],
+    [execution, summary, kpis, liveWebMetrics],
   );
 
   const isLoading = !!executionId && query.isPending;
 
-  return { identity, stats, isLoading, error: query.error };
+  return { identity, stats, liveWebMetrics, isLoading, error: query.error };
 }
 
 /**
@@ -971,6 +980,9 @@ export function useHasWorkers(callExecutionId, callStatus = null) {
 }
 
 export function useCallTraces(executionId, callExecutionId) {
+  const queryClient = useQueryClient();
+  const pollKey = `${executionId ?? ""}:${callExecutionId ?? ""}`;
+  const suppressRetryForRef = useRef(null);
   const query = useQuery({
     queryKey: ["simulation-call-traces-v3", executionId, callExecutionId],
     queryFn: async () => {
@@ -981,10 +993,37 @@ export function useCallTraces(executionId, callExecutionId) {
       return response.data;
     },
     enabled: !!executionId && !!callExecutionId,
+    // Keep the client's default retry on initial load and manual retries,
+    // but turn retries off on automatic missing-root polls.
+    retry: (failureCount, error) => {
+      if (suppressRetryForRef.current === pollKey) return false;
+      const defaultRetry = queryClient.getDefaultOptions().queries?.retry;
+      if (typeof defaultRetry === "function") {
+        return defaultRetry(failureCount, error);
+      }
+      if (typeof defaultRetry === "number") {
+        return failureCount < defaultRetry;
+      }
+      if (typeof defaultRetry === "boolean") {
+        return defaultRetry;
+      }
+      return failureCount < 3;
+    },
     // No meta.errorHandled, so a failed read gets the app's usual error toast. The drawer reads this on every tab
     // (the Participants trace links use it too); the Traces panel, which also shows the failure with a Retry, is on
     // one tab only.
   });
+  const { refetch } = query;
+  const pollRefetch = useCallback(async () => {
+    suppressRetryForRef.current = pollKey;
+    try {
+      return await refetch();
+    } finally {
+      if (suppressRetryForRef.current === pollKey) {
+        suppressRetryForRef.current = null;
+      }
+    }
+  }, [refetch, pollKey]);
   const traces = useMemo(
     () => (query.data?.traces ?? []).map(traceRow),
     [query.data],
@@ -997,7 +1036,8 @@ export function useCallTraces(executionId, callExecutionId) {
     isLoading: query.isLoading,
     isFetching: query.isFetching,
     // Reads this call's traces again, under the same key.
-    refetch: query.refetch,
+    refetch,
+    pollRefetch,
   };
 }
 

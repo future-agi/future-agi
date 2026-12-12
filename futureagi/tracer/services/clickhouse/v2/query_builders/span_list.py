@@ -829,7 +829,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         UNKNOWN_IDENTIFIER before it reads a byte. The trace lane's root replay
         (``v2/query_builders/trace_list.py``) nests for the same reason.
         """
-        packed = self._latest_state_packed_columns(consumer_sql)
+        packed = tuple(self._latest_state_packed_columns(consumer_sql) or ())
         if logical_span_key:
             # Closed span samples follow a logical span even when a correction
             # changes its physical hour, service or type. Return those fields
@@ -839,6 +839,13 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         else:
             keys_sql = ", ".join(_PHYSICAL_SPAN_KEY_COLUMNS)
             group_by_sql = _PHYSICAL_SPAN_GROUP_BY_SQL
+        if not packed:
+            return f"""(
+            SELECT {keys_sql}
+            FROM {self.TABLE}
+            PREWHERE {scope_sql}
+            GROUP BY {group_by_sql}
+        ) AS {alias}"""  # noqa: S608
         unpacked_sql = ",\n                   ".join(
             f"_physical_winner.{position} AS {column}"
             for position, column in enumerate(packed, start=1)
@@ -1008,12 +1015,17 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         # an exact timestamp or a request +/- day filter before replacement.
         # The span metadata is read as JSON text only for the simulation call
         # link it may hold (``tracer.services.simulation_recordings``); it is
-        # not served on the list.
+        # not served on the list. One flag per span tells whether a resource
+        # path of the span is a simulation mark or link key; it reads the
+        # resource paths only, never their values, and is not served either.
+        from tracer.services.simulation_recordings import recording_resource_path_sql
+
         content_columns_sql = (
             "project_id, trace_id, id, start_time, observation_type, "
             "service_name, _version, input, output, attributes_extra, "
             "attrs_string, attrs_number, attrs_bool, "
-            "toJSONString(metadata) AS metadata"
+            "toJSONString(metadata) AS metadata, "
+            f"{recording_resource_path_sql()} AS has_resource_mark"
         )
         if include_trajectory:
             from tracer.services.clickhouse.v2.trajectory_hydration import (

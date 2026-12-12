@@ -279,7 +279,7 @@ const DatasetsSelectRow = ({
               borderColor: "primary.light",
             }}
           >
-            <Iconify icon="mdi:hexagon-outline" width={20} />
+            <Iconify icon="solar:box-minimalistic-linear" width={20} />
             <Box>
               <Box sx={{ fontSize: "12px", color: "text.secondary" }}>
                 Scenario

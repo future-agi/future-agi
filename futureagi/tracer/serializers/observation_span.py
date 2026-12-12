@@ -27,6 +27,7 @@ from tracer.serializers.filters import (
     bounded_filter_list_query_param_field,
     filter_list_query_param_field,
 )
+from tracer.serializers.project import validate_project_move
 from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
 
 
@@ -377,6 +378,7 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
                 }
             )
 
+        validate_project_move(instance, attrs.get("project"))
         return attrs
 
     def get_provider_logo(self, obj):
