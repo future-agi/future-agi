@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
 from rest_framework import serializers
@@ -515,8 +516,28 @@ class TopicCategoriesResponseSerializer(serializers.Serializer):
     result = TopicCategorySerializer(many=True)
 
 
+MAX_CEL_EXPRESSION_LENGTH = 4096
+_CEL_EXPRESSION_TOO_LONG = (
+    f"Expression must be at most {MAX_CEL_EXPRESSION_LENGTH} characters."
+)
+
+
 class ValidateCELRequestSerializer(serializers.Serializer):
     expression = serializers.CharField()
+
+    def to_internal_value(self, data):
+        if isinstance(data, Mapping):
+            raw = data.get("expression")
+            if isinstance(raw, str) and len(raw) > MAX_CEL_EXPRESSION_LENGTH:
+                raise serializers.ValidationError(
+                    {"expression": [_CEL_EXPRESSION_TOO_LONG]}
+                )
+        return super().to_internal_value(data)
+
+    def validate_expression(self, value: str) -> str:
+        if len(value) > MAX_CEL_EXPRESSION_LENGTH:
+            raise serializers.ValidationError(_CEL_EXPRESSION_TOO_LONG)
+        return value
 
 
 class ValidateCELResultSerializer(serializers.Serializer):
