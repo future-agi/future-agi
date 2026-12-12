@@ -488,6 +488,7 @@ async def dispatch_managed_stream(
                     retry_after=response.headers.get("Retry-After"),
                 )
                 _raise_for_unmapped_status(response)
+                yielded_chunk = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -496,7 +497,21 @@ async def dispatch_managed_stream(
                         continue
                     if data == "[DONE]":
                         return
-                    yield json.loads(data)
+                    chunk = json.loads(data)
+                    if "error" in chunk:
+                        raise ManagedServiceError(
+                            "SERVICE_ERROR", "Managed AI reported a stream error"
+                        )
+                    yielded_chunk = True
+                    yield chunk
+                if yielded_chunk:
+                    raise ManagedServiceError(
+                        "INCOMPLETE_STREAM", "Managed AI stream ended before [DONE]"
+                    )
+    except (httpx.ReadError, httpx.RemoteProtocolError) as exc:
+        raise ManagedServiceError(
+            "INCOMPLETE_STREAM", "Managed AI stream was interrupted"
+        ) from exc
     except httpx.TimeoutException as exc:
         raise ManagedServiceError(
             "GATEWAY_TIMEOUT", "Managed AI gateway timed out"

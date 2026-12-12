@@ -675,7 +675,8 @@ class TestActivationBackoff:
 
         clock.time.return_value += 89
         clock.monotonic.return_value += 89
-        client = _StreamClient(_StreamResponse(['data: {"answer":"ok"}']))
+        lines = ['data: {"answer":"ok"}', "data: [DONE]"]
+        client = _StreamClient(_StreamResponse(lines))
         with patch("httpx.AsyncClient", return_value=client):
             chunks = [chunk async for chunk in stream_managed_service(json_body={})]
         assert chunks == [{"answer": "ok"}]
@@ -821,6 +822,30 @@ class TestManagedStreamDispatch:
         headers = client.call[2]["headers"]
         assert headers["Authorization"] == "Bearer token"
         assert headers["x-agentcc-include-metadata"] == "true"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("tail", "expected_code"),
+        [
+            (['data: {"error":{"code":503}}', "data: [DONE]"], "SERVICE_ERROR"),
+            ([], "INCOMPLETE_STREAM"),
+        ],
+    )
+    async def test_partial_stream_reports_failure(self, tail, expected_code):
+        lines = ['data: {"answer":"partial"}', *tail]
+        client = _StreamClient(_StreamResponse(lines))
+        with patch("httpx.AsyncClient", return_value=client):
+            stream = dispatch_managed_stream(
+                url="https://gw.test/v1/chat/completions",
+                api_key="token",
+                json_body={},
+                timeout=300.0,
+                on_unauthorized=lambda: None,
+            )
+            assert await anext(stream) == {"answer": "partial"}
+            with pytest.raises(ManagedServiceError) as exc:
+                await anext(stream)
+        assert exc.value.code == expected_code
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
