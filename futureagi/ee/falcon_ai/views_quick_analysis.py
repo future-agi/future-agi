@@ -25,6 +25,7 @@ from ee.usage.exceptions import UsageLimitExceeded
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.services.metering import check_usage
 from tfc.ee_gating import EEFeature, check_ee_feature
+from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -36,7 +37,7 @@ ANALYSIS_FAILED_MESSAGE = "Analysis could not be completed. Please retry."
 ANALYSIS_RATE_LIMITED_MESSAGE = "Too many analysis requests. Please retry shortly."
 
 
-class QuickAnalysisSerializer(serializers.Serializer):
+class QuickAnalysisSerializer(StrictInputSerializer):
     prompt = serializers.CharField(max_length=8000)
 
 

@@ -77,7 +77,7 @@ def gateway(monkeypatch):
     class StubClient:
         async def stream_completion(self, messages, tools=None):
             calls.append(messages)
-            choice = {"delta": {"content": SUMMARY}, "finish_reason": None}
+            choice = {"delta": {"content": SUMMARY}, "finish_reason": "stop"}
             yield {"choices": [choice]}
 
     monkeypatch.setattr(views_quick_analysis, "FalconLLMClient", StubClient)
@@ -165,6 +165,25 @@ def _writer_client(label):
     client.force_authenticate(user=user)
     client.set_workspace(workspace)
     return org, client
+
+
+def test_quick_analysis_rejects_unknown_fields_before_inference(
+    auth_client, organization, falcon_grants, gateway
+):
+    falcon_grants.add(str(organization.id))
+    response = auth_client.post(
+        URL, {"prompt": PROMPT, "contextPage": "/dashboard/observe"}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.data["details"]["contextPage"] == ["Unknown field."]
+    assert gateway == []
+
+    response = auth_client.post(URL, {"prompt": PROMPT}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data["result"] == SUMMARY
+    assert gateway == [[{"role": "user", "content": PROMPT}]]
 
 
 def test_quick_analysis_runs_only_while_falcon_is_granted(

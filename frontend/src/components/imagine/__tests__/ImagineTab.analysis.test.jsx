@@ -371,6 +371,25 @@ describe("ImagineTab analysis", () => {
       expect(screen.getByText("Trace A has no errors.")).toBeInTheDocument();
     });
 
+    it("moves a half-width widget without changing its row or spans", async () => {
+      render(tab());
+      await ask();
+      const notes = {
+        ...notesWidget("notes", "Trace A notes"),
+        position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+      };
+      deliver(notes);
+      // Falcon sends only the position keys that change.
+      deliver(
+        { id: "notes", type: "markdown", position: { col: 6 } },
+        { action: "update" },
+      );
+
+      expect(saveView().config.widgets).toEqual([
+        { ...notes, position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 } },
+      ]);
+    });
+
     it("ignores widgets for a conversation its chat did not ask in", async () => {
       render(tab());
       await ask();
