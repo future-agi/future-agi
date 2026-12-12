@@ -67,7 +67,7 @@ import {
 } from "./whyFixtures";
 
 const theme = createTheme({ palette: palette("light") });
-const URL = "/dashboard/topics/p1/changes/e1";
+const URL = "/dashboard/insights/p1/reports/why/e1";
 const DECOMPOSE = "/tracer/why/decompose/";
 const METRIC_ID = "7d9f3c1e-0000-4000-8000-000000000001";
 // The windows the saved split compares: the same length either side of the
@@ -155,7 +155,7 @@ function renderPage() {
         <MemoryRouter initialEntries={[URL]}>
           <Routes>
             <Route
-              path="/dashboard/topics/:observeId/changes/:explanationId"
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
               element={<WhyPage />}
             />
           </Routes>

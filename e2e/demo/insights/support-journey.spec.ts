@@ -1,4 +1,4 @@
-import { openProjectTopics, topicPath, changesPath } from './topics-navigation';
+import { HUB, openProjectTopics, topicPath, changesPath, insightsTabs, hubTab, projectChanges } from './topics-navigation';
 import { fileURLToPath } from 'node:url';
 import { recordJourney } from './record';
 import { seedSourceSessions } from './support-traces';
@@ -27,7 +27,7 @@ interface SupportSeed {
 // All navigation and reads after the fixture step use the signed-in UI.
 // An isolated E2E account lets us exercise licensed screens without starting
 // a model run, modifying a production workspace or intercepting any API.
-test('Inspect the refund regression across Topics, Map, Ask, Insights and Changes', async ({
+test('Inspect the refund regression across the Topics, Ask and Reports tabs in Insights', async ({
   page, actor, probe,
 }, testInfo) => {
   page.setDefaultTimeout(45_000);
@@ -105,10 +105,9 @@ test('Inspect the refund regression across Topics, Map, Ask, Insights and Change
     if (stopRecording) await page.waitForTimeout(name.startsWith('01') ? 3500 : 2300);
   }
 
-  const tabs = page.getByRole('navigation', { name: 'Topics views' });
-  const view = (name: string) => tabs.getByRole('link', { name, exact: true });
+  const tabs = insightsTabs(page);
   const refundTopic = topicPath(seed.projectId, 'want', 'refunds');
-  const observe = `/dashboard/observe/${seed.projectId}`;
+  const project = `${HUB}/${seed.projectId}`;
   const choose = async (label: string, item: string | RegExp) => {
     await page.getByRole('button', { name: new RegExp(`^${label}: `) }).click();
     const menu = page.getByRole('menu', { name: label, exact: true });
@@ -116,7 +115,7 @@ test('Inspect the refund regression across Topics, Map, Ask, Insights and Change
     await expect(menu).toBeHidden();
   };
 
-  await test.step('Sign in, open Topics and select the support project', async () => {
+  await test.step('Sign in, open Insights and select the support project', async () => {
     await signInThroughPage(page, actor);
     await expect(page).toHaveURL(/\/dashboard\//);
     await openProjectTopics(page, seed.projectId, seed.projectName);
@@ -154,8 +153,8 @@ test('Inspect the refund regression across Topics, Map, Ask, Insights and Change
   });
 
   await test.step('Explore the conversation map and inspect the refund cluster', async () => {
-    await view('Map').click();
-    await expect(view('Map')).toHaveAttribute('aria-current', 'page');
+    await choose('View', 'Map');
+    await expect(hubTab(page, 'Topics')).toHaveAttribute('aria-pressed', 'true');
     await expect(page).toHaveURL(url => url.searchParams.get('view') === 'map');
     const map = page.getByRole('region', { name: 'Conversation map' });
     await expect(map.getByRole('status')).toContainText(`${seed.sessions} mapped`);
@@ -213,8 +212,9 @@ test('Inspect the refund regression across Topics, Map, Ask, Insights and Change
   await test.step('Open the Ask composer and prepare a follow-up without starting a model run', async () => {
     await page.getByRole('button', { name: 'Check every session', exact: true }).click();
     await expect(page).toHaveURL(url =>
-      url.pathname === `${observe}/ask` && url.searchParams.get('unit') === 'sessions' &&
+      url.pathname === `${project}/ask` && url.searchParams.get('unit') === 'sessions' &&
       url.searchParams.has('seed'));
+    await expect(hubTab(page, 'Ask')).toHaveAttribute('aria-pressed', 'true');
     const question = page.getByRole('textbox', { name: 'Question 1' });
     await expect(question).toHaveValue(/Refund status/i);
     await question.fill('Did the assistant check the refund status before asking for the order number again?');
@@ -236,8 +236,9 @@ test('Inspect the refund regression across Topics, Map, Ask, Insights and Change
     await expect(page).toHaveURL(url => url.pathname === refundTopic);
     await page.getByRole('link', { name: new RegExp(`sample of ${seed.sessions}\\b`) }).click();
     await expect(page).toHaveURL(url =>
-      url.pathname === `${observe}/insights` && url.searchParams.get('run') === seed.runId &&
+      url.pathname === `${project}/reports` && url.searchParams.get('run') === seed.runId &&
       url.searchParams.get('report') === seed.configId);
+    await expect(hubTab(page, 'Reports')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('link', { name: `Open report ${seed.report}` }))
       .toHaveAttribute('aria-current', 'page');
     await expect(page.getByText(/^Refund resolution fell from/).first()).toBeVisible();
@@ -246,13 +247,10 @@ test('Inspect the refund regression across Topics, Map, Ask, Insights and Change
   });
 
   await test.step('Review the saved weekly explanations and the computed prompt comparison', async () => {
-    await expect(page.getByRole('link', { name: 'Open list of change explanations' })).toHaveCount(0);
-    await page.goBack();
-    await expect(page).toHaveURL(url => url.pathname === refundTopic);
-    await expect(view('Changes')).toHaveAttribute('href', changesPath(seed.projectId));
-    await view('Changes').click();
+    const changes = projectChanges(page);
+    await expect(changes).toHaveAttribute('href', changesPath(seed.projectId));
+    await changes.click();
     await expect(page).toHaveURL(url => url.pathname === changesPath(seed.projectId));
-    await expect(view('Changes')).toHaveAttribute('aria-current', 'page');
     const card = page.getByTestId('why-list-row').filter({ hasText: /refund resolution/i });
     await expect(card.getByTestId('why-card-spark')).toBeVisible();
     await expect(page.getByTestId('why-card-spark')).toHaveCount(3);

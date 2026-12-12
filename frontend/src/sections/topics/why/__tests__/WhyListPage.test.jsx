@@ -63,7 +63,7 @@ const theme = createTheme({ palette: palette("light") });
 const PATH = "/tracer/why/explanations/";
 const EVENTS_PATH = "/tracer/why/events/";
 const DETAIL = /^\/tracer\/why\/explanations\/([^/]+)\/$/;
-const URL = paths.dashboard.topics.whyList("p1");
+const URL = paths.dashboard.insightsHub.whyList("p1");
 const DAY_MS = 24 * 3600 * 1000;
 // The clock in every test, on a full hour: the week runs from Nov 24,
 // 10:00, so the explanations below moved this week.
@@ -246,15 +246,15 @@ function renderPage(url = URL, client = newClient()) {
         <MemoryRouter initialEntries={[url]}>
           <Routes>
             <Route
-              path="/dashboard/topics/:observeId/changes"
+              path="/dashboard/insights/:observeId/reports/why"
               element={<WhyListPage />}
             />
             <Route
-              path="/dashboard/topics/:observeId/changes/:explanationId"
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
               element={<ExplainerProbe />}
             />
             <Route
-              path="/dashboard/topics/:observeId"
+              path="/dashboard/insights/:observeId/topics"
               element={<div>topics overview</div>}
             />
             <Route path="/404" element={<div>not found page</div>} />
@@ -335,7 +335,7 @@ describe("The list of change explanations", () => {
   ])("returns to the same project's Topics overview from %s", async (_, state) => {
     renderPage({ pathname: URL, state });
     const back = await screen.findByRole("link", { name: "Back to Topics" });
-    expect(back).toHaveAttribute("href", paths.dashboard.topics.overview("p1"));
+    expect(back).toHaveAttribute("href", paths.dashboard.insightsHub.overview("p1"));
     fireEvent.click(back);
     expect(screen.getByText("topics overview")).toBeInTheDocument();
   });
@@ -380,7 +380,7 @@ describe("The list of change explanations", () => {
     );
     expect(first).toHaveAttribute(
       "href",
-      "/dashboard/topics/p1/changes/a",
+      "/dashboard/insights/p1/reports/why/a",
     );
     fireEvent.click(first);
     expect(await screen.findByText("explainer page a")).toBeInTheDocument();
@@ -419,7 +419,7 @@ describe("The list of change explanations", () => {
     const [kept] = within(history).getAllByTestId("why-list-row");
     expect(kept).toHaveAttribute(
       "href",
-      "/dashboard/topics/p1/changes/old",
+      "/dashboard/insights/p1/reports/why/old",
     );
     expect(screen.queryByText("Moved your numbers")).toBeNull();
     await waitFor(() =>
@@ -862,7 +862,7 @@ describe("All changes", () => {
     [rows[3], rows[4]].forEach((both) =>
       expect(both).toHaveAttribute(
         "href",
-        "/dashboard/topics/p1/changes/a",
+        "/dashboard/insights/p1/reports/why/a",
       ),
     );
   });
@@ -874,7 +874,7 @@ describe("All changes", () => {
     expect(rows[0]).not.toHaveAttribute("href");
     expect(rows[2]).toHaveAttribute(
       "href",
-      "/dashboard/topics/p1/changes/c",
+      "/dashboard/insights/p1/reports/why/c",
     );
     fireEvent.click(rows[3]);
     expect(await screen.findByText("explainer page a")).toBeInTheDocument();
@@ -927,7 +927,7 @@ describe("All changes", () => {
     await waitFor(() =>
       expect(rows()[3]).toHaveAttribute(
         "href",
-        "/dashboard/topics/p1/changes/a",
+        "/dashboard/insights/p1/reports/why/a",
       ),
     );
     // The person lost access to the explanation since it was kept.

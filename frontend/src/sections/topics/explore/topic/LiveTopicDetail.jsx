@@ -233,7 +233,7 @@ export default function LiveTopicDetail() {
         <Link
           component={RouterLink}
           to={
-            paths.dashboard.topics.overview(projectId) +
+            paths.dashboard.insightsHub.overview(projectId) +
             "?" +
             new URLSearchParams({ lens })
           }
@@ -286,7 +286,8 @@ function ScopedTopic({ cohort, filters }) {
   if (cohort) backParams.set("cohort", cohort);
   const days = (Date.parse(range.end) - Date.parse(range.start)) / 86400000;
   if ([1, 7, 14, 30].includes(days)) backParams.set("days", String(days));
-  const back = paths.dashboard.topics.overview(projectId) + "?" + backParams;
+  const back =
+    paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
   if (query.isLoading)
     return <Skeleton variant="rounded" sx={{ m: 3 }} height={360} />;
   if (query.isError || !topic || topic.id !== topicId || topic.lens !== lens)
@@ -364,19 +365,27 @@ function ScopedTopic({ cohort, filters }) {
       };
       navigate(
         ask
-          ? askLink(projectId, {
-              ...base,
-              questions: [
-                {
-                  answerType: "yes_no",
-                  question: `Was the request for “${topic.name}” resolved?`,
-                },
-              ],
-            })
-          : insightsReportLink(projectId, {
-              ...base,
-              question: `What prevents resolution for “${topic.name}”?`,
-            }),
+          ? askLink(
+              projectId,
+              {
+                ...base,
+                questions: [
+                  {
+                    answerType: "yes_no",
+                    question: `Was the request for “${topic.name}” resolved?`,
+                  },
+                ],
+              },
+              { target: "hub" },
+            )
+          : insightsReportLink(
+              projectId,
+              {
+                ...base,
+                question: `What prevents resolution for “${topic.name}”?`,
+              },
+              { target: "hub" },
+            ),
       );
     } catch {
       if (!controller.signal.aborted)

@@ -12,9 +12,13 @@ import { observeGraphScope } from "../observeGraphScope";
 const state = vi.hoisted(() => ({
   start: vi.fn(),
   enabled: true,
+  hub: true,
   licensed: true,
   canRun: true,
   project: null,
+}));
+vi.mock("src/sections/insights-hub/insightsHubFlag", () => ({
+  useInsightsHubEnabled: () => state.hub,
 }));
 vi.mock("../whyExplainerFlag", () => ({
   useWhyExplainerFlag: () => ({ enabled: state.enabled }),
@@ -103,6 +107,7 @@ beforeEach(() => {
   state.start.mockReset().mockResolvedValue({ id: "solution" });
   state.project = { id: "p1", source: "observe" };
   state.enabled = true;
+  state.hub = true;
   state.canRun = true;
   state.licensed = true;
 });
@@ -139,7 +144,7 @@ describe("Observe and Error Feed change analysis", () => {
     });
     const route = screen.getByTestId("location");
     await waitFor(() =>
-      expect(route).toHaveTextContent("/dashboard/topics/p1/changes/solution"),
+      expect(route).toHaveTextContent("/dashboard/insights/p1/reports/why/solution"),
     );
     expect(route).toHaveTextContent("observe-graph");
     expect(route).not.toHaveTextContent("private segment");
@@ -202,6 +207,7 @@ describe("Observe and Error Feed change analysis", () => {
   it.each([
     { licensed: false },
     { enabled: false },
+    { hub: false },
     { project: { id: "other" } },
     { project: { id: "p1", source: "simulator" } },
     { project: null },
@@ -220,7 +226,7 @@ describe("Observe and Error Feed change analysis", () => {
       </>,
     );
     const link = screen.getByRole("link", { name: "Project changes" });
-    expect(link).toHaveAttribute("href", "/dashboard/topics/p1/changes");
+    expect(link).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
     expect(screen.queryByRole("button")).toBeNull();
     fireEvent.click(link);
     expect(screen.getByTestId("location")).toHaveTextContent("error-feed");

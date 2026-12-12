@@ -112,7 +112,7 @@ import {
 import { behaviour } from "./whyBehaviourFixtures";
 
 const theme = createTheme({ palette: palette("light") });
-const URL = paths.dashboard.topics.why("p1", "e1");
+const URL = paths.dashboard.insightsHub.why("p1", "e1");
 
 const loaded = (data) => ({
   data,
@@ -146,21 +146,21 @@ const pageTree = (url = URL) => (
       <MemoryRouter initialEntries={[url]}>
         <Routes>
           <Route
-            path="/dashboard/topics/:observeId/changes/:explanationId"
+            path="/dashboard/insights/:observeId/reports/why/:explanationId"
             element={<WhyPage />}
           />
           <Route path="/404" element={<div>not found page</div>} />
           {/* Where the crumb and the verdict's link lead. */}
           <Route
-            path="/dashboard/observe/:observeId/ask"
+            path="/dashboard/insights/:observeId/ask"
             element={<div>ask tab page</div>}
           />
           <Route
-            path="/dashboard/topics/:observeId/changes"
+            path="/dashboard/insights/:observeId/reports/why"
             element={<div>changes page</div>}
           />
           <Route
-            path="/dashboard/topics/:observeId"
+            path="/dashboard/insights/:observeId/topics"
             element={<div>topics overview</div>}
           />
           <Route
@@ -530,7 +530,7 @@ describe("The verdict", () => {
     expect(screen.getByTestId("why-delta")).toHaveTextContent("61%↓31 points");
     expect(
       screen.getByRole("link", { name: "Back to Changes" }),
-    ).toHaveAttribute("href", paths.dashboard.topics.whyList("p1"));
+    ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
   });
 
   it("says when its numbers are from, and when the change recovered", () => {
@@ -1037,7 +1037,7 @@ describe("Release markers", () => {
       return (
         <button
           type="button"
-          onClick={() => navigate("/dashboard/topics/p2/changes/e9")}
+          onClick={() => navigate("/dashboard/insights/p2/reports/why/e9")}
         >
           go
         </button>
@@ -1050,7 +1050,7 @@ describe("Release markers", () => {
             <GoToOtherProject />
             <Routes>
               <Route
-                path="/dashboard/topics/:observeId/changes/:explanationId"
+                path="/dashboard/insights/:observeId/reports/why/:explanationId"
                 element={<WhyPage />}
               />
             </Routes>
@@ -1077,7 +1077,7 @@ describe("Release markers", () => {
   });
 
   it("does not reopen the drawer or a chip's popover on coming back", async () => {
-    const OTHER = "/dashboard/topics/p2/changes/e9";
+    const OTHER = "/dashboard/insights/p2/reports/why/e9";
     function Moves() {
       const navigate = useNavigate();
       const { pathname } = useLocation();
@@ -1100,7 +1100,7 @@ describe("Release markers", () => {
             <Moves />
             <Routes>
               <Route
-                path="/dashboard/topics/:observeId/changes/:explanationId"
+                path="/dashboard/insights/:observeId/reports/why/:explanationId"
                 element={<WhyPage />}
               />
             </Routes>
@@ -1172,7 +1172,7 @@ describe("The behaviour section", () => {
       return (
         <button
           type="button"
-          onClick={() => navigate("/dashboard/topics/p1/changes/e2")}
+          onClick={() => navigate("/dashboard/insights/p1/reports/why/e2")}
         >
           Open e2
         </button>
@@ -1189,7 +1189,7 @@ describe("The behaviour section", () => {
             <OpenNext />
             <Routes>
               <Route
-                path="/dashboard/topics/:observeId/changes/:explanationId"
+                path="/dashboard/insights/:observeId/reports/why/:explanationId"
                 element={<WhyPage />}
               />
             </Routes>
@@ -1324,7 +1324,7 @@ describe("The breadcrumb", () => {
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
     expect(
       screen.getByRole("link", { name: "Back to What changed this week" }),
-    ).toHaveAttribute("href", "/dashboard/topics/p1/changes");
+    ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
     const question = screen.getByRole("heading", { level: 2 });
     expect(question).toHaveTextContent(/^Why did Task completion drop\?$/);
     expect(question).toHaveAccessibleName(
@@ -1336,7 +1336,7 @@ describe("The breadcrumb", () => {
     renderPage();
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     const back = within(nav).getByRole("link", { name: "Back to Changes" });
-    expect(back).toHaveAttribute("href", paths.dashboard.topics.whyList("p1"));
+    expect(back).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
     expect(back).toHaveTextContent(/^Changes$/);
     expect(
       within(nav).getByRole("heading", {
@@ -1353,7 +1353,7 @@ describe("The breadcrumb", () => {
     renderPage({ pathname: URL, state: { from: "ask" } });
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     const back = within(nav).getByRole("link", { name: "Back to Ask" });
-    expect(back).toHaveAttribute("href", "/dashboard/observe/p1/ask");
+    expect(back).toHaveAttribute("href", "/dashboard/insights/p1/ask");
     expect(back).toHaveTextContent(/^Ask$/);
     expect(screen.queryByRole("link", { name: "Back to Changes" })).toBeNull();
     fireEvent.click(back);
@@ -1365,7 +1365,7 @@ describe("The breadcrumb", () => {
     (from) => {
       renderPage({ pathname: URL, state: { from } });
       const back = screen.getByRole("link", { name: "Back to Changes" });
-      expect(back).toHaveAttribute("href", "/dashboard/topics/p1/changes");
+      expect(back).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
       expect(back).toHaveTextContent(/^Changes$/);
       fireEvent.click(back);
       expect(screen.getByText("changes page")).toBeInTheDocument();
@@ -1376,7 +1376,7 @@ describe("The breadcrumb", () => {
     renderPage({ pathname: URL, state: { from: "topics" } });
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     const back = within(nav).getByRole("link", { name: "Back to Topics" });
-    expect(back).toHaveAttribute("href", paths.dashboard.topics.overview("p1"));
+    expect(back).toHaveAttribute("href", paths.dashboard.insightsHub.overview("p1"));
     expect(back).toHaveTextContent(/^Topics$/);
     expect(screen.queryByRole("link", { name: "Back to Changes" })).toBeNull();
     fireEvent.click(back);
@@ -1385,12 +1385,12 @@ describe("The breadcrumb", () => {
 
   it("keeps the way back when it moves to the explanation's own project", () => {
     renderPage({
-      pathname: "/dashboard/topics/p2/changes/e1",
+      pathname: "/dashboard/insights/p2/reports/why/e1",
       state: { from: "ask" },
     });
     expect(screen.getByRole("link", { name: "Back to Ask" })).toHaveAttribute(
       "href",
-      "/dashboard/observe/p1/ask",
+      "/dashboard/insights/p1/ask",
     );
   });
 });
@@ -2006,12 +2006,12 @@ describe("States", () => {
           <MemoryRouter initialEntries={[URL]}>
             <Routes>
               <Route
-                path="/dashboard/topics/:observeId"
+                path="/dashboard/insights/:observeId"
                 element={
                   <Outlet context={{ project: { name: "Acme support" } }} />
                 }
               >
-                <Route path="changes/:explanationId" element={<WhyPage />} />
+                <Route path="reports/why/:explanationId" element={<WhyPage />} />
               </Route>
             </Routes>
           </MemoryRouter>
@@ -2024,7 +2024,7 @@ describe("States", () => {
       ).toBeInTheDocument();
       expect(
         within(panel).getByRole("link", { name: "Open changes" }),
-      ).toHaveAttribute("href", "/dashboard/topics/p1/changes");
+      ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
       // A title and a button, no caption.
       expect(wordsIn(panel)).toBeLessThanOrEqual(10);
@@ -2106,10 +2106,10 @@ describe("States", () => {
   });
 
   it("moves a link with another project to the explanation's own project", () => {
-    renderPage("/dashboard/topics/p2/changes/e1");
+    renderPage("/dashboard/insights/p2/reports/why/e1");
     expect(
       screen.getByRole("link", { name: "Back to Changes" }),
-    ).toHaveAttribute("href", "/dashboard/topics/p1/changes");
+    ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
     const views = vi
       .mocked(trackEvent)
       .mock.calls.filter(([name]) => name === Events.whyExplainerViewed);
@@ -2150,7 +2150,7 @@ describe("Share", () => {
     // The question as the page titles it, and its headline as saved.
     expect(lines[0]).toBe("Why did Task completion drop from 92% to 61%?");
     expect(lines[1]).toBe("Prompt v2.4 · 30.2 of 31 points · Likely");
-    expect(lines[2]).toMatch(/\/dashboard\/topics\/p1\/changes\/e1$/);
+    expect(lines[2]).toMatch(/\/dashboard\/insights\/p1\/reports\/why\/e1$/);
   });
 
   it("copies no session text", async () => {

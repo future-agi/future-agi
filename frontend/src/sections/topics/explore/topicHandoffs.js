@@ -34,7 +34,9 @@ export function checkQuestion(topic) {
   const cause = String(topic.insight?.root_cause ?? "").trim();
   if (!cause) return `Is this session about “${topic.name}”?`;
   const cut =
-    cause.length > CAUSE_MAX ? `${cause.slice(0, CAUSE_MAX).trimEnd()}…` : cause;
+    cause.length > CAUSE_MAX
+      ? `${cause.slice(0, CAUSE_MAX).trimEnd()}…`
+      : cause;
   return `Does this session show the cause found for “${topic.name}”? ${cut}`;
 }
 
@@ -67,7 +69,7 @@ export const newReportSeed = (topic, rows) => ({
  */
 export const topicBack = (observeId, lens, topic, from) => ({
   label: "Back to topic",
-  href: paths.dashboard.topics.topic(observeId, lens.id, topic.id),
+  href: paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id),
   from,
 });
 
@@ -121,7 +123,7 @@ export function useTopicHandoffs({ observeId, lens, run, from }) {
             `From topic: ${category.name}`,
           ),
         };
-        return askLink(observeId, seed);
+        return askLink(observeId, seed, { target: "hub" });
       }),
     explain: (topic) =>
       handOff("reports", topic, (category, rows) => {
@@ -134,7 +136,7 @@ export function useTopicHandoffs({ observeId, lens, run, from }) {
             `From Topics: ${lens.name} · ${category.name}`,
           ),
         };
-        return insightsReportLink(observeId, seed);
+        return insightsReportLink(observeId, seed, { target: "hub" });
       }),
   };
 }

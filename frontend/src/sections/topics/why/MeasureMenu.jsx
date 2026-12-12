@@ -147,7 +147,7 @@ export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
         { upgradeRefusalHandled: true },
       );
       if (started?.id && stillHere()) {
-        navigate(paths.dashboard.topics.why(projectId, started.id));
+        navigate(paths.dashboard.insightsHub.why(projectId, started.id));
       }
     } catch (err) {
       if (!stillHere()) return;

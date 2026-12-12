@@ -1196,14 +1196,20 @@ export default function AskComposer({
     // hold it at the bottom of the pane.
     <Stack spacing={3} useFlexGap sx={{ maxWidth: 880, flexGrow: 1 }}>
       <Box>
-        <Typography variant="m1" component="h1" sx={{ fontWeight: 600 }}>
-          Ask Jev about these {meta.plural}
+        <Typography
+          variant="m1"
+          component={inHub ? "h2" : "h1"}
+          sx={{ fontWeight: 600 }}
+        >
+          {inHub ? "Ask about these" : "Ask Jev about these"} {meta.plural}
         </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          Jev answers your question for each {meta.noun} it reads, a sample of
-          the view or every one. The first answers come in seconds and land on a
-          timeline as they arrive.
-        </Typography>
+        {!inHub && (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            Jev answers your question for each {meta.noun} it reads, a sample of
+            the view or every one. The first answers come in seconds and land on
+            a timeline as they arrive.
+          </Typography>
+        )}
       </Box>
 
       {!jev.isLoading && !jev.available && (
@@ -1527,7 +1533,9 @@ export default function AskComposer({
                 <>
                   Each question is saved as a Jev evaluator you can reuse or
                   edit.
-                  {billed ? " Every answer is billed as one eval run;" : ""}{" "}
+                  {billed
+                    ? " Every answer is billed as one eval run;"
+                    : ""}{" "}
                   TypeSafe bills its tokens to your own key.
                 </>
               ) : (

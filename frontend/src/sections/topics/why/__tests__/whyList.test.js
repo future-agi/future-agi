@@ -360,7 +360,7 @@ describe("listPollInterval", () => {
 });
 
 describe("Share", () => {
-  const LINK = "https://app.example/dashboard/topics/p1/changes/e1";
+  const LINK = "https://app.example/dashboard/insights/p1/reports/why/e1";
   const SESSION = "SESSION-TEXT refund for order 4411";
 
   it("copies three lines: the question, the headline with how sure, the link", () => {

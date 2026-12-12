@@ -51,7 +51,7 @@ import WhyPage from "../WhyPage";
 import { explanation } from "./whyFixtures";
 
 const theme = createTheme({ palette: palette("light") });
-const URL = "/dashboard/topics/p1/changes/e1";
+const URL = "/dashboard/insights/p1/reports/why/e1";
 const EVAL_ID = "7d9f3c1e-0000-4000-8000-000000000001";
 // Alerts' list of the project's evals, the one its own form reads.
 const EVALS_URL = "/tracer/trace/get_eval_names/";
@@ -95,7 +95,7 @@ function renderPage({ role } = {}) {
     <MemoryRouter initialEntries={[URL]}>
       <Routes>
         <Route
-          path="/dashboard/topics/:observeId/changes/:explanationId"
+          path="/dashboard/insights/:observeId/reports/why/:explanationId"
           element={<WhyPage />}
         />
         <Route path="/dashboard/alerts" element={<div>alerts page</div>} />

@@ -110,7 +110,7 @@ export default function TopicWhyButton(props) {
       if (!response?.id) throw new Error("Missing explanation");
       client.invalidateQueries({ queryKey: whyListKeys.list(projectId) });
       if (mounted.current)
-        navigate(paths.dashboard.topics.why(projectId, response.id), {
+        navigate(paths.dashboard.insightsHub.why(projectId, response.id), {
           state: {
             from: "topics",
             ...(props.cohort

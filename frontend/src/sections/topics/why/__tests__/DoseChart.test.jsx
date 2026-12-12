@@ -41,7 +41,7 @@ import {
 
 const light = createTheme({ palette: palette("light") });
 const dark = createTheme({ palette: palette("dark") });
-const URL = "/dashboard/topics/p1/changes/e1";
+const URL = "/dashboard/insights/p1/reports/why/e1";
 const day = (iso) => Date.parse(`${iso}T00:00:00Z`);
 
 // Sums of hourly shares carry float noise, so lists compare to 9 places.
@@ -70,7 +70,7 @@ async function renderPage(saved = doseExplanation()) {
         <MemoryRouter initialEntries={[URL]}>
           <Routes>
             <Route
-              path="/dashboard/topics/:observeId/changes/:explanationId"
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
               element={<WhyPage />}
             />
           </Routes>

@@ -103,7 +103,7 @@ function menuTree({ client, role, projectId, saved }) {
                 }
               />
               <Route
-                path="/dashboard/topics/:observeId/changes/:explanationId"
+                path="/dashboard/insights/:observeId/reports/why/:explanationId"
                 element={<Opened />}
               />
             </Routes>

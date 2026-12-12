@@ -38,7 +38,11 @@ import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { insightsReportLink } from "src/sections/projects/observeHandoff";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
+import {
+  HUB_TARGET,
+  insightsReportLink,
+} from "src/sections/projects/observeHandoff";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -1013,7 +1017,12 @@ export default function AskRunView({
     unit === "spans" || !tableTotal || !question
       ? null
       : insightsDenied
-        ? () => navigate(`/dashboard/observe/${projectId}/insights`)
+        ? () =>
+            navigate(
+              inHub
+                ? hubPath(projectId, HUB_TABS.REPORTS)
+                : `/dashboard/observe/${projectId}/insights`,
+            )
         : async () => {
             setRefused(null);
             setHanding(true);
@@ -1029,19 +1038,23 @@ export default function AskRunView({
               const subject =
                 rows.length === 1 ? `this ${noun}` : `these ${noun}`;
               navigate(
-                insightsReportLink(projectId, {
-                  unit,
-                  population: rows.map((record) => ({
-                    id: record.id,
-                    time: record.time || "",
-                    user_id: record.user_id || "",
-                  })),
-                  question: focus.answer
-                    ? `Why did ${subject} get ${quoted(answerText(focus.answer))} for ${quoted(question.question)}?`
-                    : `What do ${subject} have in common?`,
-                  label: filterLabel || question.question,
-                  source: `Instant eval: ${question.question}`,
-                }),
+                insightsReportLink(
+                  projectId,
+                  {
+                    unit,
+                    population: rows.map((record) => ({
+                      id: record.id,
+                      time: record.time || "",
+                      user_id: record.user_id || "",
+                    })),
+                    question: focus.answer
+                      ? `Why did ${subject} get ${quoted(answerText(focus.answer))} for ${quoted(question.question)}?`
+                      : `What do ${subject} have in common?`,
+                    label: filterLabel || question.question,
+                    source: `Instant eval: ${question.question}`,
+                  },
+                  inHub ? { target: HUB_TARGET } : undefined,
+                ),
               );
             } catch (error) {
               setActionError(

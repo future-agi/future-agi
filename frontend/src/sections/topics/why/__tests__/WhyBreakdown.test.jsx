@@ -44,7 +44,7 @@ import {
 } from "./whyFixtures";
 
 const theme = createTheme({ palette: palette("light") });
-const URL = "/dashboard/topics/p1/changes/e1";
+const URL = "/dashboard/insights/p1/reports/why/e1";
 
 const loaded = (data) => ({
   data,
@@ -68,7 +68,7 @@ const renderPage = () =>
         <MemoryRouter initialEntries={[URL]}>
           <Routes>
             <Route
-              path="/dashboard/topics/:observeId/changes/:explanationId"
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
               element={<WhyPage />}
             />
             <Route path="*" element={<Landed />} />
@@ -1247,7 +1247,7 @@ describe("Ask about this change", () => {
     });
     fireEvent.keyDown(input(), { key: "Enter" });
     const { path, params, seed } = landing();
-    expect(path).toBe("/dashboard/observe/p1/ask");
+    expect(path).toBe("/dashboard/insights/p1/ask");
     expect(params.get("new")).toBe("1");
     expect(params.get("unit")).toBe("traces");
     expect(seed).toMatchObject({
@@ -1376,7 +1376,7 @@ describe("Ask about this change", () => {
     expect(button).toHaveClass("MuiButton-outlined");
     fireEvent.click(button);
     const { path, params, seed } = landing();
-    expect(path).toBe("/dashboard/observe/p1/insights");
+    expect(path).toBe("/dashboard/insights/p1/reports");
     expect(params.get("new")).toBe("1");
     expect(seed).toMatchObject({
       unit: "traces",

@@ -66,7 +66,7 @@ import {
   useSnapshots,
 } from "./whatChanged";
 
-// /dashboard/topics/:observeId/changes, "What changed this week": a
+// /dashboard/insights/:observeId/reports/why, "What changed this week": a
 // project's saved explanations. Each change card shows
 // the change and its line; the changes no explanation names sit under
 // "Not explained"; noise is grey. Its one primary action starts a new
@@ -162,7 +162,7 @@ function Frame({ observeId, line, action, children }) {
           ? { onClick: () => navigate(-1) }
           : {
               component: RouterLink,
-              to: paths.dashboard.topics.overview(observeId),
+              to: paths.dashboard.insightsHub.overview(observeId),
             })}
         size="small"
         aria-label={`Back to ${origin || "Topics"}`}
@@ -296,7 +296,7 @@ function ExplanationRow({ row, observeId }) {
     <Box component="li" sx={{ listStyle: "none" }}>
       <Box
         component={RouterLink}
-        to={paths.dashboard.topics.why(observeId, String(row.id))}
+        to={paths.dashboard.insightsHub.why(observeId, String(row.id))}
         state={WEEKLY_ORIGIN}
         data-testid="why-list-row"
         sx={{
@@ -504,7 +504,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
     <Box component="li" sx={{ listStyle: "none", minWidth: 0 }}>
       <Box
         component={RouterLink}
-        to={paths.dashboard.topics.why(observeId, String(row.id))}
+        to={paths.dashboard.insightsHub.why(observeId, String(row.id))}
         state={WEEKLY_ORIGIN}
         data-testid="why-list-row"
         data-grey={grey ? "true" : undefined}
@@ -755,7 +755,10 @@ function AllChangesRow({ change, observeId, onOpen }) {
           ? {
               component: RouterLink,
               state: WEEKLY_ORIGIN,
-              to: paths.dashboard.topics.why(observeId, change.explanationId),
+              to: paths.dashboard.insightsHub.why(
+                observeId,
+                change.explanationId,
+              ),
               onClick: onOpen,
             }
           : {})}
@@ -940,12 +943,14 @@ function CapNote() {
 
 export default function WhyListPage() {
   const { observeId } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const requested = searchParams.get("state");
   const preview = PREVIEWS.includes(requested) ? requested : null;
   const flag = useWhyExplainerFlag();
   const { isCloud } = useDeploymentMode();
   const [saving, setSaving] = useState(false);
+  const canCreate = useCanStartRuns();
+  const fromTemplate = searchParams.get("new") === "1";
   // Previews and a flag that is off read nothing.
   const reading = flag.enabled && !preview;
   const query = useWhyExplanations(observeId, { enabled: reading });
@@ -968,9 +973,16 @@ export default function WhyListPage() {
   const save = <SaveButton onClick={open} />;
   const dialog = (
     <WhySaveDialog
-      open={saving}
+      open={saving || (canCreate && fromTemplate && !refused && !preview)}
       projectId={observeId}
-      onClose={() => setSaving(false)}
+      onClose={() => {
+        setSaving(false);
+        if (fromTemplate) {
+          const next = new URLSearchParams(searchParams);
+          next.delete("new");
+          setSearchParams(next, { replace: true });
+        }
+      }}
     />
   );
   const frame = (content, { action = null, withLine = true } = {}) => (

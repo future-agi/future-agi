@@ -36,7 +36,7 @@ export default function TopicEvidence({ explanation }) {
   const { start, end } = explanation.request.window;
   const groups = explanation.result?.topic_evidence ?? [];
   const unit = unitOf(explanation.result);
-  const base = paths.dashboard.topics.topic(
+  const base = paths.dashboard.insightsHub.topic(
     explanation.project_id,
     lens,
     topicId,

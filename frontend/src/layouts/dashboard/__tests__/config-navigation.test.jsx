@@ -1,4 +1,3 @@
-import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -10,6 +9,7 @@ import { useNavData } from "../config-navigation";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { useActiveLink } from "src/routes/hooks/use-active-link";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 
 const authState = { user: null };
 
@@ -260,6 +260,7 @@ describe("Insights hub nav item", () => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
   });
 
   it("is hidden while the insightsHub flag is off", () => {
@@ -285,6 +286,37 @@ describe("Insights hub nav item", () => {
     expect(hubItem(result).icon.props.icon).toBe("solar:chart-2-linear");
     expect(hubItem(result).info).toBeUndefined();
   });
+
+  it.each([
+    [false, "Ask and Reports for every project"],
+    [true, "Topics, Ask and Reports for every project"],
+  ])(
+    "says what the hub holds in a tooltip, not a caption (topicsTab %s)",
+    (topics, tooltip) => {
+      setInsightsHubOverride(true);
+      setTopicsTabOverride(topics);
+      const { result } = renderNavigation(HUB_ALLOWED);
+      expect(hubItem(result).tooltip).toBe(tooltip);
+      expect(hubItem(result).caption).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["on", true, ["Insights"]],
+    ["off", false, []],
+  ])(
+    "gives a tooltip to the hub item only (insightsHub flag %s)",
+    (_label, hubOn, expected) => {
+      setInsightsHubOverride(hubOn);
+      setTopicsTabOverride(true);
+      const { result } = renderNavigation(HUB_ALLOWED);
+      const withTooltip = result.current
+        .flatMap((section) => section.items)
+        .filter((item) => item.tooltip)
+        .map((item) => item.title);
+      expect(withTooltip).toEqual(expected);
+    },
+  );
 
   it("lights up on hub pages only, never with Tracing", () => {
     setInsightsHubOverride(true);
@@ -345,23 +377,5 @@ describe("Insights hub nav item", () => {
       ),
     );
     expect(hubItem(result).info).toBeUndefined();
-  });
-
-  describe("Topics navigation", () => {
-    afterEach(() => {
-      setTopicsTabOverride(null);
-      setInsightsHubOverride(null);
-    });
-    it.each([true, false])("is independent of Insights (%s)", (hub) => {
-      setInsightsHubOverride(hub);
-      setTopicsTabOverride(true);
-      const { result } = renderNavigation(HUB_ALLOWED);
-      expect(
-        observeItems(result)
-          .filter((i) => i.title === "Topics")
-          .map((i) => i.path),
-      ).toEqual(["/dashboard/topics"]);
-      expect(Boolean(hubItem(result))).toBe(hub);
-    });
   });
 });

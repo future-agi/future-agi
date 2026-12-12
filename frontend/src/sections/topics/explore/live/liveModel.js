@@ -94,7 +94,7 @@ export function liveTopicPath(scope, topic, action, example) {
   if (action) query.set("action", action);
   if (example) query.set("example", example);
   if (Number.isFinite(topic.goal)) query.set("goal", String(topic.goal));
-  return `${paths.dashboard.topics.topic(scope.project_id, topic.lens || scope.lens, topic.topic_id || topic.id)}?${query}`;
+  return `${paths.dashboard.insightsHub.topic(scope.project_id, topic.lens || scope.lens, topic.topic_id || topic.id)}?${query}`;
 }
 
 // Join by server identifiers, never by rank. A filtered table can be

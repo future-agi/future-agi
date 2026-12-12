@@ -83,8 +83,8 @@ const config = configsFixture.result.configs.find(
   (c) => c.id === run.config_id,
 );
 const theme = createTheme({ palette: palette("light"), typography });
-const TOPICS = "/dashboard/topics";
-const OBSERVE = "/dashboard/observe";
+const HUB = "/dashboard/insights";
+
 const FIRST = /^Unverified Claims and Fabricated Facts/;
 
 function TopicProbe() {
@@ -95,11 +95,11 @@ function TopicProbe() {
 const renderAt = (search = "") =>
   render(
     <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[`${TOPICS}/p1${search}`]}>
+      <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
         <Routes>
-          <Route path={`${TOPICS}/:observeId`} element={<TopicsOverview />} />
+          <Route path={`${HUB}/:observeId/topics`} element={<TopicsOverview />} />
           <Route
-            path={`${TOPICS}/:observeId/topic/:lens/:topicId`}
+            path={`${HUB}/:observeId/topics/:lens/:topicId`}
             element={<TopicProbe />}
           />
         </Routes>
@@ -204,7 +204,7 @@ describe("TopicsOverview", () => {
     expect(name).toMatch(/^From report · sample of 108 · as of /);
     expect(screen.getByRole("link", { name })).toHaveAttribute(
       "href",
-      `${OBSERVE}/p1/insights?report=${config.id}&run=${run.id}`,
+      `${HUB}/p1/reports?report=${config.id}&run=${run.id}`,
     );
   });
 
@@ -214,7 +214,7 @@ describe("TopicsOverview", () => {
       screen.getByRole("link", {
         name: /^Unverified Claims and Fabricated Facts/,
       }),
-    ).toHaveAttribute("href", `${TOPICS}/p1/topic/short/a55e9078defc`);
+    ).toHaveAttribute("href", `${HUB}/p1/topics/short/a55e9078defc`);
   });
 
   it("shows each topic's share and its trend from the daily counts", () => {
@@ -614,7 +614,7 @@ describe("TopicsOverview", () => {
     expect(screen.getByText("No report yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Run report" })).toHaveAttribute(
       "href",
-      `${OBSERVE}/p1/insights?new=1&lens=usage`,
+      `${HUB}/p1/reports?new=1&lens=usage`,
     );
     expect(screen.getByText("From report · no sample yet")).toBeInTheDocument();
   });
@@ -698,10 +698,10 @@ function UrlProbe() {
 
 const urlPage = (search) => (
   <ThemeProvider theme={theme}>
-    <MemoryRouter initialEntries={[`${TOPICS}/p1${search}`]}>
+    <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
       <Routes>
         <Route
-          path={`${TOPICS}/:observeId`}
+          path={`${HUB}/:observeId/topics`}
           element={
             <>
               <TopicsOverview />
@@ -763,7 +763,7 @@ const rowIds = () =>
   screen
     .getAllByRole("link")
     .map((a) => a.getAttribute("href"))
-    .filter((href) => href.startsWith(`${TOPICS}/p1/topic/want/`))
+    .filter((href) => href.startsWith(`${HUB}/p1/topics/want/`))
     .map((href) => href.split("/").pop());
 
 const FIND = "Find a topic by name";
@@ -1186,10 +1186,10 @@ function OverviewBack() {
 const renderWithBack = (search) =>
   render(
     <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[`${TOPICS}/p1${search}`]}>
+      <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
         <Routes>
           <Route
-            path={`${TOPICS}/:observeId`}
+            path={`${HUB}/:observeId/topics`}
             element={
               <>
                 <TopicsOverview />
@@ -1199,11 +1199,11 @@ const renderWithBack = (search) =>
             }
           />
           <Route
-            path={`${TOPICS}/:observeId/topic/:lens/:topicId`}
+            path={`${HUB}/:observeId/topics/:lens/:topicId`}
             element={<TopicWithBack />}
           />
           <Route
-            path={`${OBSERVE}/:observeId/insights`}
+            path={`${HUB}/:observeId/reports`}
             element={<ReportsWithBack />}
           />
         </Routes>
@@ -1215,7 +1215,7 @@ const renderWithBack = (search) =>
 const rowLink = (id) =>
   screen
     .getAllByRole("link")
-    .find((a) => a.getAttribute("href") === `${TOPICS}/p1/topic/want/${id}`);
+    .find((a) => a.getAttribute("href") === `${HUB}/p1/topics/want/${id}`);
 
 // Finds "ref", opens Refunds by its row link, and comes Back to the search.
 const backToRef = () => {
@@ -1479,11 +1479,11 @@ function Landed() {
 const renderWithMenu = (search = "?lens=short") =>
   render(
     <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[`${TOPICS}/p1${search}`]}>
+      <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
         <Routes>
-          <Route path={`${TOPICS}/:observeId`} element={<TopicsOverview />} />
+          <Route path={`${HUB}/:observeId/topics`} element={<TopicsOverview />} />
           <Route
-            path={`${TOPICS}/:observeId/topic/:lens/:topicId`}
+            path={`${HUB}/:observeId/topics/:lens/:topicId`}
             element={<TopicProbe />}
           />
           <Route path="*" element={<Landed />} />
@@ -1530,7 +1530,7 @@ describe("TopicsOverview row menu", () => {
       screen.getByRole("menuitem", { name: "Explain in Reports" }),
     );
     await waitFor(() =>
-      expect(landed().pathname).toBe(`${OBSERVE}/p1/insights`),
+      expect(landed().pathname).toBe(`${HUB}/p1/reports`),
     );
     expect(collectRunUnits).toHaveBeenCalledWith(
       run.id,
@@ -1559,7 +1559,7 @@ describe("TopicsOverview row menu", () => {
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Check every session" }),
     );
-    await waitFor(() => expect(landed().pathname).toBe(`${OBSERVE}/p1/ask`));
+    await waitFor(() => expect(landed().pathname).toBe(`${HUB}/p1/ask`));
     const seed = readHandoff(landed().searchParams.get("seed"));
     expect(seed).toMatchObject({
       unit: "sessions",

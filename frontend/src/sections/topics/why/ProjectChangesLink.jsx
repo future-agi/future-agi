@@ -5,6 +5,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import Iconify from "src/components/iconify";
 
@@ -33,7 +34,7 @@ function ProjectLink({ projectId, origin, children }) {
     <Tooltip title={scope} describeChild>
       <Button
         component={RouterLink}
-        to={paths.dashboard.topics.whyList(projectId)}
+        to={paths.dashboard.insightsHub.whyList(projectId)}
         state={{ from: origin, sourceProjectId: projectId }}
         color="inherit"
         size="small"
@@ -56,7 +57,8 @@ ProjectLink.propTypes = {
 
 export default function ProjectChangesLink(props) {
   const { enabled } = useWhyExplainerFlag();
-  return enabled && props.projectId ? <ProjectLink {...props} /> : null;
+  const hub = useInsightsHubEnabled();
+  return hub && enabled && props.projectId ? <ProjectLink {...props} /> : null;
 }
 
 ProjectChangesLink.propTypes = ProjectLink.propTypes;

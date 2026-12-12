@@ -100,7 +100,7 @@ import {
   whereModel,
 } from "./whyApi";
 
-// /dashboard/topics/:observeId/changes/:explanationId: one saved
+// /dashboard/insights/:observeId/reports/why/:explanationId: one saved
 // change explanation. The Topics workspace checks the project and
 // holds the page's title, so the question here is a section heading.
 // Under the answer: what caused how much, where it dropped, and the row to
@@ -126,10 +126,10 @@ function Frame({
   const observe = from === "observe-graph";
   const back =
     from === "topics"
-      ? paths.dashboard.topics.overview(observeId)
+      ? paths.dashboard.insightsHub.overview(observeId)
       : from === "ask"
-        ? `/dashboard/observe/${observeId}/ask`
-        : paths.dashboard.topics.whyList(observeId);
+        ? `/dashboard/insights/${observeId}/ask`
+        : paths.dashboard.insightsHub.whyList(observeId);
   const label = observe
     ? "Observe"
     : from === "weekly-changes"
@@ -393,7 +393,7 @@ function NotInProject({ observeId, projectName }) {
         action={
           <Button
             component={RouterLink}
-            to={paths.dashboard.topics.whyList(observeId)}
+            to={paths.dashboard.insightsHub.whyList(observeId)}
             variant="outlined"
             color="inherit"
             size="small"
@@ -927,7 +927,7 @@ export default function WhyPage() {
     // The page it moves to keeps the way back.
     return (
       <Navigate
-        to={paths.dashboard.topics.why(ownProject, explanationId)}
+        to={paths.dashboard.insightsHub.why(ownProject, explanationId)}
         state={location.state}
         replace
       />
@@ -970,7 +970,7 @@ export default function WhyPage() {
       action: id,
       verdict_kind: result?.verdict?.kind ?? null,
     });
-  const pagePath = paths.dashboard.topics.why(projectId, explanationId);
+  const pagePath = paths.dashboard.insightsHub.why(projectId, explanationId);
   const link = `${globalThis.location?.origin ?? ""}${pagePath}`;
   // The alert the verdict may offer, for those who can add alerts. The menu
   // offers it once Alerts' list of the project's evals confirms it.

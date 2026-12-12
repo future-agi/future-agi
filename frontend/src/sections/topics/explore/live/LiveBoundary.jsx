@@ -108,7 +108,7 @@ function Onboarding({ projectId, config, canWrite, onSettings }) {
           </Button>
           <Button
             component={RouterLink}
-            to={`/dashboard/observe/${projectId}/insights?new=1&lens=usage`}
+            to={`/dashboard/insights/${projectId}/reports?new=1&lens=usage`}
             color="inherit"
           >
             Run report

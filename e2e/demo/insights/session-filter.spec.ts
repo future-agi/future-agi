@@ -22,7 +22,11 @@ test('One Observe session narrows the report, its map and its export', async ({
   expect(target.id).toBeTruthy();
   await signInThroughPage(page, actor);
   await openProjectTopics(page, seed.projectId, seed.projectName);
-  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  // The shared header displays inactive scope controls until the complete
+  // sample is ready. Target only the mounted, enabled filter.
+  const filter = page.getByRole('button', { name: 'Filter', exact: true, disabled: false });
+  await expect(filter).toBeVisible();
+  await filter.click();
   await page.getByRole('button', { name: 'Property', exact: true }).click();
   await page.getByPlaceholder('Search properties...').fill('Session ID');
   await page.locator('[data-filter-property-option="session_id"]').click();

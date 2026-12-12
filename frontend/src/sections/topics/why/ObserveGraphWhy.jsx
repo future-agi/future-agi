@@ -62,7 +62,7 @@ function ConfirmChange({ body, label, onClose }) {
       if (!created?.id) throw new Error("No explanation ID");
       client.invalidateQueries({ queryKey: whyListKeys.list(projectId) });
       if (mounted.current)
-        navigate(paths.dashboard.topics.why(projectId, created.id), {
+        navigate(paths.dashboard.insightsHub.why(projectId, created.id), {
           state: { from: "observe-graph", sourceProjectId: projectId },
         });
     } catch {

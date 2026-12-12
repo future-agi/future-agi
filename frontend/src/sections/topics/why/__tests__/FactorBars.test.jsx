@@ -24,7 +24,7 @@ import { costOverlapExplanation, costSplit, explanation } from "./whyFixtures";
 
 const light = createTheme({ palette: palette("light") });
 const dark = createTheme({ palette: palette("dark") });
-const URL = "/dashboard/topics/p1/changes/e1";
+const URL = "/dashboard/insights/p1/reports/why/e1";
 const READ_URL = "/tracer/why/explanations/e1/";
 
 // The page reads the explanation through its own query and contract path,
@@ -42,7 +42,7 @@ async function renderPage(data) {
         <MemoryRouter initialEntries={[URL]}>
           <Routes>
             <Route
-              path="/dashboard/topics/:observeId/changes/:explanationId"
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
               element={<WhyPage />}
             />
           </Routes>

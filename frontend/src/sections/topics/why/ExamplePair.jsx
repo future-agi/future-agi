@@ -290,7 +290,7 @@ export default function ExamplePair({
   const openAsk = () => {
     const seed = seeAllSeed(explanation);
     if (projectId && seed) {
-      navigate(askLink(projectId, seed));
+      navigate(askLink(projectId, seed, { target: "hub" }));
     }
   };
   return (

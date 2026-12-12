@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import { useTopicsContext } from "../topicsContext";
+import { useInsightsHub } from "../../insights-hub/hubContext";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import {
   CONFIDENCE,
@@ -84,10 +84,10 @@ export async function startExplanation(body) {
  * shows them.
  */
 export function useWhyInTopics() {
-  const { inTopics, projectId } = useTopicsContext();
+  const { inHub, projectId } = useInsightsHub();
   const flag = useWhyExplainerFlag();
   return {
-    on: Boolean(inTopics && flag.enabled && projectId),
+    on: Boolean(inHub && flag.enabled && projectId),
     projectId: projectId ?? null,
   };
 }

@@ -36,12 +36,12 @@ export default function AskAboutChange({ explanation, projectId }) {
     const asked = question.trim();
     if (!asked || !projectId) return;
     const seed = askSeed(explanation, asked);
-    navigate(askLink(projectId, seed));
+    navigate(askLink(projectId, seed, { target: "hub" }));
   };
   const report = () => {
     if (!projectId) return;
     const seed = reportSeed(explanation);
-    navigate(insightsReportLink(projectId, seed));
+    navigate(insightsReportLink(projectId, seed, { target: "hub" }));
   };
 
   return (

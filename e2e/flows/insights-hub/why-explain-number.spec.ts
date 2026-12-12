@@ -6,7 +6,7 @@ import type { OtlpStatus } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { TOPICS, openLicensedTopics, topicsView } from './hub-seed';
+import { changesPath, openLicensedTopics, projectChanges } from './hub-seed';
 
 // What this flow needs from the stack, and where each piece comes from:
 // - lib/licensed-page-sign-in.ts: the browser starts signed out and the actor signs in through the
@@ -15,7 +15,7 @@ import { TOPICS, openLicensedTopics, topicsView } from './hub-seed';
 // - WHY_EXPLAINER "on" in the backend and worker env (e2e/stack/docker-compose.e2e.yml) and in the
 //   standalone app env (docker-compose.standalone-e2e.yml): with it off, POST /tracer/why/explanations/
 //   answers 404 (tracer/views/why.py why_gated) and the dialog shows why-save-error.
-// - VITE_TOPICS_TAB and VITE_WHY_EXPLAINER enable the standalone Topics workspace and Changes.
+// - VITE_INSIGHTS_HUB, VITE_TOPICS_TAB and VITE_WHY_EXPLAINER enable Topics and project changes.
 // No LLM, CDC or new service: the run reads ClickHouse and Postgres only. Nothing is stubbed.
 //
 // What it does not claim: cause attribution, release markers, marking a change as expected, or
@@ -34,7 +34,7 @@ const ui = expect.configure({ timeout: UI_READY });
 // far below 180 s.
 const WHY_RUN = { timeout: 180_000, intervals: [2_000, 5_000] };
 
-const whyListPath = (projectId: string) => `${TOPICS}/${projectId}/changes`;
+const whyListPath = (projectId: string) => changesPath(projectId);
 const whyPath = (projectId: string, explanationId: string) => `${whyListPath(projectId)}/${explanationId}`;
 // src/hooks/useCapabilities.js reads this once the app has a session (as
 // harness/licensed-page-sign-in.spec.ts waits for it); tfc/capabilities/views.py CapabilitiesView is
@@ -171,8 +171,8 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
     userGoal: 'Investigate why the project error rate changed over seven days and reopen the saved analysis in Topics.',
     steps: [
       'Seed 12 hourly traces with both spans in error on the six most recent traces.',
-      'Sign in, open Topics and choose the seeded project.',
-      'Open Changes, then choose Explain a number.',
+      'Sign in, open Insights and choose the seeded project.',
+      'Open Project changes, then choose Explain a number.',
       'Choose Error rate and Last 7 days, then save.',
       'Wait for the run to finish and read the question and answer.',
       'Return to Changes, reopen the saved analysis, and follow the weekly breadcrumb.',
@@ -185,9 +185,9 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
       'The list read the page makes after "Back to Changes" (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
     ],
     browserChecks: [
-      'Topics opens the selected project with Overview active and no Insights tabs.',
-      'Changes opens /dashboard/topics/:id/changes, titled "What changed this week", with "Explain a number".',
-      'Save shows "Explanation started" and opens /dashboard/topics/:id/changes/:explanationId.',
+      'Insights opens the selected project on Topics, alongside Ask and Reports.',
+      'Changes opens /dashboard/insights/:id/reports/why, titled "What changed this week", with "Explain a number".',
+      'Save shows "Explanation started" and opens /dashboard/insights/:id/reports/why/:explanationId.',
       'The accessible question is "Why did error rate rise from 0% to 100%?" and the answer is "Not sure yet".',
       'The completed explanation is the only row under Moved your numbers. It reopens and links back to the weekly list.',
     ],
@@ -279,11 +279,10 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
   }, { timeout: 2 * UI_READY });
 
   await test.step('Open the project Changes list', async () => {
-    const changes = topicsView(page, 'Changes');
+    const changes = projectChanges(page);
     await ui(changes).toHaveAttribute('href', whyListPath(projectId));
     await changes.click();
     await ui(page).toHaveURL(url => url.pathname === whyListPath(projectId));
-    await ui(changes).toHaveAttribute('aria-current', 'page');
     await ui(page.getByRole('heading', { level: 2, name: LIST_TITLE, exact: true })).toBeVisible();
     await ui(page.getByRole('button', { name: EXPLAIN_A_NUMBER, exact: true })).toBeVisible();
   }, { timeout: UI_READY });

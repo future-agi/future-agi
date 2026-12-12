@@ -436,7 +436,7 @@ function ReadyDashboard({
   const open = (topic, action, example) => {
     if (action === "why" && topic.why?.explanation_id && !filters.length) {
       navigate(
-        paths.dashboard.topics.why(projectId, topic.why.explanation_id),
+        paths.dashboard.insightsHub.why(projectId, topic.why.explanation_id),
       );
       return;
     }

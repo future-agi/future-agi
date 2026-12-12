@@ -55,7 +55,7 @@ import {
 // Transcript | Trace switch, and "See all N" into Ask.
 
 const theme = createTheme({ palette: palette("light") });
-const URL = "/dashboard/topics/p1/changes/e1";
+const URL = "/dashboard/insights/p1/reports/why/e1";
 
 const loaded = (data) => ({
   data,
@@ -108,11 +108,11 @@ const renderPage = () => {
         <MemoryRouter initialEntries={[URL]}>
           <Routes>
             <Route
-              path="/dashboard/topics/:observeId/changes/:explanationId"
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
               element={<WhyPage />}
             />
             <Route
-              path="/dashboard/observe/:observeId/ask"
+              path="/dashboard/insights/:observeId/ask"
               element={<AskPage />}
             />
             <Route

@@ -42,8 +42,8 @@ import {
 } from "./whyFixtures";
 
 const theme = createTheme({ palette: palette("light") });
-const PAGE = "/dashboard/topics/:observeId/changes/:explanationId";
-const urlOf = (id) => `/dashboard/topics/p1/changes/${id}`;
+const PAGE = "/dashboard/insights/:observeId/reports/why/:explanationId";
+const urlOf = (id) => `/dashboard/insights/p1/reports/why/${id}`;
 const DECOMPOSE = "/tracer/why/decompose/";
 const CATALOG = "/tracer/dashboard/metrics/";
 const CATALOG_KEY = "property-catalog-current-v2";
@@ -169,7 +169,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  axios.get.mockRestore();
+  axios.post.mockRestore();
   setTopicsTabOverride(null);
   setWhyExplainerOverride(null);
 });

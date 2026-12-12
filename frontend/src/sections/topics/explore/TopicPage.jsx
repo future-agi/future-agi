@@ -53,7 +53,7 @@ import {
   topicLens,
 } from "./topicsFromInsights";
 
-// /dashboard/topics/:observeId/topic/:lens/:topicId[?example=<unit>]: one
+// /dashboard/insights/:observeId/topics/:lens/:topicId[?example=<unit>]: one
 // topic of a lens's report, read through the report's category view. Its two
 // hand-offs stay in the hub. ?state=loading|error|empty previews those states
 // (the hub frame leaves a topic page's previews to it). Every state keeps the
@@ -207,7 +207,7 @@ function ReportTopicPage() {
   // and leaves revalidation to the frame.
   const { data: project } = useGetProjectDetails(observeId, false);
   // An unknown lens leads back to the Topics tab, which picks a lens.
-  const topicsPath = paths.dashboard.topics.overview(observeId);
+  const topicsPath = paths.dashboard.insightsHub.overview(observeId);
   const lensPath = lens
     ? `${topicsPath}?${new URLSearchParams({ lens: lensId, ...(liveEnabled ? { source: "report" } : {}) })}`
     : topicsPath;
@@ -237,7 +237,7 @@ function ReportTopicPage() {
     (id) => {
       const params = new URLSearchParams(searchParams);
       params.delete("example");
-      const next = paths.dashboard.topics.topic(observeId, lensId, id);
+      const next = paths.dashboard.insightsHub.topic(observeId, lensId, id);
       navigate(params.size ? `${next}?${params}` : next);
     },
     [navigate, observeId, lensId, searchParams],

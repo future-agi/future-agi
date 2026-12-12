@@ -795,6 +795,28 @@ describe("InsightsView", () => {
     expect(screen.getByText("Who are our users?")).toBeInTheDocument();
   });
 
+  it("names the hub rail Reports and keeps its collapse preference separate", async () => {
+    setViewport(1280);
+    globalThis.localStorage.setItem("insights-rail-collapsed", "1");
+    renderAt(`?report=${CONFIG_ID}`, { hub: true });
+    const rail = within(screen.getByRole("navigation", { name: "Reports" }));
+    expect(rail.getByRole("heading", { name: "Reports" })).toBeInTheDocument();
+    const ask = await rail.findByRole("link", {
+      name: "Ask a yes/no or category question for every session",
+    });
+    expect(ask).toHaveAttribute(
+      "href",
+      `/dashboard/insights/${PROJECT}/ask?new=1&unit=sessions`,
+    );
+    fireEvent.click(rail.getByRole("button", { name: "Hide reports" }));
+    expect(globalThis.localStorage.getItem("hub-insights-rail-collapsed")).toBe(
+      "1",
+    );
+    expect(globalThis.localStorage.getItem("insights-rail-collapsed")).toBe(
+      "1",
+    );
+  });
+
   it("starts with the reports rail closed on a narrow screen", async () => {
     setViewport(1280);
     renderAt(`?report=${CONFIG_ID}`);

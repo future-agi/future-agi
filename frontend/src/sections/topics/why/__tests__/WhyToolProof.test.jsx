@@ -46,8 +46,8 @@ import {
 } from "./whyFixtures";
 
 const themeOf = (mode = "light") => createTheme({ palette: palette(mode) });
-const URL = "/dashboard/topics/p1/changes/e1";
-const OTHER_URL = "/dashboard/topics/p1/changes/e2";
+const URL = "/dashboard/insights/p1/reports/why/e1";
+const OTHER_URL = "/dashboard/insights/p1/reports/why/e2";
 
 // A button that moves the page to another explanation of the project.
 function GoToOther() {
@@ -79,7 +79,7 @@ async function renderPage(answers = { e1: toolExplanation() }) {
           <GoToOther />
           <Routes>
             <Route
-              path="/dashboard/topics/:observeId/changes/:explanationId"
+              path="/dashboard/insights/:observeId/reports/why/:explanationId"
               element={<WhyPage />}
             />
           </Routes>
@@ -155,7 +155,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  if (vi.isMockFunction(axios.get)) axios.get.mockRestore();
   setTopicsTabOverride(null);
   setWhyExplainerOverride(null);
 });

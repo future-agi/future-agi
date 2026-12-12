@@ -141,7 +141,7 @@ test('Compare a failed deployment with the fix on the same appointment topic', a
     await capture('04-session-evidence');
     const size = page.viewportSize();
     await page.setViewportSize({ width: 2560, height: 1264 });
-    await page.getByRole('heading',{name:'Topics', exact:true}).first().scrollIntoViewIfNeeded();
+    await page.getByRole('heading',{level:1, name:'Insights', exact:true}).first().scrollIntoViewIfNeeded();
     const answer = page.getByRole('region',{name:'The answer',exact:true});
     await expect.poll(async () => {
       const box = await answer.boundingBox();

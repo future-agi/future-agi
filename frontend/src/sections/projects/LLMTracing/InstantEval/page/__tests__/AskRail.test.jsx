@@ -5,6 +5,11 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: () => ({ allowed: true }),
+}));
+
 const history = vi.hoisted(() => ({ runs: [], error: null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
@@ -17,6 +22,7 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     refetch: vi.fn(),
   }),
 }));
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import AskRail from "../AskRail";
 import { historyRun } from "../../useInstantEval";
 
@@ -42,20 +48,22 @@ const item = (extra = {}) => ({
   counts: {},
   ...extra,
 });
-function renderRail(onRecreate = vi.fn(), props = {}) {
+function renderRail(onRecreate = vi.fn(), props = {}, inHub = false) {
   const onOpen = vi.fn();
   render(
     <MemoryRouter>
       <ThemeProvider theme={theme}>
-        <AskRail
-          projectId="p1"
-          configsById={{}}
-          onToggle={vi.fn()}
-          onNew={vi.fn()}
-          onOpen={onOpen}
-          onRecreate={onRecreate}
-          {...props}
-        />
+        <InsightsHubContext.Provider value={{ inHub, projectId: "p1" }}>
+          <AskRail
+            projectId="p1"
+            configsById={{}}
+            onToggle={vi.fn()}
+            onNew={vi.fn()}
+            onOpen={onOpen}
+            onRecreate={onRecreate}
+            {...props}
+          />
+        </InsightsHubContext.Provider>
       </ThemeProvider>
     </MemoryRouter>,
   );
@@ -67,6 +75,15 @@ beforeEach(() => {
 });
 
 describe("history recovery", () => {
+  it.each([
+    [true, "Questions"],
+    [false, "Instant eval"],
+  ])("uses the correct history title in the hub (%s)", (inHub, title) => {
+    renderRail(vi.fn(), {}, inHub);
+    expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New question" })).toBeEnabled();
+  });
+
   it("names a failure before any answers and links directly to fixing the evaluator", () => {
     history.runs = [
       historyRun(

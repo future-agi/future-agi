@@ -9,6 +9,7 @@ import {
   Stack,
   useMediaQuery,
 } from "@mui/material";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { paths } from "src/routes/paths";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
@@ -48,9 +49,9 @@ const RAIL_KEY = "insights-rail-collapsed";
 const RAIL_FITS_WIDTH = 1440;
 
 // The saved choice, or null when the viewer hasn't made one.
-const readRailCollapsed = () => {
+const readRailCollapsed = (key) => {
   try {
-    const saved = globalThis.localStorage?.getItem(RAIL_KEY);
+    const saved = globalThis.localStorage?.getItem(key);
     return saved == null ? null : saved === "1";
   } catch {
     return null;
@@ -59,6 +60,8 @@ const readRailCollapsed = () => {
 
 export default function InsightsView() {
   const { observeId } = useParams();
+  const { inHub } = useInsightsHub();
+  const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
   const isNew = searchParams.get(INSIGHTS_NEW_PARAM) === "1";
   const seedKey = searchParams.get(INSIGHTS_SEED_PARAM);
@@ -71,10 +74,15 @@ export default function InsightsView() {
   const configs = useInsightsConfigs(observeId);
   const [rerunConfig, setRerunConfig] = useState(null);
   // Read on the first render, so a wide screen never flashes a closed rail.
-  const railFits = useMediaQuery(`(min-width:${RAIL_FITS_WIDTH}px)`, {
-    noSsr: true,
-  });
-  const [savedCollapsed, setCollapsed] = useState(readRailCollapsed);
+  const railFits = useMediaQuery(
+    `(min-width:${inHub ? 1200 : RAIL_FITS_WIDTH}px)`,
+    {
+      noSsr: true,
+    },
+  );
+  const [savedCollapsed, setCollapsed] = useState(() =>
+    readRailCollapsed(railKey),
+  );
   const collapsed = savedCollapsed ?? !railFits;
 
   // Each move replaces the report's params but keeps the Observe page's
@@ -82,10 +90,12 @@ export default function InsightsView() {
   const go = useCallback(
     (params, options) =>
       setSearchParams(
-        { ...params, [OBSERVE_TAB_PARAM]: OBSERVE_TABS.INSIGHTS },
+        inHub
+          ? params
+          : { ...params, [OBSERVE_TAB_PARAM]: OBSERVE_TABS.INSIGHTS },
         options,
       ),
-    [setSearchParams],
+    [inHub, setSearchParams],
   );
 
   // With nothing chosen, open the most recent report.
@@ -98,7 +108,7 @@ export default function InsightsView() {
   const toggleRail = () => {
     const next = !collapsed;
     try {
-      globalThis.localStorage?.setItem(RAIL_KEY, next ? "1" : "0");
+      globalThis.localStorage?.setItem(railKey, next ? "1" : "0");
     } catch {
       // The choice lasts until the page reloads.
     }
@@ -242,6 +252,7 @@ export default function InsightsView() {
         sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
         <ReportRail
+          key={observeId}
           configsQuery={configs}
           selectedId={isNew ? null : reportId}
           // The category explorer has its own tree, so it gets the width.

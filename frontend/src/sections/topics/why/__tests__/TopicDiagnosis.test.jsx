@@ -43,7 +43,7 @@ function mount(element) {
       <ThemeProvider theme={theme}>
         <MemoryRouter
           initialEntries={[
-            `${paths.dashboard.topics.topic("p1", "want", "refund")}?action=why`,
+            `${paths.dashboard.insightsHub.topic("p1", "want", "refund")}?action=why`,
           ]}
         >
           {element}
@@ -80,7 +80,7 @@ describe("Topic diagnosis", () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(
-        paths.dashboard.topics.why("p1", "saved"),
+        paths.dashboard.insightsHub.why("p1", "saved"),
       ),
     );
   });
@@ -131,7 +131,7 @@ describe("Topic diagnosis", () => {
     ).toHaveTextContent("Prompt version");
     expect(screen.getByRole("link", { name: "Fix plan" })).toHaveAttribute(
       "href",
-      "/dashboard/topics/p1/topic/want/refund?run=r1&action=fix",
+      "/dashboard/insights/p1/topics/want/refund?run=r1&action=fix",
     );
   });
   it("exports only this topic's failing units and caps the cohort", () => {
@@ -199,7 +199,7 @@ it("preserves the topic, metric and time window in the simulation handoff", () =
     .getByRole("link", { name: "Test in Simulate" })
     .getAttribute("href");
   const target = new URL(href, "https://example.invalid");
-  expect(target.pathname).toBe("/dashboard/topics/p1/topic/want/incident");
+  expect(target.pathname).toBe("/dashboard/insights/p1/topics/want/incident");
   expect(Object.fromEntries(target.searchParams)).toEqual({
     source: "live",
     measure: "error_share",

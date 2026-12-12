@@ -57,7 +57,7 @@ import {
 const LiveBoundary = lazy(() => import("./live/LiveBoundary"));
 const TopicsExplore = lazy(() => import("./TopicsExplore"));
 
-// /dashboard/topics/:observeId?lens=want|short|feel: a lens's
+// /dashboard/insights/:observeId/topics?lens=want|short|feel: a lens's
 // topics from its newest Insights report, labelled as a sample on every
 // state. With no ?lens it opens the first lens that has a finished report.
 // ?sort= orders the rows, client-side. Find filters topics by name; its
@@ -146,7 +146,7 @@ function TopicName({ topic }) {
 TopicName.propTypes = { topic: PropTypes.object.isRequired };
 
 const reportsPath = (projectId, query) =>
-  `/dashboard/observe/${projectId}/insights?${new URLSearchParams(query)}`;
+  `/dashboard/insights/${projectId}/reports?${new URLSearchParams(query)}`;
 
 /** "From report · sample of N · as of <date>", linking to that report. */
 export function SampleLabel({ projectId, sample }) {
@@ -312,7 +312,7 @@ function ProjectTopics({ observeId }) {
   const measured = topics.some((t) => t.measure.value != null);
   const layout = { measured, trended: topics.some(hasTrend) };
   const topicPath = (topic) =>
-    paths.dashboard.topics.topic(observeId, lens.id, topic.id);
+    paths.dashboard.insightsHub.topic(observeId, lens.id, topic.id);
   const openTopic = (topic) => navigate(topicPath(topic));
   const loading = preview === "loading" || (!preview && query.isLoading);
   const failed = preview === "error" || (!preview && query.isError);

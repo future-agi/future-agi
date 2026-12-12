@@ -120,7 +120,7 @@ import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
 import axios, { endpoints } from "src/utils/axios";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { Events, trackEvent } from "src/utils/Mixpanel";
-import TopicsWorkspace from "../../TopicsWorkspace";
+import InsightsHubPage from "src/sections/insights-hub/InsightsHubPage";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setTopicsExploreOverride } from "../../topicsExploreFlag";
 import { setWhyExplainerOverride } from "../../why/whyExplainerFlag";
@@ -155,12 +155,12 @@ const renderAt = (topicId = TOPIC, lens = "short", search = "", client) => {
     <ThemeProvider theme={theme}>
       <MemoryRouter
         initialEntries={[
-          `/dashboard/topics/p1/topic/${lens}/${topicId}${search}`,
+          `/dashboard/insights/p1/topics/${lens}/${topicId}${search}`,
         ]}
       >
         <Routes>
           <Route
-            path="/dashboard/topics/:observeId/topic/:lens/:topicId"
+            path="/dashboard/insights/:observeId/topics/:lens/:topicId"
             element={<TopicPage />}
           />
           <Route path="*" element={<div>left the topic</div>} />
@@ -181,7 +181,7 @@ const renderAt = (topicId = TOPIC, lens = "short", search = "", client) => {
 const landed = () =>
   new URL(screen.getByTestId("location").textContent, "http://x");
 
-const LENS_PATH = "/dashboard/topics/p1?lens=short";
+const LENS_PATH = "/dashboard/insights/p1/topics?lens=short";
 const crumbs = () =>
   Array.from(
     document.querySelectorAll(".MuiBreadcrumbs-li"),
@@ -221,7 +221,7 @@ describe("TopicPage", () => {
     renderAt();
     expect(
       screen.getByRole("link", { name: "Where it falls short" }),
-    ).toHaveAttribute("href", "/dashboard/topics/p1?lens=short");
+    ).toHaveAttribute("href", "/dashboard/insights/p1/topics?lens=short");
     expect(screen.getByText(NAME)).toBeInTheDocument();
     expect(screen.getByText(`explorer ${TOPIC}`)).toBeInTheDocument();
     expect(LABEL).toMatch(/^From report · sample of 108 · as of /);
@@ -284,7 +284,7 @@ describe("TopicPage", () => {
       screen.getByRole("button", { name: "Check every session" }),
     );
     await waitFor(() =>
-      expect(landed().pathname).toBe("/dashboard/observe/p1/ask"),
+      expect(landed().pathname).toBe("/dashboard/insights/p1/ask"),
     );
     expect(collectRunUnits).toHaveBeenCalledWith(
       run.id,
@@ -307,7 +307,7 @@ describe("TopicPage", () => {
     // Observe Ask says where it came from and leads back to the topic.
     expect(seed.back).toEqual({
       label: "Back to topic",
-      href: `/dashboard/topics/p1/topic/short/${TOPIC}`,
+      href: `/dashboard/insights/p1/topics/short/${TOPIC}`,
       from: `From topic: ${NAME}`,
     });
     expect(trackEvent).toHaveBeenCalledWith(Events.topicsBridgeClicked, {
@@ -338,7 +338,7 @@ describe("TopicPage", () => {
       screen.getByRole("button", { name: "Check every session" }),
     );
     await waitFor(() =>
-      expect(landed().pathname).toBe("/dashboard/observe/p1/ask"),
+      expect(landed().pathname).toBe("/dashboard/insights/p1/ask"),
     );
     expect(readHandoff(landed().searchParams.get("seed")).questions).toEqual([
       {
@@ -366,7 +366,7 @@ describe("TopicPage", () => {
     renderAt();
     fireEvent.click(screen.getByRole("button", { name: "New report" }));
     await waitFor(() =>
-      expect(landed().pathname).toBe("/dashboard/observe/p1/insights"),
+      expect(landed().pathname).toBe("/dashboard/insights/p1/reports"),
     );
     expect(collectRunUnits).toHaveBeenCalledWith(
       run.id,
@@ -378,7 +378,7 @@ describe("TopicPage", () => {
     expect(seed).toMatchObject({ source: `Topics: ${NAME}`, unit: "sessions" });
     expect(seed.back).toEqual({
       label: "Back to topic",
-      href: `/dashboard/topics/p1/topic/short/${TOPIC}`,
+      href: `/dashboard/insights/p1/topics/short/${TOPIC}`,
       from: `From Topics: Where it falls short · ${NAME}`,
     });
     expect(trackEvent).toHaveBeenCalledWith(Events.topicsBridgeClicked, {
@@ -392,7 +392,7 @@ describe("TopicPage", () => {
     renderAt(SUB);
     fireEvent.click(screen.getByRole("button", { name: "New report" }));
     await waitFor(() =>
-      expect(landed().pathname).toBe("/dashboard/observe/p1/insights"),
+      expect(landed().pathname).toBe("/dashboard/insights/p1/reports"),
     );
     expect(collectRunUnits).toHaveBeenCalledWith(
       run.id,
@@ -408,7 +408,9 @@ describe("TopicPage", () => {
     renderAt();
     fireEvent.click(screen.getByRole("button", { name: "New report" }));
     await screen.findByRole("alert");
-    expect(landed().pathname).toBe(`/dashboard/topics/p1/topic/short/${TOPIC}`);
+    expect(landed().pathname).toBe(
+      `/dashboard/insights/p1/topics/short/${TOPIC}`,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -478,7 +480,7 @@ describe("TopicPage", () => {
     ).toBeNull();
     expect(
       screen.getByRole("link", { name: "Back to Topics" }),
-    ).toHaveAttribute("href", "/dashboard/topics/p1");
+    ).toHaveAttribute("href", "/dashboard/insights/p1/topics");
   });
 
   it("says when the lens has no finished report, still labelled", () => {
@@ -697,15 +699,15 @@ describe("TopicPage inside the Topics workspace", () => {
         <ThemeProvider theme={theme}>
           <MemoryRouter
             initialEntries={[
-              `/dashboard/topics/p1/topic/short/${TOPIC}${search}`,
+              `/dashboard/insights/p1/topics/short/${TOPIC}${search}`,
             ]}
           >
             <Routes>
               <Route
-                path="/dashboard/topics/:observeId"
-                element={<TopicsWorkspace />}
+                path="/dashboard/insights/:observeId"
+                element={<InsightsHubPage />}
               >
-                <Route path="topic/:lens/:topicId" element={<TopicPage />} />
+                <Route path="topics/:lens/:topicId" element={<TopicPage />} />
               </Route>
             </Routes>
           </MemoryRouter>
@@ -715,22 +717,17 @@ describe("TopicPage inside the Topics workspace", () => {
 
   it("keeps project navigation in Topics when a deep link opens a topic", () => {
     setTopicsExploreOverride(true);
-    setWhyExplainerOverride(true);
+    setWhyExplainerOverride(false);
     renderInWorkspace("?state=loading");
     expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue(
       "Support bot",
     );
-    const target = (name) =>
-      new URL(
-        screen.getByRole("link", { name }).getAttribute("href"),
-        "http://x",
-      );
-    const overview = target("Overview");
-    expect(overview.pathname).toBe("/dashboard/topics/p1");
-    expect(overview.searchParams.has("state")).toBe(false);
-    expect(target("Map").pathname).toBe(overview.pathname);
-    expect(target("Map").searchParams.get("view")).toBe("map");
-    expect(target("Changes").pathname).toBe("/dashboard/topics/p1/changes");
+    const nav = screen.getByRole("navigation", { name: "Insights tabs" });
+    expect(nav).toHaveTextContent("Topics");
+    expect(nav).toHaveTextContent("Ask");
+    expect(nav).toHaveTextContent("Reports");
+    expect(nav).not.toHaveTextContent("Overview");
+    expect(nav).not.toHaveTextContent("Map");
   });
 
   it("previews the loading state on the topic page, under its breadcrumb", () => {

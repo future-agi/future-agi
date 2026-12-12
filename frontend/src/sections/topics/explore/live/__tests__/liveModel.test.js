@@ -152,7 +152,7 @@ describe("live Topics", () => {
       { id: "b", goal: 0.85 },
       "fix",
     );
-    expect(url).toContain("/dashboard/topics/p1/topic/want/b?");
+    expect(url).toContain("/dashboard/insights/p1/topics/want/b?");
     expect(url).not.toContain("private-filter");
     expect(
       Object.fromEntries(new URL(url, "https://example.invalid").searchParams),

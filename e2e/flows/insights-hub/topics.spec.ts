@@ -1,31 +1,31 @@
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { E2E } from '../../lib/env';
-import { TOPICS, recordRequests, seedProject, topicsNav } from './hub-seed';
+import { HUB, recordRequests, seedProject, insightsNav, insightsTabs, topicsPath } from './hub-seed';
 
 // The ordinary actor has an Observe project but lacks the Insights entitlement.
-// The Topics gate must resolve before the landing page can restore a project.
+// A project is accessible even if its reports are unavailable to this organization.
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
 
-test('INSIGHTSHUB-E2E-003: standalone Topics checks access before showing a project', {
+test('INSIGHTSHUB-E2E-003: Insights opens Topics first and protects unlicensed reports', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'INSIGHTSHUB-E2E-003', area: 'insights-hub',
-    userGoal: 'Open Topics from Observe and see the license requirement before selecting a project.',
+    userGoal: 'Pick a project from Insights and see the license requirement for Topics.',
     steps: [
       'Create an Observe project in the customer organization.',
       'Sign in through the sign-in page.',
-      'Open the Topics sidebar link marked Enterprise.',
+      'Open the Insights sidebar link marked Enterprise and pick the project card.',
     ],
     backendChecks: [
       'The seeded project exists in the actor organization in tracer_project.',
       'The browser reads /api/capabilities/ and Insights is denied with LICENSE_MISSING.',
     ],
     browserChecks: [
-      'Topics links to /dashboard/topics and displays Upgrade to use Insights at that URL.',
-      'The project picker and Topics navigation stay hidden.',
-      'No requests fetch the project detail, reports, Topics data or change explanations.',
+      'The picker opens at /dashboard/insights/topics and the selected project shows Upgrade to use Insights.',
+      'Topics, Ask and Reports remain visible and marked Enterprise.',
+      'No requests fetch reports, Topics data or change explanations.',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -48,17 +48,24 @@ test('INSIGHTSHUB-E2E-003: standalone Topics checks access before showing a proj
     });
   }, { timeout: 2 * UI_READY });
 
-  await test.step('Open Topics and confirm access is checked before project selection', async () => {
-    const item = topicsNav(page);
-    await ui(item).toHaveAttribute('href', TOPICS);
+  await test.step('Select a project and confirm Topics checks access before reading protected data', async () => {
+    const item = insightsNav(page);
+    await ui(item).toHaveAttribute('href', HUB);
     await ui(item.getByText('Enterprise', { exact: true })).toBeVisible();
-    const reads = ['/tracer/insights/', '/tracer/topics/', '/tracer/why/', `/tracer/project/${project.id}/`]
+    const reads = ['/tracer/insights/', '/tracer/topics/', '/tracer/why/']
       .map(prefix => recordRequests(page, prefix));
     await item.click();
+    await ui(page).toHaveURL(url => url.pathname === `${HUB}/topics`);
+    await page.getByRole('list', { name: 'Projects', exact: true })
+      .getByRole('link', { name: project.name, exact: true }).click();
     await ui(page.getByRole('heading', { name: 'Upgrade to use Insights', exact: true })).toBeVisible();
-    await ui(page).toHaveURL(url => url.pathname === TOPICS);
-    await expect(page.getByRole('combobox', { name: 'Project', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('navigation', { name: 'Topics views' })).toHaveCount(0);
+    await ui(page).toHaveURL(url => url.pathname === topicsPath(project.id));
+    const buttons = insightsTabs(page).getByRole('button', { name: /^(Topics|Ask|Reports), Enterprise feature$/ });
+    await ui(buttons).toHaveCount(3);
+    for (const [index, label] of ['Topics', 'Ask', 'Reports'].entries()) {
+      await ui(buttons.nth(index)).toHaveAccessibleName(`${label}, Enterprise feature`);
+    }
+    await ui(buttons.first()).toHaveAttribute('aria-pressed', 'true');
     expect(reads.flat()).toEqual([]);
     await testInfo.attach('topics-gate', { body: await page.screenshot(), contentType: 'image/png' });
   }, { timeout: UI_READY });

@@ -54,7 +54,7 @@ export default function WhySaveDialog({ open, projectId, onClose }) {
       enqueueSnackbar("Explanation started", { variant: "success" });
       setBusy(false);
       onClose();
-      navigate(paths.dashboard.topics.why(projectId, created.id));
+      navigate(paths.dashboard.insightsHub.why(projectId, created.id));
     } catch (failure) {
       setBusy(false);
       setError(actionErrorMessage(failure, { fallback: START_FAILED }));

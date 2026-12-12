@@ -81,7 +81,7 @@ function mount(liveCohorts, cohort) {
         <Routes>
           <Route element={<Outlet context={{ liveCohorts }} />}>
             <Route
-              path="/dashboard/topics/:observeId/topic/:lens/:topicId"
+              path="/dashboard/insights/:observeId/topics/:lens/:topicId"
               element={<LiveTopicDetail />}
             />
           </Route>
