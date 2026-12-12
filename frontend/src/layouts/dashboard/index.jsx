@@ -107,7 +107,12 @@ export default function DashboardLayout({ children }) {
           spacing={1}
           sx={{ height: PHONE_BAR_HEIGHT, flexShrink: 0, px: 1, bgcolor: "background.paper", borderBottom: 1, borderColor: "divider" }}
         >
-          <IconButton onClick={nav.onTrue} aria-label="Open navigation" sx={{ color: "text.primary" }}>
+          <IconButton
+            size="large"
+            onClick={nav.onTrue}
+            aria-label="Open navigation"
+            sx={{ color: "text.primary" }}
+          >
             <Iconify icon="solar:hamburger-menu-linear" width={24} />
           </IconButton>
           <Logo disabledLink aria-hidden="true" width={28} height={28} sx={{ width: 28, height: 28, alignItems: "center" }} />

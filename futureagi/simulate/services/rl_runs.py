@@ -157,9 +157,27 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
     )
 
 
-def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
-    """The latest active lock of the caller's environment named ``env_name``. Path B runs the
-    environment itself, from its source, so its lock needs no sealed release."""
+def _lock_matches_digest(lock: HarnessLockedVersion, release_digest: str) -> bool:
+    env_digest = lock.environment_version.hash
+    suite_digest = lock.suite_version.hash
+    return release_digest in (
+        env_digest,
+        suite_digest,
+        f"{env_digest}:{suite_digest}",
+    )
+
+
+def _authored_lock(
+    request,
+    env_name: str | None,
+    *,
+    lock_id: str | None = None,
+    release_digest: str | None = None,
+    from_headers: bool = True,
+) -> HarnessLockedVersion:
+    """The matching active lock of the caller's environment named ``env_name`` (newest when no
+    pin is sent). Path B runs the environment itself, from its source, so its lock needs no
+    sealed release."""
     not_found = _refuse(
         "environment_not_found",
         f"No locked environment named {env_name!r}.",
@@ -191,6 +209,50 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
         raise not_found
     if len({lock.environment_id for lock in named}) > 1:
         raise rl_sessions.environment_ambiguous(env_name)
+    if from_headers:
+        header_lock_id, header_digest = rl_sessions.pin_from_request(request)
+        lock_id = _resolve_pin_value(header_lock_id, lock_id, "lock_id")
+        release_digest = _resolve_pin_value(
+            header_digest, release_digest, "release_digest"
+        )
+    if lock_id is not None:
+        normalized_lock_id = rl_sessions.normalize_lock_id(lock_id)
+        match = next(
+            (lock for lock in named if str(lock.id).lower() == normalized_lock_id),
+            None,
+        )
+        if match is None:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on locked version {lock_id!r}.",
+                409,
+            )
+        if release_digest is not None and not _lock_matches_digest(
+            match, release_digest
+        ):
+            raise _refuse(
+                "lock_mismatch",
+                f"Lock {match.id} is not on release digest {release_digest!r}.",
+                409,
+            )
+        return match
+    if release_digest is not None:
+        matches = [lock for lock in named if _lock_matches_digest(lock, release_digest)]
+        if not matches:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} is not on release digest {release_digest!r}.",
+                409,
+            )
+        if len(matches) > 1:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} has multiple active locks for release digest"
+                f" {release_digest!r}; pass"
+                " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
+                409,
+            )
+        return matches[0]
     return named[0]
 
 
@@ -209,6 +271,19 @@ def _forget_policy_key(organization_id: Any, name: str) -> None:
     ).delete()
 
 
+def _resolve_pin_value(
+    header_value: str | None, body_value: str | None, field_name: str
+) -> str | None:
+    """Return the single pin value from header or body, or refuse on conflict."""
+    if header_value and body_value and header_value != body_value:
+        raise _refuse(
+            "lock_mismatch",
+            f"Conflicting {field_name} values between header and request body.",
+            409,
+        )
+    return header_value or body_value
+
+
 def start_run(
     request, body: Mapping[str, Any], *, idempotency_key: str | None
 ) -> tuple[HostedHarnessJob, bool]:
@@ -216,19 +291,41 @@ def start_run(
     ``body`` is the request serializer's validated data.
 
     A repeated ``Idempotency-Key`` answers with the run it made, keeping that run's endpoint."""
+    from simulate.models import RlTrainingRun
     from simulate.services.hosted_harness import (
         VersionPicks,
         create_selected_harness_run,
         fail_unscheduled_run,
         requeue_unscheduled_run,
     )
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        parse_attempt_labels,
+    )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     rl_sessions.require_admissions_open()
+    training_run_name, round_value, checkpoint = parse_attempt_labels(
+        training_run=body.get("training_run"),
+        round_value=body.get("round"),
+        checkpoint=body.get("checkpoint"),
+        training_run_present="training_run" in body
+        and body.get("training_run") is not None,
+        round_present="round" in body and body.get("round") is not None,
+        checkpoint_present="checkpoint" in body and body.get("checkpoint") is not None,
+    )
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key, url_mode, model = _policy(body["policy"])
+    raw_lock_id = body.get("lock_id")
+    body_lock_id = rl_sessions.normalize_lock_id(
+        str(raw_lock_id) if raw_lock_id is not None else None
+    )
+    body_digest = (body.get("release_digest") or "").strip() or None
     lock = _authored_lock(
-        request, body.get("env_name") or request.headers.get("X-Deployment")
+        request,
+        body.get("env_name") or request.headers.get("X-Deployment"),
+        lock_id=body_lock_id,
+        release_digest=body_digest,
     )
     roster = locked_version_splits(lock.id).splits
     for task in task_specs or ():
@@ -237,6 +334,18 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    training_run = None
+    if training_run_name is not None:
+        training_run = join_or_create_training_run(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            name=training_run_name,
+            trains=RlTrainingRun.Trains.AGENT,
+            api_key=getattr(request, "org_api_key", None),
+            round_value=round_value,
+            checkpoint=checkpoint,
+        )
     task_count = (
         len(task_specs)
         if task_specs
@@ -276,6 +385,18 @@ def start_run(
         endpoint["url_mode"] = url_mode
     if model is not None:
         endpoint["model"] = model
+    extra_metadata: dict[str, Any] = {
+        "policy_endpoint": endpoint,
+        # The key that started it: disabling or deleting it stops the run.
+        "rl_api_key_id": _key_id(request),
+    }
+    if training_run is not None:
+        extra_metadata["training_run_id"] = str(training_run.id)
+        extra_metadata["training_run"] = training_run.name
+    if round_value is not None:
+        extra_metadata["round"] = round_value
+    if checkpoint:
+        extra_metadata["checkpoint"] = checkpoint
     try:
         run, created = create_selected_harness_run(
             environment,
@@ -286,14 +407,11 @@ def start_run(
             max_trials=20,
             idempotency_key=f"rl-run:{idempotency_key or uuid.uuid4()}",
             picks=VersionPicks(
+                agent_version_id=lock.agent_version_id,
                 environment_version_id=lock.environment_version_id,
                 suite_version_id=lock.suite_version_id,
             ),
-            extra_metadata={
-                "policy_endpoint": endpoint,
-                # The key that started it: disabling or deleting it stops the run.
-                "rl_api_key_id": _key_id(request),
-            },
+            extra_metadata=extra_metadata,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -381,6 +499,9 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "episodes": len(metadata.get("execution_manifest") or []),
         "policy": policy_view,
         "state": run.state,
+        "training_run": metadata.get("training_run"),
+        "round": metadata.get("round"),
+        "checkpoint": metadata.get("checkpoint"),
         "cancel_reason": cancel_reason,
         "error": error,
     }
@@ -442,11 +563,34 @@ def forget_ended_policy_keys() -> int:
             policy_secret__in=stored_names,
         ).values_list("policy_secret", flat=True)
     )
-    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
-    if ended_evals:
-        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
-            policy_secret=""
+    # A hosted-agent auto held-out reuses the run's policy secret, so keep it while any
+    # live evaluation or non-terminal job still references it.
+    live_eval_secrets = set(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    live_job_secrets = set(
+        HostedHarnessJob.no_workspace_objects.exclude(
+            state__in=TERMINAL_JOB_STATES,
         )
+        .filter(
+            split=TaskSplit.TRAIN,
+            payload__metadata__policy_endpoint__secret__in=stored_names,
+        )
+        .values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    )
+    in_use = live_eval_secrets | live_job_secrets
+    to_delete = [name for name in set(ended_jobs + ended_evals) if name not in in_use]
+    if not to_delete:
+        return 0
+    deleted, _ = stored.filter(name__in=to_delete).delete()
+    ended_eval_to_clear = [name for name in ended_evals if name not in in_use]
+    if ended_eval_to_clear:
+        RlEvaluation.no_workspace_objects.filter(
+            policy_secret__in=ended_eval_to_clear
+        ).update(policy_secret="")
     return deleted
 
 
@@ -602,14 +746,24 @@ def _episode(
 def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
+    prefetched = getattr(call, "_prefetched_objects_cache", {})
+    transcripts_qs = (
+        call.transcripts.all()
+        if "transcripts" in prefetched
+        else call.transcripts.order_by("start_time_ms", "id")
+    )
     lines = [
-        {"role": line.speaker_role, "content": line.content}
-        for line in call.transcripts.all()
+        {"role": line.speaker_role, "content": line.content} for line in transcripts_qs
     ]
     if lines:
         return lines
     out: list[dict[str, Any]] = []
-    for row in call.chat_messages.all():
+    chat_qs = (
+        call.chat_messages.all()
+        if "chat_messages" in prefetched
+        else call.chat_messages.order_by("created_at", "id")
+    )
+    for row in chat_qs:
         saw_tool_calls = False
         for item in row.content or []:
             if not isinstance(item, dict):

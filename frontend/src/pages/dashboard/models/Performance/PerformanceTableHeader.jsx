@@ -37,7 +37,8 @@ const PerformanceDetailSection = ({
           borderColor: "divider",
         }}
       >
-        <Tabs sx={{ boxShadow: "none" }}
+        <Tabs
+          sx={{ boxShadow: "none" }}
           value={selectedDataset}
           onChange={(e, value) => setSelectedDataset(value)}
           textColor="primary"
@@ -56,7 +57,8 @@ const PerformanceDetailSection = ({
           alignItems: "center",
         }}
       >
-        <Tabs sx={{ boxShadow: "none" }}
+        <Tabs
+          sx={{ boxShadow: "none" }}
           value={selectedDetailTab}
           onChange={(e, value) => setSelectedDetailTab(value)}
           textColor="primary"

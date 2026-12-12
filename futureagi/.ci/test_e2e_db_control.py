@@ -25,7 +25,8 @@ FAKE_E2E = r"""#!/usr/bin/env bash
 shift
 case $1 in
   ps)
-    if [[ ${2:-} == --services ]]; then printf 'postgres\nclickhouse\nredis\n'; else echo "postgres Up"; fi ;;
+    if [[ " $* " == *" --services "* ]]; then printf 'postgres\nclickhouse\nredis\n'; else echo "postgres Up"; fi ;;
+  stop) ;;
   logs) echo "service log of ${*: -1}"; echo "POSTGRES_PASSWORD=hunter2" ;;
   run)
     echo "Applying contenttypes.0001"
