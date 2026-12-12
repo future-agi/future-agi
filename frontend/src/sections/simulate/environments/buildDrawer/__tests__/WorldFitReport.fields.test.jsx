@@ -11,6 +11,11 @@ const fit = {
       kind: "mapped",
       missing_fields: ["approval_id"],
     },
+    {
+      world: "lookup_ticket",
+      agent: null,
+      kind: "unmapped",
+    },
   ],
   requires_mapping_review: true,
   total: 2,

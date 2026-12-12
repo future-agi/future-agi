@@ -64,6 +64,7 @@ describe("Future AGI Deploy ANY AI Agent distinctive UI surfaces", () => {
         onSelectFramework={onSelect}
         tracingEnabled={false}
         onToggleTracing={onToggleTracing}
+        cliReleased
       />,
     );
     expect(screen.getByTestId("framework-tile-omega")).toBeTruthy();

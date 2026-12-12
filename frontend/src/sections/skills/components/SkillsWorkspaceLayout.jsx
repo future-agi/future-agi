@@ -142,7 +142,7 @@ function SkillsNavigation() {
         </>}
       </Stack>
     </Box>
-    <Suspense fallback={<Box sx={skillsRouteSx}><ContentSkeleton variant="page" sx={{ overflow: 'hidden' }} /></Box>}>
+    <Suspense key={pathname} fallback={<Box sx={skillsRouteSx}><ContentSkeleton variant="page" sx={{ overflow: 'hidden' }} /></Box>}>
       <Outlet />
     </Suspense>
   </Stack></>;

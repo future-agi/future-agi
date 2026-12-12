@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from typing import Any
 
 import structlog
@@ -391,6 +392,12 @@ def lookup_model_hub_provider_key(
 ) -> str | None:
     """Look up an active ``model_hub.ApiKey`` plain key for ``provider``."""
     if not organization_id or not isinstance(provider, str) or not provider.strip():
+        return None
+    try:
+        uuid.UUID(str(organization_id))
+        if workspace_id is not None and workspace_id != "":
+            uuid.UUID(str(workspace_id))
+    except (ValueError, TypeError, AttributeError):
         return None
     if workspace_id and not _workspace_allowed_for_org(organization_id, workspace_id):
         return None
