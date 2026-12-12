@@ -7,7 +7,7 @@ import json
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from cryptography.fernet import Fernet
 from django.conf import settings
@@ -31,9 +31,25 @@ ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES = frozenset(
 # without brackets.
 LOOPBACK_REDIRECT_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
+# OAuth authorization response parameters (RFC 6749 sections 4.1.2 / 4.1.2.1).
+# Registered redirect URIs must not carry these query names or consent
+# redirects would append duplicate parameters that shadow the OAuth response.
+RESERVED_REDIRECT_QUERY_PARAMS = frozenset(
+    {"code", "state", "error", "error_description", "error_uri"}
+)
+
 
 def _has_control_or_space(value: str) -> bool:
     return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _has_reserved_query_param(query: str) -> bool:
+    if not query:
+        return False
+    return any(
+        name.lower() in RESERVED_REDIRECT_QUERY_PARAMS
+        for name, _ in parse_qsl(query, keep_blank_values=True)
+    )
 
 
 def _port_is_valid(parts) -> bool:
@@ -50,7 +66,8 @@ def is_allowed_redirect_uri(uri) -> bool:
     Allowed: https with a host; http with a loopback host; a private-use
     scheme from ALLOWED_PRIVATE_USE_REDIRECT_SCHEMES. Refused: every other
     scheme, a missing scheme or host, user information, a fragment (RFC 6749
-    section 3.1.2), backslashes, and whitespace or control characters.
+    section 3.1.2), reserved OAuth response query parameters, backslashes,
+    and whitespace or control characters.
     """
     if not isinstance(uri, str) or not uri:
         return False
@@ -61,7 +78,12 @@ def is_allowed_redirect_uri(uri) -> bool:
     except ValueError:
         return False
     scheme = parts.scheme.lower()
-    if not scheme or "@" in parts.netloc or not _port_is_valid(parts):
+    if (
+        not scheme
+        or "@" in parts.netloc
+        or not _port_is_valid(parts)
+        or _has_reserved_query_param(parts.query)
+    ):
         return False
     if scheme in ("https", "http"):
         host = parts.hostname

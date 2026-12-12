@@ -774,7 +774,7 @@ async def test_refresh_after_original_registration_expires(
 
         day = 31
         assert await provider.get_client(CLIENT.client_id) is None
-        await rotate(refresh)
+        refreshed = await rotate(refresh)
         owner = {
             "owner_user_id": str(user.id),
             "owner_organization_id": str(workspace.organization_id),
@@ -782,6 +782,35 @@ async def test_refresh_after_original_registration_expires(
         assert cache.get(f"{CLIENT_OWNER_PREFIX}{client_id}") == owner
         meta = cache.get(f"{CLIENT_META_PREFIX}{client_id}")
         assert meta == {**registration, **owner}
+
+        # Still alive right at the end of the 30-day refresh lifetime (day 61).
+        day = 61 - 1 / 86400
+        assert await provider.get_client(client_id) is not None
+        assert cache.get(f"{CLIENT_OWNER_PREFIX}{client_id}") == owner
+        assert cache.get(f"{CLIENT_META_PREFIX}{client_id}") == {
+            **registration,
+            **owner,
+        }
+        assert await provider.load_refresh_token(client, refreshed) is not None
+
+        # Past the idle deadline, registration, attribution, and grant expire.
+        day = 61 + 1 / 86400
+        assert await provider.get_client(client_id) is None
+        assert cache.get(f"{CLIENT_OWNER_PREFIX}{client_id}") is None
+        assert cache.get(f"{CLIENT_META_PREFIX}{client_id}") is None
+        assert await provider.load_refresh_token(client, refreshed) is None
+        expired_resp = await http.post(
+            "/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "client_secret": credentials["client_secret"],
+                "refresh_token": refreshed,
+            },
+        )
+        assert expired_resp.status_code in {400, 401}
+        assert expired_resp.json()["error"] in {"invalid_client", "invalid_grant"}
+        assert "access_token" not in expired_resp.json()
 
 
 class TestRefreshDuringAnOutage:
