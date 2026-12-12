@@ -1433,10 +1433,12 @@ class TestAccountTakeoverVulnerabilityFixed:
                 REMOTE_ADDR="192.0.2.5",
                 HTTP_X_FORWARDED_FOR="198.51.100.4",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_200_OK
         assert [
             r["ip"] for r in records if r["event"] == "signup_blocked_update_attempt"
         ] == ["192.0.2.5"]
+        user.refresh_from_db()
+        assert user.name != "Test User"
 
     def test_old_email_param_is_stripped(self, api_client, user):
         """The old_email parameter must be stripped and never reach first_signup."""
