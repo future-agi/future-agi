@@ -5367,16 +5367,30 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # back to NULL if the source has no resolvable scope
                     # (rare, e.g. orphaned span).
                     from model_hub.utils.annotation_queue_helpers import (
+                        DefaultQueueArchived,
                         resolve_default_queue_item_for_source,
                         tracer_project_id_for_source,
                     )
 
-                    default_item = resolve_default_queue_item_for_source(
-                        "observation_span",
-                        observation_span,
-                        _get_request_organization(request),
-                        request.user,
-                    )
+                    try:
+                        default_item = resolve_default_queue_item_for_source(
+                            "observation_span",
+                            observation_span,
+                            _get_request_organization(request),
+                            request.user,
+                        )
+                    except DefaultQueueArchived as exc:
+                        # An archived default queue is restored only by a
+                        # queue manager, so the label is reported as failed.
+                        failed_labels.append(label_id)
+                        logger.warning(
+                            "score_skip_default_queue_archived",
+                            source_type="observation_span",
+                            source_id=str(observation_span.pk),
+                            label_id=str(annotation_label.pk),
+                            reason=str(exc),
+                        )
+                        continue
                     if default_item is None:
                         # Per-queue Score uniqueness requires a queue_item.
                         # Skip rather than insert with queue_item=NULL —

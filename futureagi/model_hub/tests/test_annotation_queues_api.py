@@ -988,7 +988,7 @@ class TestCreateQueue:
         assert resp.data["result"]["action"] == "created"
         assert_default_queue_full_access(queue_id, user)
 
-    def test_get_or_create_default_repairs_existing_queue_membership(
+    def test_get_or_create_default_adds_annotator_to_existing_queue(
         self, auth_client, organization, workspace, user
     ):
         project = Project.objects.create(
@@ -1018,7 +1018,11 @@ class TestCreateQueue:
         assert resp.status_code == status.HTTP_200_OK, resp.data
         assert resp.data["result"]["queue"]["id"] == str(queue.id)
         assert resp.data["result"]["action"] == "fetched"
-        assert_default_queue_full_access(queue.id, user)
+        membership = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=user, deleted=False
+        )
+        assert membership.role == AnnotatorRole.ANNOTATOR.value
+        assert AnnotatorRole.MANAGER.value not in membership.normalized_roles
 
 
 # ---------------------------------------------------------------------------

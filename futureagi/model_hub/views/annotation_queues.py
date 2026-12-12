@@ -131,9 +131,11 @@ from model_hub.services.bulk_selection import (
     resolve_filtered_trace_ids,
 )
 from model_hub.utils.annotation_queue_helpers import (
+    DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     CollectorSourceCache,
     SourceRecordingGate,
     SourceRecordingsUnavailable,
+    _ensure_default_queue_annotator,
     assign_items_to_all_annotators,
     auto_assign_items,
     calculate_agreement,
@@ -3430,6 +3432,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         below.
         """
         instance = self.get_object()
+        if not _can_configure_queue(instance, request):
+            return self._gm.forbidden_response(
+                "Only queue managers can archive a queue."
+            )
         self.perform_destroy(instance)
         return self._gm.success_response(
             {"deleted": True, "archived": True, "queue_id": str(instance.pk)}
@@ -3447,6 +3453,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             ).get(pk=pk)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found or not archived.")
+
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response(
+                "Only queue managers can restore a queue."
+            )
 
         # Resets rule cadence so users don't get a flood of fires on the
         # first scheduler tick after restoring a long-archived queue.
@@ -3469,6 +3480,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         a typo'd request.
         """
         queue = self.get_object()
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response(
+                "Only queue managers can permanently delete a queue."
+            )
         data = request.validated_data
         if data.get("force") is not True:
             return self._gm.bad_request(
@@ -3611,7 +3626,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     @action(detail=True, methods=["post"], url_path="update-status")
     def update_status(self, request, pk=None):
         queue = self.get_object()
-        if not _is_queue_manager(queue, request.user):
+        if not _can_configure_queue(queue, request):
             return self._gm.forbidden_response(
                 "Only queue managers can change queue status."
             )
@@ -4334,6 +4349,13 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 .first()
             )
             if archived:
+                # Restoring re-arms the queue's automation rules, so it needs
+                # the same check as the restore endpoint.
+                if not _can_configure_queue(archived, request):
+                    return self._gm.custom_error_response(
+                        status_code=status.HTTP_409_CONFLICT,
+                        result=DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+                    )
                 _check_annotation_queue_create_limit(
                     org, getattr(request, "workspace", None)
                 )
@@ -4356,7 +4378,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
                 action = "created"
 
-        _ensure_default_queue_member_can_manage(queue, request.user)
+        if action == "created":
+            _ensure_default_queue_member_can_manage(queue, request.user)
+        else:
+            _ensure_default_queue_annotator(queue, request.user)
 
         queue_labels = (
             queue.queue_labels.filter(deleted=False, label__deleted=False)
@@ -6914,9 +6939,6 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         user_ids = data.get("user_ids", [])
         action = data.get("action", "add")
 
-        if getattr(queue, "is_default", False):
-            _ensure_default_queue_member_can_manage(queue, request.user)
-
         # _has_queue_role (not _has_explicit_queue_role): org/workspace admins
         # are manager-equivalent, so they can assign without an explicit role.
         if not _has_queue_role(
@@ -6955,7 +6977,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 AnnotatorRole.MANAGER.value,
             )
         ):
-            _ensure_default_queue_member_can_manage(queue, request.user)
+            _ensure_default_queue_annotator(queue, request.user)
 
         items = QueueItem.objects.filter(
             id__in=item_ids,

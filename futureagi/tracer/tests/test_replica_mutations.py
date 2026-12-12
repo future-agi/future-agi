@@ -295,6 +295,40 @@ def test_c68_c69_annotate_just_created_root(
     )
 
 
+def test_annotate_with_archived_default_queue_reports_failed_label(
+    auth_client,
+    project,
+    annotation_label,
+    user,
+):
+    from model_hub.models.annotation_queues import AnnotationQueue
+
+    trace_id = _bulk_trace(auth_client, project)
+    span_id = _create_span(auth_client, project, trace_id)
+    url = SPAN_URL + "add_annotations/"
+    payload = {
+        "observation_span_id": span_id,
+        "annotation_values": {str(annotation_label.id): "accepted"},
+    }
+    response = auth_client.post(url, payload, format="json")
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["failed_labels"] == []
+
+    AnnotationQueue.objects.filter(project=project, is_default=True).update(
+        deleted=True, deleted_at=timezone.now()
+    )
+    payload["annotation_values"] = {str(annotation_label.id): "changed"}
+    response = auth_client.post(url, payload, format="json")
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["failed_labels"] == [str(annotation_label.id)]
+    assert response.data["result"]["success_labels"] == []
+    queue = AnnotationQueue.all_objects.get(project=project, is_default=True)
+    assert queue.deleted is True
+    assert Score.no_workspace_objects.using("default").get(
+        observation_span_id=span_id, label=annotation_label, annotator=user
+    ).value == {"text": "accepted"}
+
+
 def test_bulk_annotation_annotates_span_created_after_freeze(
     lagging_replica,  # noqa: F811
     auth_client,
