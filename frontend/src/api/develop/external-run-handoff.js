@@ -1,11 +1,40 @@
-import {
-  experimentRunRead,
-  externalExperimentRunsCreate,
-  getExperimentRunReadUrl,
-  getExternalExperimentRunsCreateUrl,
-  getExternalExperimentRunResultsIngestUrl,
-  modelHubDatasetsVersionsRead,
-} from "src/generated/api-contracts/api";
+import * as generatedApi from "src/generated/api-contracts/api";
+const experimentRunRead = (...args) => {
+  if (typeof generatedApi.experimentRunRead !== "function") {
+    throw new Error("Endpoint experimentRunRead is not available in this backend contract.");
+  }
+  return generatedApi.experimentRunRead(...args);
+};
+const externalExperimentRunsCreate = (...args) => {
+  if (typeof generatedApi.externalExperimentRunsCreate !== "function") {
+    throw new Error("Endpoint externalExperimentRunsCreate is not available in this backend contract.");
+  }
+  return generatedApi.externalExperimentRunsCreate(...args);
+};
+const getExperimentRunReadUrl = (...args) => {
+  if (typeof generatedApi.getExperimentRunReadUrl !== "function") {
+    throw new Error("Endpoint getExperimentRunReadUrl is not available in this backend contract.");
+  }
+  return generatedApi.getExperimentRunReadUrl(...args);
+};
+const getExternalExperimentRunsCreateUrl = (...args) => {
+  if (typeof generatedApi.getExternalExperimentRunsCreateUrl !== "function") {
+    throw new Error("Endpoint getExternalExperimentRunsCreateUrl is not available in this backend contract.");
+  }
+  return generatedApi.getExternalExperimentRunsCreateUrl(...args);
+};
+const getExternalExperimentRunResultsIngestUrl = (...args) => {
+  if (typeof generatedApi.getExternalExperimentRunResultsIngestUrl !== "function") {
+    throw new Error("Endpoint getExternalExperimentRunResultsIngestUrl is not available in this backend contract.");
+  }
+  return generatedApi.getExternalExperimentRunResultsIngestUrl(...args);
+};
+const modelHubDatasetsVersionsRead = (...args) => {
+  if (typeof generatedApi.modelHubDatasetsVersionsRead !== "function") {
+    throw new Error("Endpoint modelHubDatasetsVersionsRead is not available in this backend contract.");
+  }
+  return generatedApi.modelHubDatasetsVersionsRead(...args);
+};
 
 const resultOf = (response) => {
   if (response?.data?.status !== true || !response.data.result)
