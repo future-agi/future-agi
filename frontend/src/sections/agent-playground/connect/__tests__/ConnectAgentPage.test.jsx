@@ -39,6 +39,7 @@ vi.mock("src/api/integrations", () => ({
   integrationKeys: { all: ["integrations"] },
   useStartGitHubInstall: () => ({ mutate: mockStartInstall }),
   useGitHubConnection: (...args) => mockGitHubConnection(...args),
+  useGitHubInstallRequest: () => ({ data: null }),
   useSourceRepositories: (...args) => mockRepositories(...args),
   useSourceBranches: (...args) => mockBranches(...args),
 }));
