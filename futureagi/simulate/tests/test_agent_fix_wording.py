@@ -214,7 +214,12 @@ class TestOneWording:
         assert wording["must_pass"] == (
             "None of the 6 must-pass scenarios broke (3 moved within normal noise)."
         )
-        assert f"{wording['headline']}\n\n### Verdict" in body
+        assert (
+            "Target pass rate 25% → 75%."
+            " No must-pass scenario broke (3 moved within normal noise).\n\n### Verdict"
+            in body
+        )
+        assert "Held-back pass rate" not in body
         assert f"| Must-pass scenarios | Passed | {wording['must_pass']} |" in body
 
     def test_a_caveat_names_the_scenario_and_says_what_its_check_checks(
@@ -261,11 +266,12 @@ class TestOneWording:
         assert body.count("did not finish") == 1
 
     def test_every_sentence_the_page_reads_is_in_the_pull_request(
-        self, browser_client, source_run, storage, named
+        self, auth_client, browser_client, source_run, storage, named
     ):
         fix_run, candidate = _winner(source_run, storage, noise=_NOISE)
 
-        wording = _read(browser_client, fix_run, _INCOMPLETE)["wording"]
+        wording = _read(auth_client, fix_run, _INCOMPLETE)["wording"]
+        page = _read(browser_client, fix_run, _INCOMPLETE)["wording"]
         body = _body(candidate, _INCOMPLETE)
 
         said = [
@@ -277,6 +283,7 @@ class TestOneWording:
         assert all(said)
         for sentence in said:
             assert sentence in body
+        assert page["headline"] not in body
 
     def test_a_read_that_is_not_a_session_is_worded_without_the_held_back_cases(
         self, auth_client, browser_client, source_run, storage, named
@@ -289,12 +296,14 @@ class TestOneWording:
 
         # The held-back pass rate is a result on held-back cases: only the page says it.
         assert page["headline"].startswith("Held-back pass rate 17% → 50%.")
-        assert page["headline"] in body
+        assert page["headline"] not in body
         assert hidden["headline"] == (
             "Target pass rate 25% → 75%."
             " No must-pass scenario broke (3 moved within normal noise)."
         )
+        assert hidden["headline"] in body
         assert "17%" not in str(hidden) and "50%" not in str(hidden)
+        assert "17%" not in body and "50%" not in body
         # No must-pass check here is on a held-back case, so the rest reads the same.
         assert {k: v for k, v in hidden.items() if k != "headline"} == {
             k: v for k, v in page.items() if k != "headline"
@@ -409,7 +418,8 @@ class TestCountedOutsideTheLock:
 
         assert title.endswith(": change the agent")
         assert "### What changed" not in body
-        assert "Held-back pass rate 17% → 50%." in body
+        assert "Target pass rate 25% → 75%." in body
+        assert "Held-back pass rate" not in body
 
 
 class TestNoIdsInThePullRequest:

@@ -3288,9 +3288,11 @@ class TestUserApi:
             assert label not in sent["json"]["title"].lower()
             assert label not in sent["json"]["body"].lower()
         assert (
-            "Held-back pass rate 0% → 61%. No must-pass scenario broke.\n"
+            "Target pass rate 0% → 63%. No must-pass scenario broke.\n"
             in sent["json"]["body"]
         )
+        assert "Held-back pass rate" not in sent["json"]["body"]
+        assert "61%" not in sent["json"]["body"]
         # Not the last revision's summary: with no diagnosis, the files the whole diff changes.
         assert sent["json"]["title"] == "Epoch: change agent.py"
 
