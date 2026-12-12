@@ -228,12 +228,6 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid }) => {
             disabled={!isValid}
             sx={{
               minWidth: "90px",
-              "&:disabled": {
-                color: "common.white",
-                backgroundColor: "action.hover",
-              },
-              // borderRadius: "8px",
-              // padding: "6px 24px"
             }}
           >
             <Typography variant="s2" fontWeight={"fontWeightSemiBold"}>

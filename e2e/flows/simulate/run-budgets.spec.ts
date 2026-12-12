@@ -17,8 +17,8 @@ import { seedHarnessEnvironment, seedRunBudgetsData } from '../../lib/simulate-s
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one.
 // 1. drop `PUT /simulate/api/run-policy/` persistence in SimulationRunLimitCard.tsx:
 //    `simulate_run_policy.max_run_credits` stays null instead of 130.
-// 2. drop `unavailableCostReasonText` in RunCostSection.tsx: the new environment's Run dialog
-//    no longer shows "Can't estimate · no earlier metered run of this environment".
+// 2. re-add run-cost-estimate or run-cost-unavailable-reason in RunCostSection.tsx:
+//    the Run dialog renders an estimate or unavailable-reason element instead of omitting it.
 // 3. drop `max_credits` from `runHarnessEnvironment` in harnessEnvironments.js:
 //    the POST /run/ body omits `max_credits` and `simulate_hosted_harness_job.max_credits` is null.
 // 4. drop the Q5 late-usage row or by_action breakdown in RunCostDrawer.tsx:
@@ -46,18 +46,18 @@ interface RunCreated {
 }
 
 test(
-  'SIM-E2E-070: an admin sets a workspace per-run credit limit, runs with an estimate and cap, and inspects a stopped run\'s cost breakdown',
+  'SIM-E2E-070: an admin sets a workspace per-run credit limit, runs with a cap, and inspects a stopped run\'s cost breakdown',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-070',
       area: 'simulate',
       userGoal:
-        'A workspace admin caps simulation runs at 130 credits in Usage & Billing, sees "Can\'t estimate" on a new environment and a history-based range with cap enforcement on a run-history environment, starts a capped run at 100 credits, and inspects a stopped run\'s header cost, Cost drawer (including late usage), Stopped at limit banner, and Not started calls',
+        'A workspace admin caps simulation runs at 130 credits in Usage & Billing, sees the Stop at default and cap enforcement in the Run dialog without a cost estimate, starts a capped run at 100 credits, and inspects a stopped run\'s header cost, Cost drawer (including late usage), Stopped at limit banner, and Not started calls',
       steps: [
         'seed a new environment with 2 scenarios (no prior runs) and a second environment with 6 scenarios, 2 finalized basis runs (90 and 150 credits), and 1 stopped-at-limit run (124 credits final with +4 late-usage adjustment and 2 usage_exhausted calls)',
         'open Settings -> Usage & Billing, set Max credits per run to 130, and save',
-        'open the new environment, open Run simulation -> Run here, and read the Cost section',
+        'open the new environment, open Run simulation -> Run here, and verify Stop at prefills 130 (max 130) with no cost estimate shown',
         'open the history environment, open Run simulation -> Run here, test entering 200 credits (above the 130 workspace cap), then lower to 100 credits and start the run',
         'open the seeded stopped-at-limit run, read the header cost, open the Cost drawer, inspect By action, Adjustments (late usage), Not in the total, and Not counted toward the limit, close the drawer, inspect the Stopped at limit banner and its raise-limit validation, and inspect the results table for Not started calls',
       ],
@@ -67,8 +67,8 @@ test(
       ],
       browserChecks: [
         'Usage & Billing renders the Simulation limits card and saves Max credits per run = 130',
-        'the new environment\'s Run dialog reads "Can\'t estimate · no earlier metered run of this environment" and prefills Stop at with 130 (max 130)',
-        'the history environment\'s Run dialog reads "≈ 90–150 credits", "Covers ~5 of 6 calls" at 130, refuses 200 with "Cannot exceed the workspace maximum of 130 credits per run." while disabling Run, and reads "Covers ~4 of 6 calls" at 100',
+        'the new environment\'s Run dialog omits any cost estimate/unavailable reason and prefills Stop at with 130 (max 130)',
+        'the history environment\'s Run dialog omits any cost estimate, reads "Covers ~5 of 6 calls" at 130, refuses 200 with "Cannot exceed the workspace maximum of 130 credits per run." while disabling Run, and reads "Covers ~4 of 6 calls" at 100',
         'the stopped run header reads "124 credits · final", the Cost drawer shows Simulation (96), Evaluating (28), Finalized (120), Adjusted · late usage (+4), Not started (2 calls · limit reached · not charged), and Not counted toward the limit',
         'the Stopped at limit banner reads "Stopped at limit · 2 calls not started, not charged" with "Raise limit and continue", and the results table renders "Not started" with zero raw "usage_exhausted" codes',
       ],
@@ -126,33 +126,29 @@ test(
 
     const dialog = page.getByRole('complementary', { name: DIALOG_TITLE });
 
-    await test.step('verify Can\'t estimate and workspace default cap on a new environment', async () => {
+    await test.step('verify no cost estimate and workspace default cap on a new environment', async () => {
       await page.goto(`/dashboard/simulate/environments/${envNoHistory.environmentId}`);
       await page.getByRole('button', { name: RUN_BUTTON }).click({ timeout: UI_READY });
       await page.getByRole('menuitem', { name: RUN_HERE }).click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
 
-      await expect(dialog.getByTestId('run-cost-unavailable-reason')).toContainText(
-        "Can't estimate · no earlier metered run of this environment",
-        { timeout: UI_READY },
-      );
       const stopAt = dialog.getByRole('textbox', { name: 'Stop at credits' });
       await expect(stopAt).toHaveValue('130', { timeout: UI_READY });
       await expect(dialog.getByTestId('run-cost-max-allowed')).toHaveText('max 130');
+      await expect(dialog.getByTestId('run-cost-unavailable-reason')).toHaveCount(0);
+      await expect(dialog.getByTestId('run-cost-estimate')).toHaveCount(0);
     });
 
-    const created = await test.step('verify estimate range, cap refusal, and starting a run at 100 credits', async () => {
+    const created = await test.step('verify cap refusal and starting a run at 100 credits', async () => {
       await page.goto(`/dashboard/simulate/environments/${envWithHistory.environmentId}`);
       await page.getByRole('button', { name: RUN_BUTTON }).click({ timeout: UI_READY });
       await page.getByRole('menuitem', { name: RUN_HERE }).click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
 
-      await expect(dialog.getByTestId('run-cost-estimate')).toContainText('≈ 90–150 credits', {
-        timeout: UI_READY,
-      });
       const stopAt = dialog.getByRole('textbox', { name: 'Stop at credits' });
       await expect(stopAt).toHaveValue('130', { timeout: UI_READY });
       await expect(dialog.getByTestId('run-cost-covers')).toHaveText('Covers ~5 of 6 calls');
+      await expect(dialog.getByTestId('run-cost-estimate')).toHaveCount(0);
 
       const runButton = dialog.getByRole('button', { name: RUN_ACTION });
 

@@ -26,8 +26,12 @@ class UsageLimitExceeded(EvaluationDenied):
 
     def __init__(self, check_result: CheckResult):
         self.check_result = check_result
-        self.code = check_result.error_code
-        super().__init__(check_result.reason or "Usage limit exceeded")
+        # Without an error code (None or "") the denial keeps EvaluationDenied's
+        # default code, so .code and as_dict()["code"] are never None or empty.
+        super().__init__(
+            check_result.reason or "Usage limit exceeded",
+            code=getattr(check_result, "error_code", None) or None,
+        )
 
     def as_dict(self):
         return {

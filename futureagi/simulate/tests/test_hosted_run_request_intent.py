@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from simulate.models import RunTest
 from simulate.services import hosted_harness as harness
 
 
@@ -14,7 +15,8 @@ def test_selected_run_uses_original_request_not_current_defaults(monkeypatch, ch
         organization_id=uuid4(),
         workspace_id=uuid4(),
         state=harness.HostedHarnessJob.State.COMPLETED,
-        run_test_id=uuid4(),
+        # Cached, so the run test's deleted flag is read without a query.
+        run_test=RunTest(id=uuid4(), deleted=False),
         payload={"metadata": {"authoring_object_key": "archive"}},
     )
     intent = {

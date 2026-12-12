@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from scripts import rehearse_update_compatibility as rehearsal
 from scripts import update_rehearsal_shipping as shipping
@@ -65,11 +66,14 @@ class ReferenceTransport:
             statuses["failed"] -= 1
         result = {"cohorts": {name: count for name, count in statuses.items() if count}}
         if start % reference.BLOCK_ROWS == 0:
+            end = min(start + reference.BLOCK_ROWS, arguments["rows"])
+            run_index = rows_program()["run_index"]
+            counts = collections.Counter(run_index(i) for i in range(start, end))
             result["block"] = {
-                "executions": min(reference.BLOCK_ROWS, arguments["rows"] - start),
-                "runs": reference.RUNS_PER_BLOCK,
-                "busiest": 3163,
-                "quietest": 50,
+                "executions": end - start,
+                "runs": len(counts),
+                "busiest": max(counts.values()),
+                "quietest": min(counts.values()),
             }
         return result
 
@@ -168,12 +172,35 @@ class TestExecutionReferenceTests(unittest.TestCase):
         self.assertEqual(
             [block["executions"] for block in operation["run_blocks"]], [100000, 2]
         )
+        self.assertEqual(
+            operation["run_blocks"][-1],
+            {"executions": 2, "runs": 2, "busiest": 1, "quietest": 1},
+        )
         driver.calls.clear()
         self.seed(driver, 100002)
         self.assertEqual(
             [program for program, _ in driver.calls], [reference.VERIFY] * 41
         )
         self.assertEqual(len(driver.corpus["reference_seed_operations"]), 1)
+
+    def test_run_summary_must_match_the_requested_block_length(self):
+        driver = ReferenceTransport()
+        observe = driver.app_python
+
+        def measure(program, arguments):
+            result = observe(program, arguments)
+            if "block" in result and arguments["start"] == reference.BLOCK_ROWS:
+                result["block"].update(runs=2, quietest=1, busiest=2)
+            return result
+
+        with (
+            mock.patch.object(driver, "app_python", side_effect=measure),
+            self.assertRaisesRegex(
+                rehearsal.ManualRelease, "high_volume_reference_unavailable"
+            ),
+        ):
+            self.seed(driver, 100003)
+        self.assertFalse(driver.corpus)
 
     def test_interrupted_seed_replays_committed_chunks_and_refuses_bad_verification(
         self,

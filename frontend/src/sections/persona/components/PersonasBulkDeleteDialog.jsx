@@ -1,6 +1,7 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import {
+  Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogContentText,
@@ -11,12 +12,13 @@ import PropTypes from "prop-types";
 const PersonasBulkDeleteDialog = ({
   open,
   count,
+  personas = [],
   skippedCount,
   onConfirm,
   onCancel,
   isLoading,
 }) => (
-  <Dialog
+  <ClosableDialog
     open={open}
     onClose={onCancel}
     maxWidth={false}
@@ -37,6 +39,15 @@ const PersonasBulkDeleteDialog = ({
           </>
         )}
       </DialogContentText>
+      <Box
+        component="ul"
+        aria-label="Personas to delete"
+        sx={{ pl: 3, mb: 0, overflowWrap: "anywhere" }}
+      >
+        {personas.map((persona) => (
+          <li key={persona.id}>{persona.name}</li>
+        ))}
+      </Box>
     </DialogContent>
     <DialogActions>
       <Button onClick={onCancel} disabled={isLoading}>
@@ -51,12 +62,18 @@ const PersonasBulkDeleteDialog = ({
         {isLoading ? "Deleting..." : "Delete"}
       </Button>
     </DialogActions>
-  </Dialog>
+  </ClosableDialog>
 );
 
 PersonasBulkDeleteDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   count: PropTypes.number.isRequired,
+  personas: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
+      name: PropTypes.string,
+    }),
+  ),
   skippedCount: PropTypes.number,
   onConfirm: PropTypes.func.isRequired,
   onCancel: PropTypes.func.isRequired,

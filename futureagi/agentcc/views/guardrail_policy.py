@@ -23,6 +23,8 @@ from agentcc.services.guardrail_sync import (
 )
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import Lookups
+from agentcc.views.org_config import _has_enabled_protect_guardrail
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -109,12 +111,18 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            if _has_enabled_protect_guardrail(
+                {"checks": serializer.validated_data.get("checks", [])}
+            ):
+                check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
             policy, synced = self._save_and_push(
                 org,
                 lambda: serializer.save(organization=org, runs_on_gateway=True),
                 new_scope=serializer.validated_data.get("scope", "global"),
             )
             return self._response(policy, synced)
+        except FeatureUnavailable:
+            raise
         except (OrgConfigRejected, ValidationError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -133,6 +141,10 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            if org is not None and _has_enabled_protect_guardrail(
+                {"checks": serializer.validated_data.get("checks", [])}
+            ):
+                check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
             policy, synced = self._save_and_push(
                 org,
                 lambda: serializer.save(runs_on_gateway=True),
@@ -140,6 +152,8 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
                 new_scope=serializer.validated_data.get("scope", instance.scope),
             )
             return self._response(policy, synced)
+        except FeatureUnavailable:
+            raise
         except (OrgConfigRejected, ValidationError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
