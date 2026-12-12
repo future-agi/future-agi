@@ -205,6 +205,7 @@ export const paths = {
         versions: `${ROOTS.DASHBOARD}/gateway/policies/versions`,
         rollout: `${ROOTS.DASHBOARD}/gateway/policies/rollout`,
       },
+      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,
