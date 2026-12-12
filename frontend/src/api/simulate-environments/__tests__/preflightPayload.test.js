@@ -662,3 +662,202 @@ describe("draftToPreflightPayload — cua_endpoint", () => {
     }
   });
 });
+
+describe("draftToPreflightPayload — hosted platform execution modes", () => {
+  it.each([
+    ["vapi", "voice", "assistant_id"],
+    ["retell", "voice", "agent_id"],
+    ["retell_chat", "chat", "agent_id"],
+  ])(
+    "maps %s provider_import with GitHub source and optional webhook routing, and validates against OpenAPI",
+    (provider, agentType, idKey) => {
+      const { payload } = draftToPreflightPayload({
+        kind: "platform",
+        agentType,
+        provider,
+        executionMode: "provider_import",
+        agentId: "target_123",
+        repoUrl: "https://github.com/acme/tool-server/tree/release",
+        repoSubfolder: "services/tools",
+        repoVisibility: "private",
+        repoInstallationId: "9988",
+        toolPath: "/provider/tools",
+        eventPath: "/provider/events",
+        publicCapability: "tools_api",
+        ...(agentType === "voice"
+          ? {
+              callDirection: "inbound",
+              contact: { mode: "web", inboundCalls: true, agentSpeaksFirst: true },
+            }
+          : {}),
+      });
+
+      expect(payload.source).toStrictEqual({
+        kind: "github",
+        repository: "acme/tool-server",
+        ref: "release",
+        subfolder: "services/tools",
+        visibility: "private",
+        installation_id: "9988",
+      });
+      expect(payload.agent).toStrictEqual({
+        connector: provider,
+        mode: "provider_import",
+        config: {
+          [idKey]: "target_123",
+          tool_path: "/provider/tools",
+          event_path: "/provider/events",
+          public_capability: "tools_api",
+          ...(agentType === "voice" ? { inbound: true, target_speaks_first: true } : {}),
+        },
+        secret_refs: {},
+        ...(agentType === "voice" ? { call_direction: "inbound" } : {}),
+      });
+
+      for (const template of [
+        "/simulate/api/harness-jobs/",
+        "/simulate/api/harness-jobs/preflight/",
+      ]) {
+        const result = validateContractedRequestConfig({
+          url: apiPath(template),
+          method: "post",
+          data: payload,
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.ok).toBe(true);
+      }
+    },
+  );
+
+  it.each(["vapi", "retell"])(
+    "maps %s environment_backed with GitHub source, omits assistant/agent ID, and validates against OpenAPI",
+    (provider) => {
+      const { payload } = draftToPreflightPayload({
+        kind: "platform",
+        agentType: "voice",
+        provider,
+        executionMode: "environment_backed",
+        repoUrl: "https://github.com/acme/voice-agent",
+        repoRef: "main",
+        lifecycleManifest: "config/alk.yaml",
+        callDirection: "inbound",
+        contact: { mode: "web", inboundCalls: true, agentSpeaksFirst: false },
+      });
+
+      expect(payload.metadata.name).toBe("voice-agent");
+      expect(payload.source).toStrictEqual({
+        kind: "github",
+        repository: "acme/voice-agent",
+        ref: "main",
+        visibility: "public",
+      });
+      expect(payload.agent).toStrictEqual({
+        connector: provider,
+        mode: "environment_backed",
+        config: {
+          lifecycle_manifest: "config/alk.yaml",
+          inbound: true,
+          target_speaks_first: false,
+        },
+        secret_refs: {},
+        call_direction: "inbound",
+      });
+      expect(payload.agent.config).not.toHaveProperty("assistant_id");
+      expect(payload.agent.config).not.toHaveProperty("agent_id");
+
+      for (const template of [
+        "/simulate/api/harness-jobs/",
+        "/simulate/api/harness-jobs/preflight/",
+      ]) {
+        const result = validateContractedRequestConfig({
+          url: apiPath(template),
+          method: "post",
+          data: payload,
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.ok).toBe(true);
+      }
+    },
+  );
+
+  it("skips unsupported connector/mode combinations, missing repos, phone mode on repo modes, and invalid paths", () => {
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "retell_chat",
+        executionMode: "environment_backed",
+        repoUrl: "acme/repo",
+      }),
+    ).toEqual({ skipped: "retell_chat does not support environment_backed mode" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "livekit",
+        executionMode: "provider_import",
+        repoUrl: "acme/repo",
+      }),
+    ).toEqual({ skipped: "livekit does not support provider_import mode" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "other",
+        executionMode: "provider_import",
+        repoUrl: "acme/repo",
+      }),
+    ).toEqual({ skipped: "phone does not support provider_import mode" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "vapi",
+        executionMode: "provider_import",
+        agentId: "asst_1",
+      }),
+    ).toEqual({ skipped: "Repository must be owner/repo or a GitHub URL" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "vapi",
+        executionMode: "provider_import",
+        agentId: "asst_1",
+        repoUrl: "acme/repo",
+        contact: { mode: "phone", countryCode: "+1", number: "4155550100" },
+      }),
+    ).toEqual({ skipped: "Phone simulation is supported only in Connect only mode" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "retell",
+        executionMode: "provider_import",
+        agentId: "ag_1",
+        repoUrl: "acme/repo",
+        toolPath: "/provider/../admin",
+      }),
+    ).toEqual({ skipped: "tool_path must be an absolute safe URL path" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "retell",
+        executionMode: "provider_import",
+        agentId: "ag_1",
+        repoUrl: "acme/repo",
+        publicCapability: "Tools-API",
+      }),
+    ).toEqual({ skipped: "public_capability must be a lowercase identifier" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "vapi",
+        executionMode: "environment_backed",
+        repoUrl: "acme/repo",
+        lifecycleManifest: "/etc/alk.yaml",
+      }),
+    ).toEqual({ skipped: "Lifecycle manifest must be repository-relative" });
+  });
+});

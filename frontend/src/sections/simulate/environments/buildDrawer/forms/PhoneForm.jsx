@@ -43,7 +43,6 @@ export default function PhoneForm({ onBusyChange }) {
       number: "",
       agentSpeaksFirst: false,
       instructions: "",
-      repoUrl: "",
       scenarioCount: DEFAULT_SCENARIOS,
     },
     { resetPreflight: () => resetBoth() },
@@ -56,7 +55,6 @@ export default function PhoneForm({ onBusyChange }) {
     number,
     agentSpeaksFirst,
     instructions,
-    repoUrl,
     scenarioCount,
   } = form;
   const outbound = direction === "outbound";
@@ -111,7 +109,6 @@ export default function PhoneForm({ onBusyChange }) {
     scenarioCount: Number(scenarioCount) || undefined,
     agentMode: "prompt",
     prompt: instructions.trim(),
-    ...(repoUrl.trim() ? { repoUrl: repoUrl.trim() } : {}),
     callDirection: "inbound",
     contact: {
       mode: "phone",
@@ -270,15 +267,6 @@ export default function PhoneForm({ onBusyChange }) {
           />
         )}
       </Box>
-      <Field
-        label="GitHub repo (optional)"
-        inputProps={{ id: PREFLIGHT_FIELD.repo }}
-        mono
-        value={repoUrl}
-        onChange={set("repoUrl")}
-        placeholder="https://github.com/your-org/your-agent"
-        helper="Lets us read the agent's tools and prompts to seed matching scenarios."
-      />
       <Typography component="div" sx={{ ...T12, color: "text.secondary" }}>
         <HintLine
           text="Test only. Improvements end in a suggested fix."

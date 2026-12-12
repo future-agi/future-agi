@@ -539,3 +539,182 @@ def test_build_refuses_livekit_routing_values_for_a_phone_target():
     assert "needs only phone_number and target_system_prompt" in str(
         serializer.errors["agent"]["secret_refs"]
     )
+
+
+@pytest.mark.parametrize(
+    ("connector", "target_key", "key_alias"),
+    [
+        ("vapi", "assistant_id", "VAPI_API_KEY"),
+        ("retell", "agent_id", "RETELL_API_KEY"),
+        ("retell_chat", "agent_id", "RETELL_API_KEY"),
+    ],
+)
+@pytest.mark.parametrize("source", [None, {"kind": "provider", "visibility": "public"}])
+@pytest.mark.parametrize(
+    "serializer_class", [HarnessJobCreateSerializer, HarnessPreflightSerializer]
+)
+def test_standalone_provider_import_requires_repository_source(
+    connector, target_key, key_alias, source, serializer_class
+):
+    data = {
+        "schema_version": "futureagi.harness-job.v1",
+        "agent": {
+            "connector": connector,
+            "mode": "provider_import",
+            "config": {target_key: "target-123"},
+            "secret_refs": {
+                key_alias: {
+                    "manager": "platform-vault",
+                    "key": "ref-key",
+                    "purpose": "target_provider",
+                }
+            },
+        },
+        "scenario_count": 1,
+        "artifacts": {"level": "full"},
+    }
+    if source is not None:
+        data["source"] = source
+
+    serializer = serializer_class(data=data)
+    assert not serializer.is_valid()
+    assert "provider_import requires a repository source" in str(
+        serializer.errors["source"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("connector", "target_key", "key_alias"),
+    [
+        ("vapi", "assistant_id", "VAPI_API_KEY"),
+        ("retell", "agent_id", "RETELL_API_KEY"),
+        ("retell_chat", "agent_id", "RETELL_API_KEY"),
+    ],
+)
+def test_standalone_provider_import_with_github_source_is_valid(
+    connector, target_key, key_alias
+):
+    serializer = HarnessJobCreateSerializer(
+        data={
+            "schema_version": "futureagi.harness-job.v1",
+            "source": {
+                "kind": "github",
+                "repository": "acme/webhooks",
+                "ref": "main",
+                "visibility": "public",
+            },
+            "agent": {
+                "connector": connector,
+                "mode": "provider_import",
+                "config": {
+                    target_key: "target-123",
+                    "tool_path": "/provider/tools",
+                    "event_path": "/provider/events",
+                    "public_capability": "tools_api",
+                },
+                "secret_refs": {
+                    key_alias: {
+                        "manager": "platform-vault",
+                        "key": "ref-key",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+            "scenario_count": 1,
+            "artifacts": {"level": "full"},
+        }
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["source"]["kind"] == "github"
+    assert serializer.validated_data["agent"]["mode"] == "provider_import"
+
+
+@pytest.mark.parametrize("context", [{"composition": True}, {"adaptation": True}])
+def test_release_provider_import_allows_omitted_source(context):
+    serializer = HarnessJobCreateSerializer(
+        data={
+            "schema_version": "futureagi.harness-job.v1",
+            "agent": {
+                "connector": "retell_chat",
+                "mode": "provider_import",
+                "config": {"agent_id": "chat-123"},
+                "secret_refs": {
+                    "RETELL_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "ref-key",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+            "scenario_count": 1,
+            "artifacts": {"level": "full"},
+        },
+        context=context,
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["source"] == {
+        "kind": "provider",
+        "visibility": "public",
+    }
+
+
+def test_provider_import_rejects_invalid_public_capability():
+    serializer = HarnessAgentSerializer(
+        data={
+            "connector": "vapi",
+            "mode": "provider_import",
+            "config": {
+                "assistant_id": "assistant-123",
+                "public_capability": "Tools-API!",
+            },
+            "secret_refs": {},
+        }
+    )
+
+    assert not serializer.is_valid()
+    assert "public_capability" in str(serializer.errors["config"])
+
+
+@pytest.mark.parametrize(
+    ("connector", "key_alias"),
+    [("vapi", "VAPI_API_KEY"), ("retell", "RETELL_API_KEY")],
+)
+def test_environment_backed_requires_repository_and_accepts_github_source(
+    connector, key_alias
+):
+    base = {
+        "schema_version": "futureagi.harness-job.v1",
+        "agent": {
+            "connector": connector,
+            "mode": "environment_backed",
+            "config": {"lifecycle_manifest": "alk.yaml"},
+            "secret_refs": {
+                key_alias: {
+                    "manager": "platform-vault",
+                    "key": "ref-key",
+                    "purpose": "target_provider",
+                }
+            },
+        },
+        "scenario_count": 1,
+        "artifacts": {"level": "full"},
+    }
+    without_source = HarnessJobCreateSerializer(data=base)
+    assert not without_source.is_valid()
+    assert "source" in without_source.errors
+
+    with_repo = HarnessJobCreateSerializer(
+        data={
+            **base,
+            "source": {
+                "kind": "github",
+                "repository": "acme/agent-repo",
+                "visibility": "public",
+            },
+        }
+    )
+    assert with_repo.is_valid(), with_repo.errors
+    assert with_repo.validated_data["source"]["kind"] == "github"
+    assert with_repo.validated_data["agent"]["mode"] == "environment_backed"

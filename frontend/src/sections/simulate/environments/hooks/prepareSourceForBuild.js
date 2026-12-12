@@ -100,7 +100,7 @@ export async function prepareSourceForBuild(source) {
   const credentialValues = collectCredentialValues(source);
   const fileRefs = fileSecretRefs(source);
   const withRefs = Object.keys(fileRefs).length
-    ? { ...source, secret_refs: fileRefs }
+    ? { ...source, secret_refs: { ...(source?.secret_refs || {}), ...fileRefs } }
     : source;
   return {
     draft: redactSource(withRefs),

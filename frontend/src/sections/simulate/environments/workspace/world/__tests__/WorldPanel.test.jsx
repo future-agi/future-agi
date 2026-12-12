@@ -161,6 +161,14 @@ describe("WorldPanel", () => {
     expect(screen.queryByText("Simulated")).toBeNull();
   });
 
+  it("renders seeded tables for provider_import, environment_backed, and repo-backed connect_only worlds", () => {
+    for (const agentMode of ["provider_import", "environment_backed", "connect_only"]) {
+      const { unmount } = renderPanel({ ...builtEnv, agentMode });
+      expect(screen.getByText("World · 2 tables · 3 tools")).toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it("maps each table with its rows, columns and the tools that use it", () => {
     renderPanel();
     expect(screen.getByText("World · 2 tables · 3 tools")).toBeInTheDocument();

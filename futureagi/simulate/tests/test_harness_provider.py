@@ -1666,7 +1666,7 @@ def test_connected_provider_agent_is_a_valid_source_without_repository_upload():
     payload.pop("source")
     payload["agent"] = {
         "connector": "retell",
-        "mode": "provider_import",
+        "mode": "connect_only",
         "config": {"agent_id": "agent-123"},
         "secret_refs": {
             "RETELL_API_KEY": {
@@ -1682,6 +1682,24 @@ def test_connected_provider_agent_is_a_valid_source_without_repository_upload():
 
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["source"] == {
+        "kind": "provider",
+        "visibility": "public",
+    }
+
+    # Standalone provider_import without a repository is refused up front;
+    # compositions and adaptations supply the release tool server instead.
+    import_payload = {
+        **payload,
+        "agent": {**payload["agent"], "mode": "provider_import"},
+    }
+    standalone = HarnessJobCreateSerializer(data=import_payload)
+    assert not standalone.is_valid()
+    assert "source" in standalone.errors
+    composition = HarnessJobCreateSerializer(
+        data=import_payload, context={"composition": True}
+    )
+    assert composition.is_valid(), composition.errors
+    assert composition.validated_data["source"] == {
         "kind": "provider",
         "visibility": "public",
     }
