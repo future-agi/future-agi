@@ -903,11 +903,14 @@ def _secret_ref(key="provider/token"):
 def test_serializer_rejects_alias_in_both_env_values_and_secret_refs():
     # An alias present in BOTH the inline plaintext environment_values (Channel 1)
     # and agent.secret_refs is rejected at the top-level create serializer.
-    # VAPI_API_KEY is the alias the vapi connector requires, so the upstream
-    # missing-credentials rule passes and the collision guard is what governs.
+    # VAPI_API_KEY satisfies the vapi connector's missing-credentials check, while
+    # APP_REGION is non-credential so the top-level collision guard governs.
     data = _create_data_with_secret_refs(
-        environment_values={"VAPI_API_KEY": "plaintext-value"},
-        secret_refs={"VAPI_API_KEY": _secret_ref()},
+        environment_values={"APP_REGION": "us-east-1"},
+        secret_refs={
+            "VAPI_API_KEY": _secret_ref(),
+            "APP_REGION": _secret_ref("app/region"),
+        },
     )
     serializer = HarnessJobCreateSerializer(data=data)
     assert not serializer.is_valid()

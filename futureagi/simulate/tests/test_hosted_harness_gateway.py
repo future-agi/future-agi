@@ -648,6 +648,7 @@ def test_an_agent_s_own_base_url_never_opens_a_refused_host(base):
     [
         # The collector's host stays closed.
         {"FI_BASE_URL": "https://gateway.example.com"},
+        {"FI_TRACES_URL": "https://traces.example.com"},
         # A provider's base URL follows its own rule: not without its key, not when
         # another provider is selected.
         {"AGENTCC_BASE_URL": "https://gateway.example.com"},
@@ -702,6 +703,93 @@ def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(value
         ),
         ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "not-a-url"}, set()),
         ({"FI_BASE_URL": "https://gateway.example.com"}, set()),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "https://traces.acme.example",
+            },
+            {"fi.acme.example", "traces.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_TRACES_URL": "https://traces.acme.example",
+            },
+            {"api.futureagi.com", "traces.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "",
+            },
+            {"fi.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "http://traces.acme.example",
+            },
+            {"fi.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "https://1.2.3.4",
+            },
+            {"fi.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "https://[2001:db8::1]",
+            },
+            {"fi.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "http://127.0.0.1:4319",
+            },
+            {"fi.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "https://169.254.169.254",
+            },
+            {"fi.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "not-a-url",
+            },
+            {"fi.acme.example"},
+        ),
+        (
+            {
+                "FI_API_KEY": "customer-key",
+                "FI_BASE_URL": "http://fi.acme.example",
+                "FI_TRACES_URL": "https://traces.acme.example",
+            },
+            {"traces.acme.example"},
+        ),
+        (
+            {
+                "SIMULATOR_FI_API_KEY": "platform-key",
+                "FI_TRACES_URL": "https://traces.acme.example",
+            },
+            set(),
+        ),
+        ({"FI_TRACES_URL": "https://traces.acme.example"}, set()),
     ],
 )
 def test_provider_egress_handles_customer_fi_api_key_and_fails_closed_on_unsafe_base_url(
@@ -1846,9 +1934,18 @@ def test_model_keys_read_with_a_fallback_are_one_choice_not_required():
             "source": {
                 "kind": "archive",
                 "archive_artifact_id": "src-1",
-                "environment_values": {"ANTHROPIC_API_KEY": "sk-ant-test"},
             },
-            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "ANTHROPIC_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "anthropic",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
         },
         source_api_keys=required,
         optional_source_api_keys=optional,
@@ -1873,6 +1970,21 @@ def test_model_keys_read_with_a_fallback_are_one_choice_not_required():
         "DEEPGRAM_API_KEY": (True, "missing"),
         "OPENAI_API_KEY": (False, "optional"),
     }
+
+    inline_only = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "archive",
+                "archive_artifact_id": "src-1",
+                "environment_values": {"ANTHROPIC_API_KEY": "sk-ant-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert inline_only["report"]["credential_choices"][0]["satisfied"] is False
 
 
 def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js():
@@ -9089,6 +9201,57 @@ _REFUSALS = {
         "customer_configuration",
         "warning",
     ),
+    "traceai_declares_traces_url": (
+        {
+            "instrumentation": "traceai",
+            "declared": {"FI_TRACES_URL": "https://traces.theirs.example"},
+        },
+        "customer_configuration",
+        "warning",
+    ),
+    "traceai_declares_fi_api_key": (
+        {
+            "instrumentation": "traceai",
+            "declared": {"FI_API_KEY": "their-api-key"},
+        },
+        "customer_configuration",
+        "warning",
+    ),
+    "traceai_declares_fi_secret_key": (
+        {
+            "instrumentation": "traceai",
+            "declared": {"FI_SECRET_KEY": "their-secret-key"},
+        },
+        "customer_configuration",
+        "warning",
+    ),
+    "traceai_declares_fi_api_and_secret_key": (
+        {
+            "instrumentation": "traceai",
+            "declared": {
+                "FI_API_KEY": "their-api-key",
+                "FI_SECRET_KEY": "their-secret-key",
+            },
+        },
+        "customer_configuration",
+        "warning",
+    ),
+    "traceai_declares_fi_credential_like_name": (
+        {
+            "instrumentation": "traceai",
+            "declared": {"FI_POLICY_API_KEY": "their-policy-key"},
+        },
+        "customer_configuration",
+        "warning",
+    ),
+    "traceai_declares_lowercase_fi_api_key": (
+        {
+            "instrumentation": "traceai",
+            "declared": {"fi_api_key": "their-api-key"},
+        },
+        "customer_configuration",
+        "warning",
+    ),
     "traceai_declares_endpoint": (
         {
             "instrumentation": "traceai",
@@ -9195,12 +9358,8 @@ def test_an_unsafe_collector_address_is_refused_before_a_key_is_resolved(
 @pytest.mark.parametrize(
     "word, declared",
     [
-        ("traceai", {"FI_API_KEY": "their-api-key"}),
-        ("traceai", {"FI_SECRET_KEY": "their-secret-key"}),
-        (
-            "traceai",
-            {"FI_API_KEY": "their-api-key", "FI_SECRET_KEY": "their-secret-key"},
-        ),
+        ("opentelemetry", {"FI_API_KEY": "their-api-key"}),
+        ("opentelemetry", {"FI_SECRET_KEY": "their-secret-key"}),
         (
             "opentelemetry",
             {"FI_API_KEY": "their-api-key", "FI_SECRET_KEY": "their-secret-key"},
@@ -9222,6 +9381,7 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
     ).launch()
     assert world.export_log() == []
     assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert "FI_BASE_URL" not in world.mark
     # Their values reach the process untouched, whether one name, both or neither is
     # declared, and no alias of ours takes their names.
     assert world.secrets == {**declared, **_INGEST_PAIR}
@@ -9231,6 +9391,45 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
         if ref["purpose"] == "observability_export"
     } == set(_INGEST_PAIR)
     assert all(world.refs[alias]["purpose"] == "target_provider" for alias in declared)
+
+
+@pytest.mark.django_db
+def test_harness_observability_url_does_not_reroute_exporting_traceai_agent(
+    organization, workspace, user, settings, monkeypatch
+):
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-harness-observe.example.test"
+    )
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="decoupled",
+        instrumentation="traceai",
+        declared={"OPENAI_API_KEY": "sk-customer-openai"},
+    )
+    world.simulator_values = _platform_simulator_material()
+    world.launch()
+
+    # Simulation trace export still targets _COLLECTOR (ALK_HOSTED_FI_BASE_URL),
+    # completely decoupled from HARNESS_OBSERVABILITY_URL.
+    assert world.export_log() == []
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["FI_BASE_URL"] == _COLLECTOR
+    assert world.secrets == {
+        "OPENAI_API_KEY": "sk-customer-openai",
+        **_INGEST_PAIR,
+    }
+    simulator_secrets = json.loads(
+        world.uploads["/run/futureagi/simulator-secrets.json"].decode("utf-8")
+    )
+    assert (
+        simulator_secrets["HARNESS_OBSERVABILITY_URL"]
+        == "https://internal-harness-observe.example.test"
+    )
+    assert "FI_BASE_URL" not in simulator_secrets
 
 
 @pytest.mark.django_db
@@ -9253,21 +9452,23 @@ def test_harness_observability_url_does_not_reroute_simulation_trace_export_and_
         user,
         settings,
         monkeypatch,
-        tag="decoupled",
+        tag="decoupled-fi",
         instrumentation="traceai",
         declared={"FI_API_KEY": customer_key, "FI_SECRET_KEY": customer_secret},
     )
     world.simulator_values = _platform_simulator_material()
     world.launch()
 
-    # Simulation trace export still targets _COLLECTOR (ALK_HOSTED_FI_BASE_URL),
-    # completely decoupled from HARNESS_OBSERVABILITY_URL.
-    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
-    assert world.mark["FI_BASE_URL"] == _COLLECTOR
+    # Customer FI keys refuse traceAI export so FI_BASE_URL is never overwritten
+    # with the platform collector host, while the launch proceeds with customer keys intact.
+    assert world.export_log() == [
+        ("warning", {"job_id": str(world.job.id), "reason": "customer_configuration"})
+    ]
+    assert "FI_SIMULATION_EXPORT" not in world.mark
+    assert "FI_BASE_URL" not in world.mark
     assert world.secrets == {
         "FI_API_KEY": customer_key,
         "FI_SECRET_KEY": customer_secret,
-        **_INGEST_PAIR,
     }
     simulator_secrets = json.loads(
         world.uploads["/run/futureagi/simulator-secrets.json"].decode("utf-8")

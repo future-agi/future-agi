@@ -994,27 +994,42 @@ def test_daytona_launch_guard_rejects_missing_detected_vertex_file():
 
 
 @pytest.mark.parametrize("off_value", ["false", "0", "no", " FALSE "])
-@pytest.mark.parametrize("channel", ["environment_values", "credential_values"])
-def test_launch_guard_waives_vertex_file_when_vertex_is_off(off_value, channel):
+def test_launch_guard_waives_vertex_file_when_vertex_is_off(off_value):
     payload = _v1_payload()
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
-    values = None
-    if channel == "environment_values":
-        payload["source"]["environment_values"] = {
-            "GOOGLE_GENAI_USE_VERTEXAI": off_value
-        }
-    else:
-        values = {"GOOGLE_GENAI_USE_VERTEXAI": off_value}
 
     with patch(
         "simulate.services.harness_provider._preflight_source_connectors",
         return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
     ):
         analysis = _validate_required_credential_files(
-            SimpleNamespace(), payload, values=values
+            SimpleNamespace(),
+            payload,
+            values={"GOOGLE_GENAI_USE_VERTEXAI": off_value},
         )
 
     assert analysis == ([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7)
+
+
+@pytest.mark.parametrize("off_value", ["false", "0", "no", " FALSE "])
+def test_launch_guard_does_not_waive_vertex_file_from_source_environment_values(
+    off_value,
+):
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    payload["source"]["environment_values"] = {"GOOGLE_GENAI_USE_VERTEXAI": off_value}
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _validate_required_credential_files(SimpleNamespace(), payload)
+
+    assert exc_info.value.code == "credential_file_required"
+    assert exc_info.value.status_code == 422
 
 
 def test_launch_guard_ignores_lowercase_vertex_key():
@@ -1258,8 +1273,8 @@ def _secret_ref(name: str) -> dict[str, str]:
             [],
             ["OPENAI_API_KEY"],
             [],
-            True,
-            id="model-key-via-environment-values",
+            False,
+            id="model-key-via-environment-values-does-not-waive",
         ),
         pytest.param(
             {},
@@ -1389,22 +1404,14 @@ def test_preflight_vertex_off_and_other_llm_key_compose_cleanly(settings):
 
 
 @pytest.mark.parametrize(
-    ("secret_refs", "environment_values", "available_names"),
+    ("secret_refs", "available_names"),
     [
         pytest.param(
             {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
-            {},
             (),
             id="via-secret-refs",
         ),
         pytest.param(
-            {},
-            {"OPENAI_API_KEY": "sk-test"},
-            (),
-            id="via-environment-values",
-        ),
-        pytest.param(
-            {},
             {},
             ("OPENAI_API_KEY",),
             id="via-available-names",
@@ -1412,11 +1419,9 @@ def test_preflight_vertex_off_and_other_llm_key_compose_cleanly(settings):
     ],
 )
 def test_launch_guard_accepts_vertex_source_when_a_read_model_key_is_given(
-    secret_refs, environment_values, available_names
+    secret_refs, available_names
 ):
     payload = _v1_payload()
-    if environment_values:
-        payload["source"]["environment_values"] = environment_values
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": secret_refs}
 
     with patch(
@@ -1433,6 +1438,31 @@ def test_launch_guard_accepts_vertex_source_when_a_read_model_key_is_given(
         _validate_required_credential_files(
             SimpleNamespace(), payload, available_names=available_names
         )
+
+
+def test_launch_guard_does_not_waive_vertex_on_source_environment_values():
+    payload = _v1_payload()
+    payload["source"]["environment_values"] = {"OPENAI_API_KEY": "sk-test"}
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=(
+                [],
+                ["GOOGLE_APPLICATION_CREDENTIALS_JSON"],
+                7,
+                [],
+                ["OPENAI_API_KEY"],
+                [],
+            ),
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _validate_required_credential_files(SimpleNamespace(), payload)
+
+    assert exc_info.value.code == "credential_file_required"
+    assert exc_info.value.status_code == 422
 
 
 def test_launch_guard_waives_vertex_file_on_a_scan_required_model_key():
@@ -2862,9 +2892,12 @@ def test_preflight_enforces_llm_scan_required_envs_and_strips_reserved():
         "source": {
             "kind": "github",
             "repository": "acme/agent",
-            "environment_values": {"OPENAI_API_KEY": "sk-test"},
         },
-        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "agent": {
+            "connector": "auto",
+            "config": {},
+            "secret_refs": {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+        },
     }
     readiness = _connector_credential_readiness(
         payload,
@@ -3666,9 +3699,9 @@ def test_a_scan_required_model_key_stays_required_over_a_fallback_read(read):
     held = _connector_credential_readiness(
         {
             **payload,
-            "source": {
-                **payload["source"],
-                "environment_values": {"ANTHROPIC_API_KEY": "set"},
+            "agent": {
+                **payload["agent"],
+                "secret_refs": {"ANTHROPIC_API_KEY": _secret_ref("ANTHROPIC_API_KEY")},
             },
         },
         scan_required_envs=["ANTHROPIC_API_KEY"],
@@ -4609,9 +4642,12 @@ def test_a_provided_key_carries_no_missing_message():
             "source": {
                 "kind": "github",
                 "repository": "acme/agent",
-                "environment_values": {"OPENAI_API_KEY": "sk-test"},
             },
-            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {"OPENAI_API_KEY": _secret_ref("OPENAI_API_KEY")},
+            },
         },
         source_api_keys=["OPENAI_API_KEY"],
     )
@@ -4628,6 +4664,19 @@ def test_a_provided_key_carries_no_missing_message():
         "required": True,
         "status": "configured",
     }
+
+    inline_only = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "github",
+                "repository": "acme/agent",
+                "environment_values": {"OPENAI_API_KEY": "sk-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=["OPENAI_API_KEY"],
+    )
+    assert inline_only["missing"] == ["OPENAI_API_KEY"]
 
 
 def test_hosted_lifetimes_fit_a_limit_between_the_two_defaults():
@@ -4710,7 +4759,11 @@ def test_all_hosted_intake_serializers_accept_fi_vars_and_reject_reserved_case_i
             "kind": "github",
             "repository": "acme/agent",
             "ref": "main",
-            "environment_values": fi_values,
+            "environment_values": {
+                "FI_BASE_URL": "https://fi.acme.example",
+                "FI_TRACES_URL": "https://traces.acme.example",
+                "LOG_LEVEL": "info",
+            },
         }
     )
     assert source_ok.is_valid(), source_ok.errors
@@ -4730,6 +4783,29 @@ def test_all_hosted_intake_serializers_accept_fi_vars_and_reject_reserved_case_i
         )
         assert not source_bad.is_valid(), bad_name
         assert "environment_values" in source_bad.errors
+
+    for secret_name in (
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "fi_api_key",
+        "OPENAI_API_KEY",
+        "API_TOKEN",
+        "DATABASE_PASSWORD",
+    ):
+        source_secret = HarnessSourceSerializer(
+            data={
+                "kind": "github",
+                "repository": "acme/agent",
+                "ref": "main",
+                "environment_values": {secret_name: "plaintext-secret-value"},
+            }
+        )
+        assert not source_secret.is_valid(), secret_name
+        assert "environment_values" in source_secret.errors
+        err_text = str(source_secret.errors["environment_values"])
+        assert "secret_values" in err_text
+        assert secret_name in err_text
+        assert "plaintext-secret-value" not in err_text
 
     ref = {
         "manager": "platform-vault",
