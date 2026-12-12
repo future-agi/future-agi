@@ -40,6 +40,17 @@ class UsageConfig(AppConfig):
                 f"Failed to create usage entries after migration: {str(e)}"
             )
 
+        try:
+            from ee.usage.services.saml_grandfather import (
+                grandfather_saml_sso_organizations,
+            )
+
+            grandfather_saml_sso_organizations()
+        except Exception as e:
+            logger.exception(
+                f"Failed to grandfather existing SAML organizations after migration: {str(e)}"
+            )
+
     # def update_stripe_keys(self):
     #     print("--------------------------------------------")
     #     print("update_stripe_keys")

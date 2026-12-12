@@ -104,6 +104,7 @@ is only port-forwarded). */ -}}
 {{- if $v.config.extraCsrfOrigins }}{{ $csrf = append $csrf $v.config.extraCsrfOrigins }}{{ end -}}
 {{- $redisHost := include "futureagi.redis.host" $root -}}
 {{- $objectsEndpoint := include "futureagi.objectStorage.endpoint" $root -}}
+{{- $telemetryEnabled := and $v.config.telemetry (ne (toString $v.global.airgap) "true") -}}
 {{- $plain := dict
       "ENV_TYPE" $v.config.envType
       "DEBUG" "false"
@@ -114,7 +115,8 @@ is only port-forwarded). */ -}}
       "FI_CDC_MODE" $v.config.cdcMode
       "FUTURE_AGI_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
       "APP_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
-      "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" (and $v.config.telemetry (ne (toString $v.global.airgap) "true")))
+      "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" $telemetryEnabled)
+      "FUTURE_AGI_ANALYTICS" (ternary "true" "false" $telemetryEnabled)
       "OTEL_ENABLED" (toString $v.config.otel)
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
       "ALLOWED_HOSTS" $allowedHosts
