@@ -90,13 +90,24 @@ def list_workspace_members(
     }
 
 
-def _explicit_members(workspace, organization):
-    ws_memberships = WorkspaceMembership.objects.filter(
-        workspace=workspace,
-        is_active=True,
-        deleted=False,
-        user__is_active=True,
-    ).select_related("user", "organization_membership")
+def seats_still_in_organization(ws_memberships, organization):
+    """The workspace seats in ``ws_memberships`` whose user still belongs to
+    ``organization``, by the rule of the workspace member list.
+
+    ``ws_memberships`` should select ``user`` and ``organization_membership``.
+    """
+    seats = _seats_with_org_membership(ws_memberships, organization)
+    return [ws_mem for ws_mem, _org_mem, _null_link in seats]
+
+
+def _seats_with_org_membership(ws_memberships, organization):
+    """``(ws_mem, org_mem, null_link)`` for each seat kept, in input order.
+
+    Keep a workspace row only while its user still belongs to the
+    organization: an active, non-deleted membership, or the legacy case of an
+    account with no membership row of any state (as get_membership_level),
+    whose ``org_mem`` is None.
+    """
     org_membership_by_user = {
         om.user_id: om
         for om in OrganizationMembership.objects.filter(
@@ -104,9 +115,6 @@ def _explicit_members(workspace, organization):
         )
     }
 
-    # Keep a workspace row only while its user still belongs to the
-    # organization: an active, non-deleted membership, or the legacy case of an
-    # account with no membership row of any state (as get_membership_level).
     resolved = []
     legacy_candidates = {}
     for ws_mem in ws_memberships:
@@ -134,22 +142,40 @@ def _explicit_members(workspace, organization):
             ).values_list("user_id", flat=True)
         )
 
+    kept = []
+    for ws_mem, org_mem, null_link in resolved:
+        user_id = ws_mem.user.id
+        if org_mem is None and (
+            user_id not in legacy_candidates or user_id in users_with_any_row
+        ):
+            continue
+        kept.append((ws_mem, org_mem, null_link))
+    return kept
+
+
+def _explicit_members(workspace, organization):
+    ws_memberships = WorkspaceMembership.objects.filter(
+        workspace=workspace,
+        is_active=True,
+        deleted=False,
+        user__is_active=True,
+    ).select_related("user", "organization_membership")
+    seats = _seats_with_org_membership(ws_memberships, organization)
+
     rows = []
     explicit_user_ids = set()
     fallback_user_ids = []
-    for ws_mem, org_mem, null_link in resolved:
+    for ws_mem, org_mem, null_link in seats:
         user = ws_mem.user
-        org_level = None
         if org_mem is not None:
             org_level = org_mem.level_or_legacy
             if null_link:
                 fallback_user_ids.append(str(user.id))
-        elif user.id in legacy_candidates and user.id not in users_with_any_row:
+        else:
+            # A legacy account with no membership row for the organization.
             org_level = Level.ORG_STRING_TO_LEVEL.get(
                 user.organization_role or "", Level.VIEWER
             )
-        else:
-            continue
         explicit_user_ids.add(user.id)
         rows.append(
             _member_row(
