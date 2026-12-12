@@ -3,13 +3,14 @@
 from django.db import transaction
 from django.db.models import F
 
-from accounts.models import User
+from accounts.models import Organization, User
 from agentcc.auto_reload_terms import (
     AUTO_RELOAD_CONSENT_VERSION,
     AutoReloadConsentError,
     require_current_consent_version,
 )
 from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
+from tfc.constants.levels import Level
 from tfc.routers import primary_required
 
 
@@ -24,6 +25,17 @@ def require_consent_actor(actor):
         raise AutoReloadConsentError(
             "auto_reload_consent_actor_required",
             "An authenticated user must acknowledge the auto-reload terms.",
+        )
+
+
+def require_consent_admin(actor, organization_id):
+    """Only an active admin or owner of the organization may accept the terms."""
+    organization = Organization.objects.filter(pk=organization_id).first()
+    level = actor.get_membership_level(organization) if organization else None
+    if level is None or level < Level.ADMIN:
+        raise AutoReloadConsentError(
+            "auto_reload_consent_admin_required",
+            "An organization admin must acknowledge the auto-reload terms.",
         )
 
 
@@ -43,6 +55,7 @@ def record_auto_reload_consent(account, *, version, actor, accepted_at):
     """Append a receipt in the settings transaction so both writes commit together."""
     require_current_consent_version(version)
     require_consent_actor(actor)
+    require_consent_admin(actor, account.organization_id)
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("Auto-reload consent requires the settings transaction.")
     if (
