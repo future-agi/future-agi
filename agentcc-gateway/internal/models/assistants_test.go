@@ -57,6 +57,42 @@ func TestParseAssistantsBody(t *testing.T) {
 	}
 }
 
+// TestParseAssistantsBodyAssistantID: a run body's assistant_id is read as
+// OpenAI reads it (the exact-case member, the last of the name; null is
+// absent), and one that is not a string is refused (400 invalid_json), even
+// where a later member of the name is a string.
+func TestParseAssistantsBodyAssistantID(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, want string
+		refused          bool
+	}{
+		{"an assistant", `{"assistant_id":"asst_1"}`, "asst_1", false},
+		{"none", `{"model":"gpt-4o"}`, "", false},
+		{"two, the last", `{"assistant_id":"asst_a","assistant_id":"asst_b"}`, "asst_b", false},
+		{"null", `{"assistant_id":null}`, "", false},
+		{"another case is not the assistant", `{"ASSISTANT_ID":"asst_1"}`, "", false},
+		{"a number", `{"assistant_id":0}`, "", true},
+		{"a number, then a string", `{"assistant_id":0,"assistant_id":"asst_1"}`, "", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := ParseAssistantsBody([]byte(tt.body))
+			if tt.refused {
+				apiErr, ok := err.(*APIError)
+				if !ok || apiErr.Status != 400 || apiErr.Code != "invalid_json" {
+					t.Fatalf("err = %v, want 400 invalid_json", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if b.AssistantID != tt.want {
+				t.Errorf("assistant id %q, want %q", b.AssistantID, tt.want)
+			}
+		})
+	}
+}
+
 // TestAssistantsBodyWithModel: a body with a "model" member is sent written
 // again, with one "model" (the one given, or the member as it came for ""),
 // its other members kept; a body without one is sent as it came.
