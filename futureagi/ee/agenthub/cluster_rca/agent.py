@@ -22,10 +22,13 @@ from dataclasses import asdict
 from typing import Any, Callable
 
 import structlog
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError
 from django.db.models import Q
 
 from ee.agenthub.cluster_rca import selectors
 from ee.agenthub.cluster_rca.constants import (
+    CLUSTER_RCA_ABSENT_BUCKET_KEYS,
     CLUSTER_RCA_COMPACT_KEEP_RECENT,
     CLUSTER_RCA_CONVERGENCE_DIMS,
     CLUSTER_RCA_CONVERGENCE_GRACE,
@@ -295,6 +298,49 @@ def _rollup_to_list(agg_result: dict, offset: int, limit: int) -> dict:
     }
 
 
+_SCANNER_DEFINING_FIELDS: dict[str, str] = {
+    "scan_issue_category": "issue_category",
+    "scan_issue_group": "issue_group",
+    "scan_issue_fix_layer": "fix_layer",
+}
+
+
+def _is_absent_bucket_key(key: Any, group_by: str) -> bool:
+    """Return True when an aggregate bucket key represents an absent/null value."""
+    if key is None:
+        return True
+    if not isinstance(key, str):
+        return False
+    normalized = key.strip().lower()
+    if normalized in ("none", "null"):
+        # Attributes can carry literal strings such as tool_choice="none".
+        return not group_by.startswith("attr.")
+    return normalized in CLUSTER_RCA_ABSENT_BUCKET_KEYS
+
+
+def _finalize_aggregate_result(
+    buckets: list[dict[str, Any]],
+    total: int,
+    group_by: str,
+    metric: str,
+) -> dict[str, Any]:
+    """Sort buckets desc, attach pct, and flag single-bucket 100% results."""
+    buckets.sort(key=lambda b: b["count"], reverse=True)
+    for b in buckets:
+        b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
+    result: dict[str, Any] = {
+        "buckets": buckets,
+        "total": total,
+        "group_by": group_by,
+        "metric": metric,
+    }
+    nonzero = [b for b in buckets if (b.get("count") or 0) > 0]
+    if len(nonzero) == 1 and nonzero[0]["count"] == total:
+        result["degenerate"] = True
+        result["information"] = "none"
+    return result
+
+
 def _match_snippet(query: str, *fields: Any, window: int = 80) -> str:
     """Find the first occurrence of `query` (case-insensitive) across the
     given fields and return a centered window around it, with ellipses.
@@ -410,6 +456,10 @@ class ClusterAnalysisAgent:
         "trace_session_id": "session",
         "version": "version",
     }
+
+    # Lazily cached TraceErrorGroup row for cluster-defining group_by checks.
+    _cluster_def_key: tuple[str, str] | None = None
+    _cluster_def_group: Any = None
 
     # Optional workspace gate, read before every tool call. None runs ungated.
     _workspace_check: Callable[[], bool] | None = None
@@ -1357,23 +1407,106 @@ class ClusterAnalysisAgent:
                 result["_convergence_signal"] = self._convergence_hint()
         return result
 
-    def _record_dominant_dimension(self, group_by, result: dict) -> None:
+    def _get_cluster_definition(self) -> Any:
+        """Lazily load and cache the cluster row to detect defining fields."""
+        cluster_uuid = getattr(self, "cluster_uuid", None)
+        project_id = getattr(self, "project_id", None)
+        if not cluster_uuid or not project_id:
+            return None
+        cache_key = (str(cluster_uuid), str(project_id))
+        if self._cluster_def_key == cache_key:
+            return self._cluster_def_group
+        try:
+            group = selectors.get_cluster_for_read(str(cluster_uuid), str(project_id))
+        except (
+            DatabaseError,
+            ValidationError,
+            LookupError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as exc:
+            logger.warning(
+                "cluster_rca_definition_lookup_failed",
+                cluster_uuid=str(cluster_uuid),
+                error_type=type(exc).__name__,
+            )
+            group = None
+        self._cluster_def_key = cache_key
+        self._cluster_def_group = group
+        return group
+
+    def _cluster_defining_group_by_reason(
+        self, group_by: str, buckets: list[dict[str, Any]], total: int
+    ) -> str | None:
+        """Reject only a complete rollup that repeats the cluster's own value."""
+        if group_by not in _SCANNER_DEFINING_FIELDS and group_by != "eval_metric":
+            return None
+        # A scanner seed can differ from later members. A member trace can
+        # also have results for more than one eval. Check actual counts before
+        # consulting the cluster row, including when a filter narrowed scope.
+        if total <= 0 or len(buckets) != 1 or buckets[0]["count"] != total:
+            return None
+        key = buckets[0]["key"]
+        if _is_absent_bucket_key(key, group_by):
+            return None
+        group = self._get_cluster_definition()
+        if group is None:
+            return None
+        source = getattr(group, "source", None)
+        if source == "scanner":
+            field_attr = _SCANNER_DEFINING_FIELDS.get(group_by)
+            if field_attr is not None:
+                raw_val = getattr(group, field_attr, None)
+                val = raw_val.strip() if isinstance(raw_val, str) else ""
+                if val and val == key:
+                    return (
+                        f"group_by='{group_by}' only repeats the cluster value "
+                        f"'{val}' in this selection. Try scan_issue_count by "
+                        "scan_issue_confidence or trace_count by version."
+                    )
+        elif source == "eval" and group_by == "eval_metric":
+            cfg = (
+                getattr(group, "eval_config", None)
+                if getattr(group, "eval_config_id", None)
+                else None
+            )
+            cfg_name = getattr(cfg, "name", None) if cfg is not None else None
+            raw_name = cfg_name or getattr(group, "issue_group", None)
+            eval_name = raw_name.strip() if isinstance(raw_name, str) else ""
+            if eval_name and eval_name == key:
+                return (
+                    "group_by='eval_metric' only repeats the cluster's eval "
+                    f"'{eval_name}' in this selection. Use "
+                    "list(dimension='eval_results') or read(entity='eval_result') "
+                    "for scores and explanations, or group by version."
+                )
+        return None
+
+    def _record_dominant_dimension(self, group_by: Any, result: dict) -> None:
         """Remember a dimension on which the cluster collapsed to one value.
 
         A dimension counts as dominant when its top bucket holds
         >= CLUSTER_RCA_DOMINANT_PCT of a non-trivial total — a 1/1=100% split
-        is not a pattern, so require CLUSTER_RCA_DOMINANT_MIN_TOTAL.
+        is not a pattern, so require CLUSTER_RCA_DOMINANT_MIN_TOTAL. Null,
+        empty, or sentinel keys (e.g. ``(no version)``, ``(none)``) represent
+        uniform absence and are excluded. The aggregate handler already
+        rejects results that only restate a cluster's defining value.
         """
-        if not group_by:
+        if not group_by or result.get("is_error"):
             return
+        group_by_str = str(group_by)
         buckets = result.get("buckets") or []
         total = result.get("total") or 0
         if not buckets or total < CLUSTER_RCA_DOMINANT_MIN_TOTAL:
             return
         top = max(buckets, key=lambda b: b.get("count", 0))
+        key = top.get("key")
+        if _is_absent_bucket_key(key, group_by_str):
+            return
         pct = top.get("pct", 0) or 0
         if pct >= CLUSTER_RCA_DOMINANT_PCT:
-            self._dominant_dims[str(group_by)] = (str(top.get("key")), float(pct))
+            self._dominant_dims[group_by_str] = (str(key), float(pct))
 
     def _convergence_hint(self) -> str:
         """Conclude-now nudge naming the dimensions that already localized the
@@ -1486,9 +1619,20 @@ class ClusterAnalysisAgent:
                   "attr.<key>" → ClickHouse value distribution.
                   eval.* / ann.* / time-bucket group_bys still deferred.
 
-        Returns {buckets: [{key, count, pct}], total, group_by, metric}.
+        Returns {buckets: [{key, count, pct}], total, group_by, metric},
+        plus {degenerate: true, information: "none"} on single-bucket 100%
+        results. Rejects rollups that only repeat the cluster's defining value.
         """
+        return self._run_aggregate(metric, filter, group_by)
 
+    def _run_aggregate(
+        self,
+        metric: str,
+        filter: dict,
+        group_by: str,
+        *,
+        reject_cluster_defining: bool = True,
+    ) -> dict:
         if metric not in ("trace_count", "span_count", "scan_issue_count"):
             return tool_error(
                 ERROR_CODE_INVALID_ARGS,
@@ -1545,6 +1689,7 @@ class ClusterAnalysisAgent:
                 "trace_count": [
                     "version",
                     "session_id",
+                    "eval_metric",
                     "scan_issue_category",
                     "scan_issue_group",
                     "scan_issue_fix_layer",
@@ -1560,6 +1705,7 @@ class ClusterAnalysisAgent:
                     "scan_issue_category",
                     "scan_issue_group",
                     "scan_issue_fix_layer",
+                    "scan_issue_confidence",
                 ],
             }.get(metric, [])
             return tool_error(
@@ -1570,16 +1716,11 @@ class ClusterAnalysisAgent:
                 "list(dimension='attribute_keys') shows available keys.)",
             )
 
-        # Sort desc by count, attach pct.
-        buckets.sort(key=lambda b: b["count"], reverse=True)
-        for b in buckets:
-            b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
-        return {
-            "buckets": buckets,
-            "total": total,
-            "group_by": group_by,
-            "metric": metric,
-        }
+        if reject_cluster_defining:
+            reason = self._cluster_defining_group_by_reason(group_by, buckets, total)
+            if reason is not None:
+                return tool_error(ERROR_CODE_INVALID_ARGS, reason)
+        return _finalize_aggregate_result(buckets, total, group_by, metric)
 
     def _agg_trace_count(
         self,
@@ -1717,17 +1858,11 @@ class ClusterAnalysisAgent:
         rows = aggregate_attribute_over_traces(
             self.project_id, trace_uuids, attr_key, distinct_traces=distinct_traces
         )
-        buckets = [{"key": r.value, "count": r.count} for r in rows]
-        total = sum(b["count"] for b in buckets)
-        buckets.sort(key=lambda b: b["count"], reverse=True)
-        for b in buckets:
-            b["pct"] = round(b["count"] / total * 100, 1) if total else 0.0
-        return {
-            "buckets": buckets,
-            "total": total,
-            "group_by": group_by_label,
-            "metric": metric,
-        }
+        buckets: list[dict[str, Any]] = [
+            {"key": r.value, "count": r.count} for r in rows
+        ]
+        total = sum(int(b["count"]) for b in buckets)
+        return _finalize_aggregate_result(buckets, total, group_by_label, metric)
 
     def _tool_compare(self, set_a: dict, set_b: dict) -> dict:
         """Compare two trace populations defined by filters.
@@ -2086,19 +2221,21 @@ class ClusterAnalysisAgent:
         self, filter: dict, limit: int, offset: int = 0
     ) -> dict:
         """Distinct scan_issue categories in cluster. Wraps aggregate."""
-        agg = self._tool_aggregate(
+        agg = self._run_aggregate(
             metric="scan_issue_count",
             filter=filter,
             group_by="scan_issue_category",
+            reject_cluster_defining=False,
         )
         return _rollup_to_list(agg, offset, limit)
 
     def _list_fix_layers(self, filter: dict, limit: int, offset: int = 0) -> dict:
         """Distinct fix_layer values across the cluster's scan issues."""
-        agg = self._tool_aggregate(
+        agg = self._run_aggregate(
             metric="scan_issue_count",
             filter=filter,
             group_by="scan_issue_fix_layer",
+            reject_cluster_defining=False,
         )
         return _rollup_to_list(agg, offset, limit)
 
