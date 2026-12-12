@@ -76,7 +76,7 @@ function formatCompact(n) {
   return n.toLocaleString();
 }
 
-// Storage is charged on what is kept each month, so its rate reads per GB/mo.
+// Storage is metered on the data ingested each month, so its rate reads per GB/mo.
 function rateUnit(dimKey, pricing) {
   const unit = pricing.display_unit || dimKey;
   return dimKey === "storage" ? `${unit}/mo` : unit;
@@ -89,7 +89,7 @@ function storageBillingNote(storage) {
   const paid = storage?.tiers?.find((tier) => tier.price_per_unit > 0);
   if (!included || !paid) return null;
   const unit = storage.display_unit || "GB";
-  return `Storage is billed monthly. The first ${formatCompact(included.up_to)} ${unit} each month are included; storage above that is billed from ${fCurrency(paid.price_per_unit, true)} per ${unit} per month.`;
+  return `Storage is billed monthly on the data ingested. The first ${formatCompact(included.up_to)} ${unit} each month are included; above that, tiered rates start at ${fCurrency(paid.price_per_unit, true)} per ${unit}.`;
 }
 
 // Constants imported from ./constants.js
