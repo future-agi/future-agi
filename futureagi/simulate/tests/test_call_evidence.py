@@ -632,6 +632,104 @@ def test_metadata_row_id_reads_only_the_calls_scenario_dataset(
     assert evidence.digest == canonical_digest(evidence.content)
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("deleted", ["cell", "row", "column", "dataset"])
+def test_a_deleted_situation_cell_row_column_or_dataset_is_not_read(
+    voice_call, organization, workspace, deleted
+):
+    from model_hub.models.develop_dataset import Cell, Column, Row
+    from simulate.services.alk_simulate_ingestion import _build_persona_scenario_dataset
+
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization, "Refunds", [{"situation": "A refund."}], workspace=workspace
+    )
+    voice_call.scenario.dataset = dataset
+    voice_call.row_id = row.id
+    cell = Cell.objects.get(row=row, column__name="situation")
+    assert _one(voice_call, Kind.SCENARIO).content == "A refund."
+
+    model, pk = {
+        "cell": (Cell, cell.id),
+        "row": (Row, row.id),
+        "column": (Column, cell.column_id),
+        "dataset": (Dataset, dataset.id),
+    }[deleted]
+    assert model.no_workspace_objects.filter(id=pk).update(deleted=True) == 1
+
+    evidence = _one(voice_call, Kind.SCENARIO)
+    assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
+
+
+@pytest.mark.django_db
+def test_a_row_with_more_than_one_situation_cell_is_not_read(
+    voice_call, organization, workspace
+):
+    from model_hub.models.develop_dataset import Cell
+    from simulate.services.alk_simulate_ingestion import _build_persona_scenario_dataset
+
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization, "Refunds", [{"situation": "A refund."}], workspace=workspace
+    )
+    voice_call.scenario.dataset = dataset
+    voice_call.row_id = row.id
+    cell = Cell.objects.get(row=row, column__name="situation")
+    assert _one(voice_call, Kind.SCENARIO).content == "A refund."
+
+    Cell.objects.create(
+        dataset=dataset, column=cell.column, row=row, value="An exchange."
+    )
+
+    evidence = _one(voice_call, Kind.SCENARIO)
+    assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("payload", "sdk_caller", "expected"),
+    [
+        (
+            {"persona": "Bob"},
+            False,
+            (State.NOT_CAPTURED, Cause.NO_RECORD, None, None),
+        ),
+        (
+            {"allow_positional_mapping": True},
+            True,
+            (State.NOT_CAPTURED, Cause.NO_RECORD, None, None),
+        ),
+        (
+            {"persona": "Bob", "scenario": "Bob wants an exchange."},
+            False,
+            (State.PRESENT, None, "call_row_situation", "Bob wants an exchange."),
+        ),
+    ],
+)
+def test_a_call_whose_template_row_was_replaced_reads_only_its_own_situation(
+    voice_call, organization, workspace, payload, sdk_caller, expected
+):
+    from simulate.services.alk_simulate_ingestion import (
+        _build_persona_scenario_dataset,
+        _reconcile_template_row_attribution,
+    )
+
+    template_case = "The caller wants a refund for a duplicate charge."
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization, "Refunds", [{"situation": template_case}], workspace=workspace
+    )
+    voice_call.scenario.dataset = dataset
+    voice_call.row_id = row.id
+    voice_call.call_metadata = {
+        "row_data": {"persona": "Ana", "situation": template_case}
+    }
+    _reconcile_template_row_attribution(voice_call, payload, sdk_caller=sdk_caller)
+    assert "template_row_data_replaced" in voice_call.call_metadata
+
+    evidence = _one(voice_call, Kind.SCENARIO)
+
+    answer = (evidence.state, evidence.cause, evidence.source, evidence.content)
+    assert answer == expected
+
+
 # --- tool calls: one source for each kind of run ------------------------------
 
 
