@@ -13120,6 +13120,13 @@
                         "minLength": 1
                     },
                     {
+                        "name": "metadata_error",
+                        "in": "query",
+                        "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
                         "name": "page",
                         "in": "query",
                         "required": false,
@@ -130888,6 +130895,15 @@
                     "title": "Metadata",
                     "type": "object"
                 },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ]
+                },
                 "last_used_at": {
                     "title": "Last used at",
                     "type": "string",
@@ -130985,6 +131001,16 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ],
+                    "default": "off"
                 },
                 "expires_at": {
                     "title": "Expires at",

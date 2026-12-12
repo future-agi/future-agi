@@ -44,6 +44,7 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
             "allowed_models",
             "allowed_providers",
             "metadata",
+            "metadata_enforcement",
             "last_used_at",
             "expires_at",
             "organization",
@@ -73,6 +74,9 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         child=serializers.CharField(), required=False
     )
     metadata = serializers.DictField(required=False)
+    metadata_enforcement = serializers.ChoiceField(
+        choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES, required=False
+    )
 
     def validate_name(self, value):
         try:
@@ -97,6 +101,11 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, default=list
     )
     metadata = serializers.DictField(required=False, default=dict)
+    metadata_enforcement = serializers.ChoiceField(
+        choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES,
+        required=False,
+        default="off",
+    )
 
     def validate_name(self, value):
         try:

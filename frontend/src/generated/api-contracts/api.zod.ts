@@ -4373,6 +4373,7 @@ export const AgentccApiKeysListResponse = zod.object({
       allowed_models: zod.object({}).passthrough().optional(),
       allowed_providers: zod.object({}).passthrough().optional(),
       metadata: zod.object({}).passthrough().optional(),
+      metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
       last_used_at: zod.string().datetime({ offset: true }).optional(),
       expires_at: zod.string().datetime({ offset: true }).optional(),
       organization: zod.string().uuid().optional(),
@@ -4395,6 +4396,7 @@ export const AgentccApiKeysCreateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4406,6 +4408,8 @@ its in-memory KeyStore on restart.
 
 Authenticated by admin token (not user JWT).
  */
+
+export const agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault = `off`;
 
 export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -4419,6 +4423,11 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       models: zod.array(zod.string().min(1)),
       providers: zod.array(zod.string().min(1)),
       metadata: zod.record(zod.string(), zod.string()),
+      metadata_enforcement: zod
+        .enum(["off", "log_only", "reject"])
+        .default(
+          agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault,
+        ),
       expires_at: zod.string().datetime({ offset: true }).nullable(),
     }),
   ),
@@ -4436,6 +4445,7 @@ export const AgentccApiKeysSyncBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4463,6 +4473,7 @@ export const AgentccApiKeysReadResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4490,6 +4501,7 @@ export const AgentccApiKeysUpdateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4510,6 +4522,7 @@ export const AgentccApiKeysUpdateResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4537,6 +4550,7 @@ export const AgentccApiKeysPartialUpdateBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -4560,6 +4574,7 @@ export const AgentccApiKeysPartialUpdateResponse = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
   organization: zod.string().uuid().optional(),
@@ -4594,6 +4609,7 @@ export const AgentccApiKeysRevokeBody = zod.object({
   allowed_models: zod.object({}).passthrough().optional(),
   allowed_providers: zod.object({}).passthrough().optional(),
   metadata: zod.object({}).passthrough().optional(),
+  metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
   last_used_at: zod.string().datetime({ offset: true }).optional(),
   expires_at: zod.string().datetime({ offset: true }).optional(),
 });
@@ -7686,6 +7702,12 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .min(1)
     .optional()
     .describe("Comma-separated HTTP status codes from 100 to 599."),
+  metadata_error: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+    ),
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).optional(),
   user_id: zod.string().optional(),

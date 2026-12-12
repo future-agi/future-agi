@@ -21,6 +21,8 @@ export function normalizeApiKey(key) {
   return {
     ...key,
     status,
+    metadataEnforcement:
+      key.metadataEnforcement ?? key.metadata_enforcement ?? "off",
     gatewayKeyId: key.gatewayKeyId ?? key.gateway_key_id ?? "",
     keyPrefix: key.keyPrefix ?? key.key_prefix ?? "",
     allowedModels: key.allowedModels ?? key.allowed_models ?? [],
