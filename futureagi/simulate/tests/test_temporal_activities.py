@@ -5052,3 +5052,245 @@ class TestCallResultTrustWorkflow:
         self._assert_unavailable(
             result, calls, emit, call_execution, billed_seconds=None
         )
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+class TestVapiCallResultReadFollowups:
+    """Follow-up regressions for Vapi call result reads and status polling."""
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_malformed_transcript_finishes_monitoring_and_fails_final_read_once(
+        self,
+        call_execution: CallExecution,
+        temporal_test_server_options: dict[str, str],
+    ) -> None:
+        from temporalio.exceptions import ActivityError, ApplicationError
+        from temporalio.testing import ActivityEnvironment
+
+        from simulate.temporal.types.activities import MonitorCallInput
+
+        payload = _vapi_call(
+            "vapi-call",
+            status="ended",
+            endedReason="customer-ended-call",
+            artifact={
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "message": "Hello",
+                        "secondsFromStart": 1,
+                    },
+                    {
+                        "role": "user",
+                        "message": {"text": "hi"},
+                        "secondsFromStart": 42,
+                    },
+                ]
+            },
+        )
+
+        monitor_http = _VapiHttp(_vapi_response(200, payload))
+        with patch.dict(os.environ, VAPI_TEST_ENV), _serve_vapi(monitor_http):
+            monitored = await ActivityEnvironment().run(
+                _ee_voice_large().monitor_call_until_complete,
+                MonitorCallInput(
+                    call_id=str(call_execution.pk),
+                    provider_call_id="vapi-call",
+                    call_type="inbound",
+                    provider="vapi",
+                    poll_interval_seconds=1,
+                    max_duration_seconds=1,
+                ),
+            )
+
+        assert monitored.success, monitored.error
+        assert monitored.status == CallExecution.CallStatus.ANALYZING
+        assert monitored.duration_seconds == 42
+        assert monitored.end_reason == "customer-ended-call"
+        assert len(monitor_http.requests) == 1
+
+        read_http = _VapiHttp(_vapi_response(200, payload))
+        with patch.dict(os.environ, VAPI_TEST_ENV), _serve_vapi(read_http):
+            failure = await _run_result_read(
+                temporal_test_server_options,
+                _read_input(
+                    call_execution,
+                    duration_seconds=monitored.duration_seconds,
+                ),
+            )
+
+        assert len(read_http.requests) == 1
+        assert isinstance(failure, ActivityError)
+        assert isinstance(failure.cause, ApplicationError)
+        assert failure.cause.type == "VapiCallDataFetchError"
+        assert failure.cause.non_retryable is True
+        await call_execution.arefresh_from_db()
+        assert call_execution.provider_call_data is None
+        assert not await call_execution.transcripts.aexists()
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_403_limit_exceeded_issues_one_http_request_without_retries(
+        self,
+        call_execution: CallExecution,
+        temporal_test_server_options: dict[str, str],
+    ) -> None:
+        from temporalio.exceptions import ActivityError, ApplicationError
+
+        from ee.voice.exceptions import VapiApiError
+        from ee.voice.services.vapi_service import VapiService
+
+        body = {"message": "Organization limit exceeded"}
+        read_http = _VapiHttp(_vapi_response(403, body))
+        with (
+            patch.dict(os.environ, VAPI_TEST_ENV),
+            _serve_vapi(read_http),
+            patch("ee.voice.services.voice_engine.time.sleep") as sleep,
+        ):
+            failure = await _run_result_read(
+                temporal_test_server_options, _read_input(call_execution)
+            )
+
+        assert len(read_http.requests) == 1
+        sleep.assert_not_called()
+        assert isinstance(failure, ActivityError)
+        assert isinstance(failure.cause, ApplicationError)
+        assert failure.cause.type == "VapiCallDataFetchError"
+        assert failure.cause.non_retryable is True
+
+        direct_http = _VapiHttp(_vapi_response(403, body))
+        with (
+            patch.dict(os.environ, VAPI_TEST_ENV),
+            _serve_vapi(direct_http),
+            patch("ee.voice.services.voice_engine.time.sleep") as direct_sleep,
+        ):
+            service = VapiService(api_key="test-key")
+            with pytest.raises(VapiApiError) as raised:
+                service.fetch_call("vapi-call")
+
+        assert raised.value.status_code == 403
+        assert len(direct_http.requests) == 1
+        direct_sleep.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_empty_json_object_preserves_seeded_provider_id_and_duration(
+        self,
+        call_execution: CallExecution,
+        temporal_test_server_options: dict[str, str],
+    ) -> None:
+        from temporalio.exceptions import ActivityError, ApplicationError
+
+        call_execution.service_provider_call_id = "existing-vapi-id"
+        call_execution.duration_seconds = 75
+        await call_execution.asave(
+            update_fields=["service_provider_call_id", "duration_seconds"]
+        )
+
+        http = _VapiHttp(_raw_response(200, b"{}"))
+        with patch.dict(os.environ, VAPI_TEST_ENV), _serve_vapi(http):
+            failure = await _run_result_read(
+                temporal_test_server_options,
+                _read_input(
+                    call_execution,
+                    provider_call_id="existing-vapi-id",
+                    duration_seconds=120,
+                ),
+            )
+
+        assert len(http.requests) == 1
+        assert isinstance(failure, ActivityError)
+        assert isinstance(failure.cause, ApplicationError)
+        assert failure.cause.type == "VapiCallDataFetchError"
+        assert failure.cause.non_retryable is True
+        await call_execution.arefresh_from_db()
+        assert call_execution.service_provider_call_id == "existing-vapi-id"
+        assert call_execution.duration_seconds == 75
+        assert call_execution.provider_call_data is None
+        assert not await call_execution.transcripts.aexists()
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("answer", "attempt", "seconds_in", "terminal_status"),
+        [
+            pytest.param(
+                _vapi_response(403, {"message": "Organization limit exceeded"}),
+                1,
+                0,
+                CallExecution.CallStatus.FAILED,
+                id="permanent-403-failed",
+            ),
+            pytest.param(
+                _vapi_response(404),
+                1,
+                0,
+                CallExecution.CallStatus.CANCELLED,
+                id="permanent-404-cancelled",
+            ),
+            pytest.param(
+                _vapi_response(500),
+                6,
+                150,
+                CallExecution.CallStatus.FAILED,
+                id="transient-500-failed",
+            ),
+            pytest.param(
+                ReadTimeout(),
+                6,
+                150,
+                CallExecution.CallStatus.CANCELLED,
+                id="transient-timeout-cancelled",
+            ),
+        ],
+    )
+    async def test_missing_data_cleanup_persists_status_for_both_error_classes(
+        self,
+        call_execution: CallExecution,
+        answer: Response | Exception,
+        attempt: int,
+        seconds_in: float,
+        terminal_status: str,
+    ) -> None:
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        env = _result_read_env(
+            attempt=attempt,
+            scheduled_ago=0,
+            start_to_close=120,
+            schedule_to_close=240,
+        )
+        frozen = env.info.scheduled_time + timedelta(seconds=seconds_in)
+        http = _VapiHttp(answer)
+        with (
+            patch.dict(os.environ, VAPI_TEST_ENV),
+            _serve_vapi(http),
+            patch(
+                "ee.voice.temporal.activities.voice_large._utc_now",
+                return_value=frozen,
+            ),
+            _rehost_stub() as rehost,
+            patch("ee.usage.services.emitter.emit") as emit,
+        ):
+            result = await env.run(
+                activity,
+                _read_input(
+                    call_execution,
+                    status=terminal_status,
+                    allow_missing_provider_data=True,
+                    duration_seconds=None,
+                    end_reason="cleanup-terminal-status",
+                ),
+            )
+
+        assert result.success, result.error
+        assert result.message_count == 0
+        assert result.verified_provider_call_id is None
+        assert len(http.requests) == 1
+        rehost.assert_not_awaited()
+        emit.assert_not_called()
+        await call_execution.arefresh_from_db()
+        assert call_execution.status == terminal_status
+        assert call_execution.ended_reason == "cleanup-terminal-status"
+        assert not await call_execution.transcripts.aexists()
