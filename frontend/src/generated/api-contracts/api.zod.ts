@@ -6236,7 +6236,8 @@ export const AgentccGuardrailFeedbackCreateBody = zod.object({
 });
 
 /**
- * Aggregate feedback stats per check_name.
+ * Aggregate feedback stats per check_name: one answer per
+(request log, check, reviewer), the reviewer's latest.
  */
 export const AgentccGuardrailFeedbackSummaryQueryParams = zod.object({
   page: zod
@@ -6306,7 +6307,8 @@ export const AgentccGuardrailFeedbackReadResponse = zod.object({
 });
 
 /**
- * Feedback on guardrail decisions. Org-scoped.
+ * Change a saved answer: its feedback and comment only, and only by
+the reviewer who gave it.
  */
 export const AgentccGuardrailFeedbackUpdateParams = zod.object({
   id: zod
