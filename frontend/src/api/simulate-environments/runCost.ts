@@ -46,15 +46,6 @@ export function formatRunCreditsWithUnit(
   return `${formatted} ${formatted === "1" ? "credit" : "credits"}`;
 }
 
-export function formatRunCreditsRange(low: number, high: number): string {
-  const lowStr = formatRunCredits(low);
-  const highStr = formatRunCredits(high);
-  if (lowStr === highStr) {
-    return `≈ ${lowStr} ${lowStr === "1" ? "credit" : "credits"}`;
-  }
-  return `≈ ${lowStr}–${highStr} credits`;
-}
-
 export function formatCostQuantity(
   quantity: number | null | undefined,
   unit: "tokens" | "minutes" | null | undefined,

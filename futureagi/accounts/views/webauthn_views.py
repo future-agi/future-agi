@@ -30,6 +30,7 @@ from accounts.serializers.two_factor import (
 from accounts.services.token_service import issue_tokens
 from accounts.services.webauthn_service import (
     get_authentication_options,
+    get_configured_origin,
     get_registration_options,
     verify_authentication,
     verify_registration,
@@ -142,6 +143,13 @@ class PasskeyRegisterVerifyView(APIView):
 
         except Exception as e:
             logger.exception("passkey_registration_failed", error=str(e))
+            if "origin" in str(e).lower():
+                configured_origin = get_configured_origin()
+                return self._gm.bad_request(
+                    f"Passkey registration failed because the browser origin does not match "
+                    f"the configured app URL ({configured_origin}). Update FRONTEND_URL or "
+                    f"WEBAUTHN_ALLOWED_ORIGINS if accessing behind a proxy."
+                )
             return self._gm.bad_request("Failed to register passkey.")
 
 

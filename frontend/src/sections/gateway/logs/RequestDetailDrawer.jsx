@@ -271,6 +271,11 @@ function OverviewTab({ log }) {
             {log.resolved_model || log.model || "N/A"}
           </Typography>
         </Stack>
+        {log.metadata?.metadata_error && (
+          <Alert severity="warning" sx={{ mt: 1 }}>
+            <strong>Metadata error:</strong> {log.metadata.metadata_error}
+          </Alert>
+        )}
         {log.is_error && log.error_message && (
           <Alert severity="error" sx={{ mt: 1 }}>
             {log.error_message}

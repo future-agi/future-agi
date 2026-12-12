@@ -2,6 +2,7 @@ import json
 import os
 import uuid
 from copy import deepcopy
+from datetime import timedelta
 
 import structlog
 from django.db import IntegrityError, connection, transaction
@@ -4412,6 +4413,26 @@ def create_observation_spans(
         chil_3_kwargs,
         chil_4_kwargs,
     ]
+    # Align span timestamps with their recorded latency_ms so the seeded trace
+    # and its parent session reflect the actual 26.877 s duration rather than
+    # back-to-back timezone.now() stamps (~0 ms).
+    trace_end = timezone.now()
+    main_latency_ms = int(main_span_kwargs.get("latency_ms") or 0)
+    trace_start = trace_end - timedelta(milliseconds=main_latency_ms)
+    main_span_kwargs["start_time"] = trace_start
+    main_span_kwargs["end_time"] = trace_end
+    child_cursor = trace_start
+    for obs_span_kwarg in spans_to_create[1:]:
+        dur_ms = int(
+            obs_span_kwarg.get("latency_ms") or obs_span_kwarg.get("response_time") or 0
+        )
+        span_start = min(child_cursor, trace_end)
+        span_end = min(span_start + timedelta(milliseconds=max(dur_ms, 0)), trace_end)
+        obs_span_kwarg["start_time"] = span_start
+        obs_span_kwarg["end_time"] = span_end
+        if dur_ms > 0:
+            child_cursor = min(span_end, trace_end)
+
     if project.trace_type == "experiment":
         for obs_span_kwarg in spans_to_create:
             obs_span_kwarg.update({"project_version": project_version})

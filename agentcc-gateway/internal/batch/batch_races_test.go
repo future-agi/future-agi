@@ -655,8 +655,8 @@ func TestItemRunningPastTheDeadlineGetsATimeoutResultNotADeletedBatch(t *testing
 				if r.Status != "error" || r.Error != timeoutMessage {
 					t.Fatalf("result = %+v, want the timeout result", r)
 				}
-				if done.GetStatus() != "completed" {
-					t.Fatalf("status = %q, want completed", done.GetStatus())
+				if done.GetStatus() != "failed" {
+					t.Fatalf("status = %q, want failed", done.GetStatus())
 				}
 			})
 		})

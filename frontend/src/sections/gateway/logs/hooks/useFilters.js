@@ -15,6 +15,7 @@ const CAMEL_TO_SNAKE = {
   minCost: "min_cost",
   maxCost: "max_cost",
   isError: "is_error",
+  metadataError: "metadata_error",
   cacheHit: "cache_hit",
   guardrailTriggered: "guardrail_triggered",
   statusCode: "status_code",
@@ -23,6 +24,7 @@ const CAMEL_TO_SNAKE = {
   userId: "user_id",
   sessionId: "session_id",
   apiKeyId: "api_key_id",
+  accountPoolId: "account_pool_id",
 };
 
 // Keys that are NOT content filters (excluded from active filter count).
