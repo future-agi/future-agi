@@ -31,12 +31,34 @@ class RlUiHeldOutSummarySerializer(serializers.Serializer):
     coverage_too_low = serializers.BooleanField()
 
 
+class RlUiRunsListQuerySerializer(RlUiRunsQuerySerializer):
+    lock = serializers.UUIDField(
+        required=False,
+        help_text="Keep only the attempts played on this lock and the runs that have any.",
+    )
+
+
+class RlUiLockRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    label = serializers.CharField()  # type: ignore[assignment]
+    locked_at = serializers.DateTimeField()
+    unlocked_at = serializers.DateTimeField(allow_null=True)
+
+
+class RlUiLockListSerializer(serializers.Serializer):
+    results = RlUiLockRefSerializer(many=True)
+
+
 class RlUiRunRowSerializer(serializers.Serializer):
     run_ref = serializers.CharField()
     kind = serializers.CharField()
     trains = serializers.CharField()
     name = serializers.CharField()
     state = serializers.CharField()
+    lock = RlUiLockRefSerializer(
+        allow_null=True,
+        help_text="The lock the run's first attempt was played on; null before any attempt.",
+    )
     rounds = serializers.IntegerField()
     last_checkpoint = serializers.CharField(allow_null=True)
     attempts = serializers.IntegerField()
@@ -57,6 +79,23 @@ class RlUiRunListSerializer(serializers.Serializer):
     page = serializers.IntegerField()
     page_size = serializers.IntegerField()
     results = RlUiRunRowSerializer(many=True)
+
+
+class RlUiWorkspaceRunRowSerializer(serializers.Serializer):
+    environment_id = serializers.UUIDField()
+    environment_name = serializers.CharField()
+    active_lock = RlUiLockRefSerializer(allow_null=True)
+    run = RlUiRunRowSerializer(
+        allow_null=True,
+        help_text="Null for an environment that has been locked and has no run yet.",
+    )
+
+
+class RlUiWorkspaceRunListSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    page = serializers.IntegerField()
+    page_size = serializers.IntegerField()
+    results = RlUiWorkspaceRunRowSerializer(many=True)
 
 
 class RlUiRunTilesSerializer(serializers.Serializer):
@@ -92,6 +131,7 @@ class RlUiRunDetailSerializer(serializers.Serializer):
     trains = serializers.CharField()
     name = serializers.CharField()
     state = serializers.CharField()
+    lock = RlUiLockRefSerializer(allow_null=True)
     tiles = RlUiRunTilesSerializer()
     by_round = RlUiByRoundSerializer(many=True)
     held_out = RlUiRunHeldOutItemSerializer(many=True)

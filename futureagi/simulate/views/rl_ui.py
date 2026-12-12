@@ -17,15 +17,18 @@ from simulate.serializers.rl_ui import (
     RlUiHeldOutQuerySerializer,
     RlUiHeldOutSerializer,
     RlUiHeldOutStartRequestSerializer,
+    RlUiLockListSerializer,
     RlUiPassRuleListSerializer,
     RlUiRunDetailSerializer,
     RlUiRunListSerializer,
     RlUiRunLogListSerializer,
     RlUiRunScopedQuerySerializer,
+    RlUiRunsListQuerySerializer,
     RlUiRunsQuerySerializer,
     RlUiScenarioListSerializer,
     RlUiScenariosQuerySerializer,
     RlUiSupportSerializer,
+    RlUiWorkspaceRunListSerializer,
 )
 from simulate.services import rl_ui, rl_ui_runs
 from simulate.services.hosted_harness import HostedHarnessError
@@ -188,9 +191,34 @@ class RlUiRunLogsView(_RlUiView):
         )
 
 
-class RlUiRunsView(_RlUiView):
+class RlUiWorkspaceRunsView(_RlUiView):
+    """Runs of every environment of the workspace, for the RL training page."""
+
     @validated_request(
         query_serializer=RlUiRunsQuerySerializer,
+        responses={200: RlUiWorkspaceRunListSerializer},
+    )
+    def get(self, request):
+        page, page_size = self._page_args(request)
+        return Response(
+            rl_ui_runs.list_workspace_runs(request, page=page, page_size=page_size)
+        )
+
+
+class RlUiLocksView(_RlUiView):
+    """Every lock an environment has had, active or not, newest first."""
+
+    @validated_request(responses={200: RlUiLockListSerializer})
+    def get(self, request, environment_id):
+        target = rl_ui_runs.resolve_ui_target(
+            request, environment_id=environment_id, require_lock=False
+        )
+        return Response(rl_ui_runs.list_locks(target))
+
+
+class RlUiRunsView(_RlUiView):
+    @validated_request(
+        query_serializer=RlUiRunsListQuerySerializer,
         responses={200: RlUiRunListSerializer},
     )
     def get(self, request, environment_id=None, suite_release_id=None):
@@ -199,7 +227,13 @@ class RlUiRunsView(_RlUiView):
         )
         page, page_size = self._page_args(request)
         return Response(
-            rl_ui_runs.list_runs(request, target, page=page, page_size=page_size)
+            rl_ui_runs.list_runs(
+                request,
+                target,
+                lock_id=request.validated_query_data.get("lock"),
+                page=page,
+                page_size=page_size,
+            )
         )
 
 

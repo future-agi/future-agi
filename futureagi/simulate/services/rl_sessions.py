@@ -3564,6 +3564,42 @@ def rl_api_base_url(request: HttpRequest) -> str:
     return request.build_absolute_uri("/simulate/api/rl/v1")
 
 
+def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:
+    """The active RL trainer key a trainer can use on ``environment``, masked, or None so the
+    screen offers to make one. A key bound to this environment comes before one that reaches
+    every environment of its workspace; the newest of each first. A key with no workspace is
+    left out: which workspace it reaches is decided per call."""
+    from accounts.models import OrgApiKey
+    from model_hub.models.api_key import mask_key
+
+    key = (
+        OrgApiKey.no_workspace_objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+            Q(simulation_environment_id=environment.id)
+            | Q(
+                simulation_environment_id__isnull=True,
+                workspace=environment.workspace_id,
+            ),
+            organization=environment.organization_id,
+            type="rl_trainer",
+            enabled=True,
+            deleted=False,
+        )
+        .order_by(F("simulation_environment_id").desc(nulls_last=True), "-created_at")
+        .first()
+    )
+    if key is None:
+        return None
+    return {
+        "id": str(key.id),
+        "name": key.name,
+        "api_key": mask_key(key.api_key),
+        "scope": "environment" if key.simulation_environment_id else "workspace",
+        "created_at": key.created_at.isoformat(),
+        "expires_at": key.expires_at.isoformat() if key.expires_at else None,
+    }
+
+
 def rl_access(
     request,
     environment_id,
@@ -3607,6 +3643,7 @@ def rl_access(
         "locked": lock is not None,
         "lock": None,
         "surface": env_surface,
+        "trainer_key": trainer_key_of(environment),
         "sessions": [],
     }
     if lock is None:
@@ -3620,7 +3657,9 @@ def rl_access(
         and rl_built.cua_rl_refusal(environment) is None
     )
     body["lock"] = {
+        "id": str(lock.id),
         "label": lock.label,
+        "locked_at": lock.locked_at.isoformat(),
         "train_tasks": splits.count("train"),
         "test_tasks": splits.count("test"),
         "servable_train_tasks": len(train_tasks),
