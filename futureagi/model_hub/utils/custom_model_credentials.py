@@ -234,7 +234,9 @@ def model_name_provider_mismatch(model, provider):
 def is_secret_reference(value):
     """True for a value LiteLLM may resolve from the platform's environment
     or identity (``os.environ/NAME`` or ``oidc/...``) instead of using it."""
-    return isinstance(value, str) and value.strip().startswith(_SECRET_REFERENCES)
+    if not isinstance(value, str):
+        return False
+    return value.strip().lower().startswith(_SECRET_REFERENCES)
 
 
 def plain_key_credential_error(provider, key):
@@ -265,12 +267,18 @@ def _is_custom_http_provider(provider):
     return provider == "custom" or provider.startswith("custom_")
 
 
+def _normalized_field_name(field):
+    return str(field).strip().lower()
+
+
 def _credential_layers(config):
     """The config itself and, when present, its ``config_json`` object."""
     layers = [config]
-    wrapped = config.get("config_json")
-    if isinstance(wrapped, Mapping):
-        layers.append(wrapped)
+    for key, wrapped in config.items():
+        if not isinstance(wrapped, Mapping):
+            continue
+        if _normalized_field_name(key) == "config_json":
+            layers.append(wrapped)
     return layers
 
 
@@ -345,7 +353,7 @@ def literal_azure_ad_token(config):
     platform's own identity and environment, so only a literal token is used.
     """
     token = config.get("azure_ad_token")
-    if not is_filled_secret(token) or token.startswith(("oidc/", "os.environ/")):
+    if not is_filled_secret(token) or is_secret_reference(token):
         return None
     return token
 
@@ -373,10 +381,12 @@ def disallowed_credential_fields(config):
         return []
     found: set[str] = set()
     for layer in _credential_layers(config):
-        found.update(field for field in _SAVED_CONFIG_DENIED if field in layer)
-        found.update(
-            str(field) for field, value in layer.items() if is_secret_reference(value)
-        )
+        for field, value in layer.items():
+            normalized = _normalized_field_name(field)
+            if normalized in _SAVED_CONFIG_DENIED:
+                found.add(normalized)
+            elif is_secret_reference(value):
+                found.add(str(field))
     return sorted(found)
 
 
@@ -413,8 +423,9 @@ def custom_model_credential_error(provider, config):
     # platform's Google identity for it.
     if provider.startswith("vertex_ai"):
         for layer in _credential_layers(config):
-            if any(field in layer for field in _VERTEX_NON_CREDENTIAL_KEYS):
-                return VERTEX_CREDENTIALS_REQUIRED
+            for field in layer:
+                if _normalized_field_name(field) in _VERTEX_NON_CREDENTIAL_KEYS:
+                    return VERTEX_CREDENTIALS_REQUIRED
         return None if service_account_info(config) else VERTEX_CREDENTIALS_REQUIRED
 
     if provider in _AWS_PROVIDERS:
@@ -476,10 +487,12 @@ def check_litellm_payload_credentials(
     """
     effective = _normalized_provider(payload.get("custom_llm_provider") or provider)
 
-    if any(payload.get(field) not in (None, "", False) for field in _PAYLOAD_DENIED):
-        raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
-    if any(is_secret_reference(payload.get(f)) for f in _PAYLOAD_CREDENTIAL_FIELDS):
-        raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
+    for field, value in payload.items():
+        normalized = _normalized_field_name(field)
+        if normalized in _PAYLOAD_DENIED and value not in (None, "", False):
+            raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
+        if normalized in _PAYLOAD_CREDENTIAL_FIELDS and is_secret_reference(value):
+            raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
 
     if _is_custom_http_provider(effective):
         if effective == "custom" and custom_goes_to_http:

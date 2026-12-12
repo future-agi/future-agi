@@ -74,7 +74,7 @@ def test_litellm_transcription_sends_audio_unconverted_and_says_why(no_ffmpeg):
     class Stop(Exception):
         pass
 
-    def fake_transcription(*, model, file, api_key, drop_params):
+    def fake_transcription(*, model, file, api_key, custom_llm_provider, drop_params):
         sent["name"] = file.name
         sent["bytes"] = file.read()
         raise Stop  # the provider call is all this test needs
@@ -85,7 +85,9 @@ def test_litellm_transcription_sends_audio_unconverted_and_says_why(no_ffmpeg):
         patch.object(litellm_response.litellm, "transcription", fake_transcription),
         pytest.raises(Stop),
     ):
-        litellm_response.RunPrompt._transcription_response(run_prompt, 0.0, "fake")
+        litellm_response.RunPrompt._transcription_response(
+            run_prompt, 0.0, "fake", "openai"
+        )
     assert sent == {"name": "audio.wav", "bytes": wav}
     assert any(
         event == "stt_audio_not_converted" and reason.startswith(NAMED)
