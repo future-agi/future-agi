@@ -4,11 +4,11 @@ import { flowAnnotation } from '../../lib/flow-meta';
 const UI_READY = 60_000;
 
 test(
-  'AGENT-E2E-016: agent workspace shell routes render cleanly without uncaught page errors',
+  'AGENT-E2E-017: agent workspace shell routes render cleanly without uncaught page errors',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-016',
+      id: 'AGENT-E2E-017',
       area: 'agents',
       userGoal: 'A signed-in user navigating to the Agent Workspace shell routes sees a rendered page with no uncaught runtime errors',
       steps: [
