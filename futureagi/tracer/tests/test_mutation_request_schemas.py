@@ -100,12 +100,11 @@ def test_otlp_test_ping_documents_an_empty_request_body():
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.django_db
-def test_otlp_test_ping_with_a_body_is_a_bad_request(auth_client):
-    """The body is checked before the project lookup: without the request
-    serializer this unknown project would be 404."""
-    url = reverse(
-        "project-otlp-forwarding-test", kwargs={"project_id": uuid.uuid4()}
-    )
+def test_otlp_test_ping_with_a_body_is_a_bad_request(auth_client, project):
+    """The body is checked before the view runs: without the request
+    serializer this project, which has no destination, is a 400 that says so
+    instead."""
+    url = reverse("project-otlp-forwarding-test", kwargs={"project_id": project.id})
 
     response = auth_client.post(url, {"endpoint_url": "x"}, format="json")
 
@@ -119,9 +118,7 @@ def test_otlp_test_ping_with_a_body_is_a_bad_request(auth_client):
 def test_dataset_source_without_a_dataset_is_a_bad_request(auth_client):
     """Guards existing behaviour: passes with or without the request
     serializer on the decorator, since the view validated the body itself."""
-    response = auth_client.post(
-        reverse("eval-task-dataset-source"), {}, format="json"
-    )
+    response = auth_client.post(reverse("eval-task-dataset-source"), {}, format="json")
 
     assert response.status_code == 400
     assert b"dataset_id" in response.content
