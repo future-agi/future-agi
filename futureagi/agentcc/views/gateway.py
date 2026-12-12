@@ -10,7 +10,7 @@ import httpx
 import structlog
 from django.core.cache import cache
 from django.db import DatabaseError, transaction
-from django.db.models import Avg, Count, Max, Q
+from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
@@ -154,7 +154,11 @@ from agentcc.services.settings_errors import (
 )
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import _reads_every_workspace
+from tfc.utils.base_viewset import (
+    _reads_every_workspace,
+    reads_no_workspace_rows,
+    workspace_q,
+)
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -508,6 +512,73 @@ def _providers_in_scope(request, providers):
     if _reads_every_workspace(request):
         return providers
     return providers.none()
+
+
+def _request_logs_in_scope(request, org, since):
+    """24h request logs ``request`` may read, matching ``AgentccRequestLogViewSet``."""
+    queryset = AgentccRequestLog.no_workspace_objects.filter(
+        organization=org,
+        deleted=False,
+        started_at__gte=since,
+    )
+    if reads_no_workspace_rows(request):
+        return queryset.none()
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if getattr(workspace, "organization_id", None) not in (None, org.id):
+            return queryset.none()
+        return queryset.filter(workspace_q(workspace, "workspace", AgentccRequestLog))
+    return queryset
+
+
+def _default_workspace_ids_for_org(org) -> set[Any]:
+    from accounts.models.workspace import Workspace
+
+    rows = Workspace.no_workspace_objects.filter(organization=org, is_default=True)
+    return set(rows.values_list("id", flat=True))
+
+
+def _summarize_provider_stats(
+    buckets: list[dict[str, Any]],
+    cred_workspace_id: Any,
+    default_workspace_ids: set[Any],
+) -> dict[str, Any]:
+    """Aggregate 24h request-log buckets belonging to one provider row.
+
+    A workspace-owned provider counts only its own workspace's requests (plus
+    legacy null-workspace requests when that workspace is a default workspace).
+    An organization-level provider counts every in-scope request the caller may
+    read.
+    """
+    req_count = 0
+    latency_sum = 0
+    latency_count = 0
+    error_count = 0
+    cred_is_default = (
+        cred_workspace_id is not None and cred_workspace_id in default_workspace_ids
+    )
+    for row in buckets:
+        row_ws_id = row["workspace_id"]
+        if cred_workspace_id is not None:
+            matches_cred_ws = row_ws_id == cred_workspace_id or (
+                cred_is_default
+                and (row_ws_id is None or row_ws_id in default_workspace_ids)
+            )
+            if not matches_cred_ws:
+                continue
+        req_count += row["request_count"] or 0
+        latency_sum += row["latency_sum"] or 0
+        latency_count += row["latency_count"] or 0
+        error_count += row["error_count"] or 0
+    if req_count <= 0:
+        return {}
+    avg_latency_ms = round(latency_sum / latency_count, 2) if latency_count > 0 else 0
+    error_rate = round(error_count / req_count * 100, 2)
+    return {
+        "request_count": req_count,
+        "avg_latency_ms": avg_latency_ms,
+        "error_rate": error_rate,
+    }
 
 
 class AgentccGatewayViewSet(ViewSet):
@@ -2021,6 +2092,7 @@ class AgentccGatewayViewSet(ViewSet):
                         "base_url": cred.base_url,
                         "api_format": cred.api_format,
                         "models": cred.models_list,
+                        "workspace_id": cred.workspace_id,
                     }
 
             gateway_health = {}
@@ -2037,42 +2109,37 @@ class AgentccGatewayViewSet(ViewSet):
             except Exception:
                 pass
 
-            # Per-org provider stats from request logs (last 24h)
-            provider_stats = {}
+            # Scoped provider stats from request logs (last 24h)
+            stats_by_provider: dict[str, list[dict[str, Any]]] = {}
+            default_workspace_ids: set[Any] = set()
             if org:
+                if any(
+                    creds["workspace_id"] is not None
+                    for creds in db_credentials.values()
+                ):
+                    default_workspace_ids = _default_workspace_ids_for_org(org)
                 since = timezone.now() - datetime.timedelta(hours=24)
                 stats_qs = (
-                    AgentccRequestLog.no_workspace_objects.filter(
-                        organization=org,
-                        started_at__gte=since,
-                    )
-                    .values("provider")
+                    _request_logs_in_scope(request, org, since)
+                    .values("provider", "workspace_id")
                     .annotate(
                         request_count=Count("id"),
-                        avg_latency_ms=Avg("latency_ms"),
+                        latency_sum=Sum("latency_ms"),
+                        latency_count=Count("latency_ms"),
                         error_count=Count("id", filter=Q(is_error=True)),
                     )
                 )
                 for row in stats_qs:
-                    pname = row["provider"]
-                    req_count = row["request_count"]
-                    provider_stats[pname] = {
-                        "request_count": req_count,
-                        "avg_latency_ms": round(row["avg_latency_ms"] or 0, 2),
-                        "error_rate": round(
-                            (
-                                (row["error_count"] / req_count * 100)
-                                if req_count > 0
-                                else 0.0
-                            ),
-                            2,
-                        ),
-                    }
+                    stats_by_provider.setdefault(row["provider"], []).append(row)
 
             merged = []
             for pid, creds in db_credentials.items():
                 gw_data = gateway_health.get(pid, {})
-                pstats = provider_stats.get(pid, {})
+                pstats = _summarize_provider_stats(
+                    stats_by_provider.get(pid, []),
+                    creds["workspace_id"],
+                    default_workspace_ids,
+                )
                 healthy = gw_data.get("healthy", True)
                 circuit_state = (gw_data.get("circuit_state") or "n/a").lower()
                 circuit_kind = _normalize_circuit_state(circuit_state)
