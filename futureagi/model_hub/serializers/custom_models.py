@@ -3,6 +3,8 @@ from rest_framework import serializers
 from model_hub.models.api_key import mask_key
 from model_hub.models.custom_models import CustomAIModel
 
+_UNSET = object()
+
 
 class CustomAIModelSerializer(serializers.ModelSerializer):
     config_json = serializers.SerializerMethodField()
@@ -24,6 +26,11 @@ class CustomAIModelSerializer(serializers.ModelSerializer):
         ]
 
     def get_config_json(self, obj):
+        if (
+            self.context.get("omit_org_model_credentials")
+            and getattr(obj, "workspace_id", _UNSET) is None
+        ):
+            return None
         if obj.key_config:
             if obj.provider == "custom":
                 # Custom header names and URL query parameters are arbitrary;
