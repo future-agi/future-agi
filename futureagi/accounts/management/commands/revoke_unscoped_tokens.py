@@ -5,6 +5,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from accounts.models.auth_token import AuthToken, AuthTokenType
+from sockets.membership import revalidate_user_sockets
 
 
 class Command(BaseCommand):
@@ -31,9 +32,15 @@ class Command(BaseCommand):
         if options["dry_run"]:
             self.stdout.write(f"Would revoke {count} unscoped access token(s).")
             return
-        token_ids = list(tokens.values_list("id", flat=True))
+        # Read before the update: the queryset matches active rows only.
+        rows = list(tokens.values_list("id", "user_id"))
+        token_ids = [token_id for token_id, _ in rows]
+        user_ids = {user_id for _, user_id in rows}
         tokens.update(is_active=False)
         # The cached-session path does not re-read is_active, so a session
         # in use stays live until its cache entry goes.
         cache.delete_many([f"access_token_{token_id}" for token_id in token_ids])
+        # Sockets opened with these tokens close.
+        for user_id in user_ids:
+            revalidate_user_sockets(user_id)
         self.stdout.write(f"Revoked {count} unscoped access token(s).")

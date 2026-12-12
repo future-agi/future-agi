@@ -141,6 +141,16 @@ export function AuthProvider({ children }) {
         // renewed one, never the expired one read at the start.
         const { user, accessToken } = current;
 
+        // The tab's account, read by the cross-tab user check and named in
+        // every socket offer. Written for an org-less user too: an id left
+        // from an earlier account in this tab would make the server refuse
+        // every socket as another account's (4001).
+        if (user?.id) {
+          sessionStorage.setItem(SS_KEY_USER_ID, user.id);
+        } else {
+          sessionStorage.removeItem(SS_KEY_USER_ID);
+        }
+
         // Org-less user (removed from org) — still authenticated but flagged
         if (user?.requires_org_setup) {
           setSession(accessToken, null);
@@ -152,9 +162,6 @@ export function AuthProvider({ children }) {
           });
           return;
         }
-
-        // Store user ID in sessionStorage for cross-tab user detection
-        sessionStorage.setItem(SS_KEY_USER_ID, user?.id);
 
         setSession(accessToken, pinResolvedOrganization(user));
         if (user?.remember_me) {
@@ -206,6 +213,8 @@ export function AuthProvider({ children }) {
           error?.config?.url?.includes("/accounts/user-info/"))
       ) {
         setSession(null);
+        // The tab has no signed-in account now.
+        sessionStorage.removeItem(SS_KEY_USER_ID);
       }
 
       dispatch({

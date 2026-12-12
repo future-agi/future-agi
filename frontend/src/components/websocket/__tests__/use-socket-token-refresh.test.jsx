@@ -41,6 +41,7 @@ vi.mock("src/utils/logger", () => ({
 }));
 
 import logger from "src/utils/logger";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { WebSocketProvider } from "../use-socket";
 
 class FakeWebSocket {
@@ -116,14 +117,18 @@ describe("WebSocketProvider token handling", () => {
     FakeWebSocket.instances = [];
     mocks.get.mockReset();
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem("rememberMe", "true");
     localStorage.setItem("refreshToken", "refresh-1");
+    // The signed-in tab knows its account, so its sockets open at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
   });
 
   afterEach(() => {
     globalThis.WebSocket = originalWebSocket;
     vi.useRealTimers();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("connects with the stored token the REST client refreshed, not the stale context token", () => {
@@ -137,6 +142,7 @@ describe("WebSocketProvider token handling", () => {
     expect(lastSocket().protocols).toEqual([
       "fi.auth.v1",
       "bearer.refreshed-token%3D%3D",
+      "uid.u1",
     ]);
     act(() => lastSocket().emit("error"));
     expect(logger.addBreadcrumb).toHaveBeenLastCalledWith(
@@ -160,7 +166,11 @@ describe("WebSocketProvider token handling", () => {
     });
 
     renderProvider();
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-1"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-1",
+      "uid.u1",
+    ]);
 
     await act(async () => {
       lastSocket().acceptThenReject();
@@ -172,7 +182,11 @@ describe("WebSocketProvider token handling", () => {
     });
 
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-2",
+      "uid.u1",
+    ]);
   });
 
   it("backs off on transient refresh failures without reopening the rejected socket", async () => {
@@ -195,7 +209,11 @@ describe("WebSocketProvider token handling", () => {
     }
     await act(async () => vi.advanceTimersByTimeAsync(60000));
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual(["fi.auth.v1", "bearer.token-2"]);
+    expect(lastSocket().protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.token-2",
+      "uid.u1",
+    ]);
   });
 
   it("stops when refresh definitively refuses the credential", async () => {

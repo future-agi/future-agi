@@ -14,6 +14,7 @@ from model_hub.utils.async_improve_prompt_runner import improve_prompt_async
 from model_hub.utils.async_prompt_runner import run_template_async
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
 from model_hub.views.prompt_template import replace_ids_with_column_name_async
+from sockets.membership import user_socket_group
 from sockets.no_workspace import (
     mark_socket,
     refuse_marked_socket,
@@ -53,6 +54,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         super().__init__(*args, **kwargs)
         self.session_uuid = None
         self.workspace_id = None
+        self.user_group_name = None
         self._guard = SamlSocketGuard(self)
         self._tasks = set()
 
@@ -73,6 +75,19 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         if await refuse_marked_socket(self):
             return
 
+        # The per-user group lets a logout or password reset close this socket
+        # while it is idle.
+        if getattr(self, "channel_layer", None) is not None:
+            try:
+                group = user_socket_group(self.user.id)
+                await self.channel_layer.group_add(group, self.channel_name)
+                self.user_group_name = group
+            except Exception as exc:  # noqa: BLE001 - frame checks still apply
+                logger.warning(
+                    "prompt_stream_user_group_join_failed",
+                    error_type=type(exc).__name__,
+                )
+
         logger.info(
             f"PromptStream connection established: user={self.user.id}, "
             f"session={self.session_uuid}, workspace_id={self.workspace_id}"
@@ -89,14 +104,34 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 f"Failed to send WebSocket message (connection likely closed): {e}"
             )
 
+    async def membership_changed(self, event):
+        """Recheck the sign-in now; the user's sessions may have ended.
+
+        This socket is not bound to an organization, so the event's
+        ``organization_id`` does not matter here.
+        """
+
+        self._guard.expire()
+        await self._guard.ensure_token_live()
+
     async def disconnect(self, close_code):
         self._guard.stop()
         logger.info(
             f"PromptStream connection closed: session={self.session_uuid}, code={close_code}"
         )
+        if self.user_group_name:
+            try:
+                await self.channel_layer.group_discard(
+                    self.user_group_name, self.channel_name
+                )
+            except Exception as exc:  # noqa: BLE001 - the socket is gone either way
+                logger.warning(
+                    "prompt_stream_user_group_leave_failed",
+                    error_type=type(exc).__name__,
+                )
         # A dropped socket must not lose a paid-for run: the runner saves its
-        # output after the loop and the UI polls for it. Only a revoked SAML
-        # session stops its work.
+        # output after the loop and the UI polls for it. Only a revoked sign-in
+        # (a refused SAML credential or a retired access token) stops its work.
         if self._guard.revoked:
             for task in tuple(self._tasks):
                 task.cancel()

@@ -1,7 +1,9 @@
 import { Typography } from "@mui/material";
-import React, { useEffect, useRef } from "react";
+import React, { useContext, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { ShowComponent } from "src/components/show";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 
 const SOSLoginPage = () => {
   const [searchParams] = useSearchParams();
@@ -10,6 +12,7 @@ const SOSLoginPage = () => {
   const refresh = searchParams.get("refresh");
   const navigate = useNavigate();
   const refreshTimeoutRef = useRef(null);
+  const initialize = useContext(AuthContext)?.initialize;
 
   useEffect(() => {
     if (!access || !refresh) {
@@ -19,6 +22,14 @@ const SOSLoginPage = () => {
     localStorage.setItem("sosMode", "true");
     localStorage.setItem("accessToken", access);
     localStorage.setItem("refreshToken", refresh);
+    // The support session's account is not known here. Any account id the
+    // tab kept belongs to an earlier sign-in, and socket offers name it, so
+    // forget it: sockets wait until the tab knows its account again.
+    sessionStorage.removeItem(SS_KEY_USER_ID);
+    // Read the support session now. The tab then shows its account and
+    // stores its id, and the waiting sockets open with it, also in a tab that
+    // was already signed in (the auth guard re-reads only a signed-out tab).
+    initialize?.();
 
     // Refresh the page after setting localStorage
     refreshTimeoutRef.current = setTimeout(() => {
@@ -30,7 +41,7 @@ const SOSLoginPage = () => {
         clearTimeout(refreshTimeoutRef.current);
       }
     };
-  }, [access, refresh, navigate]);
+  }, [access, refresh, navigate, initialize]);
 
   return (
     <div
