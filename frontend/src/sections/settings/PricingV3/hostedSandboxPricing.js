@@ -158,7 +158,7 @@ export const UNIFIED_PLANS = Object.freeze({
       "1,000 concurrent sandboxes (elastic burst to 2,500, $0 slot fee) · 32 GPUs · 24h max session",
       "25 GB Living Memory · Cryptographic ACLs + TrajectDB Compiler",
       "Voice Sim at $0.20/min (all AI included) · 90d retention",
-      "Optional +$250/mo Security Pack (SAML, SCIM, HIPAA BAA, PII masking, audit export)",
+      "Optional +$250/mo Security Pack (SAML SSO, HIPAA BAA, PII masking, audit export)",
     ]),
   }),
   enterprise: Object.freeze({
@@ -191,12 +191,12 @@ export const UNIFIED_PLANS = Object.freeze({
     cardFeatures: Object.freeze([
       "10,000+ sandboxes, custom GPUs, unlimited sessions",
       "VPC, BYOC or self-hosted",
-      "SSO, SCIM and HIPAA included",
+      "SAML SSO and HIPAA included",
       "1-year+ trace history · 99.95% SLA",
     ]),
     highlights: Object.freeze([
       "10,000+ concurrent sandboxes · Custom GPUs · unlimited sessions",
-      "Security Pack included (SAML, SCIM, HIPAA BAA, ZDR, SIEM)",
+      "Security Pack included (SAML SSO, HIPAA BAA, ZDR, SIEM)",
       "Dedicated 10,000+ QPS Gateway · AWS PrivateLink / GCP PSC",
       "VPC / BYOC / Air-Gapped Self-Hosted EE deployment",
       "Dedicated Slack channel + Forward-Deployed Engineer + SLA",
@@ -219,7 +219,7 @@ export const SECURITY_PACK_ADDON = Object.freeze({
   priceLabel: "+$250/mo",
   tagline: "Optional add-on for Business (included in Enterprise).",
   bullets: Object.freeze([
-    "SAML SSO, SCIM & Custom RBAC roles",
+    "SAML SSO & Custom RBAC roles",
     "HIPAA BAA & cryptographic ZDR attestation",
     "Inline PII/PHI vault masking & IP allow-list",
     "Audit-log export & scheduled SIEM / data-lake export",

@@ -44,8 +44,8 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
-from django.db.models import Case, F, Func, JSONField, Q, Value, When
+from django.db import DatabaseError, transaction
+from django.db.models import Case, Count, F, Func, JSONField, Q, Sum, Value, When
 from django.db.models.functions import Least
 from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
 from django.http.request import split_domain_port
@@ -1995,6 +1995,9 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
     except Exception:
         logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
+    if session.finished_at is None:
+        emit_interrupted_usage(session)
+    _revoke_rl_ephemeral_gateway_key(session.id)
     RlSession.no_workspace_objects.filter(id=session_id).update(
         sandbox_deleted_at=timezone.now()
     )
@@ -2313,6 +2316,7 @@ def _boot(
     secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
     token = session.bearer()
     simulator_env = _platform_simulator_material()
+    _bind_rl_ephemeral_gateway_key(session, simulator_env)
     # A ready environment has no job of the organization's: no customer egress of its own.
     from simulate.services.hosted_harness import authored_contract_data
 
@@ -2408,6 +2412,7 @@ def _boot(
             "ALK_SANDBOX_ROOT": SANDBOX_ROOT,
             # Without it the server has no /rl/serve and no trainer routes at all.
             "ALK_SANDBOX_RL_SERVE": "1",
+            "AGENTCC_SESSION_ID": str(session.id),
         }
     )
     if overlay is not None:
@@ -3311,7 +3316,7 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
                 metadata.get("futureagi_usage"),
                 billable=billable,
                 server_move_count=prior_move_count,
-                server_platform_failure=False,
+                server_platform_failure=_is_server_platform_failure(session),
             )
             transaction.on_commit(lambda: _enqueue_episode_log(session_id))
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
@@ -3409,6 +3414,202 @@ def _judge_usage_record(session: RlSession) -> dict:
     }
 
 
+_RL_GATEWAY_KEY_CACHE_PREFIX = "simulate:rl_session_gateway_key:"
+_RL_GATEWAY_KEY_IDS: dict[str, str] = {}
+_SERVER_PLATFORM_CANCEL_REASONS = frozenset({"boot_failed", "sandbox_lost"})
+
+
+@dataclass(frozen=True)
+class _PlatformGatewayUsage:
+    request_count: int = 0
+    total_tokens: int = 0
+    key_id: str | None = None
+    source: str = "none"
+
+    @property
+    def observed(self) -> bool:
+        return self.request_count > 0 or self.total_tokens > 0
+
+    @property
+    def authoritative_amount(self) -> int:
+        if not self.observed:
+            return 0
+        return max(int(self.total_tokens), int(self.request_count))
+
+
+def _rl_gateway_run_id(session_id: Any) -> str:
+    return f"rl-session-{session_id}"
+
+
+def _remember_rl_gateway_key_id(session_id: Any, key_id: str) -> None:
+    sid = str(session_id)
+    _RL_GATEWAY_KEY_IDS[sid] = key_id
+    try:
+        cache.set(
+            f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}",
+            key_id,
+            timeout=MAX_SESSION_SECONDS + 3600,
+        )
+    except (OSError, RuntimeError, ValueError):
+        logger.debug("rl_gateway_key_cache_store_failed", session_id=sid)
+
+
+def _lookup_rl_gateway_key_id(session_id: Any) -> str | None:
+    sid = str(session_id)
+    key_id = _RL_GATEWAY_KEY_IDS.get(sid)
+    if key_id:
+        return key_id
+    try:
+        cached = cache.get(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
+        if isinstance(cached, str) and cached.strip():
+            return cached.strip()
+    except (OSError, RuntimeError, ValueError):
+        logger.debug("rl_gateway_key_cache_read_failed", session_id=sid)
+    return None
+
+
+def _forget_rl_gateway_key_id(session_id: Any) -> None:
+    sid = str(session_id)
+    _RL_GATEWAY_KEY_IDS.pop(sid, None)
+    try:
+        cache.delete(f"{_RL_GATEWAY_KEY_CACHE_PREFIX}{sid}")
+    except (OSError, RuntimeError, ValueError):
+        logger.debug("rl_gateway_key_cache_delete_failed", session_id=sid)
+
+
+def _bind_rl_ephemeral_gateway_key(
+    session: RlSession, simulator_env: dict[str, str]
+) -> str | None:
+    """Mint a per-session ephemeral AgentCC key so gateway-side RL metering is
+    strictly attributable to this session and cannot be forged by sandbox code."""
+    simulator_env["AGENTCC_SESSION_ID"] = str(session.id)
+    if not (
+        simulator_env.get("AGENTCC_BASE_URL")
+        or simulator_env.get("ALK_CLAUDE_GATEWAY_URL")
+    ):
+        return None
+    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+
+    models: list[str] = []
+    harness_model = str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip()
+    if harness_model:
+        models.append(harness_model)
+    ephemeral = issue_ephemeral_sandbox_key(
+        run_id=_rl_gateway_run_id(session.id),
+        models=models,
+        ttl_seconds=MAX_SESSION_SECONDS,
+    )
+    if ephemeral is None:
+        return None
+    simulator_env["AGENTCC_API_KEY"] = ephemeral.api_key
+    if "ALK_CLAUDE_GATEWAY_API_KEY" in simulator_env:
+        simulator_env["ALK_CLAUDE_GATEWAY_API_KEY"] = ephemeral.api_key
+    _remember_rl_gateway_key_id(session.id, ephemeral.key_id)
+    return ephemeral.key_id
+
+
+def _revoke_rl_ephemeral_gateway_key(session_id: Any) -> None:
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+
+    revoke_ephemeral_sandbox_key(run_id=_rl_gateway_run_id(session_id))
+    _forget_rl_gateway_key_id(session_id)
+
+
+def _is_server_platform_failure(session: RlSession) -> bool:
+    """True only when the platform server itself recorded an infrastructure failure
+    on the session row — never derived from untrusted sandbox SSE output."""
+    if session.state == RlSession.State.FAILED:
+        return True
+    if session.cancel_reason in _SERVER_PLATFORM_CANCEL_REASONS:
+        return True
+    failure = session.failure
+    if isinstance(failure, Mapping) and failure.get("code"):
+        return True
+    return False
+
+
+def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage:
+    """Read authoritative platform-side gateway metering for an RL session.
+
+    Checks ``AgentccRequestLog`` rows matched by the session's server-minted
+    ephemeral ``api_key_id`` or ``session_id`` (both controlled outside the
+    sandbox), falling back to the gateway admin key usage endpoint when a
+    per-session key was minted and request logs have not flushed yet.
+    """
+    key_id = _lookup_rl_gateway_key_id(session.id)
+    match_q = Q(session_id=str(session.id))
+    if key_id:
+        match_q |= Q(api_key_id=key_id)
+
+    try:
+        from agentcc.models.request_log import AgentccRequestLog
+
+        agg = AgentccRequestLog.no_workspace_objects.filter(
+            match_q,
+            organization_id=session.organization_id,
+            deleted=False,
+        ).aggregate(
+            req_count=Count("id"),
+            tok_total=Sum("total_tokens"),
+        )
+        req_count = int(agg.get("req_count") or 0)
+        tok_total = int(agg.get("tok_total") or 0)
+        if req_count > 0 or tok_total > 0:
+            return _PlatformGatewayUsage(
+                request_count=req_count,
+                total_tokens=tok_total,
+                key_id=key_id,
+                source="gateway_ledger",
+            )
+    except (DatabaseError, ImportError, ValueError, TypeError):
+        logger.warning(
+            "rl_platform_gateway_ledger_lookup_failed",
+            session_id=str(session.id),
+        )
+
+    if key_id:
+        try:
+            from agentcc.services.gateway_client import GatewayClientError
+            from simulate.services.sandbox_ephemeral_key import (
+                _build_gateway_admin_client,
+            )
+
+            client = _build_gateway_admin_client()
+            if client is not None:
+                info = client.get_key(key_id) or {}
+                if isinstance(info, Mapping):
+                    req_count = int(
+                        info.get("request_count")
+                        or info.get("requests")
+                        or info.get("usage_count")
+                        or 0
+                    )
+                    tok_total = int(info.get("total_tokens") or 0)
+                    spend = float(
+                        info.get("current_spend")
+                        or info.get("spend_usd")
+                        or info.get("total_cost")
+                        or 0.0
+                    )
+                    if spend > 0 and req_count == 0 and tok_total == 0:
+                        req_count = 1
+                    if req_count > 0 or tok_total > 0:
+                        return _PlatformGatewayUsage(
+                            request_count=req_count,
+                            total_tokens=tok_total,
+                            key_id=key_id,
+                            source="gateway_key",
+                        )
+        except (GatewayClientError, ImportError, OSError, ValueError, TypeError):
+            logger.debug(
+                "rl_platform_gateway_key_lookup_failed",
+                session_id=str(session.id),
+                key_id=key_id,
+            )
+
+    return _PlatformGatewayUsage(key_id=key_id)
+
+
 def _emit_episode_usage(
     session: RlSession,
     record: Any,
@@ -3420,19 +3621,30 @@ def _emit_episode_usage(
     """Emit server-authoritative usage for a finished RL episode.
 
     Because built environments execute customer code inside the sandbox, the
-    sandbox's SSE answer (``metadata.futureagi_usage``) is untrusted:
+    sandbox's SSE answer (``metadata.futureagi_usage`` and ``graded``) is
+    untrusted:
+    - Platform-side gateway metering (``AgentccRequestLog`` / ephemeral key
+      usage) establishes an authoritative floor that sandbox code cannot
+      reduce, forge as ``customer``-funded, or evade via ``graded=False``.
     - A sandbox-supplied ``failure_domain`` in ``PLATFORM_FAILURE_DOMAINS``
       never cancels billing; only a server-observed platform failure
       (``server_platform_failure=True``) waives the charge.
-    - When the server observed turns/grading (``billable`` or
-      ``server_move_count > 0``), a missing, malformed, or tiny sandbox usage
-      amount cannot reduce the charge below the server-observed minimum
-      (``max(1, server_move_count)``).
+    - When the server observed turns/grading/gateway calls (``billable``,
+      ``server_move_count > 0``, or gateway usage), a missing, malformed, or
+      tiny sandbox usage amount cannot reduce the charge below the server- and
+      gateway-observed minimum.
     """
     if server_platform_failure:
         return
+    gateway_usage = _resolve_platform_gateway_usage(session)
+    gateway_observed = gateway_usage.observed
+    effective_billable = (
+        bool(billable) or bool(server_move_count > 0) or gateway_observed
+    )
     server_min_amount = (
-        max(1, int(server_move_count)) if (billable or server_move_count > 0) else 0
+        max(1, int(server_move_count), gateway_usage.authoritative_amount)
+        if effective_billable
+        else 0
     )
     if record is None:
         if server_min_amount <= 0:
@@ -3454,12 +3666,43 @@ def _emit_episode_usage(
             claimed_failure_domain=valid.get("failure_domain"),
         )
         valid["failure_domain"] = "agent"
-    amount = int(valid.get("amount") or 0)
-    if server_min_amount > 0:
-        amount = max(amount, server_min_amount)
+    # Never allow sandbox code to forge customer-funded billing when platform
+    # gateway calls or a server-minted ephemeral gateway key were used.
+    if (gateway_observed or gateway_usage.key_id) and valid.get(
+        "funding"
+    ) != "platform":
+        logger.warning(
+            "rl_usage_untrusted_funding_overridden",
+            session_id=str(session.id),
+            claimed_funding=valid.get("funding"),
+            gateway_source=gateway_usage.source,
+        )
+        valid["funding"] = "platform"
+    sandbox_amount = int(valid.get("amount") or 0)
+    amount = (
+        max(sandbox_amount, server_min_amount)
+        if server_min_amount > 0
+        else sandbox_amount
+    )
     if amount <= 0:
         return
+    if gateway_observed and sandbox_amount < gateway_usage.authoritative_amount:
+        logger.warning(
+            "rl_usage_underreported_amount_overridden",
+            session_id=str(session.id),
+            sandbox_amount=sandbox_amount,
+            gateway_amount=gateway_usage.authoritative_amount,
+            gateway_source=gateway_usage.source,
+        )
     valid["amount"] = amount
+    if gateway_observed:
+        valid["metering_source"] = gateway_usage.source
+    elif server_min_amount > sandbox_amount:
+        valid["metering_source"] = "server_floor"
+    else:
+        valid["metering_source"] = "sandbox_reconciled"
+    valid["gateway_request_count"] = gateway_usage.request_count
+    valid["gateway_total_tokens"] = gateway_usage.total_tokens
     transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
 
 
@@ -3473,17 +3716,25 @@ def mark_customer_turn(session: RlSession) -> None:
 
 
 def emit_interrupted_usage(session: RlSession) -> None:
-    """Charge once when an episode stops mid-flight after at least one customer turn has run,
-    never if it already finished normally."""
+    """Charge once when an episode stops mid-flight after at least one customer
+    turn, server-observed move, or platform gateway call has run; never if it
+    already finished normally."""
     if session.finished_at is not None:
         return
     grading = session.grading or {}
-    if not grading.get("customer_spoke"):
+    prior_move_count = len(session.moves or [])
+    gateway_usage = _resolve_platform_gateway_usage(session)
+    if not (
+        grading.get("customer_spoke") or prior_move_count > 0 or gateway_usage.observed
+    ):
         return
-    valid = _valid_usage_record(session, _judge_usage_record(session))
-    if valid is None:
-        return
-    transaction.on_commit(lambda: _emit_usage_event(session=session, record=valid))
+    _emit_episode_usage(
+        session,
+        None,
+        billable=True,
+        server_move_count=prior_move_count,
+        server_platform_failure=_is_server_platform_failure(session),
+    )
 
 
 def _emit_usage_event(*, session: RlSession, record: dict) -> None:
@@ -3507,6 +3758,9 @@ def _emit_usage_event(*, session: RlSession, record: dict) -> None:
                 "funding": record.get("funding", "platform"),
                 "outcome": record.get("outcome", "completed"),
                 "failure_domain": record.get("failure_domain"),
+                "metering_source": record.get("metering_source", "sandbox_reconciled"),
+                "gateway_request_count": int(record.get("gateway_request_count") or 0),
+                "gateway_total_tokens": int(record.get("gateway_total_tokens") or 0),
             },
         )
     )

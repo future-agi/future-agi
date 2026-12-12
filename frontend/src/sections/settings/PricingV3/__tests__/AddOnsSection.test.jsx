@@ -130,4 +130,49 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     expect(removeDialog.textContent).not.toMatch(/concurrent sandboxes/i);
     expect(removeDialog.textContent).not.toMatch(/concurrency limit/i);
   });
+
+  it("omits unshipped SCIM from Security Pack card/dialogs and explains immediate removal with proration", () => {
+    const onRequest = vi.fn();
+    render(
+      <AddOnsSection
+        plan="business"
+        securityPackActive
+        warmPools={0}
+        onRequest={onRequest}
+      />,
+    );
+
+    const card = screen.getByTestId("security-pack-card");
+    expect(card).toHaveTextContent("SAML SSO");
+    expect(card.textContent).not.toMatch(/\bSCIM\b/i);
+
+    const { rerender } = render(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "add" }}
+        plan="business"
+        warmPools={0}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const addDialog = screen.getByTestId("addon-dialog");
+    expect(addDialog.textContent).not.toMatch(/\bSCIM\b/i);
+
+    rerender(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "remove" }}
+        plan="business"
+        warmPools={0}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const removeDialog = screen.getByTestId("addon-dialog");
+    expect(removeDialog).toHaveTextContent(/turn off immediately/i);
+    expect(removeDialog).toHaveTextContent(/prorated on your next invoice/i);
+    expect(removeDialog.textContent).not.toMatch(/\bSCIM\b/i);
+    expect(removeDialog.textContent).not.toMatch(/end of.*billing period/i);
+  });
 });

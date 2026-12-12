@@ -1,29 +1,341 @@
-// Settings › Audit log (W4-7 org page; W4 §9 integration, M6): the workspace's
-// audit across datasets, experiments, access, sharing and reviews, read from
-// GET /model-hub/audit/?scope=workspace:<id>. Workspace admins only (the
-// route's WorkspaceRoleProtection; the server answers 403 for others).
-import React from "react";
+// Settings › Audit log: supports both workspace-scoped audit entries
+// (GET /model-hub/audit/?scope=workspace:<id>) and organization-level
+// governance/security audit entries (GET /accounts/organization/audit-logs/).
+import React, { useMemo, useState } from "react";
+import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
-import { useParams } from "react-router";
-import { Box, Typography } from "@mui/material";
+import { useParams, useSearchParams } from "react-router-dom";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  Collapse,
+  Divider,
+  MenuItem,
+  Select,
+  Stack,
+  Tab,
+  Tabs,
+  Typography,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
 import { useAuthContext } from "src/auth/hooks";
 import { AuditLogPanel } from "src/sections/common/Audit/AuditDrawer";
 import { workspaceAuditScope } from "src/sections/common/Audit/auditModel";
 import { useWorkspaceFromList } from "src/api/workspaces/list";
+import {
+  formatOrgAuditAction,
+  matchesOrgAuditCategory,
+  ORG_AUDIT_CATEGORIES,
+  useOrganizationAuditLogs,
+} from "src/api/accounts/organizationAuditLogs";
+import { fToNow } from "src/utils/format-time";
+
+const isOrgAdminRole = (orgRole) => orgRole === "Owner" || orgRole === "Admin";
 
 /**
- * L7c g1 (nav:audit-log): workspace admins only, by the same rule as the
- * settings nav (org Owner / Admin, or workspace level 8+). Anyone else who
- * opens the URL reads a denial, not an empty filter.
+ * Workspace admins (org Owner / Admin, or workspace level 8+) can see the
+ * workspace audit log; org-level audit logs are restricted to org Owner / Admin.
  */
 const canSeeWorkspaceAudit = (orgRole, wsLevel) =>
-  orgRole === "Owner" || orgRole === "Admin" || Number(wsLevel ?? 0) >= 8;
+  isOrgAdminRole(orgRole) || Number(wsLevel ?? 0) >= 8;
+
+function OrgAuditEntryRow({ entry }) {
+  const [expanded, setExpanded] = useState(false);
+  const details = useMemo(() => {
+    const pairs = [];
+    const changes = entry?.changes && typeof entry.changes === "object"
+      ? entry.changes
+      : {};
+    Object.entries(changes).forEach(([k, v]) => {
+      pairs.push({
+        label: k.replace(/_/g, " "),
+        value: typeof v === "object" ? JSON.stringify(v) : String(v),
+      });
+    });
+    const metadata = entry?.metadata && typeof entry.metadata === "object"
+      ? entry.metadata
+      : {};
+    Object.entries(metadata).forEach(([k, v]) => {
+      pairs.push({
+        label: k.replace(/_/g, " "),
+        value: typeof v === "object" ? JSON.stringify(v) : String(v),
+      });
+    });
+    return pairs;
+  }, [entry]);
+
+  return (
+    <Box
+      sx={{ borderBottom: 1, borderColor: "divider" }}
+      data-testid="org-audit-entry"
+    >
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        onClick={() => details.length > 0 && setExpanded((prev) => !prev)}
+        onKeyDown={(e) => {
+          if ((e.key === "Enter" || e.key === " ") && details.length > 0) {
+            e.preventDefault();
+            setExpanded((prev) => !prev);
+          }
+        }}
+        sx={{
+          py: 1.25,
+          px: 0.5,
+          cursor: details.length > 0 ? "pointer" : "default",
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          flexWrap: "wrap",
+        }}
+      >
+        <Iconify
+          icon={expanded ? "mingcute:down-line" : "mingcute:right-line"}
+          width={14}
+          sx={{ opacity: details.length > 0 ? 0.7 : 0 }}
+        />
+        <Box sx={{ flex: 1, minWidth: 220 }}>
+          <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
+            <Typography variant="body2" fontWeight={600}>
+              {entry.actor_email || "System"}
+            </Typography>
+            <Typography variant="body2" color="text.primary">
+              {formatOrgAuditAction(entry.action)}
+            </Typography>
+            <Chip
+              size="small"
+              variant="outlined"
+              label={entry.action}
+              sx={{ height: 20, fontSize: "0.7rem" }}
+            />
+            {entry.scope ? (
+              <Chip
+                size="small"
+                variant="soft"
+                label={entry.scope}
+                sx={{ height: 20, fontSize: "0.7rem" }}
+              />
+            ) : null}
+          </Stack>
+        </Box>
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ whiteSpace: "nowrap" }}
+        >
+          {entry.created_at ? fToNow(entry.created_at) : "—"}
+        </Typography>
+      </Box>
+      <Collapse in={expanded && details.length > 0} unmountOnExit>
+        <Box
+          sx={{ pl: 3.5, pb: 1.25, pr: 1 }}
+          data-testid="org-audit-entry-details"
+        >
+          <Stack spacing={0.5}>
+            {details.map((item) => (
+              <Typography
+                key={`${item.label}-${item.value}`}
+                variant="caption"
+                color="text.secondary"
+              >
+                <b>{item.label}:</b> {item.value}
+              </Typography>
+            ))}
+          </Stack>
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+
+OrgAuditEntryRow.propTypes = {
+  entry: PropTypes.object.isRequired,
+};
+
+export function OrganizationAuditLogPanel({
+  initialCategory = "all",
+  initialAction = "",
+  initialScope = "",
+}) {
+  const [category, setCategory] = useState(
+    ORG_AUDIT_CATEGORIES.some((c) => c.key === initialCategory)
+      ? initialCategory
+      : "all",
+  );
+  const [actionFilter] = useState(initialAction);
+  const [scopeFilter] = useState(initialScope);
+  const [limit, setLimit] = useState(50);
+
+  const queryParams = useMemo(
+    () => ({
+      limit,
+      offset: 0,
+      ...(actionFilter ? { action: actionFilter } : {}),
+      ...(scopeFilter ? { scope: scopeFilter } : {}),
+    }),
+    [limit, actionFilter, scopeFilter],
+  );
+
+  const { data, isLoading, isError, refetch } =
+    useOrganizationAuditLogs(queryParams);
+
+  const filteredResults = useMemo(
+    () =>
+      (data?.results || []).filter((entry) =>
+        matchesOrgAuditCategory(entry, category),
+      ),
+    [data?.results, category],
+  );
+
+  const hasMore = (data?.results?.length || 0) < (data?.total || 0);
+
+  return (
+    <Box data-testid="organization-audit-log-panel">
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        alignItems={{ xs: "flex-start", sm: "center" }}
+        justifyContent="space-between"
+        spacing={1.5}
+        sx={{ mb: 2 }}
+      >
+        <Box>
+          <Typography variant="subtitle1" fontWeight={600}>
+            Organization audit log
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Security, 2FA, membership, workspace, and gateway API key activity
+            across your organization.
+          </Typography>
+        </Box>
+
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <Typography variant="caption" color="text.secondary">
+            Category
+          </Typography>
+          <Select
+            size="small"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            inputProps={{ "aria-label": "Audit category" }}
+            data-testid="org-audit-category-select"
+            sx={{ minWidth: 170 }}
+          >
+            {ORG_AUDIT_CATEGORIES.map((opt) => (
+              <MenuItem key={opt.key} value={opt.key}>
+                {opt.label}
+              </MenuItem>
+            ))}
+          </Select>
+        </Stack>
+      </Stack>
+
+      <Divider sx={{ mb: 1 }} />
+
+      {isLoading ? (
+        <Typography variant="body2" color="text.secondary" sx={{ py: 3 }}>
+          Loading organization audit log…
+        </Typography>
+      ) : isError ? (
+        <Alert
+          severity="error"
+          sx={{ my: 2 }}
+          action={
+            <Button size="small" color="inherit" onClick={() => refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          Could not load organization audit logs.
+        </Alert>
+      ) : filteredResults.length === 0 ? (
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{ py: 3 }}
+          data-testid="org-audit-empty"
+        >
+          No organization audit events match the current filter.
+        </Typography>
+      ) : (
+        <>
+          <Box data-testid="org-audit-list">
+            {filteredResults.map((entry) => (
+              <OrgAuditEntryRow key={entry.id} entry={entry} />
+            ))}
+          </Box>
+          {hasMore && (
+            <Box sx={{ mt: 2, display: "flex", justifyContent: "center" }}>
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => setLimit((prev) => Math.min(prev + 50, 200))}
+              >
+                Load more
+              </Button>
+            </Box>
+          )}
+        </>
+      )}
+    </Box>
+  );
+}
+
+OrganizationAuditLogPanel.propTypes = {
+  initialCategory: PropTypes.string,
+  initialAction: PropTypes.string,
+  initialScope: PropTypes.string,
+};
 
 export default function WorkspaceAuditLog() {
   const { workspaceId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { workspace } = useWorkspaceFromList(workspaceId) ?? {};
   const { user } = useAuthContext();
-  if (!canSeeWorkspaceAudit(user?.organization_role, workspace?.user_ws_level))
+
+  const orgAdmin = isOrgAdminRole(user?.organization_role);
+  const canViewWorkspace = canSeeWorkspaceAudit(
+    user?.organization_role,
+    workspace?.user_ws_level,
+  );
+  const isOrgOnlyRoute = !workspaceId;
+
+  const requestedTab = searchParams.get("tab");
+  const initialCategory = searchParams.get("category") || "all";
+  const initialAction = searchParams.get("action") || "";
+  const initialScope = searchParams.get("scope") || "";
+
+  const defaultTab =
+    isOrgOnlyRoute ||
+    (orgAdmin &&
+      (requestedTab === "organization" ||
+        initialCategory !== "all" ||
+        Boolean(initialAction)))
+      ? "organization"
+      : "workspace";
+
+  const [activeTab, setActiveTab] = useState(defaultTab);
+
+  if (isOrgOnlyRoute && !orgAdmin) {
+    return (
+      <>
+        <Helmet>
+          <title>Audit log</title>
+        </Helmet>
+        <Box sx={{ maxWidth: 640 }} data-testid="workspace-audit-denied">
+          <Typography variant="subtitle1">Audit log</Typography>
+          <Typography color="text.secondary" sx={{ mt: 0.5 }}>
+            Only organization owners and admins can view organization audit
+            logs.
+          </Typography>
+        </Box>
+      </>
+    );
+  }
+
+  if (!isOrgOnlyRoute && !canViewWorkspace) {
     return (
       <>
         <Helmet>
@@ -37,6 +349,19 @@ export default function WorkspaceAuditLog() {
         </Box>
       </>
     );
+  }
+
+  const handleTabChange = (_event, nextTab) => {
+    setActiveTab(nextTab);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextTab === "organization") {
+      nextParams.set("tab", "organization");
+    } else {
+      nextParams.delete("tab");
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
   return (
     <>
       <Helmet>
@@ -46,10 +371,38 @@ export default function WorkspaceAuditLog() {
         sx={{ height: "100%", minHeight: 480, maxWidth: 960 }}
         data-testid="workspace-audit-log"
       >
-        <AuditLogPanel
-          scope={workspaceAuditScope(workspaceId)}
-          title={workspace?.display_name || workspace?.name || undefined}
-        />
+        {!isOrgOnlyRoute && orgAdmin ? (
+          <Tabs
+            value={activeTab}
+            onChange={handleTabChange}
+            aria-label="Audit log scope"
+            sx={{ mb: 2, borderBottom: 1, borderColor: "divider" }}
+          >
+            <Tab
+              value="workspace"
+              label="Workspace"
+              data-testid="audit-tab-workspace"
+            />
+            <Tab
+              value="organization"
+              label="Organization"
+              data-testid="audit-tab-organization"
+            />
+          </Tabs>
+        ) : null}
+
+        {isOrgOnlyRoute || (orgAdmin && activeTab === "organization") ? (
+          <OrganizationAuditLogPanel
+            initialCategory={initialCategory}
+            initialAction={initialAction}
+            initialScope={initialScope}
+          />
+        ) : (
+          <AuditLogPanel
+            scope={workspaceAuditScope(workspaceId)}
+            title={workspace?.display_name || workspace?.name || undefined}
+          />
+        )}
       </Box>
     </>
   );

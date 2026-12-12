@@ -476,6 +476,10 @@ const WorkspaceGeneral = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceGeneral"),
 );
+const WorkspaceAuditLog = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAuditLog"),
+);
 const FalconAIPage = lazyWithRetry(
   () => import("src/pages/dashboard/falcon-ai/FalconAI"),
 );
@@ -700,6 +704,14 @@ export const dashboardRoutes = (
       element: (
         <RoleProtection allowedRoles={["Owner", "Admin"]}>
           <OrgSettings />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "audit-log",
+      element: (
+        <RoleProtection allowedRoles={["Owner", "Admin"]}>
+          <WorkspaceAuditLog />
         </RoleProtection>
       ),
     },
@@ -1011,6 +1023,14 @@ export const dashboardRoutes = (
                   allowedRoles={["workspace_admin", "workspace_member"]}
                 >
                   <WorkspaceAIProviders />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
+              path: "audit-log",
+              element: (
+                <WorkspaceRoleProtection allowedRoles={["workspace_admin"]}>
+                  <WorkspaceAuditLog />
                 </WorkspaceRoleProtection>
               ),
             },

@@ -28,28 +28,37 @@ class UsageConfig(AppConfig):
 
     def create_usage_entries_after_migrate(self, sender, **kwargs):
         """
-        Create usage entries after migrations are complete.
-        This ensures tables exist before we try to insert data.
+        Create usage entries and sync billing.yaml plan entitlements after
+        migrations are complete. This ensures tables exist before we write data.
         """
+        from django.core.management import call_command
+        from django.db import connection
+
+        from ee.usage.models.usage import PlanEntitlement
+        from ee.usage.services.config import BillingConfigError
         from ee.usage.utils.usage_entries import create_usage_entries
 
         try:
             create_usage_entries()
             logger.info("Usage entries created successfully after migration")
-        except Exception as e:
+        except (DatabaseError, RuntimeError, ValueError) as e:
             logger.exception(
                 f"Failed to create usage entries after migration: {str(e)}"
             )
 
         try:
-            from ee.usage.services.saml_grandfather import (
-                grandfather_saml_sso_organizations,
-            )
+            existing_tables = set(connection.introspection.table_names())
+            if PlanEntitlement._meta.db_table in existing_tables:
+                call_command("sync_billing_config")
+            else:
+                from ee.usage.services.saml_grandfather import (
+                    grandfather_saml_sso_organizations,
+                )
 
-            grandfather_saml_sso_organizations()
-        except (DatabaseError, RuntimeError, ValueError) as e:
+                grandfather_saml_sso_organizations()
+        except (BillingConfigError, DatabaseError, RuntimeError, ValueError) as e:
             logger.exception(
-                "saml_grandfather_after_migrate_failed",
+                "sync_billing_config_after_migrate_failed",
                 error=str(e),
             )
 
