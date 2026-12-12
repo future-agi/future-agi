@@ -107,7 +107,7 @@ class TestCreateKeyReservedMetadata:
         assert not stored.exists()
 
     def test_plain_metadata_is_sent_with_the_keys_own_org_id(
-        self, auth_client, organization, gateway_client
+        self, auth_client, organization, user, gateway_client
     ):
         response = auth_client.post(
             "/agentcc/api-keys/",
@@ -117,7 +117,11 @@ class TestCreateKeyReservedMetadata:
 
         assert response.status_code == status.HTTP_201_CREATED, response.json()
         gateway_client.create_key.assert_called_once()
-        expected = {"env": "prod", "org_id": str(organization.id)}
+        expected = {
+            "env": "prod",
+            "org_id": str(organization.id),
+            "user_id": str(user.id),
+        }
         assert gateway_client.create_key.call_args.kwargs["metadata"] == expected
         stored = AgentccAPIKey.no_workspace_objects.get(
             gateway_key_id="gw-key-metadata-ok"
@@ -440,6 +444,18 @@ class TestPlatformKeyMetadata:
 
         assert platform_key_metadata({}, org_id) == {"org_id": str(org_id)}
         assert platform_key_metadata({}, str(org_id)) == {"org_id": str(org_id)}
+
+    def test_user_id_drops_caller_value_and_sets_owner_when_given(self):
+        org_id = uuid.uuid4()
+        user_id = uuid.uuid4()
+
+        assert platform_key_metadata({"user_id": "other", "env": "prod"}, org_id) == {
+            "env": "prod",
+            "org_id": str(org_id),
+        }
+        assert platform_key_metadata(
+            {"user_id": "other", "env": "prod"}, org_id, user_id=user_id
+        ) == {"env": "prod", "org_id": str(org_id), "user_id": str(user_id)}
 
 
 @pytest.mark.unit

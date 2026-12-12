@@ -109,11 +109,7 @@ export default function SafeMarkdown({
           sx={{
             float: "right",
             ml: 1,
-            py: 0,
-            px: 0.75,
-            fontSize: 11,
             lineHeight: "18px",
-            textTransform: "none",
           }}
         >
           Raw

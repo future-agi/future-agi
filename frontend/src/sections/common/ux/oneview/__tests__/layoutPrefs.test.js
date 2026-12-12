@@ -82,10 +82,11 @@ describe("read / write", () => {
   });
 
   it("storage blocked: reads the default, writes report false, nothing throws", () => {
-    vi.spyOn(window.localStorage, "getItem").mockImplementation(() => {
+    const storageProto = Object.getPrototypeOf(window.localStorage);
+    vi.spyOn(storageProto, "getItem").mockImplementation(() => {
       throw new Error("SecurityError");
     });
-    vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+    vi.spyOn(storageProto, "setItem").mockImplementation(() => {
       throw new Error("QuotaExceeded");
     });
     expect(readLayout(KEY)).toEqual(emptyLayout());

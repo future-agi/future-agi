@@ -33,6 +33,15 @@ globalThis.IntersectionObserver = class IntersectionObserver {
   unobserve() {}
 };
 
+if (typeof globalThis.IntersectionObserverEntry === "undefined") {
+  globalThis.IntersectionObserverEntry = class IntersectionObserverEntry {};
+  Object.defineProperty(
+    globalThis.IntersectionObserverEntry.prototype,
+    "isIntersecting",
+    { get: () => false, configurable: true },
+  );
+}
+
 /**
  * Mock ResizeObserver for components that use it
  */

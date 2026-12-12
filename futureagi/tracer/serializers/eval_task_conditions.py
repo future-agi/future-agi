@@ -1,6 +1,7 @@
 """Shared validation for task execution dependencies."""
 
 from contextlib import contextmanager
+from typing import Any, cast
 
 from rest_framework import serializers
 
@@ -62,7 +63,12 @@ def validate_run_condition(attrs, instance=None):
             run_condition__task_id=str(instance.id), deleted=False
         ).values_list("project_id", "run_condition")
         for project_id, rule in incoming:
-            if project_id != project.id or str(rule["eval_config_id"]) not in eval_ids:
+            if (
+                project is None
+                or project_id != project.id
+                or not rule
+                or str(rule["eval_config_id"]) not in eval_ids
+            ):
                 raise serializers.ValidationError(
                     {"run_condition": "This edit would invalidate a dependent task."}
                 )
@@ -89,7 +95,9 @@ def validate_run_condition(attrs, instance=None):
     # leave every downstream row waiting on a result that never exists.
     from tracer.services.eval_tasks.entries import _TARGET_TYPE
 
-    if _TARGET_TYPE.get(upstream.row_type) != _TARGET_TYPE.get(row_type or "spans"):
+    if cast(dict[Any, Any], _TARGET_TYPE).get(upstream.row_type) != cast(
+        dict[Any, Any], _TARGET_TYPE
+    ).get(str(row_type or "spans")):
         raise serializers.ValidationError(
             {
                 "run_condition": (

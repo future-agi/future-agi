@@ -152,7 +152,7 @@ export function connectDraftRow(source, draft) {
   if (source !== GITHUB_SOURCE) return null;
   return {
     key: source,
-    icon: "mdi:github",
+    icon: "solar:code-square-linear",
     name:
       draft.repository?.full_name ||
       draft.link?.trim() ||

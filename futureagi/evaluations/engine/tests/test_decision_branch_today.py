@@ -37,7 +37,7 @@ def outside_lookups():
         ),
         patch("tfc.capabilities.service.check_or_raise"),
         patch(
-            "evaluations.engine.instance._get_credentials",
+            "evaluations.engine.instance._get_credentials_and_model",
             side_effect=AssertionError(
                 "the decision branch must not look up a chat key"
             ),

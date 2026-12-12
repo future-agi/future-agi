@@ -393,7 +393,7 @@ class LLM:
                 anthropic_key = (
                     raw_anthropic_key if isinstance(raw_anthropic_key, str) else None
                 )
-            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore
+            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
             self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
         elif self.provider == "openrouter":
             openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")

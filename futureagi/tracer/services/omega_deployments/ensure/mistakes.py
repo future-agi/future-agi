@@ -60,7 +60,6 @@ def ensure_mistake_analysis(link: OmegaDeploymentObserveLink) -> MistakeAnalysis
         decision = capability_service.check(
             ERROR_FEED,
             org_id=str(link.organization_id),
-            workspace_id=str(link.workspace_id),
         )
         if not decision.allowed:
             logger.info(

@@ -1958,11 +1958,8 @@ def _reconcile_template_row_attribution(
     merged = dict(call_execution.call_metadata or {})
     existing_row = merged.get("row_data")
     row_data = dict(existing_row) if isinstance(existing_row, dict) else {}
-    incoming_meta = (
-        payload.get("call_metadata")
-        if isinstance(payload.get("call_metadata"), dict)
-        else {}
-    )
+    raw_meta = payload.get("call_metadata")
+    incoming_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
 
     submitted_persona = (
         payload.get("persona")

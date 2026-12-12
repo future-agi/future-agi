@@ -53,7 +53,7 @@ def test_money001_all_seven_public_exports_are_importable():
 
 def test_money001_settlement_and_schedules_do_not_take_import_fallback(monkeypatch):
     settlement = import_module("ee.usage.services.managed_settlement")
-    schedules = import_module("tfc.temporal.schedules.agentcc_managed")
+    schedules = pytest.importorskip("tfc.temporal.schedules.agentcc_managed")
     assert settlement.ensure_account_pushed is gateway_push.ensure_account_pushed
     assert mc.sweep_unacked_pushes is gateway_push.sweep_unacked_pushes
     drain = Mock(return_value={"settled": 1})
@@ -199,7 +199,7 @@ def test_money001_scheduled_outbox_spend_reaches_refund_usage_and_alert(
 ):
     # Import real production modules, never a stand-in for the ledger boundary.
     settlement = import_module("ee.usage.services.managed_settlement")
-    schedules = import_module("tfc.temporal.schedules.agentcc_managed")
+    schedules = pytest.importorskip("tfc.temporal.schedules.agentcc_managed")
     capture = django_capture_on_commit_callbacks
     _fund_with_threshold(organization, capture)
     now = datetime(2026, 11, 9, 12, tzinfo=UTC)

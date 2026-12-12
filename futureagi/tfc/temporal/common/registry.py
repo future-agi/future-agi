@@ -96,6 +96,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "integrations.transformers.langfuse_transformer",
     # billing tasks (Phase 4.6 — budget catch-up)
     "tfc.temporal.schedules.billing",
+    # agentcc managed-credit settlement and reservation reconcilers
+    "tfc.temporal.schedules.agentcc_managed",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
     # Agent Hub durable outbox, lease reaper, retention and rules notices

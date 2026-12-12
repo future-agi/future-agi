@@ -112,6 +112,8 @@ def complete(project_id, trace_id, generation):
             )
         )
         if published and candidate.agent_version == "1.0":
+            from typing import Any, cast
+
             from ee.agenthub.traceerroragent.analysis_service import (
                 TraceErrorAnalysisService,
             )
@@ -119,7 +121,9 @@ def complete(project_id, trace_id, generation):
             # Judge learning is part of the publication transaction, after its
             # CAS. Duplicate/stale owners cannot teach; failures roll back both
             # the receipt and patterns rather than losing or duplicating them.
-            TraceErrorAnalysisService(project_id)._learn_published_result(candidate)
+            cast(Any, TraceErrorAnalysisService(project_id))._learn_published_result(
+                candidate
+            )
         return published
 
 

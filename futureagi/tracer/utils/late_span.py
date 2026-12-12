@@ -19,6 +19,7 @@ from alias spelling or deployment settings. An empty alias is unqualified.
 
 import re
 from collections.abc import Mapping
+from typing import Any
 
 __all__ = [
     "LATE_SPAN_KEY",
@@ -55,10 +56,11 @@ def is_late(attrs):
     escape this guard. No parsing, case folding or string coercion occurs.
     """
     try:
-        if isinstance(attrs, Mapping):
-            bag = attrs
-        else:
-            bag = getattr(attrs, "span_attributes", None)
+        bag: Any = (
+            attrs
+            if isinstance(attrs, Mapping)
+            else getattr(attrs, "span_attributes", None)
+        )
         if not isinstance(bag, Mapping):
             return False
         value = bag.get(LATE_SPAN_KEY)

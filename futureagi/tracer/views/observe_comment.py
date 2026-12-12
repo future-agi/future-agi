@@ -1,6 +1,7 @@
 """Comment threads with @mentions on observe spans, traces and sessions."""
 
 import uuid
+from typing import Any, cast
 from urllib.parse import quote
 
 import structlog
@@ -61,7 +62,7 @@ class ObserveCommentCreateThrottle(UserRateThrottle):
 
 def _target_read_cap_ms() -> int:
     """The server cap of one target lookup: the interactive analytics wall."""
-    return int(settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
+    return int(cast(Any, settings).INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
 
 
 def _scoped_project(request, project_id):
@@ -177,8 +178,9 @@ def _target_url(project, target_type, target_id):
 
 def _notify_mentions(comment, project, mentioned_user_ids):
     # Same transport and template as annotation-queue discussion mentions.
-    from model_hub.views.annotation_queues import notify_comment_mentions
+    import model_hub.views.annotation_queues as _queue_views
 
+    notify_comment_mentions = cast(Any, _queue_views).notify_comment_mentions
     notify_comment_mentions(
         actor=comment.author,
         mentioned_user_ids=mentioned_user_ids,

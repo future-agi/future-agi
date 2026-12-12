@@ -5607,8 +5607,8 @@ def reused_credentials_differ(
             provider_stored = _row_values(_own_provider_row(version_id))
         except Exception:  # noqa: BLE001 - nothing of a value may reach logs
             provider_stored = {}
-        for alias, stored_val in provider_stored.items():
-            resolved_secrets.setdefault(alias, stored_val)
+        for alias, provider_val in provider_stored.items():
+            resolved_secrets.setdefault(alias, provider_val)
 
     differs = False
     for alias, submitted_val in submitted_map.items():

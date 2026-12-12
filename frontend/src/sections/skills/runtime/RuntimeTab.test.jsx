@@ -59,7 +59,7 @@ describe('RuntimeTab', () => {
     expect(contents).toHaveTextContent("31 loads had contents that don't match the published version. They're left out of the numbers below.");
     expect(lead).toHaveTextContent('refund-policy is loaded by 3 agents in 2 projects. On the 1 agent that loaded both versions, failed requests are 2.1% on v4 and 0.8% on v3.');
     expect([failed, contents, lead, table, about].every((node, index, all) => index === 0 || before(all[index - 1], node))).toBe(true);
-    expect(screen.getByText('Cost per trace', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByText('Cost per trace', { selector: 'dt' })).toBeInTheDocument();
   });
 
   it('has one window control, defaulting to 7 days, and no Version filter', () => {

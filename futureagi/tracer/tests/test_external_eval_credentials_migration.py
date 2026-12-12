@@ -209,7 +209,8 @@ def test_migration_0154_skips_active_encryption_when_key_is_ephemeral(
     user, workspace, eval_template, settings
 ):
     """Local installs without a persistent key must keep active creds readable while scrubbing terminal rows."""
-    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode("utf-8")
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
     legacy_creds = {
         "langfuse_secret_key": "sk-lf-local-ephemeral-test",
         "langfuse_public_key": "pk-lf-local-ephemeral-test",
@@ -242,6 +243,7 @@ def test_migration_0154_skips_active_encryption_when_key_is_ephemeral(
                 [json.dumps(legacy_creds), str(row_id)],
             )
 
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
     with connection.schema_editor() as schema_editor:
         MIGRATION_0154.encrypt_and_scrub_external_eval_credentials(
             django_apps, schema_editor

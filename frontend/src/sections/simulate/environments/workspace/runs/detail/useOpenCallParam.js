@@ -47,11 +47,22 @@ export default function useOpenCallParam({
   const rowId = searchParams.get(ROW_PARAM);
   // The id this page last wrote: any other value came from outside (a link).
   const written = useRef(undefined);
+  // Under React Router v7, setSearchParams transitions asynchronously while
+  // setOpenCall commits immediately; ignore the pre-transition rowId until
+  // searchParams catches up so we do not bounce back to the previous call.
+  const staleRowId = useRef(null);
   const reported = useRef(null);
   const previousRowId = useRef(rowId);
 
+  if (staleRowId.current && rowId !== staleRowId.current) {
+    staleRowId.current = null;
+  }
+
   const writeRowId = useCallback(
     (id) => {
+      if (rowId && rowId !== id) {
+        staleRowId.current = rowId;
+      }
       written.current = id;
       setSearchParams(
         (prev) => {
@@ -65,7 +76,7 @@ export default function useOpenCallParam({
         { replace: true },
       );
     },
-    [setSearchParams],
+    [rowId, setSearchParams],
   );
 
   const showCall = useCallback(
@@ -92,7 +103,10 @@ export default function useOpenCallParam({
     [setSearchParams],
   );
 
-  const pending = rowId && rowId !== written.current ? rowId : null;
+  const pending =
+    rowId && rowId !== written.current && rowId !== staleRowId.current
+      ? rowId
+      : null;
 
   const page = useRunCalls(executionId, {
     ...(tableQuery ?? {}),

@@ -1475,6 +1475,10 @@ class TestPerStageLaunchCommands:
                 side_effect=lambda p, _j: p,
             ),
             patch(
+                "simulate.services.hosted_harness_gateway.HostedHarnessGateway._finish_refused_cleanup",
+                return_value=None,
+            ),
+            patch(
                 "simulate.services.hosted_harness_gateway.HostedHarnessGateway._record_created_sandbox",
                 return_value=True,
             ),

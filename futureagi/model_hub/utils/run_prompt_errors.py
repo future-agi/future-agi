@@ -222,7 +222,7 @@ def safe_prompt_run_error(error: BaseException | None) -> str:
 
     classified: str | None = classify_safe_provider_error(error)
     if classified is not None:
-        return classified
+        return str(classified)
 
     timeout_types: list[type[BaseException]] = [TimeoutError]
     try:

@@ -46,10 +46,25 @@ target "backend" {
   output = ["type=docker"]
 }
 
+# Build the executor base locally from Dockerfile.base so E2E works both when
+# CODE_EXECUTOR_BASE points to a published tag and when a PR bumps it to an
+# unpublished tag (as backend-ci's code-executor-base-pin requires).
+target "code-executor-base" {
+  context    = "futureagi/code-executor"
+  dockerfile = "Dockerfile.base"
+  cache-from = ["type=registry,ref=${CACHE_REPO}:code-executor-base"]
+}
+
 # Both topologies exercise the mandatory executor's policy propagation.
 target "code-executor" {
   context    = "futureagi/code-executor"
   dockerfile = "Dockerfile"
+  contexts = {
+    "code-executor-base" = "target:code-executor-base"
+  }
+  args = {
+    CODE_EXECUTOR_BASE = "code-executor-base"
+  }
   tags       = ["futureagi/code-executor:${IMAGE_TAG}"]
   cache-from = ["type=registry,ref=${CACHE_REPO}:code-executor"]
   output     = ["type=docker"]

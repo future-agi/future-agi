@@ -611,14 +611,20 @@ class TestSettleAndForget:
 
     @patch("simulate.services.hosted_harness_gateway.get_sandbox_provider")
     def test_unavailable_provider_keeps_job_until_it_confirms_sandbox_is_absent(
-        self, get_provider, cases, user, scheduled
+        self, get_provider, cases, user, scheduled, caplog
     ):
         conversation = _start(cases, user)
         _lease(conversation)
         import_id = str(cases[0].evidence_import_id)
         get_provider.side_effect = SandboxProviderConfigurationError("not configured")
-        with pytest.raises(HostedHarnessError, match="not configured"):
+        with (
+            caplog.at_level("WARNING", logger="simulate.hosted_harness_gateway"),
+            pytest.raises(HostedHarnessError) as raised,
+        ):
             evidence_drafts.forget(import_id)
+        assert raised.value.code == "sandbox_provider_not_configured"
+        assert raised.value.status_code == 503
+        assert "not configured" in caplog.text
         assert _gone(conversation)["job"]
 
         get_provider.side_effect = None

@@ -4,6 +4,7 @@ import structlog
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -234,11 +235,15 @@ class ExportScheduleConnectionTestView(APIView):
                     {
                         "ok": False,
                         "error": "Connection tests are available for BigQuery and Snowflake.",
-                    }
+                    },
+                    status=status.HTTP_200_OK,
                 )
             check()
         except ExportConfigurationError as exc:
-            return Response({"ok": False, "error": str(exc)})
+            return Response(
+                {"ok": False, "error": str(exc)},
+                status=status.HTTP_200_OK,
+            )
         except Exception as exc:
             # Vendor responses and client errors may quote credentials or data.
             logger.warning(
@@ -248,6 +253,7 @@ class ExportScheduleConnectionTestView(APIView):
                 {
                     "ok": False,
                     "error": "Could not connect to the destination. Check the settings and retry.",
-                }
+                },
+                status=status.HTTP_200_OK,
             )
-        return Response({"ok": True, "error": None})
+        return Response({"ok": True, "error": None}, status=status.HTTP_200_OK)

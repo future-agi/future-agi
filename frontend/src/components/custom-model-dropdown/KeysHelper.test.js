@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { SERVER_PROVIDERS } from "src/utils/__tests__/serverProviderList";
-import { filterAndSortProviders, normalizeProviderStatus } from "./KeysHelper";
+import {
+  DEPRECATED_PROVIDERS,
+  filterAndSortProviders,
+  normalizeProviderStatus,
+} from "./KeysHelper";
 
 describe("normalizeProviderStatus", () => {
   it("adds camelCase aliases for canonical provider-status rows", () => {
@@ -58,7 +62,9 @@ describe("filterAndSortProviders: search by card name or provider id", () => {
   });
 
   it("keeps every card for an empty search and none for a search that matches nothing", () => {
-    expect(found("")).toHaveLength(SERVER_PROVIDERS.length);
+    expect(found("")).toHaveLength(
+      SERVER_PROVIDERS.length - DEPRECATED_PROVIDERS.length,
+    );
     expect(found("no-such-provider")).toEqual([]);
   });
 });

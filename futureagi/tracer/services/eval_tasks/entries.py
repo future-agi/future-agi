@@ -224,6 +224,8 @@ def _emit_eval_result_bytes(
     row: EvalLogger | None, logger_kwargs: dict[str, Any]
 ) -> None:
     """Emit eval_result_bytes telemetry for extended retention billing ."""
+    if logger_kwargs.get("error") or logger_kwargs.get("skipped_reason"):
+        return
     org_id = _resolve_eval_org_id(row, logger_kwargs)
     if not org_id:
         return

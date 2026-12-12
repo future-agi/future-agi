@@ -1969,15 +1969,20 @@ class AgentccGatewayViewSet(ViewSet):
 
     def _create_playground_api_key(self, client, org_id):
         playground_key_name = f"__playground_{org_id[:8]}_{uuid.uuid4().hex[:8]}__"
+        metadata = {
+            "org_id": str(org_id),
+            "purpose": "playground-testing",
+            "allow_policy_override": "true",
+        }
+        user = getattr(getattr(self, "request", None), "user", None)
+        user_id = getattr(user, "id", None)
+        if user_id:
+            metadata["user_id"] = str(user_id)
         try:
             result = client.create_key(
                 name=playground_key_name,
                 owner="playground",
-                metadata={
-                    "org_id": str(org_id),
-                    "purpose": "playground-testing",
-                    "allow_policy_override": "true",
-                },
+                metadata=metadata,
             )
             return result.get("id", ""), result.get("key", "")
         except GatewayClientError as e:

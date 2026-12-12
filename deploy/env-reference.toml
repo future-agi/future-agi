@@ -175,6 +175,12 @@ what breaks.
     text = "Bearer token for the LLM gateway's admin API. The gateway also sends it when it loads keys from the app."
 
     [[part.section.row]]
+    keys = ["SQL_WORKBENCH_CH_PASSWORD"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Password for the read-only ClickHouse account used by SQL Workbench. The installer creates a random password and applies it in ClickHouse on setup."
+
+    [[part.section.row]]
     keys = ["AGENTCC_WEBHOOK_SECRET"]
     default = { S = "a random one on every start", D = "empty, and the app refuses the gateway's request logs, so the gateway's logs and analytics stay empty" }
     setups = ["S", "D", "H"]

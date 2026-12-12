@@ -188,10 +188,10 @@ def rows_holding_failed_row_outcomes(dataset, column, upstream_column, row_ids=N
     )
     if row_ids:
         failed = failed.filter(row_id__in=row_ids)
-    failed = failed.values_list("row_id", flat=True)
+    failed_ids = failed.values_list("row_id", flat=True)
     cells = (
         Cell.objects.filter(
-            dataset=dataset, column=column, row_id__in=failed, deleted=False
+            dataset=dataset, column=column, row_id__in=failed_ids, deleted=False
         )
         .exclude(status=CellStatus.RUNNING.value)
         .only("row_id", "value_infos")

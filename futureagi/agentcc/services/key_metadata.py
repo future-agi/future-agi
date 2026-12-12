@@ -34,6 +34,7 @@ from django.conf import settings
 RESERVED_KEY_METADATA_NAMES = frozenset(
     {
         "org_id",
+        "user_id",
         "type",
         "access_groups",
         "team",
@@ -45,7 +46,7 @@ RESERVED_KEY_METADATA_NAMES = frozenset(
 )
 RESERVED_KEY_METADATA_PREFIXES = ("auth_", "key_")
 RESERVED_KEY_METADATA_MESSAGE = (
-    "Metadata names org_id, type, access_groups, team, role, "
+    "Metadata names org_id, user_id, type, access_groups, team, role, "
     "allow_policy_override, is_admin and internal_service, and names "
     "starting with auth_ or key_, are reserved for the platform."
 )
@@ -89,20 +90,25 @@ def reserved_key_metadata_names(metadata):
     )
 
 
-def platform_key_metadata(metadata, organization_id, *, speech_relay=False):
+def platform_key_metadata(
+    metadata, organization_id, *, user_id=None, speech_relay=False
+):
     """Key metadata as the platform sends it to the gateway.
 
-    Reserved names are dropped and ``org_id`` is always the key's own
-    organization, so a stored value can never point a key at another
-    organization or change what kind of key it is. The platform's speech
-    marker is sent only when ``speech_relay`` says the platform marked the
-    key, never from the metadata passed in.
+    Reserved names are dropped, ``org_id`` is always the key's own
+    organization, and ``user_id`` is the owning user when known, so a stored
+    value can never point a key at another organization or user or change what
+    kind of key it is. The platform's speech marker is sent only when
+    ``speech_relay`` says the platform marked the key, never from the metadata
+    passed in.
     """
     metadata = metadata if isinstance(metadata, dict) else {}
     reserved = set(reserved_key_metadata_names(metadata))
     cleaned = {name: value for name, value in metadata.items() if name not in reserved}
     if organization_id:
         cleaned["org_id"] = str(organization_id)
+    if user_id:
+        cleaned["user_id"] = str(user_id)
     if speech_relay:
         cleaned[PLATFORM_SPEECH_RELAY] = "true"
     return cleaned

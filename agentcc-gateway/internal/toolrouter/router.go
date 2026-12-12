@@ -1,16 +1,11 @@
 package toolrouter
 
 import (
-	"bytes"
-	"compress/gzip"
 	_ "embed"
-	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/url"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 
@@ -286,165 +281,9 @@ var (
 	embeddedTruthMap  map[string]catalogTruth
 )
 
-type embeddedProviderTruth struct {
-	App       string `json:"app"`
-	Kind      string `json:"kind"`
-	Lifecycle struct {
-		Status string `json:"status"`
-	} `json:"lifecycle"`
-	Quality struct {
-		Tier string `json:"tier"`
-	} `json:"quality"`
-	Auth struct {
-		Kind            string `json:"kind"`
-		CredentialParts []struct {
-			Kind string `json:"kind"`
-		} `json:"credentialParts"`
-	} `json:"auth"`
-}
-
-type embeddedProviderWithTools struct {
-	embeddedProviderTruth
-	Tools struct {
-		Items []struct {
-			InputSchema struct {
-				Origin string `json:"x-origin"`
-			} `json:"inputSchema"`
-		} `json:"items"`
-	} `json:"tools"`
-}
-
-var originFieldMarker = []byte(`"x-origin"`)
-
 func loadEmbeddedCatalogTruth() map[string]catalogTruth {
 	embeddedTruthOnce.Do(func() {
-		var raw struct {
-			Apps []struct {
-				ID string `json:"id"`
-			} `json:"apps"`
-			Providers []json.RawMessage `json:"providers"`
-		}
-		if err := json.Unmarshal(connectors.BundleJSON, &raw); err != nil || len(raw.Apps) == 0 {
-			return
-		}
-		type parsedProv struct {
-			app             string
-			tier            string
-			hasHostSelector bool
-			hasRestRuntime  bool
-		}
-		parsed := make([]parsedProv, len(raw.Providers))
-		workers := runtime.GOMAXPROCS(0)
-		if workers > 8 {
-			workers = 8
-		}
-		if workers < 1 {
-			workers = 1
-		}
-		if len(raw.Providers) < workers {
-			workers = len(raw.Providers)
-		}
-		var wg sync.WaitGroup
-		if workers > 0 {
-			chunk := (len(raw.Providers) + workers - 1) / workers
-			for w := 0; w < workers; w++ {
-				start := w * chunk
-				if start >= len(raw.Providers) {
-					break
-				}
-				end := start + chunk
-				if end > len(raw.Providers) {
-					end = len(raw.Providers)
-				}
-				wg.Add(1)
-				go func(lo, hi int) {
-					defer wg.Done()
-					for i := lo; i < hi; i++ {
-						blob := raw.Providers[i]
-						var base embeddedProviderTruth
-						originClean := true
-						if bytes.Contains(blob, originFieldMarker) {
-							var full embeddedProviderWithTools
-							if err := json.Unmarshal(blob, &full); err != nil || full.App == "" {
-								continue
-							}
-							base = full.embeddedProviderTruth
-							provHasHostSelector := false
-							for _, part := range base.Auth.CredentialParts {
-								if part.Kind == "host_selector" {
-									provHasHostSelector = true
-									break
-								}
-							}
-							if !provHasHostSelector {
-								for _, item := range full.Tools.Items {
-									if item.InputSchema.Origin != "" && isDemoOrPlaceholderHost(item.InputSchema.Origin) {
-										originClean = false
-										break
-									}
-								}
-							}
-						} else {
-							if err := json.Unmarshal(blob, &base); err != nil || base.App == "" {
-								continue
-							}
-						}
-						tier := base.Quality.Tier
-						if tier == "" {
-							tier = "listed"
-						}
-						provHasHostSelector := false
-						for _, part := range base.Auth.CredentialParts {
-							if part.Kind == "host_selector" {
-								provHasHostSelector = true
-								break
-							}
-						}
-						hasRest := false
-						if base.Kind == "rest" && base.Lifecycle.Status != "sunset" {
-							authServed := base.Auth.Kind == "api_key" || base.Auth.Kind == "oauth2" || base.Auth.Kind == "managed_vendor" || base.Auth.Kind == "none"
-							if authServed && originClean {
-								hasRest = true
-							}
-						}
-						parsed[i] = parsedProv{
-							app:             base.App,
-							tier:            tier,
-							hasHostSelector: provHasHostSelector,
-							hasRestRuntime:  hasRest,
-						}
-					}
-				}(start, end)
-			}
-			wg.Wait()
-		}
-		out := make(map[string]catalogTruth, len(raw.Apps))
-		for _, a := range raw.Apps {
-			if a.ID != "" {
-				out[a.ID] = catalogTruth{tier: "listed"}
-			}
-		}
-		for _, p := range parsed {
-			if p.app == "" {
-				continue
-			}
-			truth, ok := out[p.app]
-			if !ok {
-				truth = catalogTruth{tier: "listed"}
-			}
-			if tierRank(p.tier) > tierRank(truth.tier) {
-				truth.tier = p.tier
-			}
-			if p.hasHostSelector {
-				truth.hasHostSelector = true
-			}
-			if p.hasRestRuntime {
-				truth.hasRestRuntime = true
-			}
-			truth.verified = truth.tier == "verified" || truth.tier == "optimized"
-			out[p.app] = truth
-		}
-		embeddedTruthMap = out
+		embeddedTruthMap = parseCatalogTruthFast(connectors.BundleJSON)
 	})
 	return embeddedTruthMap
 }
@@ -483,98 +322,16 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 		truthCh <- loadEmbeddedCatalogTruth()
 	}()
 
-	zr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+	rawJSON, err := gunzipPreallocated(gzBytes)
 	if err != nil {
 		<-truthCh
 		return nil, fmt.Errorf("open tool catalog gzip: %w", err)
 	}
-	defer zr.Close()
 
-	rawJSON, err := io.ReadAll(zr)
+	bundle, err := decodeBundleFast(rawJSON)
 	if err != nil {
 		<-truthCh
-		return nil, fmt.Errorf("read tool catalog gzip: %w", err)
-	}
-
-	var rawBundle struct {
-		Schema                  string            `json:"schema"`
-		Version                 string            `json:"version"`
-		ConnectorCount          int               `json:"connectorCount"`
-		NativeApiConnectorCount int               `json:"nativeApiConnectorCount"`
-		DualConnectorCount      int               `json:"dualConnectorCount"`
-		McpRemoteConnectorCount int               `json:"mcpRemoteConnectorCount"`
-		McpLocalConnectorCount  int               `json:"mcpLocalConnectorCount"`
-		OfficialMcpBackedCount  int               `json:"officialMcpBackedCount"`
-		ToolCount               int               `json:"toolCount"`
-		VerticalCounts          map[string]int    `json:"verticalCounts"`
-		AdapterCounts           map[string]int    `json:"adapterCounts"`
-		Connectors              []json.RawMessage `json:"connectors"`
-	}
-	if err := json.Unmarshal(rawJSON, &rawBundle); err != nil {
-		<-truthCh
 		return nil, fmt.Errorf("decode tool catalog json: %w", err)
-	}
-
-	bundle := Bundle{
-		Schema:                  rawBundle.Schema,
-		Version:                 rawBundle.Version,
-		ConnectorCount:          rawBundle.ConnectorCount,
-		NativeApiConnectorCount: rawBundle.NativeApiConnectorCount,
-		DualConnectorCount:      rawBundle.DualConnectorCount,
-		McpRemoteConnectorCount: rawBundle.McpRemoteConnectorCount,
-		McpLocalConnectorCount:  rawBundle.McpLocalConnectorCount,
-		OfficialMcpBackedCount:  rawBundle.OfficialMcpBackedCount,
-		ToolCount:               rawBundle.ToolCount,
-		VerticalCounts:          rawBundle.VerticalCounts,
-		AdapterCounts:           rawBundle.AdapterCounts,
-		Connectors:              make([]ConnectorEntry, len(rawBundle.Connectors)),
-	}
-	if n := len(rawBundle.Connectors); n > 0 {
-		workers := runtime.GOMAXPROCS(0)
-		if workers > 8 {
-			workers = 8
-		}
-		if workers < 1 {
-			workers = 1
-		}
-		if n < workers {
-			workers = n
-		}
-		chunk := (n + workers - 1) / workers
-		var (
-			wg       sync.WaitGroup
-			firstErr error
-			errMu    sync.Mutex
-		)
-		for w := 0; w < workers; w++ {
-			start := w * chunk
-			if start >= n {
-				break
-			}
-			end := start + chunk
-			if end > n {
-				end = n
-			}
-			wg.Add(1)
-			go func(lo, hi int) {
-				defer wg.Done()
-				for i := lo; i < hi; i++ {
-					if uErr := json.Unmarshal(rawBundle.Connectors[i], &bundle.Connectors[i]); uErr != nil {
-						errMu.Lock()
-						if firstErr == nil {
-							firstErr = uErr
-						}
-						errMu.Unlock()
-						return
-					}
-				}
-			}(start, end)
-		}
-		wg.Wait()
-		if firstErr != nil {
-			<-truthCh
-			return nil, fmt.Errorf("decode tool catalog json: %w", firstErr)
-		}
 	}
 
 	truthBySlug := <-truthCh

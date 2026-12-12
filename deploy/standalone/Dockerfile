@@ -111,7 +111,8 @@ RUN if ENV_TYPE=local timeout 600 python manage.py collectstatic --noinput --cle
         touch /etc/futureagi/static-collected; \
     else \
         echo "collectstatic deferred to first boot"; \
-    fi
+    fi \
+    && chown -R appuser:appuser /app/backend/tfc/logs 2>/dev/null || true
 
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY nginx-objects.conf /etc/nginx/nginx-objects.conf

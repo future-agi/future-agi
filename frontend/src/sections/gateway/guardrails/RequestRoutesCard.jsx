@@ -52,7 +52,7 @@ const RequestRoutesCard = () => {
             onClick={() => setOpen((v) => !v)}
             endIcon={
               <Iconify
-                icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
+                icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
                 width={18}
               />
             }

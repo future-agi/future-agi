@@ -228,7 +228,12 @@ def registry():
 
     workflows = get_all_workflows()
     workflow_classes = {w.__name__: _workflow_name(w) for w in workflows}
-    modules = {sys.modules[w.__module__] for w in workflows}
+    modules = {
+        sys.modules[cls.__module__]
+        for w in workflows
+        for cls in w.__mro__
+        if cls is not object and cls.__module__ in sys.modules
+    }
     named, unread = [], set()
     for module in modules:
         module_named, module_unread = _named_calls(module, workflow_classes)

@@ -29,8 +29,9 @@ import json
 import os
 import threading
 import time
+from collections.abc import Iterable
 from datetime import UTC
-from typing import Any, Iterable
+from typing import Any
 
 import structlog
 
@@ -265,6 +266,15 @@ def _inspect_trace_source_store(client, payload_sha256):
         sha256(canonical_bytes(tables[0])),
         payload_sha256,
     )
+
+
+def insert_rows(
+    table: str,
+    rows: Iterable[Any],
+    column_names: list[str] | tuple[str, ...],
+) -> Any:
+    """Best-effort ClickHouse insert helper for v2 tables."""
+    return _get_client().insert(table, rows, column_names=list(column_names))
 
 
 def insert_trace_rows(rows, *, source_intent=None, selected_store=None):

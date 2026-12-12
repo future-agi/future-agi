@@ -298,15 +298,17 @@ def gather_available_resources(
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 
-    # MCP tools — fetch from Falcon AI connectors for this org
+    # MCP tools — fetch from Falcon AI connectors scoped to current caller & workspace
     try:
-        from ee.falcon_ai.models import MCPConnector
+        from ee.falcon_ai.tool_scope import accessible_connectors, current_tool_context
 
-        connectors = MCPConnector.objects.filter(
-            organization_id=organization_id,
-            is_active=True,
-            is_verified=True,
-        )
+        ctx = current_tool_context()
+        if ctx.organization is not None and str(ctx.organization.pk) == str(
+            organization_id
+        ):
+            connectors = accessible_connectors(ctx)
+        else:
+            connectors = []
         mcp_tools = []
         for connector in connectors:
             discovered = connector.discovered_tools or []

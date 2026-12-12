@@ -93,94 +93,94 @@ SELECT_HELP = (
 )
 
 
-def _list_query_serializer(resource, fields):
-    class _Serializer(StrictInputSerializer):
-        filter = serializers.CharField(
-            required=False,
-            allow_blank=True,
-            max_length=MAX_EXPRESSION_CHARS,
-            trim_whitespace=False,
-            help_text=f"{FILTER_HELP} {FILTER_FIELDS_HELP[resource]}",
-        )
-        select = serializers.CharField(
-            required=False,
-            allow_blank=True,
-            max_length=2048,
-            help_text=SELECT_HELP.format(", ".join(fields)),
-        )
-        order = serializers.ChoiceField(
-            choices=order_choices(resource),
-            required=False,
-            default="-start_time",
-            help_text="Sort order; a leading '-' sorts descending.",
-        )
-        limit = serializers.IntegerField(
-            required=False,
-            default=DEFAULT_LIMIT,
-            min_value=1,
-            max_value=MAX_LIMIT,
-            help_text=f"Page size (1-{MAX_LIMIT}).",
-        )
-        cursor = serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=8192,
-            help_text="Opaque next_cursor from the previous page of the same query.",
-        )
-        start_time = serializers.DateTimeField(
-            required=False,
-            help_text="Inclusive lower bound on start_time (default: 30 days ago).",
-        )
-        end_time = serializers.DateTimeField(
-            required=False,
-            help_text="Exclusive upper bound on start_time (default: now).",
-        )
-
-        def validate(self, attrs):
-            start, end = attrs.get("start_time"), attrs.get("end_time")
-            if start is not None and end is not None and start >= end:
-                raise serializers.ValidationError(
-                    {"end_time": ["end_time must be after start_time."]}
-                )
-            return attrs
-
-    return _Serializer
+def _filter_field(resource):
+    return serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=MAX_EXPRESSION_CHARS,
+        trim_whitespace=False,
+        help_text=f"{FILTER_HELP} {FILTER_FIELDS_HELP[resource]}",
+    )
 
 
-class PublicRunListQuerySerializer(_list_query_serializer(RUNS, RUN_FIELDS)):
-    pass
+def _select_field(fields):
+    return serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=2048,
+        help_text=SELECT_HELP.format(", ".join(fields)),
+    )
 
 
-class PublicTraceListQuerySerializer(_list_query_serializer(TRACES, TRACE_FIELDS)):
-    pass
+def _order_field(resource):
+    return serializers.ChoiceField(
+        choices=order_choices(resource),
+        required=False,
+        default="-start_time",
+        help_text="Sort order; a leading '-' sorts descending.",
+    )
 
 
-class PublicThreadListQuerySerializer(_list_query_serializer(THREADS, THREAD_FIELDS)):
-    pass
+class _BaseListQuerySerializer(StrictInputSerializer):
+    limit = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_LIMIT,
+        min_value=1,
+        max_value=MAX_LIMIT,
+        help_text=f"Page size (1-{MAX_LIMIT}).",
+    )
+    cursor = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=8192,
+        help_text="Opaque next_cursor from the previous page of the same query.",
+    )
+    start_time = serializers.DateTimeField(
+        required=False,
+        help_text="Inclusive lower bound on start_time (default: 30 days ago).",
+    )
+    end_time = serializers.DateTimeField(
+        required=False,
+        help_text="Exclusive upper bound on start_time (default: now).",
+    )
+
+    def validate(self, attrs):
+        start, end = attrs.get("start_time"), attrs.get("end_time")
+        if start is not None and end is not None and start >= end:
+            raise serializers.ValidationError(
+                {"end_time": ["end_time must be after start_time."]}
+            )
+        return attrs
 
 
-def _detail_query_serializer(fields):
-    class _Serializer(StrictInputSerializer):
-        select = serializers.CharField(
-            required=False,
-            allow_blank=True,
-            max_length=2048,
-            help_text=SELECT_HELP.format(", ".join(fields)),
-        )
-
-    return _Serializer
+class PublicRunListQuerySerializer(_BaseListQuerySerializer):
+    filter = _filter_field(RUNS)
+    select = _select_field(RUN_FIELDS)
+    order = _order_field(RUNS)
 
 
-class PublicRunDetailQuerySerializer(_detail_query_serializer(RUN_FIELDS)):
-    pass
+class PublicTraceListQuerySerializer(_BaseListQuerySerializer):
+    filter = _filter_field(TRACES)
+    select = _select_field(TRACE_FIELDS)
+    order = _order_field(TRACES)
 
 
-class PublicTraceDetailQuerySerializer(_detail_query_serializer(TRACE_FIELDS)):
-    pass
+class PublicThreadListQuerySerializer(_BaseListQuerySerializer):
+    filter = _filter_field(THREADS)
+    select = _select_field(THREAD_FIELDS)
+    order = _order_field(THREADS)
 
 
-class PublicThreadDetailQuerySerializer(_detail_query_serializer(THREAD_FIELDS)):
-    pass
+class PublicRunDetailQuerySerializer(StrictInputSerializer):
+    select = _select_field(RUN_FIELDS)
+
+
+class PublicTraceDetailQuerySerializer(StrictInputSerializer):
+    select = _select_field(TRACE_FIELDS)
+
+
+class PublicThreadDetailQuerySerializer(StrictInputSerializer):
+    select = _select_field(THREAD_FIELDS)
 
 
 def _opt_str(**kwargs):
@@ -263,27 +263,27 @@ class _PageFields(serializers.Serializer):
 
 
 class PublicRunListResponseSerializer(_PageFields):
-    data = PublicRunSerializer(many=True)
+    data = PublicRunSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicTraceListResponseSerializer(_PageFields):
-    data = PublicTraceSerializer(many=True)
+    data = PublicTraceSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicThreadListResponseSerializer(_PageFields):
-    data = PublicThreadSerializer(many=True)
+    data = PublicThreadSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicRunDetailResponseSerializer(serializers.Serializer):
-    data = PublicRunSerializer()
+    data = PublicRunSerializer()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicTraceDetailResponseSerializer(serializers.Serializer):
-    data = PublicTraceSerializer()
+    data = PublicTraceSerializer()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicThreadDetailResponseSerializer(serializers.Serializer):
-    data = PublicThreadSerializer()
+    data = PublicThreadSerializer()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 # ---------------------------------------------------------------------------
@@ -357,62 +357,60 @@ class _EnvironmentListField(serializers.Field):
         return ",".join(value)
 
 
-def _daily_metrics_query_serializer():
-    # ``from`` is a Python keyword, so the fields are declared by name.
-    attrs = {
-        "from": serializers.DateTimeField(
-            required=False,
-            help_text="Inclusive start of the window (UTC; default: 30 days "
-            "before `to`). Days are UTC calendar days.",
-        ),
-        "to": serializers.DateTimeField(
-            required=False,
-            help_text="Exclusive end of the window (UTC; default: now). The "
-            f"window may span at most {MAX_METRICS_DAYS} days.",
-        ),
-        "name": serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=512,
-            help_text="Only traces whose root run has this name (whole-name "
-            "match, ignoring case).",
-        ),
-        "user_id": serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=512,
-            help_text="Only traces of this end user, by the external user id "
-            "your SDK sends (the id the Observe Users view lists, for example "
-            "`alice`). A trace matches when any of its runs carries the user.",
-        ),
-        "tags": _TagListField(
-            required=False,
-            help_text="Comma-separated tags; only traces carrying any of them.",
-        ),
-        "environment": _EnvironmentListField(
-            required=False,
-            help_text="Only traces in any of these environments: a "
-            "comma-separated list (`environment=production,staging`) and/or a "
-            "repeated parameter, at most "
-            f"{MAX_METRICS_ENVIRONMENTS}. A trace matches when any of its runs "
-            "carries the environment, as in the Observe environment picker; "
-            "runs without one are in `default`. An unknown environment matches "
-            "no traces (zero rows), it is not an error.",
-        ),
-        "limit": serializers.IntegerField(
-            required=False,
-            default=DEFAULT_METRICS_LIMIT,
-            min_value=1,
-            max_value=MAX_METRICS_LIMIT,
-            help_text=f"Days per page (1-{MAX_METRICS_LIMIT}).",
-        ),
-        "page": serializers.IntegerField(
-            required=False,
-            default=1,
-            min_value=1,
-            help_text="1-based page of days, newest days first.",
-        ),
-    }
+class PublicDailyMetricsQuerySerializer(StrictInputSerializer):
+    # ``from`` is a Python keyword, so it is registered in locals().
+    locals()["from"] = serializers.DateTimeField(
+        required=False,
+        help_text="Inclusive start of the window (UTC; default: 30 days "
+        "before `to`). Days are UTC calendar days.",
+    )
+    to = serializers.DateTimeField(
+        required=False,
+        help_text="Exclusive end of the window (UTC; default: now). The "
+        f"window may span at most {MAX_METRICS_DAYS} days.",
+    )
+    name = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=512,
+        help_text="Only traces whose root run has this name (whole-name "
+        "match, ignoring case).",
+    )
+    user_id = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=512,
+        help_text="Only traces of this end user, by the external user id "
+        "your SDK sends (the id the Observe Users view lists, for example "
+        "`alice`). A trace matches when any of its runs carries the user.",
+    )
+    tags = _TagListField(
+        required=False,
+        help_text="Comma-separated tags; only traces carrying any of them.",
+    )
+    environment = _EnvironmentListField(
+        required=False,
+        help_text="Only traces in any of these environments: a "
+        "comma-separated list (`environment=production,staging`) and/or a "
+        "repeated parameter, at most "
+        f"{MAX_METRICS_ENVIRONMENTS}. A trace matches when any of its runs "
+        "carries the environment, as in the Observe environment picker; "
+        "runs without one are in `default`. An unknown environment matches "
+        "no traces (zero rows), it is not an error.",
+    )
+    limit = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_METRICS_LIMIT,
+        min_value=1,
+        max_value=MAX_METRICS_LIMIT,
+        help_text=f"Days per page (1-{MAX_METRICS_LIMIT}).",
+    )
+    page = serializers.IntegerField(
+        required=False,
+        default=1,
+        min_value=1,
+        help_text="1-based page of days, newest days first.",
+    )
 
     def validate(self, attrs):
         end = attrs.get("to") or timezone.now()
@@ -425,13 +423,6 @@ def _daily_metrics_query_serializer():
             )
         attrs["from"], attrs["to"] = start, end
         return attrs
-
-    attrs["validate"] = validate
-    return type("_DailyMetricsQuery", (StrictInputSerializer,), attrs)
-
-
-class PublicDailyMetricsQuerySerializer(_daily_metrics_query_serializer()):
-    pass
 
 
 class PublicDailyModelUsageSerializer(serializers.Serializer):
@@ -471,7 +462,7 @@ class PublicDailyMetricsSerializer(serializers.Serializer):
 
 
 class PublicDailyMetricsResponseSerializer(serializers.Serializer):
-    data = PublicDailyMetricsSerializer(many=True)
+    data = PublicDailyMetricsSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
     page = serializers.IntegerField()
     limit = serializers.IntegerField()
     total_days = serializers.IntegerField(help_text="Days in the whole window.")
@@ -536,52 +527,50 @@ class _GroupByField(serializers.Field):
         return value
 
 
-def _metrics_query_serializer():
-    # ``from`` is a Python keyword, so the fields are declared by name.
-    attrs = {
-        "from": serializers.DateTimeField(
-            help_text="Inclusive start of the window on the runs' start time "
-            "(UTC). Required.",
-        ),
-        "to": serializers.DateTimeField(
-            help_text="Exclusive end of the window (UTC). Required. The window "
-            f"may span at most {MAX_METRICS_DAYS} days.",
-        ),
-        "interval": serializers.ChoiceField(
-            choices=list(METRICS_INTERVALS),
-            required=False,
-            default="day",
-            help_text="Width of a point: `hour` or `day` (UTC buckets), or "
-            "`none` for one point over the whole window (`t` is null). "
-            "Buckets without runs are left out, not filled with zeros.",
-        ),
-        "group_by": _GroupByField(
-            required=False,
-            help_text="Split the series by `model`, `end_user` (the external "
-            "user id your SDK sends), `environment`, `release`, or "
-            f"`{ATTRIBUTE_GROUP_PREFIX}<key>` for the value of one span "
-            f"attribute (key of at most {MAX_GROUP_KEY_CHARS} characters). A "
-            "run without a value is in the group `null`. Without group_by "
-            "there is one series with group `null`. `environment` has no "
-            "`null` group: a run without an environment reads as `default`. An "
-            "end user missing from the end-user directory is labelled by its "
-            "internal id.",
-        ),
-        "metrics": _MetricListField(
-            required=False,
-            help_text="Comma-separated metrics to return (default: all): "
-            + ", ".join(METRIC_NAMES)
-            + ".",
-        ),
-        "limit": serializers.IntegerField(
-            required=False,
-            default=DEFAULT_GROUPS_LIMIT,
-            min_value=1,
-            max_value=MAX_GROUPS_LIMIT,
-            help_text=f"Groups to return (1-{MAX_GROUPS_LIMIT}), highest total "
-            "cost first, then by group key.",
-        ),
-    }
+class PublicMetricsQuerySerializer(StrictInputSerializer):
+    # ``from`` is a Python keyword, so it is registered in locals().
+    locals()["from"] = serializers.DateTimeField(
+        help_text="Inclusive start of the window on the runs' start time "
+        "(UTC). Required.",
+    )
+    to = serializers.DateTimeField(
+        help_text="Exclusive end of the window (UTC). Required. The window "
+        f"may span at most {MAX_METRICS_DAYS} days.",
+    )
+    interval = serializers.ChoiceField(
+        choices=list(METRICS_INTERVALS),
+        required=False,
+        default="day",
+        help_text="Width of a point: `hour` or `day` (UTC buckets), or "
+        "`none` for one point over the whole window (`t` is null). "
+        "Buckets without runs are left out, not filled with zeros.",
+    )
+    group_by = _GroupByField(
+        required=False,
+        help_text="Split the series by `model`, `end_user` (the external "
+        "user id your SDK sends), `environment`, `release`, or "
+        f"`{ATTRIBUTE_GROUP_PREFIX}<key>` for the value of one span "
+        f"attribute (key of at most {MAX_GROUP_KEY_CHARS} characters). A "
+        "run without a value is in the group `null`. Without group_by "
+        "there is one series with group `null`. `environment` has no "
+        "`null` group: a run without an environment reads as `default`. An "
+        "end user missing from the end-user directory is labelled by its "
+        "internal id.",
+    )
+    metrics = _MetricListField(
+        required=False,
+        help_text="Comma-separated metrics to return (default: all): "
+        + ", ".join(METRIC_NAMES)
+        + ".",
+    )
+    limit = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_GROUPS_LIMIT,
+        min_value=1,
+        max_value=MAX_GROUPS_LIMIT,
+        help_text=f"Groups to return (1-{MAX_GROUPS_LIMIT}), highest total "
+        "cost first, then by group key.",
+    )
 
     def validate(self, attrs):
         start, end = attrs["from"], attrs["to"]
@@ -603,13 +592,6 @@ def _metrics_query_serializer():
             )
         attrs.setdefault("metrics", list(METRIC_NAMES))
         return attrs
-
-    attrs["validate"] = validate
-    return type("_MetricsQuery", (StrictInputSerializer,), attrs)
-
-
-class PublicMetricsQuerySerializer(_metrics_query_serializer()):
-    pass
 
 
 class PublicMetricsPointSerializer(serializers.Serializer):
@@ -655,7 +637,7 @@ class PublicMetricsSeriesSerializer(serializers.Serializer):
 
 
 class PublicMetricsResponseSerializer(serializers.Serializer):
-    data = PublicMetricsSeriesSerializer(many=True)
+    data = PublicMetricsSeriesSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
     has_more = serializers.BooleanField(
         help_text="True when more groups exist than limit."
     )
@@ -669,70 +651,68 @@ SCORE_SOURCES = [source.value for source in ScoreSource]
 SCORE_DATA_TYPES = [kind.value for kind in AnnotationTypeChoices]
 
 
-def _scores_query_serializer():
-    # ``from`` is a Python keyword, so the fields are declared by name.
-    attrs = {
-        "from": serializers.DateTimeField(
-            help_text="Inclusive start of the window (UTC), on the time "
-            "window_on names. Required.",
-        ),
-        "to": serializers.DateTimeField(
-            help_text="Exclusive end of the window (UTC). Required. The window "
-            f"may span at most {MAX_METRICS_DAYS} days.",
-        ),
-        "name": serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=255,
-            help_text="Only scores of the label with this name (exact match).",
-        ),
-        "source": serializers.ChoiceField(
-            choices=SCORE_SOURCES,
-            required=False,
-            help_text="Only scores from this source: human (annotators), api, "
-            "auto, imported or end_user (feedback from your users). Every "
-            "source is listed when it is left out.",
-        ),
-        "trace_id": serializers.UUIDField(
-            required=False,
-            help_text="Only scores given on this trace (scores given on one of "
-            "its spans carry span_id instead).",
-        ),
-        "span_id": serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=255,
-            help_text="Only scores given on this span (run).",
-        ),
-        "session_id": serializers.UUIDField(
-            required=False,
-            help_text="Only scores given on this thread (session).",
-        ),
-        "limit": serializers.IntegerField(
-            required=False,
-            default=DEFAULT_SCORES_LIMIT,
-            min_value=1,
-            max_value=MAX_SCORES_LIMIT,
-            help_text=f"Page size (1-{MAX_SCORES_LIMIT}).",
-        ),
-        "cursor": serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=8192,
-            help_text="Opaque next_cursor from the previous page of the same query.",
-        ),
-        "window_on": serializers.ChoiceField(
-            choices=list(WINDOW_ON_CHOICES),
-            required=False,
-            default=WINDOW_ON_CREATED,
-            help_text="The time the window and the order are on. created_at "
-            "(the default): live scores by creation time. updated_at: scores "
-            "by the time they last changed, deleted ones included with "
-            "deleted true and a null value and comment, so a copy kept in sync "
-            "sees edits and deletes. A cursor works only in the mode that "
-            "returned it.",
-        ),
-    }
+class PublicScoreListQuerySerializer(StrictInputSerializer):
+    # ``from`` is a Python keyword, so it is registered in locals().
+    locals()["from"] = serializers.DateTimeField(
+        help_text="Inclusive start of the window (UTC), on the time "
+        "window_on names. Required.",
+    )
+    to = serializers.DateTimeField(
+        help_text="Exclusive end of the window (UTC). Required. The window "
+        f"may span at most {MAX_METRICS_DAYS} days.",
+    )
+    name = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=255,
+        help_text="Only scores of the label with this name (exact match).",
+    )
+    source = serializers.ChoiceField(  # type: ignore[assignment]  # shadows Field.source
+        choices=SCORE_SOURCES,
+        required=False,
+        help_text="Only scores from this source: human (annotators), api, "
+        "auto, imported or end_user (feedback from your users). Every "
+        "source is listed when it is left out.",
+    )
+    trace_id = serializers.UUIDField(
+        required=False,
+        help_text="Only scores given on this trace (scores given on one of "
+        "its spans carry span_id instead).",
+    )
+    span_id = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=255,
+        help_text="Only scores given on this span (run).",
+    )
+    session_id = serializers.UUIDField(
+        required=False,
+        help_text="Only scores given on this thread (session).",
+    )
+    limit = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_SCORES_LIMIT,
+        min_value=1,
+        max_value=MAX_SCORES_LIMIT,
+        help_text=f"Page size (1-{MAX_SCORES_LIMIT}).",
+    )
+    cursor = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=8192,
+        help_text="Opaque next_cursor from the previous page of the same query.",
+    )
+    window_on = serializers.ChoiceField(
+        choices=list(WINDOW_ON_CHOICES),
+        required=False,
+        default=WINDOW_ON_CREATED,
+        help_text="The time the window and the order are on. created_at "
+        "(the default): live scores by creation time. updated_at: scores "
+        "by the time they last changed, deleted ones included with "
+        "deleted true and a null value and comment, so a copy kept in sync "
+        "sees edits and deletes. A cursor works only in the mode that "
+        "returned it.",
+    )
 
     def validate(self, attrs):
         start, end = attrs["from"], attrs["to"]
@@ -743,13 +723,6 @@ def _scores_query_serializer():
                 {"to": [f"The window may span at most {MAX_METRICS_DAYS} days."]}
             )
         return attrs
-
-    attrs["validate"] = validate
-    return type("_ScoresQuery", (StrictInputSerializer,), attrs)
-
-
-class PublicScoreListQuerySerializer(_scores_query_serializer()):
-    pass
 
 
 class PublicScoreSerializer(serializers.Serializer):
@@ -766,7 +739,7 @@ class PublicScoreSerializer(serializers.Serializer):
         "number for numeric and star, a list of option names for categorical, "
         "a string for text; null when the stored answer does not fit its type.",
     )
-    source = serializers.ChoiceField(choices=SCORE_SOURCES)
+    source = serializers.ChoiceField(choices=SCORE_SOURCES)  # type: ignore[assignment]  # shadows Field.source
     trace_id = _opt_str(help_text="Trace the score was given on, if any.")
     span_id = _opt_str(help_text="Span (run) the score was given on, if any.")
     session_id = _opt_str(help_text="Thread (session) the score was given on, if any.")
@@ -782,7 +755,7 @@ class PublicScoreSerializer(serializers.Serializer):
 
 
 class PublicScoreListResponseSerializer(_PageFields):
-    data = PublicScoreSerializer(many=True)
+    data = PublicScoreSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
 
 
 # ---------------------------------------------------------------------------
@@ -792,49 +765,41 @@ class PublicScoreListResponseSerializer(_PageFields):
 COMMENT_TARGET_FIELDS = ("trace_id", "span_id", "session_id")
 
 
-def _comment_target_fields(purpose):
-    return {
-        "trace_id": serializers.UUIDField(
-            required=False, help_text=f"{purpose} this trace."
-        ),
-        "span_id": serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=255,
-            help_text=f"{purpose} this span (run).",
-        ),
-        "session_id": serializers.UUIDField(
-            required=False, help_text=f"{purpose} this thread (session)."
-        ),
-    }
-
-
-def _comments_query_serializer():
-    # ``from`` is a Python keyword, so the fields are declared by name.
-    attrs = {
-        "from": serializers.DateTimeField(
-            help_text="Inclusive start of the window on the comment's creation "
-            "time (UTC). Required.",
-        ),
-        "to": serializers.DateTimeField(
-            help_text="Exclusive end of the window (UTC). Required. The window "
-            f"may span at most {MAX_METRICS_DAYS} days.",
-        ),
-        **_comment_target_fields("Only comments on"),
-        "limit": serializers.IntegerField(
-            required=False,
-            default=DEFAULT_COMMENTS_LIMIT,
-            min_value=1,
-            max_value=MAX_COMMENTS_LIMIT,
-            help_text=f"Page size (1-{MAX_COMMENTS_LIMIT}).",
-        ),
-        "cursor": serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=8192,
-            help_text="Opaque next_cursor from the previous page of the same query.",
-        ),
-    }
+class PublicCommentListQuerySerializer(StrictInputSerializer):
+    # ``from`` is a Python keyword, so it is registered in locals().
+    locals()["from"] = serializers.DateTimeField(
+        help_text="Inclusive start of the window on the comment's creation "
+        "time (UTC). Required.",
+    )
+    to = serializers.DateTimeField(
+        help_text="Exclusive end of the window (UTC). Required. The window "
+        f"may span at most {MAX_METRICS_DAYS} days.",
+    )
+    trace_id = serializers.UUIDField(
+        required=False, help_text="Only comments on this trace."
+    )
+    span_id = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=255,
+        help_text="Only comments on this span (run).",
+    )
+    session_id = serializers.UUIDField(
+        required=False, help_text="Only comments on this thread (session)."
+    )
+    limit = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_COMMENTS_LIMIT,
+        min_value=1,
+        max_value=MAX_COMMENTS_LIMIT,
+        help_text=f"Page size (1-{MAX_COMMENTS_LIMIT}).",
+    )
+    cursor = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=8192,
+        help_text="Opaque next_cursor from the previous page of the same query.",
+    )
 
     def validate(self, attrs):
         start, end = attrs["from"], attrs["to"]
@@ -849,13 +814,6 @@ def _comments_query_serializer():
                 "Filter by at most one of trace_id, span_id and session_id."
             )
         return attrs
-
-    attrs["validate"] = validate
-    return type("_CommentsQuery", (StrictInputSerializer,), attrs)
-
-
-class PublicCommentListQuerySerializer(_comments_query_serializer()):
-    pass
 
 
 class PublicCommentCreateRequestSerializer(StrictInputSerializer):
@@ -925,11 +883,11 @@ class PublicCommentSerializer(serializers.Serializer):
 
 
 class PublicCommentListResponseSerializer(_PageFields):
-    data = PublicCommentSerializer(many=True)
+    data = PublicCommentSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicCommentResponseSerializer(serializers.Serializer):
-    data = PublicCommentSerializer()
+    data = PublicCommentSerializer()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 # ---------------------------------------------------------------------------
@@ -937,30 +895,28 @@ class PublicCommentResponseSerializer(serializers.Serializer):
 # ---------------------------------------------------------------------------
 
 
-def _users_query_serializer():
-    # ``from`` is a Python keyword, so the fields are declared by name.
-    attrs = {
-        "from": serializers.DateTimeField(
-            help_text="Inclusive start of the activity window (UTC). Required.",
-        ),
-        "to": serializers.DateTimeField(
-            help_text="Exclusive end of the activity window (UTC). Required. The "
-            f"window may span at most {MAX_METRICS_DAYS} days.",
-        ),
-        "limit": serializers.IntegerField(
-            required=False,
-            default=DEFAULT_USERS_LIMIT,
-            min_value=1,
-            max_value=MAX_USERS_LIMIT,
-            help_text=f"Page size (1-{MAX_USERS_LIMIT}).",
-        ),
-        "cursor": serializers.CharField(
-            required=False,
-            allow_blank=False,
-            max_length=8192,
-            help_text="Opaque next_cursor from the previous page of the same query.",
-        ),
-    }
+class PublicUserListQuerySerializer(StrictInputSerializer):
+    # ``from`` is a Python keyword, so it is registered in locals().
+    locals()["from"] = serializers.DateTimeField(
+        help_text="Inclusive start of the activity window (UTC). Required.",
+    )
+    to = serializers.DateTimeField(
+        help_text="Exclusive end of the activity window (UTC). Required. The "
+        f"window may span at most {MAX_METRICS_DAYS} days.",
+    )
+    limit = serializers.IntegerField(
+        required=False,
+        default=DEFAULT_USERS_LIMIT,
+        min_value=1,
+        max_value=MAX_USERS_LIMIT,
+        help_text=f"Page size (1-{MAX_USERS_LIMIT}).",
+    )
+    cursor = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=8192,
+        help_text="Opaque next_cursor from the previous page of the same query.",
+    )
 
     def validate(self, attrs):
         start, end = attrs["from"], attrs["to"]
@@ -971,13 +927,6 @@ def _users_query_serializer():
                 {"to": [f"The window may span at most {MAX_METRICS_DAYS} days."]}
             )
         return attrs
-
-    attrs["validate"] = validate
-    return type("_UsersQuery", (StrictInputSerializer,), attrs)
-
-
-class PublicUserListQuerySerializer(_users_query_serializer()):
-    pass
 
 
 class PublicUserSerializer(serializers.Serializer):
@@ -1023,7 +972,7 @@ class PublicUserSerializer(serializers.Serializer):
 
 
 class PublicUserListResponseSerializer(_PageFields):
-    data = PublicUserSerializer(many=True)
+    data = PublicUserSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
     degraded = serializers.BooleanField(
         help_text="True when the read was cut short: the users shown are exact "
         "and in order, but the page may hold fewer than `limit` while "
@@ -1143,38 +1092,36 @@ EXPORT_FORMATS = ("csv", "parquet")
 EXPORT_STATUSES = ("queued", "running", "completed", "failed")
 
 
-def _export_request_serializer():
-    # ``from`` is a Python keyword, so the fields are declared by name.
-    attrs = {
-        "from": serializers.DateTimeField(
-            help_text="Inclusive start of the window on the trace's start time, "
-            "the start time of its root span (UTC). Required.",
-        ),
-        "to": serializers.DateTimeField(
-            help_text="Exclusive end of the window on the root span's start time "
-            f"(UTC). Required. The window may span at most {MAX_EXPORT_DAYS} days.",
-        ),
-        "format": serializers.ChoiceField(
-            choices=EXPORT_FORMATS,
-            default="csv",
-            help_text="File format of the export.",
-        ),
-        "fields": serializers.ListField(
-            child=serializers.CharField(max_length=512),
-            required=False,
-            default=list,
-            max_length=1000,
-            help_text="Columns to export, by the ids the Observe export "
-            "offers; every column when left out or empty.",
-        ),
-        "compression": serializers.ChoiceField(
-            choices=("none", "gzip"),
-            default="none",
-            help_text="Compression of the exported file: `gzip` wraps the "
-            "whole file. A `parquet` export carries its own column "
-            "compression, so it takes `none` only.",
-        ),
-    }
+class PublicExportRequestSerializer(StrictInputSerializer):
+    # ``from`` is a Python keyword, so it is registered in locals().
+    locals()["from"] = serializers.DateTimeField(
+        help_text="Inclusive start of the window on the trace's start time, "
+        "the start time of its root span (UTC). Required.",
+    )
+    to = serializers.DateTimeField(
+        help_text="Exclusive end of the window on the root span's start time "
+        f"(UTC). Required. The window may span at most {MAX_EXPORT_DAYS} days.",
+    )
+    format = serializers.ChoiceField(
+        choices=EXPORT_FORMATS,
+        default="csv",
+        help_text="File format of the export.",
+    )
+    fields = serializers.ListField(  # type: ignore[assignment]  # shadows Serializer.fields
+        child=serializers.CharField(max_length=512),
+        required=False,
+        default=list,
+        max_length=1000,
+        help_text="Columns to export, by the ids the Observe export "
+        "offers; every column when left out or empty.",
+    )
+    compression = serializers.ChoiceField(
+        choices=("none", "gzip"),
+        default="none",
+        help_text="Compression of the exported file: `gzip` wraps the "
+        "whole file. A `parquet` export carries its own column "
+        "compression, so it takes `none` only.",
+    )
 
     def validate(self, attrs):
         if attrs["format"] == "parquet" and attrs["compression"] != "none":
@@ -1194,13 +1141,6 @@ def _export_request_serializer():
                 {"to": [f"The window may span at most {MAX_EXPORT_DAYS} days."]}
             )
         return attrs
-
-    attrs["validate"] = validate
-    return type("_ExportRequest", (StrictInputSerializer,), attrs)
-
-
-class PublicExportRequestSerializer(_export_request_serializer()):
-    pass
 
 
 class PublicExportStartResponseSerializer(serializers.Serializer):
@@ -1225,7 +1165,7 @@ class PublicExportStatusSerializer(serializers.Serializer):
         help_text="A fixed message; when the export failed, or when it completed "
         "and its file is unavailable (start a new export).",
     )
-    fields = serializers.ListField(
+    fields = serializers.ListField(  # type: ignore[assignment]  # shadows Serializer.fields
         child=serializers.CharField(),
         help_text="The columns the export was started with; empty means every column.",
     )
@@ -1288,4 +1228,4 @@ class PublicProjectSerializer(serializers.Serializer):
 
 
 class PublicProjectListResponseSerializer(_PageFields):
-    data = PublicProjectSerializer(many=True)
+    data = PublicProjectSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data

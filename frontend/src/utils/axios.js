@@ -2381,12 +2381,12 @@ export const endpoints = {
         credential_id: credentialId,
       }),
     mcpProbe: uncontractedApiPath("/agentcc/mcp/probe/"),
-    mcpRegistry: uncontractedApiPath("/agentcc/mcp-registry/"),
+    mcpRegistry: apiPath("/agentcc/mcp-registry/"),
     mcpRegistryEntry: (entryId) =>
-      uncontractedApiPath("/agentcc/mcp-registry/{entry_id}/", {
+      apiPath("/agentcc/mcp-registry/{entry_id}/", {
         entry_id: entryId,
       }),
-    connectorCatalog: uncontractedApiPath("/agentcc/connectors/catalog/"),
+    connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
     connectorOAuthClients: uncontractedApiPath(
       "/agentcc/connectors/oauth-clients/",
     ),

@@ -124,7 +124,7 @@ const preview = async () => {
   await userEvent.click(screen.getByRole("button", { name: "Preview sample" }));
   return screen.findByLabelText("Sampling preview summary");
 };
-const summaryText = "1 conversations · 4 spans evaluated";
+const summaryText = "1 conversation · 4 spans evaluated";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -137,8 +137,12 @@ describe("persistent sampling preview", () => {
     expect(
       within(
         screen.getByRole("region", { name: "Persistent preview" }),
-      ).getByText("Filter-matching row — not sampled membership"),
+      ).getByText("A row that matches your filters. The sample may not include it."),
     ).toBeVisible();
+
+    expect(
+      screen.getByRole("button", { name: "Preview sample" }),
+    ).toBeInTheDocument();
   });
 
   it("points only group picking at Preview sample; a percentage is sampled as new data arrives, or when a historical task runs", async () => {
@@ -148,7 +152,7 @@ describe("persistent sampling preview", () => {
     );
     expect(
       pane.getByText(
-        "Test on this row checks evaluator mappings only. To see how many groups and rows are picked, use Preview sample in Data to evaluate.",
+        "Test on this row checks how fields feed each evaluation. To see how many groups and rows are picked, use Preview sample in Data to evaluate.",
       ),
     ).toBeVisible();
     expect(
@@ -165,7 +169,7 @@ describe("persistent sampling preview", () => {
     expect(form.getValues("runType")).toBe("continuous");
     expect(
       pane.getByText(
-        "Test on this row checks evaluator mappings only. Rows are sampled as new data arrives.",
+        "Test on this row checks how fields feed each evaluation. Rows are sampled as new data arrives.",
       ),
     ).toBeVisible();
     expect(pane.queryByText(/Preview sample/)).not.toBeInTheDocument();
@@ -175,7 +179,7 @@ describe("persistent sampling preview", () => {
     act(() => form.setValue("runType", "historical"));
     expect(
       await pane.findByText(
-        "Test on this row checks evaluator mappings only. Rows are sampled when the task runs.",
+        "Test on this row checks how fields feed each evaluation. Rows are sampled when the task runs.",
       ),
     ).toBeVisible();
     expect(pane.queryByText(/as new data arrives/)).not.toBeInTheDocument();
@@ -324,7 +328,7 @@ describe("persistent sampling preview", () => {
       },
     });
     expect(await preview()).toHaveTextContent(
-      "1 conversations · 4 spans evaluated",
+      "1 conversation · 4 spans evaluated",
     );
     await userEvent.click(screen.getByText("Evaluation work"));
     expect(

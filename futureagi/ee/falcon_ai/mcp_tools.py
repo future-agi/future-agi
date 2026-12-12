@@ -264,9 +264,15 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
     Returns a list of MCPToolWrapper instances ready to be used by the agent.
     """
     try:
-        if user is not None:
+        from tfc.middleware.workspace_context import (
+            get_current_organization,
+            get_current_user,
+        )
+
+        effective_user = user if user is not None else get_current_user()
+        if effective_user is not None or get_current_organization() is not None:
             connectors = accessible_connectors(
-                ToolContext(user, organization, workspace)
+                ToolContext(effective_user, organization, workspace)
             )
         else:
             from django.db.models import Q

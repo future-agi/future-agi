@@ -472,4 +472,4 @@ def test_start_evaluation_hosted_agent_with_request_none(
             auto_started=True,
             request=None,
         )
-    assert exc_info.value.code == "scheduler_unavailable"
+    assert exc_info.value.code == "public_base_url_missing"

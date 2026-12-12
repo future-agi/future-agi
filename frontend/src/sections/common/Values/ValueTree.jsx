@@ -320,7 +320,7 @@ const ValueTree = ({
               {row.container && (
                 <Iconify
                   icon={
-                    open ? "eva:chevron-down-fill" : "eva:chevron-right-fill"
+                    open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"
                   }
                   width={16}
                   sx={{ color: "text.secondary" }}
@@ -372,13 +372,12 @@ const ValueTree = ({
                       e.stopPropagation();
                       copyPath(row.steps);
                     }}
-                    startIcon={<Iconify icon="mdi:content-copy" width={14} />}
+                    startIcon={<Iconify icon="solar:copy-linear" width={14} />}
                     sx={{
                       py: 0,
                       px: 0.75,
                       minWidth: 0,
                       typography: "s3",
-                      height: 20,
                     }}
                   >
                     Copy path
@@ -395,14 +394,13 @@ const ValueTree = ({
                       onAddColumn(pathOf(row.steps));
                     }}
                     startIcon={
-                      <Iconify icon="mdi:table-column-plus-after" width={14} />
+                      <Iconify icon="solar:columns-2-linear" width={14} />
                     }
                     sx={{
                       py: 0,
                       px: 0.75,
                       minWidth: 0,
                       typography: "s3",
-                      height: 20,
                     }}
                   >
                     Add as column
@@ -418,13 +416,12 @@ const ValueTree = ({
                       e.stopPropagation();
                       onFilterBy(pathOf(row.steps), row.value);
                     }}
-                    startIcon={<Iconify icon="mdi:filter-outline" width={14} />}
+                    startIcon={<Iconify icon="solar:filter-linear" width={14} />}
                     sx={{
                       py: 0,
                       px: 0.75,
                       minWidth: 0,
                       typography: "s3",
-                      height: 20,
                     }}
                   >
                     Filter by this
@@ -445,13 +442,12 @@ const ValueTree = ({
                         e.stopPropagation();
                         onUseAsVariable(pathOf(row.steps));
                       }}
-                      startIcon={<Iconify icon="mdi:code-braces" width={14} />}
+                      startIcon={<Iconify icon="solar:code-linear" width={14} />}
                       sx={{
                         py: 0,
                         px: 0.75,
                         minWidth: 0,
                         typography: "s3",
-                        height: 20,
                       }}
                     >
                       Use as variable

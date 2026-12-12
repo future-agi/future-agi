@@ -1,5 +1,7 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import KeyManagementSection from "../KeyManagementSection";
@@ -28,7 +30,9 @@ vi.mock("../../context/useGatewayContext", () => ({
 
 vi.mock("../hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
+  useRotateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
+  useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 vi.mock("../../guardrails/hooks/useGuardrailPolicies", () => ({
@@ -51,9 +55,13 @@ describe("KeyManagementSection viewer access", () => {
 
   it("hides Create key and Sync controls for Viewers", () => {
     render(
-      <ThemeProvider theme={theme}>
-        <KeyManagementSection />
-      </ThemeProvider>,
+      <HelmetProvider>
+        <MemoryRouter>
+          <ThemeProvider theme={theme}>
+            <KeyManagementSection />
+          </ThemeProvider>
+        </MemoryRouter>
+      </HelmetProvider>,
     );
 
     expect(
@@ -70,9 +78,13 @@ describe("KeyManagementSection viewer access", () => {
     mockWs.currentWorkspaceRole = "workspace_member";
 
     render(
-      <ThemeProvider theme={theme}>
-        <KeyManagementSection />
-      </ThemeProvider>,
+      <HelmetProvider>
+        <MemoryRouter>
+          <ThemeProvider theme={theme}>
+            <KeyManagementSection />
+          </ThemeProvider>
+        </MemoryRouter>
+      </HelmetProvider>,
     );
 
     expect(screen.getByRole("button", { name: /create key/i })).toBeEnabled();

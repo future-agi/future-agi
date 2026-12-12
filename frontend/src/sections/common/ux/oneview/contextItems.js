@@ -25,7 +25,7 @@ const copyAndToast = async (text, message, key) => {
 export const copyLinkItem = (href, label = "Copy link") => ({
   id: "copyLink",
   label,
-  icon: "mdi:link-variant",
+  icon: "solar:link-linear",
   disabled: !href,
   reason: href ? undefined : "No link for this item",
   run: () => copyAndToast(absolute(href), "Link copied", "ctx-copy-link"),
@@ -35,7 +35,7 @@ export const copyLinkItem = (href, label = "Copy link") => ({
 export const copyIdItem = (id, label = "") => ({
   id: "copyId",
   label: label ? `Copy ${label} id` : "Copy id",
-  icon: "mdi:identifier",
+  icon: "solar:hashtag-linear",
   disabled: !id,
   run: () => copyAndToast(String(id), "Id copied", "ctx-copy-id"),
 });
@@ -44,7 +44,7 @@ export const copyIdItem = (id, label = "") => ({
 export const openSideBySideItem = (href) => ({
   id: "openSideBySide",
   label: "Open side by side",
-  icon: "mdi:compare-horizontal",
+  icon: "solar:transfer-horizontal-linear",
   shortcut: "openSideBySide",
   href,
   disabled: !href,
@@ -55,7 +55,7 @@ export const openSideBySideItem = (href) => ({
 export const openTraceItem = (href) => ({
   id: "openTrace",
   label: "Open in trace ↗",
-  icon: "mdi:chart-timeline-variant",
+  icon: "solar:graph-up-linear",
   href,
   target: "_blank",
   disabled: !href,
@@ -68,7 +68,7 @@ export const hideColumnItem = (layout, id) => {
   return {
     id: "hideColumn",
     label: "Hide column",
-    icon: "mdi:eye-off-outline",
+    icon: "solar:eye-closed-linear",
     disabled: !col || col.locked,
     reason: col?.locked ? `${col.label} is always shown` : undefined,
     run: () => layout.hide(id),
@@ -85,7 +85,7 @@ export const pinBaselineItem = (run, onPin) => ({
   label: run?.isBaseline
     ? `${run?.label ?? "This run"} is the baseline`
     : `Make ${run?.label ?? "this run"} the baseline`,
-  icon: "mdi:pin-outline",
+  icon: "solar:pin-linear",
   shortcut: "makeBaseline",
   disabled: Boolean(run?.isBaseline) || !onPin,
   run: () => onPin?.(run),

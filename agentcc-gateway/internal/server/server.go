@@ -220,7 +220,6 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		}
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
 		warnIfRedisEvicts(redisClient, "batch")
-		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v1:"), opts...)
 	}
 	return batch.NewProcessor(handler, opts...)
 }

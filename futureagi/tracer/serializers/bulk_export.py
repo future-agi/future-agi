@@ -1,3 +1,5 @@
+from typing import Any
+
 from rest_framework import serializers
 
 from tracer.models.bulk_export import BulkExportJob
@@ -92,7 +94,7 @@ def get_export_columns(row_type, project_id, validated_query=None):
         ).select_related("eval_template")
         columns = update_column_config_based_on_eval_config(
             columns,
-            configs,
+            list(configs),
             skip_choices=True,
             count_mode=True,
         )
@@ -118,7 +120,7 @@ def get_export_columns(row_type, project_id, validated_query=None):
         ]
         columns = [*columns, *[{"id": key, "name": key} for key in attribute_keys]]
     # Keep display labels and ordering while eliminating overlapping schema keys.
-    catalog = {}
+    catalog: dict[str, dict[str, Any]] = {}
     for column in columns:
         key = column["id"]
         catalog.setdefault(key, {"id": key, "name": column.get("name", key)})
@@ -145,7 +147,7 @@ def validate_export_fields(fields, row_type, project_id, validated_query=None):
 
 
 class ExportOptionsSerializer(StrictInputSerializer):
-    fields = serializers.ListField(
+    fields = serializers.ListField(  # type: ignore[assignment]  # field name shadows DRF Serializer.fields
         child=serializers.CharField(max_length=512),
         required=False,
         default=list,

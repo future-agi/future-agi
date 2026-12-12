@@ -25,11 +25,20 @@ import logger from "src/utils/logger";
 import { WebSocketContext, WebSocketProvider } from "./use-socket";
 
 const sockets = [];
-// The credential travels in the bearer subprotocol, never in the URL.
-const tokenOf = (socket) => {
-  const offer = socket.protocols?.find((p) => p.startsWith("bearer."));
-  return offer ? decodeURIComponent(offer.slice("bearer.".length)) : null;
-};
+const ticketMeta = new Map();
+const ticketOf = (socket) =>
+  ticketMeta.get(new URL(socket.url).searchParams.get("ticket"));
+// The credential travels to ws-ticket in Authorization, never in the WS URL.
+const tokenOf = (socket) => ticketOf(socket)?.token ?? null;
+const orgOf = (socket) => ticketOf(socket)?.query?.organization_id ?? null;
+const flushSocket = () =>
+  act(async () => {
+    if (vi.isFakeTimers()) {
+      await vi.advanceTimersByTimeAsync(0);
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  });
 class Socket {
   static OPEN = 1;
   static CONNECTING = 0;
@@ -59,6 +68,20 @@ class Socket {
 
 beforeEach(() => {
   sockets.length = 0;
+  ticketMeta.clear();
+  let ticketSeq = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url, options) => {
+      ticketSeq += 1;
+      const ticket = `t${String(ticketSeq).padStart(42, "0")}`;
+      const auth = options?.headers?.Authorization || "";
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const body = JSON.parse(options?.body || "{}");
+      ticketMeta.set(ticket, { token, query: body.query || {} });
+      return { ok: true, status: 200, json: async () => ({ ticket }) };
+    }),
+  );
   state.user = {
     accessToken: "synthetic-token",
     organization: { id: "00000000-0000-4000-8000-000000000001" },
@@ -83,20 +106,19 @@ const tree = () => (
   </WebSocketProvider>
 );
 const waitLongerThanEveryBackoff = () =>
-  act(() => {
-    vi.advanceTimersByTime(10 * 60 * 1000);
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
   });
 
-it("binds the socket to user-info's selected organization and reconnects on change", () => {
+it("binds the socket to user-info's selected organization and reconnects on change", async () => {
   const { rerender } = render(
     <WebSocketProvider>
       <div />
     </WebSocketProvider>,
   );
+  await flushSocket();
   expect(sockets).toHaveLength(1);
-  expect(new URL(sockets[0].url).searchParams.get("organization_id")).toBe(
-    state.user.organization.id,
-  );
+  expect(orgOf(sockets[0])).toBe(state.user.organization.id);
   const old = sockets[0];
   act(() => {
     state.user = {
@@ -109,55 +131,57 @@ it("binds the socket to user-info's selected organization and reconnects on chan
       </WebSocketProvider>,
     );
   });
+  await flushSocket();
   expect(old.close).toHaveBeenCalled();
   expect(sockets).toHaveLength(2);
-  expect(new URL(sockets[1].url).searchParams.get("organization_id")).toBe(
-    state.user.organization.id,
-  );
+  expect(orgOf(sockets[1])).toBe(state.user.organization.id);
 });
 
 it.each([4001, 4002, 4003])(
   "does not reconnect after the server closes with authorization code %i",
-  (code) => {
+  async (code) => {
     vi.useFakeTimers();
     render(tree());
+    await flushSocket();
     expect(sockets).toHaveLength(1);
     act(() => {
       sockets[0].emit("open");
       sockets[0].emit("close", { code });
     });
-    waitLongerThanEveryBackoff();
+    await waitLongerThanEveryBackoff();
     // Heartbeat, a component send and a network change must not retry either.
     act(() => {
       expect(context.current.sendMessage({ type: "subscribe" })).toBe(false);
       window.dispatchEvent(new Event("online"));
     });
-    waitLongerThanEveryBackoff();
+    await waitLongerThanEveryBackoff();
     expect(sockets).toHaveLength(1);
     expect(logger.error).not.toHaveBeenCalled();
   },
 );
 
-it("opens a fresh socket when the refused credential is replaced", () => {
+it("opens a fresh socket when the refused credential is replaced", async () => {
   vi.useFakeTimers();
   const { rerender } = render(tree());
+  await flushSocket();
   act(() => {
     sockets[0].emit("open");
     sockets[0].emit("close", { code: 4002 });
   });
-  waitLongerThanEveryBackoff();
+  await waitLongerThanEveryBackoff();
   expect(sockets).toHaveLength(1);
   act(() => {
     state.user = { ...state.user, accessToken: "synthetic-token-2" };
     rerender(tree());
   });
+  await flushSocket();
   expect(sockets).toHaveLength(2);
   expect(tokenOf(sockets[1])).toBe(
     "synthetic-token-2",
   );
 });
 
-it("does not open a socket for a session without an organization", () => {
+it("does not open a socket for a session without an organization", async () => {
   vi.useFakeTimers();
   state.user = {
     accessToken: "synthetic-token",
@@ -165,27 +189,30 @@ it("does not open a socket for a session without an organization", () => {
     requires_org_setup: true,
   };
   render(tree());
-  waitLongerThanEveryBackoff();
+  await flushSocket();
+  await waitLongerThanEveryBackoff();
   expect(sockets).toHaveLength(0);
 });
 
-it("still reconnects after an abnormal drop of an open socket", () => {
+it("still reconnects after an abnormal drop of an open socket", async () => {
   vi.useFakeTimers();
   render(tree());
+  await flushSocket();
   act(() => {
     sockets[0].emit("open");
     sockets[0].emit("error");
     sockets[0].emit("close", { code: 1006 });
   });
-  act(() => {
-    vi.advanceTimersByTime(5000);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
   });
   expect(sockets).toHaveLength(2);
 });
 
-it("backs off while the server cannot complete authentication", () => {
+it("backs off while the server cannot complete authentication", async () => {
   vi.useFakeTimers();
   render(tree());
+  await flushSocket();
   // Each handshake is accepted and then closed with 1011 while the backend
   // cannot reach its database or cache; the credential was never refused.
   const failHandshake = () =>
@@ -194,25 +221,25 @@ it("backs off while the server cannot complete authentication", () => {
       sockets.at(-1).emit("close", { code: 1011 });
     });
   const waitFor = (ms) =>
-    act(() => {
-      vi.advanceTimersByTime(ms);
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
     });
 
   failHandshake();
-  waitFor(5000);
+  await waitFor(5000);
   expect(sockets).toHaveLength(2);
   expect(tokenOf(sockets[1])).toBe(
     "synthetic-token",
   );
   failHandshake();
-  waitFor(9999);
+  await waitFor(9999);
   expect(sockets).toHaveLength(2);
-  waitFor(1);
+  await waitFor(1);
   expect(sockets).toHaveLength(3);
   failHandshake();
-  waitFor(19999);
+  await waitFor(19999);
   expect(sockets).toHaveLength(3);
-  waitFor(1);
+  await waitFor(1);
   expect(sockets).toHaveLength(4);
 
   // Once authentication succeeds the backoff starts again from the beginning.
@@ -223,7 +250,7 @@ it("backs off while the server cannot complete authentication", () => {
   act(() => {
     sockets[3].emit("close", { code: 1000 });
   });
-  waitFor(5000);
+  await waitFor(5000);
   expect(sockets).toHaveLength(5);
 });
 
@@ -233,30 +260,31 @@ const failHandshake = () =>
     sockets.at(-1).emit("close", { code: 1011 });
   });
 const waitFor = (ms) =>
-  act(() => {
-    vi.advanceTimersByTime(ms);
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
   });
 // Fail handshakes with 1011 until the retry budget is spent.
-const spendTheRetryBudget = () => {
+const spendTheRetryBudget = async () => {
   for (let i = 0; i < 10; i += 1) {
     failHandshake();
-    waitFor(30000);
+    await waitFor(30000);
   }
   // The first socket plus MAX_RECONNECT_ATTEMPTS (10) retries.
   expect(sockets).toHaveLength(11);
 };
 
-it("keeps retrying unavailable authentication slowly after the reconnect limit", () => {
+it("keeps retrying unavailable authentication slowly after the reconnect limit", async () => {
   vi.useFakeTimers();
   render(tree());
-  spendTheRetryBudget();
+  await flushSocket();
+  await spendTheRetryBudget();
 
   // An outage longer than the whole backoff does not end the retries.
   for (let expected = 12; expected <= 16; expected += 1) {
     failHandshake();
-    waitFor(59999);
+    await waitFor(59999);
     expect(sockets).toHaveLength(expected - 1);
-    waitFor(1);
+    await waitFor(1);
     expect(sockets).toHaveLength(expected);
   }
   expect(tokenOf(sockets.at(-1))).toBe(
@@ -272,47 +300,50 @@ it("keeps retrying unavailable authentication slowly after the reconnect limit",
   act(() => {
     sockets.at(-1).emit("close", { code: 1000 });
   });
-  waitFor(5000);
+  await waitFor(5000);
   expect(sockets).toHaveLength(17);
 });
 
 it.each([4001, 4003])(
   "stops the slow retries when the server refuses the credential with %i",
-  (code) => {
+  async (code) => {
     vi.useFakeTimers();
     render(tree());
-    spendTheRetryBudget();
+    await flushSocket();
+    await spendTheRetryBudget();
     failHandshake();
-    waitFor(60000);
+    await waitFor(60000);
     expect(sockets).toHaveLength(12);
     act(() => {
       sockets.at(-1).emit("open");
       sockets.at(-1).emit("close", { code });
     });
-    waitLongerThanEveryBackoff();
+    await waitLongerThanEveryBackoff();
     expect(sockets).toHaveLength(12);
   },
 );
 
-it("returns to the retry limit when a later failure is not 1011", () => {
+it("returns to the retry limit when a later failure is not 1011", async () => {
   vi.useFakeTimers();
   render(tree());
-  spendTheRetryBudget();
+  await flushSocket();
+  await spendTheRetryBudget();
   failHandshake();
-  waitFor(60000);
+  await waitFor(60000);
   expect(sockets).toHaveLength(12);
   // The server is now unreachable: the handshake fails without a 1011.
   act(() => {
     sockets.at(-1).emit("error");
     sockets.at(-1).emit("close", { code: 1006 });
   });
-  waitLongerThanEveryBackoff();
+  await waitLongerThanEveryBackoff();
   expect(sockets).toHaveLength(12);
 });
 
-it("still stops at the reconnect limit when authentication is not the cause", () => {
+it("still stops at the reconnect limit when authentication is not the cause", async () => {
   vi.useFakeTimers();
   render(tree());
+  await flushSocket();
   act(() => {
     sockets[0].emit("open");
     sockets[0].emit("message", { data: JSON.stringify({ type: "pong" }) });
@@ -322,43 +353,45 @@ it("still stops at the reconnect limit when authentication is not the cause", ()
       sockets.at(-1).emit("error");
       sockets.at(-1).emit("close", { code: 1006 });
     });
-    waitFor(30000);
+    await waitFor(30000);
   }
   // The first socket plus MAX_RECONNECT_ATTEMPTS (10) retries.
   expect(sockets).toHaveLength(11);
-  waitLongerThanEveryBackoff();
+  await waitLongerThanEveryBackoff();
   expect(sockets).toHaveLength(11);
 });
 
-it("does not retry a credential the server refused after an outage", () => {
+it("does not retry a credential the server refused after an outage", async () => {
   vi.useFakeTimers();
   render(tree());
+  await flushSocket();
   act(() => {
     sockets[0].emit("open");
     sockets[0].emit("close", { code: 1011 });
   });
-  act(() => {
-    vi.advanceTimersByTime(5000);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
   });
   expect(sockets).toHaveLength(2);
   act(() => {
     sockets[1].emit("open");
     sockets[1].emit("close", { code: 4003 });
   });
-  waitLongerThanEveryBackoff();
+  await waitLongerThanEveryBackoff();
   expect(sockets).toHaveLength(2);
 });
 
-it("starts a new backoff when an authenticated socket later closes with 1011", () => {
+it("starts a new backoff when an authenticated socket later closes with 1011", async () => {
   vi.useFakeTimers();
   render(tree());
+  await flushSocket();
   for (let i = 0; i < 3; i += 1) {
     act(() => {
       sockets.at(-1).emit("open");
       sockets.at(-1).emit("close", { code: 1011 });
     });
-    act(() => {
-      vi.advanceTimersByTime(30000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
     });
   }
   expect(sockets).toHaveLength(4);
@@ -371,16 +404,17 @@ it("starts a new backoff when an authenticated socket later closes with 1011", (
   act(() => {
     sockets[3].emit("close", { code: 1011 });
   });
-  act(() => {
-    vi.advanceTimersByTime(5000);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
   });
   expect(sockets).toHaveLength(5);
 });
 
-it("gives a replaced credential the full retry budget during an outage", () => {
+it("gives a replaced credential the full retry budget during an outage", async () => {
   vi.useFakeTimers();
   const { rerender } = render(tree());
-  spendTheRetryBudget();
+  await flushSocket();
+  await spendTheRetryBudget();
   // The spent budget leaves a slow retry scheduled.
   failHandshake();
   expect(vi.getTimerCount()).toBe(1);
@@ -389,15 +423,16 @@ it("gives a replaced credential the full retry budget during an outage", () => {
     state.user = { ...state.user, accessToken: "synthetic-token-2" };
     rerender(tree());
   });
+  await flushSocket();
   expect(sockets).toHaveLength(12);
   failHandshake();
-  waitFor(5000);
+  await waitFor(5000);
   expect(sockets).toHaveLength(13);
   failHandshake();
-  waitFor(10000);
+  await waitFor(10000);
   expect(sockets).toHaveLength(14);
   // The old credential's slow retry does not replace the new socket.
-  waitLongerThanEveryBackoff();
+  await waitLongerThanEveryBackoff();
   expect(sockets).toHaveLength(14);
   expect(sockets[13].close).not.toHaveBeenCalled();
   expect(

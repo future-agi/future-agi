@@ -306,7 +306,10 @@ def _reap_stale_prompt_run_if_needed(
             "finished_at": timezone.now().isoformat(),
             "reaped": True,
         }
-        execution.metadata = {**(meta or {}), _PROMPT_RUN_STATE_KEY: reaped_state}
+        execution.metadata = {
+            **(meta if isinstance(meta, dict) else {}),
+            _PROMPT_RUN_STATE_KEY: reaped_state,
+        }
         execution.updated_at = timezone.now()
         try:
             execution.save(update_fields=["metadata", "updated_at"])
@@ -1733,10 +1736,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         parent_template.variable_names = all_variables
                         parent_template.placeholders = all_placeholders
                         parent_template.save()
+                        execution.save()
                         if run_index is None:
                             _mark_prompt_run_started(execution)
-                        else:
-                            execution.save()
 
                         # Use the retry helper function
                         submit_with_retry(

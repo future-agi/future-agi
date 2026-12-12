@@ -7,9 +7,11 @@ silently replaced by a shorter baseline or by today's threshold.
 
 import math
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 from django.utils import timezone
 
+import tracer.utils.monitor as _monitor_utils
 from tracer.models.monitor import (
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
@@ -19,12 +21,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_read_budget_error,
 )
-from tracer.utils.monitor import (
-    MONITOR_CH_SETTINGS,
-    _compare,
-    baseline_periods,
-    uses_earlier_rule,
-)
+from tracer.utils.monitor import MONITOR_CH_SETTINGS, _compare
 from tracer.utils.monitor_earlier_rule import get_interval_kind
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_CH_TIMEOUT_CAP_MS,
@@ -32,6 +29,9 @@ from tracer.utils.monitor_graphs import (
     _build_monitor_graph_ch_builder,
     start_monitor_graph_deadline,
 )
+
+baseline_periods: Any = getattr(_monitor_utils, "baseline_periods", None)
+uses_earlier_rule: Any = getattr(_monitor_utils, "uses_earlier_rule", None)
 
 MAX_PREVIEW_DAYS = 7
 MAX_PREVIEW_BUCKETS = 168
@@ -145,15 +145,18 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
                 )
             )
 
-        by_timestamp = {}
+        by_timestamp: dict[datetime, Any] = {}
         for row in rows:
-            timestamp = row.get("timestamp")
-            if isinstance(timestamp, str):
-                timestamp = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-            if timestamp is not None:
-                if timezone.is_naive(timestamp):
-                    timestamp = timestamp.replace(tzinfo=UTC)
-                by_timestamp[timestamp] = row.get("value")
+            raw_timestamp = row.get("timestamp")
+            parsed_timestamp: datetime | None = (
+                datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
+                if isinstance(raw_timestamp, str)
+                else raw_timestamp
+            )
+            if parsed_timestamp is not None:
+                if timezone.is_naive(parsed_timestamp):
+                    parsed_timestamp = parsed_timestamp.replace(tzinfo=UTC)
+                by_timestamp[parsed_timestamp] = row.get("value")
 
         # COUNT is zero on empty windows in the live evaluator. Other metrics
         # return NULL when no matching data exists, not a synthetic zero.
@@ -193,41 +196,44 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
                 if not 0 < lookback <= _PREVIEW_MINUTES or history_start < read_start:
                     ready = False
                 elif ready:
-                    earlier = uses_earlier_rule(monitor)
+                    earlier = bool(uses_earlier_rule and uses_earlier_rule(monitor))
                     if earlier:
-                        query = builder.build_earlier_band_query(
+                        query = cast(Any, builder).build_earlier_band_query(
                             monitor.metric_type,
                             history_start,
                             history_end,
                             interval_kind=get_interval_kind(monitor),
                         )
                     else:
+                        periods = (
+                            baseline_periods(monitor, history_end - history_start)
+                            if baseline_periods is not None
+                            else None
+                        )
                         query = builder.build_historical_stats_query(
                             monitor.metric_type,
                             history_start,
                             history_end,
-                            periods=baseline_periods(
-                                monitor, history_end - history_start
-                            ),
+                            periods=periods,
                         )
                     stats = execute(query)
                     mean = stats[0].get("mean") if stats else None
                     stddev = stats[0].get("stddev") if stats else None
                     ready = _finite(mean) and (not earlier or _finite(stddev))
-                    if ready:
+                    if ready and mean is not None:
                         sign = 1 if monitor.threshold_operator == "greater_than" else -1
                         if monitor.critical_threshold_value is not None:
                             percent = monitor.critical_threshold_value / 100
                             critical = (
-                                mean + sign * stddev * (1 + percent)
-                                if earlier
+                                mean + sign * float(stddev) * (1 + percent)
+                                if earlier and stddev is not None
                                 else mean * (1 + sign * percent)
                             )
                         if monitor.warning_threshold_value is not None:
                             percent = monitor.warning_threshold_value / 100
                             warning = (
-                                mean + sign * stddev * (1 + percent)
-                                if earlier
+                                mean + sign * float(stddev) * (1 + percent)
+                                if earlier and stddev is not None
                                 else mean * (1 + sign * percent)
                             )
 
@@ -238,14 +244,22 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
                 and (monitor.warning_threshold_value is None or _finite(warning))
             )
             bucket_status = "insufficient_data"
-            if ready:
+            if ready and value is not None:
                 bucket_status = "healthy"
-                if _finite(critical) and _compare(
-                    value, monitor.threshold_operator, critical
+                if (
+                    critical is not None
+                    and _finite(critical)
+                    and _compare(
+                        float(value), monitor.threshold_operator, float(critical)
+                    )
                 ):
                     bucket_status = "critical"
-                elif _finite(warning) and _compare(
-                    value, monitor.threshold_operator, warning
+                elif (
+                    warning is not None
+                    and _finite(warning)
+                    and _compare(
+                        float(value), monitor.threshold_operator, float(warning)
+                    )
                 ):
                     bucket_status = "warning"
             point = {

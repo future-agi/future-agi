@@ -1055,10 +1055,19 @@ def scored_span_detail(auth_client, observe_project, monkeypatch):
                 "status": "errored",
             },
         ]
+        detail = TraceDetailRead(
+            project_id=str(observe_project.id),
+            spans=(row,),
+            eval_config_ids=(),
+            evals=tuple(evals),
+            annotations=(),
+            query_count=1,
+            elapsed_ms=1.0,
+        )
         monkeypatch.setattr(
             trace_detail_reads,
             "read_span_detail",
-            lambda **_: SimpleNamespace(spans=[row], evals=evals),
+            lambda **_: detail,
         )
         return auth_client.get(f"/tracer/observation-span/{row['id']}/")
 

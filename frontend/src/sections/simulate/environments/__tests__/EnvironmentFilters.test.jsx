@@ -48,7 +48,7 @@ describe("EnvironmentFilters", () => {
   it("shows search, status, agent type and agent, none disabled", () => {
     renderBar();
     const search = screen.getByPlaceholderText(
-      "Search by name, agent or status",
+      "Search by environment name, repository or exact ID",
     );
     expect(search).not.toBeDisabled();
     for (const name of ["Status", "Agent type", "Agent"]) {
@@ -165,7 +165,7 @@ describe("EnvironmentFilters", () => {
     it("sends the search once typing stops, not per keystroke", () => {
       const onChange = renderBar();
       const input = screen.getByPlaceholderText(
-        "Search by name, agent or status",
+        "Search by environment name, repository or exact ID",
       );
       for (const text of ["r", "re", "ref", "refund"]) {
         fireEvent.change(input, { target: { value: text } });
@@ -184,7 +184,7 @@ describe("EnvironmentFilters", () => {
         value: { ...EMPTY_ENV_FILTERS, status: "failed" },
       });
       const input = screen.getByPlaceholderText(
-        "Search by name, agent or status",
+        "Search by environment name, repository or exact ID",
       );
       fireEvent.change(input, { target: { value: "ab" } });
       fireEvent.click(screen.getByRole("button", { name: /^Clear/ }));

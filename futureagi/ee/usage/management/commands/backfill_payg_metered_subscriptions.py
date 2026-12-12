@@ -11,7 +11,9 @@ Subscriptions are created with Stripe's default collection method
 and reported — creating one for them would only fail into dunning.
 """
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
+
+from ee.usage.management.cloud_only import cloud_only_error
 
 
 class Command(BaseCommand):
@@ -34,10 +36,7 @@ class Command(BaseCommand):
                 exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
             ):
                 raise
-            raise CommandError(
-                "backfill_payg_metered_subscriptions is a Cloud-only billing "
-                "command and requires the ee.cloud package."
-            ) from exc
+            raise cloud_only_error("backfill_payg_metered_subscriptions") from exc
         from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 
         qs = OrganizationSubscription.objects.filter(

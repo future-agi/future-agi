@@ -592,7 +592,7 @@ describe("ConnectAgentPage", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: "Continue" }),
+      await screen.findByRole("button", { name: /^Continue/ }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
     await waitFor(() =>

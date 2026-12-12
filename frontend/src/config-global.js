@@ -12,14 +12,28 @@ const API_HOST_MAP = {
   "eu.futureagi.com": "https://api-eu.futureagi.com",
 };
 
-function resolveApiHost() {
-  // Runtime > build-time > hostname map > dev default. See frontend/docker-entrypoint.sh.
-  const runtime =
-    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
-  if (runtime.VITE_HOST_API) return runtime.VITE_HOST_API;
-  if (import.meta.env.VITE_HOST_API) return import.meta.env.VITE_HOST_API;
-  return API_HOST_MAP[window.location.hostname] || "http://localhost:8000";
+// A page served from this machine: the dev default API is on it too.
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]);
+
+export function apiHostFor({ runtime, buildHost, hostname, origin, dev }) {
+  if (runtime?.VITE_HOST_API)
+    return { host: runtime.VITE_HOST_API, missing: false };
+  if (buildHost) return { host: buildHost, missing: false };
+  if (API_HOST_MAP[hostname])
+    return { host: API_HOST_MAP[hostname], missing: false };
+  if (runtime === undefined && !dev && !LOCAL_HOSTNAMES.has(hostname))
+    return { host: origin, missing: true };
+  return { host: "http://localhost:8000", missing: false };
 }
+
+const API = apiHostFor({
+  runtime:
+    typeof window !== "undefined" ? window.__FUTURE_AGI_CONFIG__ : undefined,
+  buildHost: import.meta.env.VITE_HOST_API,
+  hostname: window.location.hostname,
+  origin: window.location.origin,
+  dev: Boolean(import.meta.env.DEV),
+});
 
 function resolveHelpLink() {
   // Runtime > build-time. Empty in OSS images unless the operator sets
@@ -39,6 +53,15 @@ export function resolveGoogleSiteKey(
 ) {
   const key = runtime.VITE_GOOGLE_SITE_KEY || env.VITE_GOOGLE_SITE_KEY || "";
   return key.trim();
+}
+
+function readRuntimeString(name, buildValue) {
+  const runtime =
+    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
+  const value = runtime[name];
+  // Container bootstrap emits empty strings for unset variables. Whitespace
+  // also falls through, but preserve the bytes of a nonblank licence string.
+  return typeof value === "string" && value.trim() ? value : buildValue;
 }
 
 // Runtime > build-time, so self-hosted images can receive an AG Grid license
@@ -69,15 +92,15 @@ export function resolveContainerImageWorldsEnabled() {
 }
 
 function resolveDeployControlPlane() {
-  const runtime =
-    (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) || {};
-  const raw =
-    runtime.VITE_OMEGA_DEPLOY_CONTROL_PLANE !== undefined
-      ? runtime.VITE_OMEGA_DEPLOY_CONTROL_PLANE
-      : import.meta.env.VITE_OMEGA_DEPLOY_CONTROL_PLANE;
+  const raw = readRuntimeString(
+    "VITE_OMEGA_DEPLOY_CONTROL_PLANE",
+    import.meta.env.VITE_OMEGA_DEPLOY_CONTROL_PLANE,
+  );
   if (typeof raw !== "string") return "";
   const value = raw.trim();
-  if (!value) return "";
+  // This is a URL, not a rollout flag. Invalid runtime values suppress the
+  // optional direct-deploy command instead of using a compiled endpoint.
+  if (!/^https?:\/\//i.test(value)) return "";
   try {
     const parsed = new URL(value);
     return parsed.protocol === "https:" || parsed.protocol === "http:"
@@ -88,9 +111,16 @@ function resolveDeployControlPlane() {
   }
 }
 
-export const HOST_API = resolveApiHost();
+export const HOST_API = API.host;
+/** A Vite dev build (the dev server): its loopback HOST_API is the dev default. */
+export const DEV_BUILD = Boolean(import.meta.env.DEV);
+/** /config.js did not load, so the API address is unknown (see apiHostFor). */
+export const RUNTIME_CONFIG_MISSING = API.missing;
 export const HELP_LINK = resolveHelpLink();
-export const AG_GRID_LICENSE_KEY = resolveAgGridLicenseKey();
+export const AG_GRID_LICENSE_KEY = readRuntimeString(
+  "VITE_AG_GRID_LICENSE_KEY",
+  import.meta.env.VITE_AG_GRID_LICENSE_KEY,
+);
 export const OMEGA_DEPLOY_CONTROL_PLANE = resolveDeployControlPlane();
 export const CONTAINER_IMAGE_WORLDS_ENABLED =
   resolveContainerImageWorldsEnabled();

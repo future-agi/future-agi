@@ -210,11 +210,14 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     [gatewayId, run],
   );
 
-  // Only a non-empty checks array represents policy-synced checks; an empty
-  // `checks: []` carrier alongside `rules: [...]` stores ordinary rules that
-  // can be removed via update-config (matching guardrailsForSave).
+  // Only checks-list entries tagged with `_policy` represent policy-synced
+  // checks; plain `checks: [...]` (from legacy configs) and `checks: []`
+  // carriers can be removed here via DELETE update-guardrail / update-config.
+  const hasChecksArray = Array.isArray(saved?.checks);
   const isPolicyChecksList =
-    Array.isArray(saved?.checks) && saved.checks.length > 0;
+    hasChecksArray && saved.checks.some((entry) => Boolean(entry?._policy));
+  const isPlainChecksList =
+    hasChecksArray && saved.checks.length > 0 && !isPolicyChecksList;
   const canRemoveRule = !isPolicyChecksList;
 
   const removeRule = useCallback(
@@ -227,6 +230,17 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
               { cause: "policy_managed_check_removal" },
             );
           }
+          if (isPlainChecksList) {
+            return axios
+              .delete(endpoints.gateway.updateGuardrail(gatewayId), {
+                ...REQUEST_CONFIG,
+                data: { name: row.ruleName },
+              })
+              .then(({ data }) => data?.result)
+              .catch((err) => {
+                throw asRequestError(err, `Removing ${row.label}`);
+              });
+          }
           return saveSection((checks) => {
             const next = { ...checks };
             delete next[row.id];
@@ -237,7 +251,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
         `Could not remove ${row.label}`,
         { rejectUnapplied: true },
       ),
-    [isPolicyChecksList, run, saveSection],
+    [gatewayId, isPlainChecksList, isPolicyChecksList, run, saveSection],
   );
 
   const saveTimeout = useCallback(

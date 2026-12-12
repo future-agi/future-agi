@@ -1,9 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
-import CacheStatusView, {
-  CACHE_SETUP_DOCS_URL,
-} from "../../providers/CacheStatusView";
+import CacheStatusView from "../../providers/CacheStatusView";
 import CacheConfigTab from "../CacheConfigTab";
 
 vi.mock("../../analytics/hooks/useAnalyticsOverview", () => ({
@@ -22,22 +20,23 @@ describe("Gateway response cache setup notice and real doc links", () => {
         gatewayId="default"
         config={{
           cache: { enabled: true, backend: "redis" },
+          org_sections_enforced: [],
           gateway: { status: "healthy", cache_enabled: false },
         }}
       />,
     );
 
-    expect(screen.getByText("Disabled on gateway runtime")).toBeInTheDocument();
-    const notice = screen.getByTestId("gateway-cache-runtime-notice");
-    expect(notice).toHaveTextContent("cache.enabled");
-    expect(notice).toHaveTextContent("AGENTCC_CONFIG_PATH");
-    expect(notice).not.toHaveTextContent("GATEWAY_CACHE_ENABLED");
-    expect(notice).not.toHaveTextContent("REDIS_URL");
-    const link = screen.getByTestId("gateway-cache-docs-link");
-    expect(link).toHaveAttribute("href", CACHE_SETUP_DOCS_URL);
-    expect(link.getAttribute("href")).toContain(
-      "INSTALLATION.md#gateway-response-cache",
-    );
+    expect(
+      screen.getByRole("heading", { name: "Response caching is off" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /This gateway does not run a response cache, so no request is answered from cache/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open gateway settings" }),
+    ).toBeInTheDocument();
   });
 
   it("CacheConfigTab displays the runtime notice conditionally citing cache.enabled and AGENTCC_CONFIG_PATH", () => {
@@ -45,47 +44,25 @@ describe("Gateway response cache setup notice and real doc links", () => {
       <CacheConfigTab cache={{ enabled: false }} onChange={vi.fn()} />,
     );
 
-    const notice = screen.getByTestId("cache-config-runtime-notice");
-    expect(notice).toHaveTextContent("cache.enabled");
-    expect(notice).toHaveTextContent("AGENTCC_CONFIG_PATH");
-    expect(notice).not.toHaveTextContent("GATEWAY_CACHE_ENABLED");
-    expect(notice).not.toHaveTextContent("REDIS_URL");
-    const link = screen.getByTestId("cache-config-docs-link");
-    expect(link).toHaveAttribute("href", CACHE_SETUP_DOCS_URL);
-    expect(link.getAttribute("href")).toContain(
-      "INSTALLATION.md#gateway-response-cache",
-    );
+    expect(
+      screen.getByRole("checkbox", { name: "Enable response cache" }),
+    ).not.toBeChecked();
+    expect(
+      screen.queryByRole("textbox", { name: "Default TTL" }),
+    ).not.toBeInTheDocument();
 
-    // Gated off when gateway runtime cache is enabled even if org cache.enabled is false
     rerender(
-      <CacheConfigTab
-        cache={{ enabled: false }}
-        gatewayCacheEnabled
-        onChange={vi.fn()}
-      />,
-    );
-    expect(screen.queryByTestId("cache-config-runtime-notice")).toBeNull();
-
-    // Gated off when cache is enabled and gateway runtime supports cache
-    rerender(
-      <CacheConfigTab
-        cache={{ enabled: true }}
-        gatewayCacheEnabled
-        onChange={vi.fn()}
-      />,
-    );
-    expect(screen.queryByTestId("cache-config-runtime-notice")).toBeNull();
-
-    // Still shown when gateway runtime explicitly reports cache_enabled=false
-    rerender(
-      <CacheConfigTab
-        cache={{ enabled: true }}
-        gatewayCacheEnabled={false}
-        onChange={vi.fn()}
-      />,
+      <CacheConfigTab cache={{ enabled: true }} disabled onChange={vi.fn()} />,
     );
     expect(
-      screen.getByTestId("cache-config-runtime-notice"),
-    ).toBeInTheDocument();
+      screen.getByRole("checkbox", { name: "Enable response cache" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Default TTL" })).toBeDisabled();
+
+    rerender(<CacheConfigTab cache={{ enabled: true }} onChange={vi.fn()} />);
+    expect(
+      screen.getByRole("checkbox", { name: "Enable response cache" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("textbox", { name: "Default TTL" })).toBeEnabled();
   });
 });

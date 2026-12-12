@@ -77,6 +77,15 @@ const MAINTAINER = {
 // sweep no-sdk-copy.test.js holds the file to that gate).
 const OUTSIDE_HUB = {
   "code/sdkSnippets.js": 1,
+  "sandboxes/SandboxesListPage.jsx": 4,
+  "sandboxes/components/SandboxSdkModal.jsx": 11,
+  "sandboxes/components/SessionGate.jsx": 8,
+  "sandboxes/create/CreateSandboxForm.jsx": 1,
+  "sandboxes/create/TemplateGallery.jsx": 1,
+  "sandboxes/images/ImageRegistryView.jsx": 1,
+  "sandboxes/lib/recoveryOffers.js": 2,
+  "sandboxes/lib/runOptions.js": 1,
+  "sandboxes/settings/SandboxSettingsPage.jsx": 1,
   "studio/StartOmegaDev.jsx": 3,
   "studio/StudioInstallStep.jsx": 6,
   "studio/release-config.js": 1,

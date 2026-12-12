@@ -38,6 +38,14 @@ class AuditAction:
     GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
     GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
+    TRACES_DELETED = "traces.deleted"
+    TRACES_DELETE_FAILED = "traces.delete_failed"
+    TRACES_TAGGED = "traces.tagged"
+    EXPORT_SCHEDULE_CHANGED = "export_schedule.changed"
+    EXPORT_REQUESTED = "export.requested"
+    OBSERVE_COMMENT_CREATED = "observe_comment.created"
+    OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
+    DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.

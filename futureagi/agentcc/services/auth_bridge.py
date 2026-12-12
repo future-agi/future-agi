@@ -63,6 +63,7 @@ def gateway_key_payload(key):
         platform_key_metadata(
             key.metadata or {},
             key.organization_id,
+            user_id=key.user_id,
             speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
         )
     )
@@ -115,7 +116,11 @@ def provision_key(
         from agentcc.services.org_config_service import get_or_create_org_config
 
         get_or_create_org_config(org)
-    gw_metadata = platform_key_metadata(metadata, org.id if org else None)
+    gw_metadata = platform_key_metadata(
+        metadata,
+        org.id if org else None,
+        user_id=user.id if user else None,
+    )
 
     client = get_gateway_client()
     result = client.create_key(
@@ -190,10 +195,15 @@ def update_key(api_key, **kwargs):
         # The gateway is sent "true"; the row keeps the platform's own value.
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
         gw_metadata = platform_key_metadata(
-            kwargs["metadata"], api_key.organization_id, speech_relay=marked
+            kwargs["metadata"],
+            api_key.organization_id,
+            user_id=api_key.user_id,
+            speech_relay=marked,
         )
         kwargs["metadata"] = platform_key_metadata(
-            kwargs["metadata"], api_key.organization_id
+            kwargs["metadata"],
+            api_key.organization_id,
+            user_id=api_key.user_id,
         )
         if marked:
             kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[

@@ -40,7 +40,9 @@ def test_gateway_commit_response_loss_leaves_no_django_row_and_cleanup_revokes_o
     created = []
 
     def gateway_create(org_id, key_name=name):
-        result = client.create_key(key_name, metadata={"org_id": str(org_id)})
+        result = client.create_key(
+            key_name, metadata={"org_id": str(org_id), "user_id": str(user.id)}
+        )
         created.append(result["id"])
         return result["id"]
 

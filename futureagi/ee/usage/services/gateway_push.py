@@ -31,16 +31,11 @@ from datetime import timedelta
 from typing import Any
 
 import structlog
-
-from accounts.models.organization import Organization
-
-try:
-    from agentcc.services.gateway_admin import credits as gateway_credits
-except ImportError:
-    gateway_credits = None
 from django.db.models import F, Q
 from django.utils import timezone
 
+from accounts.models.organization import Organization
+from agentcc.services.gateway_admin import credits as gateway_credits
 from agentcc.services.gateway_client import GatewayClientError
 from ee.usage.models.managed_credits import ManagedCreditAccount
 from ee.usage.services.money_freeze import freeze_reason_for
@@ -163,9 +158,6 @@ def push_granted(org: Organization) -> dict[str, Any] | None:
         logger.warning("managed_credits_push_no_account", org_id=str(org.pk))
         return None
     value = pushed_value(account)
-    if gateway_credits is None:
-        logger.warning("managed_credits_push_unavailable", org_id=str(org.pk))
-        return None
     try:
         state = gateway_credits.put_granted(str(org.pk), **value.as_request())
     except Exception as exc:  # noqa: BLE001 - external gateway push boundary

@@ -3,8 +3,8 @@
   "note": "sha256 of every vector, fixture and schema file; vendored copies (EE, OSS, SDK, ports) compare against these (B8-EVENT-CONTRACT.md section 14)",
   "files": {
     "addresses.json": {
-      "bytes": 100921,
-      "sha256": "882d30fcf891518618c12b4067d83a11e2b9609803f6460139748271780aef0b"
+      "bytes": 100947,
+      "sha256": "26cc7461c43520196188ca6d63c679c261bdd0b26d1c1a6c7d3c7dfb989f481a"
     },
     "b8/delivered/run-completed.json": {
       "bytes": 4521,

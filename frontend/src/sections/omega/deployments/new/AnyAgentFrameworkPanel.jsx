@@ -101,6 +101,7 @@ export default function AnyAgentFrameworkPanel({
   onSelectFramework,
   tracingEnabled: controlledTracing,
   onToggleTracing,
+  cliReleased = false,
 }) {
   const [internalFramework, setInternalFramework] = useState("omega");
   const selectedFramework = controlledFramework || internalFramework;
@@ -165,13 +166,15 @@ export default function AnyAgentFrameworkPanel({
               Zero-config auto-detection for 13 frameworks with durable threads, Managed Memory, Postgres/Redis, traceAI, and Eval-Gated Canaries.
             </Typography>
           </Box>
-          <Typography
-            typography="s3"
-            color="text.secondary"
-            sx={{ fontFamily: "monospace" }}
-          >
-            omega deploy --project .
-          </Typography>
+          {cliReleased && (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              sx={{ fontFamily: "monospace" }}
+            >
+              omega deploy --project .
+            </Typography>
+          )}
         </Box>
 
         <Box>
@@ -406,7 +409,7 @@ export default function AnyAgentFrameworkPanel({
                 size="small"
                 variant="outlined"
                 label={cap.note}
-                sx={{ height: 20, fontSize: 11, flexShrink: 0 }}
+                sx={{ flexShrink: 0 }}
               />
             </Box>
           ))}
@@ -478,4 +481,5 @@ AnyAgentFrameworkPanel.propTypes = {
   onSelectFramework: PropTypes.func,
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
+  cliReleased: PropTypes.bool,
 };

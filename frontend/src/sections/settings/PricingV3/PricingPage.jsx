@@ -1090,7 +1090,7 @@ export default function PricingPage() {
           >
             <Stack direction="row" alignItems="center" spacing={2}>
               <Iconify
-                icon="mdi:diamond"
+                icon="solar:stars-minimalistic-linear"
                 width={28}
                 sx={{ color: "info.main" }}
               />

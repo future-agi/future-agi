@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import wraps
-from typing import TYPE_CHECKING, Any, ClassVar, Optional
+from typing import TYPE_CHECKING, Any, ClassVar
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -62,6 +62,8 @@ class ToolContext:
     # The session is one support started for the user, not the user's own sign-in.
     # None means not known: the member and key tools refuse unless it is False.
     support_session: bool | None = field(default=None, kw_only=True)
+    # True only when dispatched from a live interactive Falcon AI WebSocket turn.
+    interactive_falcon_socket: bool = field(default=False, kw_only=True)
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an
@@ -98,17 +100,17 @@ class ToolResult:
     """
 
     content: str
-    data: Optional[dict] = None
+    data: dict | None = None
     is_error: bool = False
-    error_code: Optional[str] = None
+    error_code: str | None = None
     one_time_display: str | None = field(default=None, repr=False)
 
     @classmethod
     def error(
         cls,
         message: str,
-        data: Optional[dict] = None,
-        error_code: Optional[str] = None,
+        data: dict | None = None,
+        error_code: str | None = None,
     ) -> ToolResult:
         return cls(
             content=f"**Error:** {message}",

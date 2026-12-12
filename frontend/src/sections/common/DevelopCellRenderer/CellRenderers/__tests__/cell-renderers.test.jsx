@@ -58,7 +58,7 @@ describe("DatetimeCellRenderer", () => {
         {...rendererProps}
       />,
     );
-    expect(screen.getByText("29/01/2026 14:30")).toBeInTheDocument();
+    expect(screen.getByLabelText("29/01/2026 14:30")).toBeInTheDocument();
 
     rerender(
       <DatetimeCellRenderer
@@ -66,7 +66,7 @@ describe("DatetimeCellRenderer", () => {
         {...rendererProps}
       />,
     );
-    expect(screen.getByText("29/01/2026 00:00")).toBeInTheDocument();
+    expect(screen.getByLabelText("29/01/2026 00:00")).toBeInTheDocument();
   });
 
   it("keeps showing Invalid Date for non-empty malformed date values", () => {

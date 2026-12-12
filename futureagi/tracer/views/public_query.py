@@ -23,6 +23,7 @@ import os
 import uuid
 from datetime import timedelta
 from functools import wraps
+from typing import Any, cast
 
 import structlog
 from accounts.omega_rate_window import (
@@ -154,7 +155,7 @@ WRITE_KEY_SCOPE = SCOPE_FULL
 
 def _rate(name: str, default: str) -> tuple[int, int]:
     configured = getattr(settings, name, None) or os.getenv(name) or ""
-    return parse_rate(configured.strip() or default)
+    return cast(tuple[int, int], parse_rate(configured.strip() or default))
 
 
 def _hashed(value) -> str:
@@ -991,9 +992,10 @@ class PublicTraceDetailNoSlashView(PublicTraceDetailView):
     swagger_schema = None
 
 
-PublicTraceDetailView.delete = _delete_one_trace
-PublicTraceDetailView.get_permissions = _detail_permissions
-PublicTraceDetailView.get_throttles = _detail_throttles
+_trace_detail_view: Any = PublicTraceDetailView
+_trace_detail_view.delete = _delete_one_trace
+_trace_detail_view.get_permissions = _detail_permissions
+_trace_detail_view.get_throttles = _detail_throttles
 
 
 class PublicTraceBulkDeleteView(_PublicQueryView):
@@ -1005,6 +1007,7 @@ class PublicTraceBulkDeleteView(_PublicQueryView):
     resource = TRACES
     permission_classes = [IsAuthenticated, PublicApiWriteScope]
     throttle_classes = [PublicTraceDeleteThrottle]
+    _tag_project: Any
 
     @validated_request(
         request_serializer=PublicTraceBulkDeleteRequestSerializer,
@@ -1098,6 +1101,7 @@ class PublicTraceTagsView(_PublicQueryView):
     resource = TRACES
     permission_classes = [IsAuthenticated, PublicApiWriteScope]
     throttle_classes = [PublicTraceDeleteThrottle]
+    _tag_project: Any
 
     @classmethod
     def as_view(cls, **initkwargs):
@@ -1449,7 +1453,8 @@ class PublicExportDetailView(_PublicQueryView):
                 "error": error,
                 "fields": list(job.fields or []),
                 "compression": job.compression,
-            }
+            },
+            status=status.HTTP_200_OK,
         )
 
 

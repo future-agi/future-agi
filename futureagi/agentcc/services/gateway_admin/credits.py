@@ -20,7 +20,7 @@ def _resolve_base_url(base_url: str | None = None) -> str:
     configured = getattr(settings, "AGENTCC_GATEWAY_INTERNAL_URL", "") or ""
     if configured:
         return str(configured).rstrip("/")
-    return resolve_gateway_internal_url().rstrip("/")
+    return str(resolve_gateway_internal_url()).rstrip("/")
 
 
 def _resolve_admin_token(admin_token: str | None = None) -> str:

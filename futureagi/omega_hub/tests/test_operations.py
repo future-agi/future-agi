@@ -262,14 +262,22 @@ def test_object_store_put_does_not_need_bucket_admin(monkeypatch):
 
 
 def test_temporal_hub_schedules_and_activities_are_registered():
+    import importlib.util
+
     from tfc.temporal.common.registry import _import_temporal_activity_modules
     from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
     from tfc.temporal.schedules import ALL_SCHEDULES
+    from tfc.temporal.schedules.omega_hub import HUB_SCHEDULES
 
     _import_temporal_activity_modules()
+    source_schedules = (
+        ALL_SCHEDULES
+        if importlib.util.find_spec("omega_rollout.hub_gate") is not None
+        else HUB_SCHEDULES
+    )
     hub_schedules = {
         item.schedule_id: item
-        for item in ALL_SCHEDULES
+        for item in source_schedules
         if item.schedule_id.startswith("omega-hub-")
     }
     assert set(hub_schedules) == {

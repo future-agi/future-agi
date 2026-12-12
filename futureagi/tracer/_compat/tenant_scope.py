@@ -18,6 +18,8 @@ This module is the one place that decides who the caller's organization is;
 delegate to it.
 """
 
+from typing import Any
+
 from django.db.models import Model, Q
 
 from tfc.middleware.workspace_context import (
@@ -274,15 +276,19 @@ def scope_to_caller(
         from accounts.models.workspace import Workspace
 
         # An explicit empty request scope cannot borrow an ambient workspace.
-        workspace = getattr(request, "workspace", _UNSET)
+        workspace: Any = getattr(request, "workspace", _UNSET)
         if workspace is _UNSET:
             workspace = caller_workspace(request)
-        user = (
+        user: Any = (
             getattr(request, "user", None)
             if request is not None
             else get_current_user()
         )
-        if workspace is None or not getattr(user, "is_authenticated", False):
+        if (
+            workspace is None
+            or user is None
+            or not getattr(user, "is_authenticated", False)
+        ):
             return queryset.none()
         workspace = (
             Workspace.no_workspace_objects.filter(

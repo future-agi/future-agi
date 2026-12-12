@@ -34,11 +34,9 @@ from tracer.services.clickhouse.list_cursor import (
     decode_list_cursor,
     encode_list_cursor,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.public_query.service import (
     PublicPage,
     _iso,
-    _timeout_ms,
     cursor_scope,
 )
 
@@ -99,7 +97,7 @@ def _timestamp(value: Any) -> str | None:
         try:
             value = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
-            return value
+            return str(value)
     return _iso(value)
 
 
@@ -165,7 +163,6 @@ def list_users(
         project_id=str(project.id),
         filters=[_window_filter(start_time, end_time)],
         requested_columns=list(USER_METRIC_COLUMNS),
-        read_wall=ReadDeadline.start(_timeout_ms()),
     )
     read = manager.list_cursor_payload(page_size=limit, cursor=state)
     next_cursor = None

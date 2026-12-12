@@ -177,7 +177,6 @@ export default function HoverCard({
               maxWidth,
               border: "1px solid",
               borderColor: "divider",
-              borderRadius: 1,
             }}
           >
             {title && (

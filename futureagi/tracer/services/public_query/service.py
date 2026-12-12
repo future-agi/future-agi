@@ -16,7 +16,7 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from django.conf import settings
 
@@ -63,17 +63,17 @@ def _read_settings() -> dict[str, Any]:
     # other statement abort cap. The server cap ``_execute`` sends is what
     # stops a statement that runs too long.
     return {
-        "max_block_size": settings.OBSERVABILITY_LIST_MAX_BLOCK_SIZE,
-        "max_memory_usage": settings.OBSERVABILITY_LIST_MAX_MEMORY_BYTES,
-        "max_bytes_to_read": settings.OBSERVABILITY_LIST_MAX_BYTES,
-        "max_result_rows": settings.OBSERVABILITY_LIST_MAX_RESULT_ROWS,
+        "max_block_size": cast(Any, settings).OBSERVABILITY_LIST_MAX_BLOCK_SIZE,
+        "max_memory_usage": cast(Any, settings).OBSERVABILITY_LIST_MAX_MEMORY_BYTES,
+        "max_bytes_to_read": cast(Any, settings).OBSERVABILITY_LIST_MAX_BYTES,
+        "max_result_rows": cast(Any, settings).OBSERVABILITY_LIST_MAX_RESULT_ROWS,
         "read_overflow_mode": "throw",
         "result_overflow_mode": "throw",
     }
 
 
 def _timeout_ms() -> int:
-    return int(settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
+    return int(cast(Any, settings).INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
 
 
 def _execute(
@@ -105,10 +105,12 @@ def _execute(
         read_settings["max_result_rows"] = (
             min(ceiling, max_result_rows) if ceiling > 0 else max_result_rows
         )
-    analytics = V2AnalyticsQueryService()
+    analytics: Any = V2AnalyticsQueryService()
     if deadline is not None:
         analytics = WallCappedAnalytics(
-            analytics, deadline, floor_ms=int(settings.EXACT_GRAPH_MIN_REMAINING_MS)
+            analytics,
+            deadline,
+            floor_ms=int(cast(Any, settings).EXACT_GRAPH_MIN_REMAINING_MS),
         )
     # ``timeout_ms`` is not a statement deadline; the server cap is. A statement
     # the server stops raises ReadDeadlineExceeded, which the views answer 503.
@@ -140,7 +142,7 @@ def _iso(value: Any) -> str | None:
     if isinstance(value, datetime):
         if value.tzinfo is None:
             value = value.replace(tzinfo=UTC)
-        return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        return str(value.astimezone(UTC).isoformat().replace("+00:00", "Z"))
     return str(value)
 
 
@@ -212,14 +214,14 @@ def _attributes(content: dict[str, Any] | None) -> dict[str, Any]:
     if not content:
         return {}
     merged: dict[str, Any] = {}
-    for column, cast in (
+    for column, converter in (
         ("attrs_string", None),
         ("attrs_number", None),
         ("attrs_bool", bool),
     ):
         values = content.get(column) or {}
         for key, value in dict(values).items():
-            merged[str(key)] = cast(value) if cast else value
+            merged[str(key)] = converter(value) if converter else value
     return merged
 
 
@@ -446,6 +448,7 @@ def list_resource(
 
     next_cursor = None
     if has_more and rows:
+        assert window_start is not None and window_end is not None
         next_cursor = encode_list_cursor(
             resource=CURSOR_RESOURCE[resource],
             scope=scope,
@@ -494,8 +497,11 @@ def get_resource(
         if not rows:
             return None
         contents = _content_map(builder, rows, fields, deadline)
-        return _resolve_media_fields(
-            _run_record(rows[0], _content_for(rows[0], contents), fields), project
+        return cast(
+            dict[str, Any],
+            _resolve_media_fields(
+                _run_record(rows[0], _content_for(rows[0], contents), fields), project
+            ),
         )
     if resource == TRACES:
         rows = _execute(*builder.build_public_trace(resource_id), deadline)
@@ -503,14 +509,17 @@ def get_resource(
             return None
         contents = _content_map(builder, rows, fields, deadline)
         tags = _trace_tags(builder, rows, fields, deadline)
-        return _resolve_media_fields(
-            _trace_record(
-                rows[0],
-                _content_for(rows[0], contents),
-                tags.get(str(rows[0]["trace_id"])),
-                fields,
+        return cast(
+            dict[str, Any],
+            _resolve_media_fields(
+                _trace_record(
+                    rows[0],
+                    _content_for(rows[0], contents),
+                    tags.get(str(rows[0]["trace_id"])),
+                    fields,
+                ),
+                project,
             ),
-            project,
         )
     rows = _execute(*builder.build_public_thread(resource_id), deadline)
     if not rows:
@@ -559,7 +568,7 @@ def _finite(value: Any) -> float | None:
     number = _number(value, float)
     if number is None or number != number or number in (float("inf"), float("-inf")):
         return None
-    return number
+    return float(number)
 
 
 def _empty_day(day: datetime) -> dict[str, Any]:

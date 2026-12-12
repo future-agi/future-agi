@@ -14,14 +14,20 @@ report reads (``model_hub.services.eval_agreement_stats``).
 import math
 from collections import Counter, defaultdict
 from datetime import UTC
+from typing import Any
 
 from django.db.models import Exists, OuterRef, Q
 
+import model_hub.services as _model_hub_services
+import model_hub.utils.annotation_queue_helpers as _queue_helpers
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
-from model_hub.services import eval_agreement_stats as stats
-from model_hub.utils.annotation_queue_helpers import scores_in_their_own_organization
+
+stats: Any = getattr(_model_hub_services, "eval_agreement_stats", None)
+scores_in_their_own_organization: Any = getattr(
+    _queue_helpers, "scores_in_their_own_organization", None
+)
 
 SCORE_ANALYTICS_MAX_ROWS = 50_000
 # A 12-month preset spanning Feb 29 (plus the picker's hour floor) fits.

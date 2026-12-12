@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timedelta
+from typing import cast
 
 import numpy as np
 import structlog
@@ -77,7 +78,7 @@ def project_2d(vectors) -> np.ndarray:
     scale = np.abs(coords).max()
     if scale > 0:
         coords = coords / scale
-    return coords.astype(np.float32, copy=False)
+    return cast(np.ndarray, coords.astype(np.float32, copy=False))
 
 
 # ---------------------------------------------------------------------------
@@ -225,9 +226,10 @@ def _project_version(project_id: str) -> str:
     key = _version_key(project_id)
     version = cache.get(key)
     if version is None:
-        cache.add(key, uuid.uuid4().hex, None)
-        version = cache.get(key)
-    return version
+        candidate = uuid.uuid4().hex
+        cache.add(key, candidate, None)
+        version = cache.get(key) or candidate
+    return str(version)
 
 
 def _window_suffix(start: datetime, end: datetime) -> str:
@@ -262,11 +264,17 @@ def get_cached_projection(
     project_id: str, start: datetime, end: datetime
 ) -> dict | None:
     start, end = round_window(start, end)
-    return cache.get(_cache_key(project_id, start, end))
+    cached = cache.get(_cache_key(project_id, start, end))
+    return cached if isinstance(cached, dict) else None
 
 
 def _parse(value) -> datetime:
-    return value if isinstance(value, datetime) else parse_datetime(value)
+    if isinstance(value, datetime):
+        return value
+    parsed = parse_datetime(value)
+    if parsed is None:
+        raise ValueError(f"Invalid projection timestamp: {value!r}")
+    return parsed
 
 
 def round_window(start: datetime, end: datetime) -> tuple[datetime, datetime]:
