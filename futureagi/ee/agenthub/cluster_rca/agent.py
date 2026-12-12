@@ -18,7 +18,6 @@ import json
 import re
 import threading
 import uuid as _uuid
-from dataclasses import asdict
 from typing import Any, Callable
 
 import structlog
@@ -50,6 +49,15 @@ from ee.agenthub.cluster_rca.tools import (
     tool_error,
 )
 from ee.agenthub.cluster_rca.types import (
+    AgentDoneEvent,
+    AgentErrorEvent,
+    AgentEvent,
+    AgentFindingEvent,
+    AgentReasoningEvent,
+    AgentStatusEvent,
+    AgentSynthesisEvent,
+    AgentToolCallEvent,
+    AgentToolResultEvent,
     ClusterAnalysisResult,
     ClusterFinding,
     ClusterSynthesis,
@@ -82,7 +90,8 @@ from tracer.services.clickhouse.span_attribute_lookups import (
 
 
 # Type alias for the streaming-events callback the caller can pass in.
-# Callable[(event_type: str, payload: dict)] → None
+# Callable[(event_type: str, payload: dict)] → bool | None
+# Payloads are produced from the typed AgentEvent dataclasses in types.py.
 # A tool_call callback may return False to decline dispatch of that step.
 EventCallback = Callable[[str, dict], bool | None]
 
@@ -438,8 +447,10 @@ class ClusterAnalysisAgent:
             question: Optional user-provided question (chat-mode framing).
                 When None, the agent runs self-directed (cached card path).
             on_event: Optional streaming callback. Caller receives
-                ('tool_call' | 'tool_result' | 'finding' | 'synthesis' |
-                'done' | 'error', payload_dict) as the loop progresses.
+                ('status' | 'reasoning' | 'tool_call' | 'tool_result' |
+                'finding' | 'synthesis' | 'done' | 'error', payload_dict)
+                where ``payload_dict`` is rendered from the matching
+                ``AgentEvent`` dataclass in ``types.py``.
                 Defaults to a no-op sink — agent runs synchronously.
             project_id: REQUIRED. The authenticated request scope; the cluster
                 ref resolves within it (a foreign-project cluster can't resolve
@@ -820,10 +831,14 @@ class ClusterAnalysisAgent:
     def _stop_requested(self) -> bool:
         return self._stop_event is not None and self._stop_event.is_set()
 
+    def _emit(self, event: AgentEvent) -> bool | None:
+        """Emit a typed agent event over ``self.on_event``."""
+        return self.on_event(event.EVENT_TYPE, event.to_payload())
+
     def _step_allowed(self, tool: str, args: dict, turn: int) -> bool:
         if self._stop_requested():
             return False
-        checked = self.on_event("tool_call", {"tool": tool, "args": args, "turn": turn})
+        checked = self._emit(AgentToolCallEvent(tool=tool, args=args, turn=turn))
         return checked is not False and not self._stop_requested()
 
     def run(self) -> ClusterAnalysisResult:
@@ -838,9 +853,11 @@ class ClusterAnalysisAgent:
         # real activity instead of dead-air while the first turn's round-trip is
         # in flight. Only surfaced live by the FE until the first reasoning/step
         # frame replaces the loader; not persisted.
-        self.on_event(
-            "status",
-            {"phase": "reading_context", "detail": "Reading cluster context…"},
+        self._emit(
+            AgentStatusEvent(
+                phase="reading_context",
+                detail="Reading cluster context…",
+            )
         )
         messages = self._initial_messages()
         terminated_reason = "max_turns"
@@ -848,9 +865,11 @@ class ClusterAnalysisAgent:
         turn = 0
         wrapup_nudged = False
 
-        self.on_event(
-            "status",
-            {"phase": "investigating", "detail": "Investigating the failures…"},
+        self._emit(
+            AgentStatusEvent(
+                phase="investigating",
+                detail="Investigating the failures…",
+            )
         )
         for turn in range(self.max_turns):
             try:
@@ -939,13 +958,12 @@ class ClusterAnalysisAgent:
                     choice.message, "reasoning_content", None
                 )
                 if _reasoning or choice.message.content:
-                    self.on_event(
-                        "reasoning",
-                        {
-                            "turn": turn + 1,
-                            "reasoning": _reasoning,
-                            "content": choice.message.content,
-                        },
+                    self._emit(
+                        AgentReasoningEvent(
+                            turn=turn + 1,
+                            reasoning=_reasoning,
+                            content=choice.message.content,
+                        )
                     )
 
                 if choice.finish_reason in ("stop", "end_turn"):
@@ -985,13 +1003,12 @@ class ClusterAnalysisAgent:
                         terminated_reason = "stopped"
                         break
                     result = self._execute_tool(tool_name, tool_args)
-                    self.on_event(
-                        "tool_result",
-                        {
-                            "tool": tool_name,
-                            "result": result,
-                            "turn": turn + 1,
-                        },
+                    self._emit(
+                        AgentToolResultEvent(
+                            tool=tool_name,
+                            result=result,
+                            turn=turn + 1,
+                        )
                     )
                     messages.append(_tool_message(tool_call.id, tool_name, result))
 
@@ -1047,10 +1064,7 @@ class ClusterAnalysisAgent:
                     cluster_id=self.cluster_id,
                     turn=turn + 1,
                 )
-                self.on_event(
-                    "error",
-                    {"message": str(exc), "turn": turn + 1},
-                )
+                self._emit(AgentErrorEvent(message=str(exc), turn=turn + 1))
                 terminated_reason = "error"
                 break
 
@@ -1079,15 +1093,14 @@ class ClusterAnalysisAgent:
                 # mid-investigation.
                 terminated_reason = "synthesis_forced"
 
-        self.on_event(
-            "done",
-            {
-                "turn_count": turn + 1,
-                "terminated_reason": terminated_reason,
-                "error": last_error,
-                "finding_count": len(self.findings),
-                "has_synthesis": self.synthesis is not None,
-            },
+        self._emit(
+            AgentDoneEvent(
+                turn_count=turn + 1,
+                terminated_reason=terminated_reason,
+                error=last_error,
+                finding_count=len(self.findings),
+                has_synthesis=self.synthesis is not None,
+            )
         )
 
         return ClusterAnalysisResult(
@@ -1121,13 +1134,15 @@ class ClusterAnalysisAgent:
         if not self._workspace_allows():
             self._workspace_refused = True
             return False
-        self.on_event(
-            "reasoning",
-            {
-                "turn": turn,
-                "reasoning": "Budget exhausted — forcing a synthesis from the evidence gathered.",
-                "content": None,
-            },
+        self._emit(
+            AgentReasoningEvent(
+                turn=turn,
+                reasoning=(
+                    "Budget exhausted — forcing a synthesis from the "
+                    "evidence gathered."
+                ),
+                content=None,
+            )
         )
         forced_messages = messages + [
             {
@@ -1174,9 +1189,12 @@ class ClusterAnalysisAgent:
                 if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
                     return False
                 result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
-                self.on_event(
-                    "tool_result",
-                    {"tool": TERMINAL_TOOL_NAME, "result": result, "turn": turn},
+                self._emit(
+                    AgentToolResultEvent(
+                        tool=TERMINAL_TOOL_NAME,
+                        result=result,
+                        turn=turn,
+                    )
                 )
                 break
         except Exception:
@@ -1229,7 +1247,7 @@ class ClusterAnalysisAgent:
         # forced conclusion is never mistaken for this text.
         self._synthesis_is_last_resort = True
         self._investigation_complete = True
-        self.on_event("synthesis", asdict(self.synthesis))
+        self._emit(AgentSynthesisEvent.from_synthesis(self.synthesis))
 
     # ------------------------------------------------------------------------
     # PROMPT BUILDERS
@@ -3013,10 +3031,7 @@ class ClusterAnalysisAgent:
             evidence_span_ids=self._evidence_uuids(finding.get("evidence_span_ids")),
         )
         self.findings.append(new_finding)
-        self.on_event(
-            "finding",
-            {"finding_id": finding_id, **asdict(new_finding)},
-        )
+        self._emit(AgentFindingEvent.from_finding(finding_id, new_finding))
         return {"status": "accepted", "finding_id": finding_id}
 
     def _tool_submit_synthesis(self, **payload: Any) -> dict:
@@ -3048,7 +3063,7 @@ class ClusterAnalysisAgent:
             ][:3],
         )
         self._investigation_complete = True
-        self.on_event("synthesis", asdict(self.synthesis))
+        self._emit(AgentSynthesisEvent.from_synthesis(self.synthesis))
         return {"status": "accepted", "investigation_complete": True}
 
     # ------------------------------------------------------------------------
