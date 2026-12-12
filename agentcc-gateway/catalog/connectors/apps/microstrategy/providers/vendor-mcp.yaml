@@ -1,0 +1,42 @@
+schema: "connector-manifest/v1#provider"
+app: "microstrategy"
+id: "vendor-mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://mcp.microstrategy.com/v1"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-MSTR-AuthToken"
+      secret: true
+      label: "MicroStrategy ONE MCP token"
+      help: "MCP access token from your MicroStrategy ONE workspace."
+      helpUrl: "https://www2.microstrategy.com/producthelp"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://www2.microstrategy.com/producthelp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

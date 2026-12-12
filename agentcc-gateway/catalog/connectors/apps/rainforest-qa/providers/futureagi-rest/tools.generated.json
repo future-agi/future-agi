@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rainforestqa.com/reference/introduction",
+    "sha256": "4e5b4568be7125b471a51f8b943cf7ca3f6f1528f76e5e254cfe2adb718f73a9"
+  },
+  "tools": [
+    {
+      "name": "list_rfqa_tests",
+      "title": "List Rainforest QA rfqa tests",
+      "description": "Retrieve a paginated list of rfqa tests from Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rfqa tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rfqa_test",
+      "title": "Get Rainforest QA rfqa test",
+      "description": "Fetch full details for one Rainforest QA rfqa test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rfqa_test",
+      "title": "Create Rainforest QA rfqa test",
+      "description": "Create a new rfqa test record in Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Test title"
+          },
+          "start_uri": {
+            "type": "string",
+            "description": "Starting URI path"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Test labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "title",
+          "start_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rfqa_test",
+      "title": "Update Rainforest QA rfqa test",
+      "description": "Update fields on an existing Rainforest QA rfqa test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa test identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test title"
+          },
+          "start_uri": {
+            "type": "string",
+            "description": "Starting URI path"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Test labels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rfqa_test",
+      "title": "Delete Rainforest QA rfqa test",
+      "description": "Permanently delete a rfqa test from Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rfqa_runs",
+      "title": "List Rainforest QA rfqa runs",
+      "description": "Retrieve a paginated list of rfqa runs from Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rfqa runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rfqa_run",
+      "title": "Get Rainforest QA rfqa run",
+      "description": "Fetch full details for one Rainforest QA rfqa run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rfqa_run",
+      "title": "Create Rainforest QA rfqa run",
+      "description": "Create a new rfqa run record in Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tests": {
+            "type": "array",
+            "description": "Test IDs to execute",
+            "items": {
+              "type": "string"
+            }
+          },
+          "environment_id": {
+            "type": "integer",
+            "description": "Target environment ID"
+          },
+          "browsers": {
+            "type": "array",
+            "description": "Browser targets",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "tests",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rfqa_run",
+      "title": "Delete Rainforest QA rfqa run",
+      "description": "Permanently delete a rfqa run from Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rfqa_run_groups",
+      "title": "List Rainforest QA rfqa run groups",
+      "description": "Retrieve a paginated list of rfqa run groups from Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/run_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rfqa run groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rfqa_run_group",
+      "title": "Get Rainforest QA rfqa run group",
+      "description": "Fetch full details for one Rainforest QA rfqa run group by run_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/run_groups/{run_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_group_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa run group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "run_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rfqa_run_group",
+      "title": "Create Rainforest QA rfqa run group",
+      "description": "Create a new rfqa run group record in Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/run_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Run group name"
+          },
+          "environment_id": {
+            "type": "integer",
+            "description": "Environment ID"
+          },
+          "execution_method": {
+            "type": "string",
+            "description": "automation or crowd"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "title",
+          "environment_id",
+          "execution_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rfqa_run_group",
+      "title": "Delete Rainforest QA rfqa run group",
+      "description": "Permanently delete a rfqa run group from Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/run_groups/{run_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_group_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa run group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "run_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rfqa_environments",
+      "title": "List Rainforest QA rfqa environments",
+      "description": "Retrieve a paginated list of rfqa environments from Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rfqa environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rfqa_environment",
+      "title": "Get Rainforest QA rfqa environment",
+      "description": "Fetch full details for one Rainforest QA rfqa environment by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rfqa_environment",
+      "title": "Create Rainforest QA rfqa environment",
+      "description": "Create a new rfqa environment record in Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/1/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "webhook": {
+            "type": "string",
+            "description": "Callback webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rfqa_environment",
+      "title": "Delete Rainforest QA rfqa environment",
+      "description": "Permanently delete a rfqa environment from Rainforest QA.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/environments/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "env_id": {
+            "type": "string",
+            "description": "Rainforest QA rfqa environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_rfqa_run",
+      "title": "Abort Rainforest QA test run",
+      "description": "Cancel an in-progress Rainforest QA test run before completion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/1/runs/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rfqa_run_tests",
+      "title": "List Rainforest run test results",
+      "description": "Retrieve step-level pass/fail screenshots for tests in a Rainforest run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/1/runs/{run_id}/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.rainforestqa.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

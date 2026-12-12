@@ -108,9 +108,7 @@ def test_auto_start_sync_helper_uses_idempotent_policy(monkeypatch):
         patch.object(
             consumer_startup, "_load_usage_consumer_workflow", return_value=fake_wf
         ),
-        patch(
-            "tfc.temporal.common.client.get_client_sync", return_value=_SyncClient()
-        ),
+        patch("tfc.temporal.common.client.get_client_sync", return_value=_SyncClient()),
         patch(
             "tfc.temporal.common.client._run_async_in_sync_context",
             side_effect=lambda fn: fn(),

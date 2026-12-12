@@ -170,8 +170,9 @@ func (hm *HealthMonitor) RecordSuccess(providerID string) {
 }
 
 // RecordError records a failed request for a provider.
+// Model/policy refusals are not upstream provider outages and are excluded.
 func (hm *HealthMonitor) RecordError(providerID string, err error) {
-	if hm == nil {
+	if hm == nil || IsModelOrPolicyRefusal(err) {
 		return
 	}
 	s := hm.getOrCreate(providerID)
@@ -180,8 +181,8 @@ func (hm *HealthMonitor) RecordError(providerID string, err error) {
 	now := time.Now()
 	errMsg := ""
 	if err != nil {
-		// Served on the provider health endpoints: no credential the upstream
-		// quoted back.
+		// Served as last_error by /-/health/providers: a *url.Error names the
+		// whole URL it tried, credentials and all.
 		errMsg = models.RedactSecrets(err.Error())
 	}
 	s.mu.Lock()
@@ -240,8 +241,9 @@ func (hm *HealthMonitor) GetHealth(providerID string) ProviderHealth {
 	cbReg := hm.cbReg
 	hm.mu.RUnlock()
 	if cbReg != nil && cbReg.IsEnabled() {
-		cb := cbReg.Get(providerID)
-		state := cb.State()
+		// Health is inspection, including auto-routing admission probes. Do
+		// not populate the shared registry just to observe a cold provider.
+		state := cbReg.providerState(providerID)
 		switch state {
 		case StateClosed:
 			h.CircuitState = "closed"

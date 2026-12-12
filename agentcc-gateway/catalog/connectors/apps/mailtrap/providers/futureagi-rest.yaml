@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "mailtrap"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/mailtrap/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Mailtrap API key"
+      help: "API credential from your Mailtrap developer settings."
+      helpUrl: "https://api-docs.mailtrap.io/"
+  verify:
+    tool: "list_mt_domains"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api-docs.mailtrap.io/"
+    format: "openapi-3"
+    sha256: "b3c5fa33e3f531be273dd68acccfb76cfc705b7e0585049865a6b86428ca2f35"
+    licence: "Vendor API specification at mailtrap.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api-docs.mailtrap.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

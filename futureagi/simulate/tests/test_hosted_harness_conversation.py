@@ -2042,7 +2042,7 @@ def test_message_is_rejected_not_queued_without_public_callback_url(
         build_absolute_uri=lambda _path: "http://localhost:8000/",
     )
     response = provider.send_message(request, job.id)
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert response.data["error"] == "public_base_url_missing"
     assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
         conversation__job=job

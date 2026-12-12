@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "emma-email"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/emma-email/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Emma by Marigold API key"
+      help: "API credential from your Emma by Marigold developer settings."
+      helpUrl: "https://api.myemma.com/"
+  verify:
+    tool: "list_emma_members"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.myemma.com/"
+    format: "openapi-3"
+    sha256: "9337ca291d3b8c78094c10af6966e4dced790bddce6bbbbf0ad4c15d23f304f3"
+    licence: "Vendor API specification at myemma.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.myemma.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

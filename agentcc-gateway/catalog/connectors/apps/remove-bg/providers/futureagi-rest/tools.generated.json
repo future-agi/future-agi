@@ -1,0 +1,549 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.remove.bg/api",
+    "sha256": "598e86ddb281e46c1155fc56298ba4c4fe1ce1011dc704eff4930896231f5412"
+  },
+  "tools": [
+    {
+      "name": "list_cutout_jobs",
+      "title": "List remove.bg cutout jobs",
+      "description": "Retrieve a paginated list of cutout jobs from remove.bg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/removebg"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cutout jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cutout_job",
+      "title": "Get remove.bg cutout job",
+      "description": "Fetch full details for one remove.bg cutout job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/removebg/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "remove.bg cutout job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cutout_job",
+      "title": "Create remove.bg cutout job",
+      "description": "Create a new cutout job record in remove.bg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/removebg"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Source image URL"
+          },
+          "size": {
+            "type": "string",
+            "description": "preview, full, or 4k output size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bg_replacements",
+      "title": "List remove.bg bg replacements",
+      "description": "Retrieve a paginated list of bg replacements from remove.bg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/replace"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bg replacements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bg_replacement",
+      "title": "Get remove.bg bg replacement",
+      "description": "Fetch full details for one remove.bg bg replacement by replace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/replace/{replace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "replace_id": {
+            "type": "string",
+            "description": "remove.bg bg replacement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "replace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bg_replacement",
+      "title": "Create remove.bg bg replacement",
+      "description": "Create a new bg replacement record in remove.bg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/replace"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Foreground image URL"
+          },
+          "bg_color": {
+            "type": "string",
+            "description": "Hex background fill color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_car_cutouts",
+      "title": "List remove.bg car cutouts",
+      "description": "Retrieve a paginated list of car cutouts from remove.bg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum car cutouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_car_cutout",
+      "title": "Get remove.bg car cutout",
+      "description": "Fetch full details for one remove.bg car cutout by car_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/vehicles/{car_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "car_job_id": {
+            "type": "string",
+            "description": "remove.bg car cutout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "car_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_car_cutout",
+      "title": "Create remove.bg car cutout",
+      "description": "Create a new car cutout record in remove.bg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Dealership vehicle photo URL"
+          },
+          "add_shadow": {
+            "type": "boolean",
+            "description": "Render ground contact shadow"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bulk_cutout_runs",
+      "title": "List remove.bg bulk cutout runs",
+      "description": "Retrieve a paginated list of bulk cutout runs from remove.bg.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bulk cutout runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bulk_cutout_run",
+      "title": "Get remove.bg bulk cutout run",
+      "description": "Fetch full details for one remove.bg bulk cutout run by batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "remove.bg bulk cutout run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bulk_cutout_run",
+      "title": "Create remove.bg bulk cutout run",
+      "description": "Create a new bulk cutout run record in remove.bg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Batch run identifier"
+          },
+          "source_urls": {
+            "type": "array",
+            "description": "List of photo URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "name",
+          "source_urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bulk_cutout_run",
+      "title": "Delete remove.bg bulk cutout run",
+      "description": "Permanently delete a bulk cutout run from remove.bg.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "remove.bg bulk cutout run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_removebg_credits",
+      "title": "Check remove.bg API credits",
+      "description": "Fetch remaining subscription credits and pay-as-you-go balance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reframe_portrait",
+      "title": "Crop and center portrait cutout",
+      "description": "Auto-center headshots with uniform padding for employee directories.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/removebg/portrait"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image_url": {
+            "type": "string",
+            "description": "Portrait image URL"
+          },
+          "roi": {
+            "type": "string",
+            "description": "Region of interest percentage bounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "image_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_cutout_cache",
+      "title": "Purge remove.bg cached image",
+      "description": "Delete temporary processed cutout files immediately from storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/cache/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Processed job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.remove.bg",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

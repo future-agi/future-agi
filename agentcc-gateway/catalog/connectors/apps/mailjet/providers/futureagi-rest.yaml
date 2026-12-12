@@ -1,0 +1,90 @@
+# FutureAGI's own Mailjet connector: the agentcc-connectors runtime serves these
+# tools over MCP and calls the fixed host https://api.mailjet.com with the
+# account's API key and secret key, sent as HTTP Basic (API key as the user,
+# secret key as the password). Tools are generated from Mailjet's own OpenAPI
+# document and the curated overlay beside this file.
+# Vendor pages (fetched 2026-11-22, saved under /tmp/b21/mailjet/), sha256:
+#   p1/api-reference.html                                        bb3a23d6ebf4abc0e3e8db8d11555cc0bda039b6881d02965bdc345a823afb8d
+#   p1/docs_email-api_email-api-overview_authentication.html     d6bf99c662da4830d0411887735f8d228342cecb7eab7fde6f8f91cfcbed19ee
+#   p1/email_guides_send-api-v31.html                            d45e0e358977a066447fbdbf09b8fb9a3443e8f22a12a287df2346e60e31f4c5
+#   spec/s1.yaml (openapi-mailjet.yaml, 4 identical fetches)     12e00c8063799aa170c7916f41b7accc326b45ec8bf7c71f7774668e4be459ec
+# The reference page states: "Your API Key is the username and your Secret Key
+# is the password." The vendor's own spec has no licence; no live-account check done.
+# 1.1.0: send_email sends one message (Messages holds at most one item) and
+# every object in its body is closed: the body takes SandboxMode and Messages,
+# and the message takes only From, To, Cc, Bcc and ReplyTo (each an Email and
+# an optional Name), Subject, TextPart and HTMLPart. Headers, templates,
+# attachments, tracking options and the message's other inputs were removed.
+# The record also declares its connection enablement (x-gateway).
+schema: "connector-manifest/v1#provider"
+app: mailjet
+id: futureagi-rest
+version: 1.1.0
+kind: rest
+publisher: futureagi
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: "https://{connectorsHost}/mailjet/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: X-Mailjet-API-Key
+      secret: true
+      basicRole: user
+      label: API key
+      help: "Your Mailjet API key (public key), from Account settings, REST API, API Key Management."
+      helpUrl: https://dev.mailjet.com/docs/email-api/email-api-overview/authentication
+    - in: header
+      name: X-Mailjet-Secret-Key
+      secret: true
+      basicRole: password
+      label: Secret key
+      help: "The secret key paired with the API key, shown beside it in API Key Management."
+      helpUrl: https://dev.mailjet.com/docs/email-api/email-api-overview/authentication
+  verify: { tool: get_my_profile }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+  source: https://dev.mailjet.com/docs/api-reference
+upstream:
+  spec:
+    url: https://dev.mailjet.com/_spec/openapi/openapi-mailjet.yaml
+    format: openapi-3
+    sha256: 12e00c8063799aa170c7916f41b7accc326b45ec8bf7c71f7774668e4be459ec
+    licence: "unspecified (published by the vendor at dev.mailjet.com)"
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://dev.mailjet.com/docs/email-api/email-api-overview/authentication
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://dev.mailjet.com/docs/api-reference
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://dev.mailjet.com/docs/email-api/email-api-overview/authentication
+    fetchedAt: 2026-11-22
+  - fact: tools
+    url: https://dev.mailjet.com/_spec/openapi/openapi-mailjet.yaml
+    fetchedAt: 2026-11-22
+  - fact: upstream.spec
+    url: https://dev.mailjet.com/docs/api-reference
+    fetchedAt: 2026-11-22
+  - fact: upstream.spec.licence
+    url: https://dev.mailjet.com/_spec/openapi/openapi-mailjet.yaml
+    fetchedAt: 2026-11-22
+x-omega: { ee: exclude, oss: exclude }
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

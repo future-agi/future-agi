@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "lever"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/lever/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Lever ATS API credential"
+      help: "Credential from your Lever ATS developer dashboard."
+      helpUrl: "https://hire.lever.co/developer/documentation"
+  verify:
+    tool: "list_opportunities"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://hire.lever.co/developer/documentation"
+    format: "openapi-3"
+    sha256: "001e6abe0383bbceccea896e491230478705c776491261c3c2a7273004e6f8f0"
+    licence: "Vendor API specification at lever.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://hire.lever.co/developer/documentation"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

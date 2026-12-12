@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sensor-tower"
+version: "1.0.0"
+name: "Sensor Tower"
+description: "Mobile market intelligence for app downloads, store rankings, and ad creatives."
+vendor:
+  name: "Sensor Tower"
+  domains:
+    - "sensortower.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "app-intelligence"
+  - "market-analytics"
+  - "mobile"
+tags:
+  - "sensor-tower"
+  - "app-store"
+  - "downloads"
+  - "mobile"
+docsUrl: "https://app.sensortower.com/api/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.sensortower.com/api/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

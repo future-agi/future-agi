@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.infor.com/",
+    "sha256": "ed70cf88c19cd9b2de5e98f1bf2ef670b9dc5baf3f31af0d0379c1aabbf18f17"
+  },
+  "tools": [
+    {
+      "name": "list_infor_ap_vouchers",
+      "title": "List Infor CloudSuite infor ap vouchers",
+      "description": "Retrieve a paginated list of infor ap vouchers from Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/PayablesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Registered/Approved/Paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum infor ap vouchers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_infor_ap_voucher",
+      "title": "Get Infor CloudSuite infor ap voucher",
+      "description": "Fetch full details for one Infor CloudSuite infor ap voucher by infor_ap_voucher_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/PayablesInvoices/{infor_ap_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Registered/Approved/Paid"
+          },
+          "infor_ap_voucher_id": {
+            "type": "string",
+            "description": "Infor CloudSuite infor ap voucher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "infor_ap_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_infor_ap_voucher",
+      "title": "Create Infor CloudSuite infor ap voucher",
+      "description": "Create a new infor ap voucher record in Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/LN/c4ws/services/PayablesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Registered/Approved/Paid"
+          },
+          "business_partner": {
+            "type": "string",
+            "description": "Invoice-from BP code"
+          },
+          "invoice_amount": {
+            "type": "number",
+            "description": "Voucher amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "business_partner",
+          "invoice_amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_infor_ap_voucher",
+      "title": "Delete Infor CloudSuite infor ap voucher",
+      "description": "Permanently delete a infor ap voucher from Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/LN/c4ws/services/PayablesInvoices/{infor_ap_voucher_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Registered/Approved/Paid"
+          },
+          "infor_ap_voucher_id": {
+            "type": "string",
+            "description": "Infor CloudSuite infor ap voucher identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "infor_ap_voucher_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_infor_po_orders",
+      "title": "List Infor CloudSuite infor po orders",
+      "description": "Retrieve a paginated list of infor po orders from Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/PurchaseOrders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_status": {
+            "type": "string",
+            "description": "Created/Approved/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum infor po orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_infor_po_order",
+      "title": "Get Infor CloudSuite infor po order",
+      "description": "Fetch full details for one Infor CloudSuite infor po order by infor_po_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/PurchaseOrders/{infor_po_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_status": {
+            "type": "string",
+            "description": "Created/Approved/Closed"
+          },
+          "infor_po_order_id": {
+            "type": "string",
+            "description": "Infor CloudSuite infor po order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "infor_po_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_infor_po_order",
+      "title": "Create Infor CloudSuite infor po order",
+      "description": "Create a new infor po order record in Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/LN/c4ws/services/PurchaseOrders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_status": {
+            "type": "string",
+            "description": "Created/Approved/Closed"
+          },
+          "buy_from_bp": {
+            "type": "string",
+            "description": "Supplier BP code"
+          },
+          "warehouse": {
+            "type": "string",
+            "description": "Receiving warehouse"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "buy_from_bp",
+          "warehouse"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_infor_po_order",
+      "title": "Delete Infor CloudSuite infor po order",
+      "description": "Permanently delete a infor po order from Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/LN/c4ws/services/PurchaseOrders/{infor_po_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_status": {
+            "type": "string",
+            "description": "Created/Approved/Closed"
+          },
+          "infor_po_order_id": {
+            "type": "string",
+            "description": "Infor CloudSuite infor po order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "infor_po_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_infor_gl_trans",
+      "title": "List Infor CloudSuite infor gl trans",
+      "description": "Retrieve a paginated list of infor gl trans from Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/GeneralLedgerTransactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum infor gl trans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_infor_gl_tran",
+      "title": "Get Infor CloudSuite infor gl tran",
+      "description": "Fetch full details for one Infor CloudSuite infor gl tran by infor_gl_tran_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/GeneralLedgerTransactions/{infor_gl_tran_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "infor_gl_tran_id": {
+            "type": "string",
+            "description": "Infor CloudSuite infor gl tran identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "infor_gl_tran_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_infor_gl_tran",
+      "title": "Create Infor CloudSuite infor gl tran",
+      "description": "Create a new infor gl tran record in Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/LN/c4ws/services/GeneralLedgerTransactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "ledger_account": {
+            "type": "string",
+            "description": "GL account code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Signed ledger amount"
+          },
+          "fiscal_period": {
+            "type": "integer",
+            "description": "Accounting period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "ledger_account",
+          "amount",
+          "fiscal_period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_infor_gl_tran",
+      "title": "Update Infor CloudSuite infor gl tran",
+      "description": "Update fields on an existing Infor CloudSuite infor gl tran.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/LN/c4ws/services/GeneralLedgerTransactions/{infor_gl_tran_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "infor_gl_tran_id": {
+            "type": "string",
+            "description": "Infor CloudSuite infor gl tran identifier"
+          },
+          "ledger_account": {
+            "type": "string",
+            "description": "GL account code"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Signed ledger amount"
+          },
+          "fiscal_period": {
+            "type": "integer",
+            "description": "Accounting period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "infor_gl_tran_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_infor_biz_partners",
+      "title": "List Infor CloudSuite infor biz partners",
+      "description": "Retrieve a paginated list of infor biz partners from Infor CloudSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/BusinessPartners"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_role": {
+            "type": "string",
+            "description": "Supplier or Customer"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum infor biz partners per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_infor_biz_partner",
+      "title": "Get Infor CloudSuite infor biz partner",
+      "description": "Fetch full details for one Infor CloudSuite infor biz partner by infor_biz_partner_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/BusinessPartners/{infor_biz_partner_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_role": {
+            "type": "string",
+            "description": "Supplier or Customer"
+          },
+          "infor_biz_partner_id": {
+            "type": "string",
+            "description": "Infor CloudSuite infor biz partner identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "infor_biz_partner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_infor_biz_partners",
+      "title": "Search Infor CloudSuite infor biz partners",
+      "description": "Search and filter Infor CloudSuite infor biz partners by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/LN/c4ws/services/BusinessPartners/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bp_role": {
+            "type": "string",
+            "description": "Supplier or Customer"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for infor biz partners"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_infor_po",
+      "title": "Approve Infor Purchase Order",
+      "description": "Release an approved Infor CloudSuite purchase order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/LN/c4ws/services/PurchaseOrders/{po_number}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_number": {
+            "type": "string",
+            "description": "Infor PO number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "po_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_infor_datalake",
+      "title": "Query Infor Data Fabric Compass",
+      "description": "Run a read-only SQL Compass query on Infor ERP Data Lake objects.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/LN/c4ws/services/IONSERVICES/datalakeapi/v2/compass/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Compass SQL query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mingle-ionapi.inforcloudsuite.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: miro
+version: 1.0.1
+name: Miro
+description: "Read and edit boards, diagrams and tables."
+vendor:
+  name: Miro
+  domains: [miro.com]
+eeCategory: productivity
+group: other
+categories: [productivity, collaboration]
+tags: [whiteboard, diagrams]
+docsUrl: https://developers.miro.com/docs/miro-mcp
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#050038" d="M17.392 0H13.9L17 4.808 10.444 0H6.949l3.102 6.3L3.494 0H0l3.05 8.131L0 24h3.494L10.05 6.985 6.949 24h3.494L17 5.494 13.899 24h3.493L24 3.672 17.392 0z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M17.392 0H13.9L17 4.808 10.444 0H6.949l3.102 6.3L3.494 0H0l3.05 8.131L0 24h3.494L10.05 6.985 6.949 24h3.494L17 5.494 13.899 24h3.493L24 3.672 17.392 0z"/></svg>'
+  color: '#050038'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/miro.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.miro.com/docs/miro-mcp
+    fetchedAt: 2026-11-19

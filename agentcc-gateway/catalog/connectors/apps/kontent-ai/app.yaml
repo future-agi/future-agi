@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kontent-ai"
+version: "1.0.0"
+name: "Kontent.ai"
+description: "Enterprise headless CMS governing multi-language content items, workflows, and taxonomies."
+vendor:
+  name: "Kontent.ai"
+  domains:
+    - "kontent.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "enterprise-cms"
+  - "headless-cms"
+  - "content-ops"
+tags:
+  - "cms"
+  - "workflows"
+  - "taxonomies"
+  - "variants"
+docsUrl: "https://kontent.ai/learn/docs/apis/openapi/management-api-v2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://kontent.ai/learn/docs/apis/openapi/management-api-v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

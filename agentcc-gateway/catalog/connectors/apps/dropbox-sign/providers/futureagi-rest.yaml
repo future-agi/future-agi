@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dropbox-sign"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dropbox-sign/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Dropbox Sign API key"
+      help: "API credential from your Dropbox Sign developer settings."
+      helpUrl: "https://developers.hellosign.com/api/reference/"
+  verify:
+    tool: "list_dbs_sig_requests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.hellosign.com/api/reference/"
+    format: "openapi-3"
+    sha256: "e7c824bd9d0b2125fcf43f5e3d9836d9650d1b308025ca9c6c99545f63acbf87"
+    licence: "Vendor API specification at sign.dropbox.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.hellosign.com/api/reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,782 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.loanpro.io/",
+    "sha256": "85402a75e7cf6b5b5ed735b98ff25b8f18f24d83326d038a4dcb6dd7c332af5a"
+  },
+  "tools": [
+    {
+      "name": "list_lp_loans",
+      "title": "List LoanPro lp loans",
+      "description": "Retrieve a paginated list of lp loans from LoanPro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Loans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed/ChargedOff"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp loans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_loan",
+      "title": "Get LoanPro lp loan",
+      "description": "Fetch full details for one LoanPro lp loan by lp_loan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Loans/{lp_loan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed/ChargedOff"
+          },
+          "lp_loan_id": {
+            "type": "string",
+            "description": "LoanPro lp loan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "lp_loan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_loan",
+      "title": "Create LoanPro lp loan",
+      "description": "Create a new lp loan record in LoanPro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/api/1/odata.svc/Loans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed/ChargedOff"
+          },
+          "display_id": {
+            "type": "string",
+            "description": "Loan account display code"
+          },
+          "loan_setup": {
+            "type": "object",
+            "description": "Principal, APR, and term"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "display_id",
+          "loan_setup"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lp_loan",
+      "title": "Update LoanPro lp loan",
+      "description": "Update fields on an existing LoanPro lp loan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/api/1/odata.svc/Loans/{lp_loan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed/ChargedOff"
+          },
+          "lp_loan_id": {
+            "type": "string",
+            "description": "LoanPro lp loan identifier"
+          },
+          "display_id": {
+            "type": "string",
+            "description": "Loan account display code"
+          },
+          "loan_setup": {
+            "type": "object",
+            "description": "Principal, APR, and term"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "lp_loan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lp_borrowers",
+      "title": "List LoanPro lp borrowers",
+      "description": "Retrieve a paginated list of lp borrowers from LoanPro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by US state"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp borrowers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_borrower",
+      "title": "Get LoanPro lp borrower",
+      "description": "Fetch full details for one LoanPro lp borrower by lp_borrower_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Customers/{lp_borrower_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by US state"
+          },
+          "lp_borrower_id": {
+            "type": "string",
+            "description": "LoanPro lp borrower identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "lp_borrower_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lp_borrowers",
+      "title": "Search LoanPro lp borrowers",
+      "description": "Search and filter LoanPro lp borrowers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Customers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by US state"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lp borrowers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_borrower",
+      "title": "Create LoanPro lp borrower",
+      "description": "Create a new lp borrower record in LoanPro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/api/1/odata.svc/Customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by US state"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Borrower first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Borrower last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Borrower email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lp_borrower",
+      "title": "Update LoanPro lp borrower",
+      "description": "Update fields on an existing LoanPro lp borrower.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/api/1/odata.svc/Customers/{lp_borrower_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by US state"
+          },
+          "lp_borrower_id": {
+            "type": "string",
+            "description": "LoanPro lp borrower identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Borrower first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Borrower last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Borrower email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "lp_borrower_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lp_payments",
+      "title": "List LoanPro lp payments",
+      "description": "Retrieve a paginated list of lp payments from LoanPro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Reversed/Pending"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_payment",
+      "title": "Get LoanPro lp payment",
+      "description": "Fetch full details for one LoanPro lp payment by lp_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Payments/{lp_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Reversed/Pending"
+          },
+          "lp_payment_id": {
+            "type": "string",
+            "description": "LoanPro lp payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "lp_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_payment",
+      "title": "Create LoanPro lp payment",
+      "description": "Create a new lp payment record in LoanPro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/api/1/odata.svc/Payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Reversed/Pending"
+          },
+          "loan_id": {
+            "type": "integer",
+            "description": "LoanPro loan ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment USD amount"
+          },
+          "payment_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "loan_id",
+          "amount",
+          "payment_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lp_payment",
+      "title": "Update LoanPro lp payment",
+      "description": "Update fields on an existing LoanPro lp payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/api/1/odata.svc/Payments/{lp_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Reversed/Pending"
+          },
+          "lp_payment_id": {
+            "type": "string",
+            "description": "LoanPro lp payment identifier"
+          },
+          "loan_id": {
+            "type": "integer",
+            "description": "LoanPro loan ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment USD amount"
+          },
+          "payment_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "lp_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lp_autopays",
+      "title": "List LoanPro lp autopays",
+      "description": "Retrieve a paginated list of lp autopays from LoanPro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Autopays"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Paused/Cancelled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp autopays per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_autopay",
+      "title": "Get LoanPro lp autopay",
+      "description": "Fetch full details for one LoanPro lp autopay by lp_autopay_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Autopays/{lp_autopay_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Paused/Cancelled"
+          },
+          "lp_autopay_id": {
+            "type": "string",
+            "description": "LoanPro lp autopay identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "lp_autopay_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_autopay",
+      "title": "Create LoanPro lp autopay",
+      "description": "Create a new lp autopay record in LoanPro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/api/1/odata.svc/Autopays"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Paused/Cancelled"
+          },
+          "loan_id": {
+            "type": "integer",
+            "description": "LoanPro loan ID"
+          },
+          "amount_type": {
+            "type": "string",
+            "description": "AmountDue or Fixed"
+          },
+          "frequency": {
+            "type": "string",
+            "description": "Monthly/BiWeekly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "loan_id",
+          "amount_type",
+          "frequency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lp_autopay",
+      "title": "Delete LoanPro lp autopay",
+      "description": "Permanently delete a lp autopay from LoanPro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/api/1/odata.svc/Autopays/{lp_autopay_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Paused/Cancelled"
+          },
+          "lp_autopay_id": {
+            "type": "string",
+            "description": "LoanPro lp autopay identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "lp_autopay_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "calculate_lp_payoff",
+      "title": "Calculate LoanPro Payoff Quote",
+      "description": "Compute exact per-diem interest and principal payoff balance as of a date.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/api/1/odata.svc/Loans({loan_id})/Payoff"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "loan_id": {
+            "type": "string",
+            "description": "LoanPro loan ID"
+          },
+          "as_of_date": {
+            "type": "string",
+            "description": "Payoff date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "loan_id",
+          "as_of_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reverse_lp_payment",
+      "title": "Reverse LoanPro Loan Payment",
+      "description": "Reverse a returned NSF or erroneous payment on a serviced loan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/api/1/odata.svc/Loans({loan_id})/Payments({payment_id})/Reverse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "loan_id": {
+            "type": "string",
+            "description": "Loan ID"
+          },
+          "payment_id": {
+            "type": "string",
+            "description": "Payment ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "NSF or Error"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://loanpro.simnang.com",
+        "required": [
+          "loan_id",
+          "payment_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

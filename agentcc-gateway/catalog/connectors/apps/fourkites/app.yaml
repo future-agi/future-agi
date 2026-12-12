@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fourkites"
+version: "1.0.0"
+name: "FourKites"
+description: "Monitor real-time freight tracking, reefer cold-chain temperatures, and yard detention in FourKites."
+vendor:
+  name: "FourKites"
+  domains:
+    - "fourkites.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "supply-chain"
+  - "visibility"
+  - "cold-chain"
+tags:
+  - "fourkites"
+  - "reefer"
+  - "yard"
+  - "detention"
+docsUrl: "https://developer.fourkites.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.fourkites.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

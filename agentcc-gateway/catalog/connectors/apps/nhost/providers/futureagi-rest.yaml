@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "nhost"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nhost/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Nhost API key"
+      help: "API credential from your Nhost developer settings."
+      helpUrl: "https://docs.nhost.io/reference/overview"
+  verify:
+    tool: "list_nhost_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.nhost.io/reference/overview"
+    format: "openapi-3"
+    sha256: "4fa4a44d6f3b20e67587d4bc7153e179a1523dab78aa148b0a7c08db8240c594"
+    licence: "Vendor API specification at nhost.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.nhost.io/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

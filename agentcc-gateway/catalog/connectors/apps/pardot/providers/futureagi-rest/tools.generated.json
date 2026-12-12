@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.salesforce.com/docs/marketing/pardot/overview",
+    "sha256": "cb79941b4d9b2a96e7db5fd0d36f0f9a887cdacf666b7c667c0207dd5eb442ad"
+  },
+  "tools": [
+    {
+      "name": "list_pardot_prospects",
+      "title": "List Account Engagement (Pardot) pardot prospects",
+      "description": "Retrieve a paginated list of pardot prospects from Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v5/objects/prospects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pardot prospects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pardot_prospect",
+      "title": "Get Account Engagement (Pardot) pardot prospect",
+      "description": "Fetch full details for one Account Engagement (Pardot) pardot prospect by prospect_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v5/objects/prospects/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) pardot prospect identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pardot_prospect",
+      "title": "Create Account Engagement (Pardot) pardot prospect",
+      "description": "Create a new pardot prospect record in Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v5/objects/prospects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "score": {
+            "type": "integer",
+            "description": "Engagement score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pardot_prospect",
+      "title": "Update Account Engagement (Pardot) pardot prospect",
+      "description": "Update fields on an existing Account Engagement (Pardot) pardot prospect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v5/objects/prospects/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) pardot prospect identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "score": {
+            "type": "integer",
+            "description": "Engagement score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pardot_prospect",
+      "title": "Delete Account Engagement (Pardot) pardot prospect",
+      "description": "Permanently delete a pardot prospect from Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v5/objects/prospects/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) pardot prospect identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pardot_lists",
+      "title": "List Account Engagement (Pardot) pardot lists",
+      "description": "Retrieve a paginated list of pardot lists from Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v5/objects/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pardot lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pardot_list",
+      "title": "Get Account Engagement (Pardot) pardot list",
+      "description": "Fetch full details for one Account Engagement (Pardot) pardot list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v5/objects/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) pardot list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pardot_list",
+      "title": "Create Account Engagement (Pardot) pardot list",
+      "description": "Create a new pardot list record in Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v5/objects/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Segmentation list name"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Preference center visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pardot_list",
+      "title": "Update Account Engagement (Pardot) pardot list",
+      "description": "Update fields on an existing Account Engagement (Pardot) pardot list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v5/objects/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) pardot list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Segmentation list name"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Preference center visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_form_handlers",
+      "title": "List Account Engagement (Pardot) form handlers",
+      "description": "Retrieve a paginated list of form handlers from Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v5/objects/form-handlers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum form handlers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_form_handler",
+      "title": "Get Account Engagement (Pardot) form handler",
+      "description": "Fetch full details for one Account Engagement (Pardot) form handler by handler_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v5/objects/form-handlers/{handler_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handler_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) form handler identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "handler_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_form_handler",
+      "title": "Create Account Engagement (Pardot) form handler",
+      "description": "Create a new form handler record in Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v5/objects/form-handlers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Form handler title"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "name",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_form_handler",
+      "title": "Update Account Engagement (Pardot) form handler",
+      "description": "Update fields on an existing Account Engagement (Pardot) form handler.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v5/objects/form-handlers/{handler_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handler_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) form handler identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Form handler title"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "handler_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pardot_emails",
+      "title": "List Account Engagement (Pardot) pardot emails",
+      "description": "Retrieve a paginated list of pardot emails from Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v5/objects/emails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pardot emails per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pardot_email",
+      "title": "Get Account Engagement (Pardot) pardot email",
+      "description": "Fetch full details for one Account Engagement (Pardot) pardot email by email_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v5/objects/emails/{email_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) pardot email identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "email_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pardot_email",
+      "title": "Create Account Engagement (Pardot) pardot email",
+      "description": "Create a new pardot email record in Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v5/objects/emails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Marketing email title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject line"
+          },
+          "list_ids": {
+            "type": "array",
+            "description": "Recipient list IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "name",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pardot_email",
+      "title": "Delete Account Engagement (Pardot) pardot email",
+      "description": "Permanently delete a pardot email from Account Engagement (Pardot).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v5/objects/emails/{email_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_id": {
+            "type": "string",
+            "description": "Account Engagement (Pardot) pardot email identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "email_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upsert_pardot_prospect",
+      "title": "Upsert Pardot prospect by email",
+      "description": "Create or update a B2B prospect record matched by email address.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v5/objects/prospects/do/upsertLatestByEmail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "prospect": {
+            "type": "object",
+            "description": "Prospect field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "email",
+          "prospect"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_pardot_visitor_activity",
+      "title": "Start Pardot activity export",
+      "description": "Kick off an asynchronous bulk export of prospect email and web activity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v5/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "description": "VisitorActivity"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Columns to export",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://pi.pardot.com",
+        "required": [
+          "object",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

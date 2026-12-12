@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.medplum.com/docs/api",
+    "sha256": "736f1690c2539ea851bfcb26891146a1a4e18fc8bc282a35535bbcf99864f145"
+  },
+  "tools": [
+    {
+      "name": "list_intake_forms",
+      "title": "List Medplum intake forms",
+      "description": "Retrieve a paginated list of intake forms from Medplum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Questionnaire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum intake forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_intake_form",
+      "title": "Get Medplum intake form",
+      "description": "Fetch full details for one Medplum intake form by questionnaire_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Questionnaire/{questionnaire_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "questionnaire_id": {
+            "type": "string",
+            "description": "Medplum intake form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "questionnaire_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_intake_form",
+      "title": "Create Medplum intake form",
+      "description": "Create a new intake form record in Medplum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/Questionnaire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Clinical intake form title"
+          },
+          "status": {
+            "type": "string",
+            "description": "draft or active"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "title",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_intake_form",
+      "title": "Update Medplum intake form",
+      "description": "Update fields on an existing Medplum intake form.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/R4/Questionnaire/{questionnaire_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "questionnaire_id": {
+            "type": "string",
+            "description": "Medplum intake form identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Clinical intake form title"
+          },
+          "status": {
+            "type": "string",
+            "description": "draft or active"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "questionnaire_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_intake_form",
+      "title": "Delete Medplum intake form",
+      "description": "Permanently delete a intake form from Medplum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/fhir/R4/Questionnaire/{questionnaire_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "questionnaire_id": {
+            "type": "string",
+            "description": "Medplum intake form identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "questionnaire_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_form_responses",
+      "title": "List Medplum form responses",
+      "description": "Retrieve a paginated list of form responses from Medplum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/QuestionnaireResponse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum form responses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_form_response",
+      "title": "Get Medplum form response",
+      "description": "Fetch full details for one Medplum form response by response_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/QuestionnaireResponse/{response_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "response_id": {
+            "type": "string",
+            "description": "Medplum form response identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "response_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_form_responses",
+      "title": "Search Medplum form responses",
+      "description": "Search and filter Medplum form responses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/QuestionnaireResponse/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for form responses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_form_response",
+      "title": "Create Medplum form response",
+      "description": "Create a new form response record in Medplum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/QuestionnaireResponse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "questionnaire_ref": {
+            "type": "string",
+            "description": "Questionnaire resource URL"
+          },
+          "subject_ref": {
+            "type": "string",
+            "description": "Patient FHIR reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "questionnaire_ref",
+          "subject_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_medplum_bots",
+      "title": "List Medplum medplum bots",
+      "description": "Retrieve a paginated list of medplum bots from Medplum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Bot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum medplum bots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_medplum_bot",
+      "title": "Get Medplum medplum bot",
+      "description": "Fetch full details for one Medplum medplum bot by bot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/Bot/{bot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "description": "Medplum medplum bot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "bot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_medplum_bot",
+      "title": "Create Medplum medplum bot",
+      "description": "Create a new medplum bot record in Medplum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/Bot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Clinical automation bot name"
+          },
+          "runtime_version": {
+            "type": "string",
+            "description": "awslambda or vmcontext"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_medplum_bot",
+      "title": "Update Medplum medplum bot",
+      "description": "Update fields on an existing Medplum medplum bot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/R4/Bot/{bot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "description": "Medplum medplum bot identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Clinical automation bot name"
+          },
+          "runtime_version": {
+            "type": "string",
+            "description": "awslambda or vmcontext"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "bot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_medplum_bot",
+      "title": "Delete Medplum medplum bot",
+      "description": "Permanently delete a medplum bot from Medplum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/fhir/R4/Bot/{bot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "description": "Medplum medplum bot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "bot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_care_plans",
+      "title": "List Medplum care plans",
+      "description": "Retrieve a paginated list of care plans from Medplum.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/CarePlan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_plan",
+      "title": "Get Medplum care plan",
+      "description": "Fetch full details for one Medplum care plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/CarePlan/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Medplum care plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_plan",
+      "title": "Create Medplum care plan",
+      "description": "Create a new care plan record in Medplum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/CarePlan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Longitudinal treatment plan title"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or completed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "title",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_plan",
+      "title": "Update Medplum care plan",
+      "description": "Update fields on an existing Medplum care plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/R4/CarePlan/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Medplum care plan identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Longitudinal treatment plan title"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or completed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_medplum_bot",
+      "title": "Execute Medplum FHIR bot",
+      "description": "Invoke a serverless Medplum clinical automation bot with a FHIR payload.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/Bot/{bot_id}/$execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "description": "Medplum Bot ID"
+          },
+          "input_payload": {
+            "type": "object",
+            "description": "JSON or FHIR input resource"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "bot_id",
+          "input_payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_fhir_resource",
+      "title": "Validate FHIR R4 resource schema",
+      "description": "Validate a candidate FHIR JSON resource against US Core profiles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/$validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "type": "object",
+            "description": "FHIR R4 resource JSON object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.medplum.com",
+        "required": [
+          "resource"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

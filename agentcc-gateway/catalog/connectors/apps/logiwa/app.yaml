@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "logiwa"
+version: "1.0.0"
+name: "Logiwa"
+description: "Run high-volume DTC cloud WMS orders, pick jobs, lot-tracked stock, and carrier manifests in Logiwa."
+vendor:
+  name: "Logiwa"
+  domains:
+    - "logiwa.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "wms"
+  - "fulfillment"
+  - "ecommerce"
+tags:
+  - "logiwa"
+  - "high-volume"
+  - "pick-jobs"
+  - "lots"
+docsUrl: "https://developer.logiwa.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.logiwa.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

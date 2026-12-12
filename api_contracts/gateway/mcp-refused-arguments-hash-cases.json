@@ -1,0 +1,103 @@
+{
+  "description": "Golden vectors for the keyed digest a refused MCP tool call may keep instead of its arguments under content mode full (the record's {\"withheld\": \"refused\", \"hmac_sha256\": ...} marker). Under content modes none and metadata (and full tightened by retention) the marker is {\"withheld\": \"refused\"} with no digest. arguments is the JSON text the caller sent (empty: no arguments); canonical is its canonical JSON (keys sorted, no insignificant whitespace, UTF-8, only the escapes JSON requires, numbers as the approval canonical form spells them); hmac_sha256 is the lowercase hex HMAC-SHA256 of canonical's UTF-8 bytes under the purpose subkey HMAC-SHA256(key, purpose), with key the UTF-8 bytes of test_key. The gateway's CanonicalArgumentsJSON / ArgumentsHMAC (internal/mcp/refused_arguments.go) and the backend's canonical_arguments_json / arguments_hmac (agentcc/services/mcp_refused_arguments.py, which reads arguments through Python json) must both reproduce every case. test_key is a synthetic test value; no install uses it. Synthetic values only.",
+  "purpose": "mcp-refused-arguments-v1",
+  "test_key": "golden-vector-test-key-not-used-by-any-install-0001",
+  "cases": [
+    {
+      "name": "keys sorted, whitespace dropped",
+      "arguments": "{ \"b\": 1, \"a\": \"x\" }",
+      "canonical": "{\"a\":\"x\",\"b\":1}",
+      "hmac_sha256": "56e7adccd952260cf577662f2221d481caeef5e0493f63becc9956500417d1b3"
+    },
+    {
+      "name": "nested objects and arrays",
+      "arguments": "{\"z\":{\"y\":[3,{\"d\":true,\"c\":null}],\"x\":false},\"a\":[]}",
+      "canonical": "{\"a\":[],\"z\":{\"x\":false,\"y\":[3,{\"c\":null,\"d\":true}]}}",
+      "hmac_sha256": "7f260655137bc60b36b4327a74d0c752d7f5b9229b26299b28d6b9e121afa52b"
+    },
+    {
+      "name": "empty object",
+      "arguments": "{}",
+      "canonical": "{}",
+      "hmac_sha256": "565d06a69178df004f35fae6baf9d00f7e09c0d22e506509b15542ef84bbd432"
+    },
+    {
+      "name": "absent arguments are the empty object",
+      "arguments": "",
+      "canonical": "{}",
+      "hmac_sha256": "565d06a69178df004f35fae6baf9d00f7e09c0d22e506509b15542ef84bbd432"
+    },
+    {
+      "name": "non-ASCII text kept as UTF-8",
+      "arguments": "{\"name\":\"Zo\\u00eb café 東京 😀\"}",
+      "canonical": "{\"name\":\"Zoë café 東京 😀\"}",
+      "hmac_sha256": "b8b17f453b51bc43d081b942d0dae0f245a7f1b2b125631ac5455dcdd76b256d"
+    },
+    {
+      "name": "keys sorted by code point",
+      "arguments": "{\"é\":1,\"z\":2,\"Z\":3,\"😀\":4,\"a\":5}",
+      "canonical": "{\"Z\":3,\"a\":5,\"z\":2,\"é\":1,\"😀\":4}",
+      "hmac_sha256": "a49f374e89a19900d8d57ffe1a74f2d8e9a53794e7ff968bfe2f869fef6d6996"
+    },
+    {
+      "name": "markup characters are not escaped",
+      "arguments": "{\"html\":\"<b>a & b</b>\",\"path\":\"a\\/b\"}",
+      "canonical": "{\"html\":\"<b>a & b</b>\",\"path\":\"a/b\"}",
+      "hmac_sha256": "e72b67c8f850cd88e8bc11a08d6f355ed0dee201f8bb0762b0ab0b240e1fbf91"
+    },
+    {
+      "name": "line and paragraph separators are not escaped",
+      "arguments": "{\"s\":\"a\\u2028b\\u2029c\"}",
+      "canonical": "{\"s\":\"a b c\"}",
+      "hmac_sha256": "50276d78c1c77f2e397fae7b445f9243c3b4460806021f9e01ef4f66f587cb56"
+    },
+    {
+      "name": "control characters escaped",
+      "arguments": "{\"s\":\"tab\\tnl\\ncr\\rbs\\bff\\fone\\u0001us\\u001fdel\\u007f\"}",
+      "canonical": "{\"s\":\"tab\\tnl\\ncr\\rbs\\bff\\fone\\u0001us\\u001fdel\"}",
+      "hmac_sha256": "1e0d5ac199a49774beaa62a04e01fd413a855cff953c50e900f975d674549a9b"
+    },
+    {
+      "name": "quote and backslash escaped",
+      "arguments": "{\"s\":\"say \\\"hi\\\" \\\\ bye\"}",
+      "canonical": "{\"s\":\"say \\\"hi\\\" \\\\ bye\"}",
+      "hmac_sha256": "c9e9eb35163c1d78791cf7eb83c9824ca381cfb2aa8a1bebf36fca2b9302fb0f"
+    },
+    {
+      "name": "lone surrogate is U+FFFD",
+      "arguments": "{\"s\":\"x\\ud800y\"}",
+      "canonical": "{\"s\":\"x�y\"}",
+      "hmac_sha256": "e1f7b71d5f544c69b961ceaf07b1153a485d633cb8aef380557ecbbf1bcf9815"
+    },
+    {
+      "name": "numbers as the console spells them",
+      "arguments": "{\"a\":10.50,\"b\":1e2,\"c\":-0,\"d\":-0.0,\"e\":1.0,\"f\":1e16,\"g\":1e-5,\"h\":12345678901234567890,\"i\":0.0001,\"j\":-2.5E+3}",
+      "canonical": "{\"a\":10.5,\"b\":100.0,\"c\":0,\"d\":0.0,\"e\":1.0,\"f\":10000000000000000,\"g\":1e-05,\"h\":12345678901234567890,\"i\":0.0001,\"j\":-2500.0}",
+      "hmac_sha256": "4054eeca4b0240e5187043eaf39751e5f86bd8622dfb3644b1843f0547eb046f"
+    },
+    {
+      "name": "a key named twice keeps the last value",
+      "arguments": "{\"k\":1,\"k\":2}",
+      "canonical": "{\"k\":2}",
+      "hmac_sha256": "f9f2246e7e8015fa7dc55f27b92415254f1bb7bcb4c423d6ffdc5295df701830"
+    },
+    {
+      "name": "array arguments",
+      "arguments": "[1,\"two\",{\"b\":2,\"a\":1}]",
+      "canonical": "[1,\"two\",{\"a\":1,\"b\":2}]",
+      "hmac_sha256": "6ae28bfc7baaab2d2a98a3cfdf9133e048bfea0e4a298e17dd527a08251ba13a"
+    },
+    {
+      "name": "string arguments",
+      "arguments": "\"just text\"",
+      "canonical": "\"just text\"",
+      "hmac_sha256": "9a150596a371d1f7fecac3a66fe069c6ef99df730323a1a848c11a4271e0c787"
+    },
+    {
+      "name": "null arguments",
+      "arguments": "null",
+      "canonical": "null",
+      "hmac_sha256": "422ce7a0fb8b1410306bdcce74a1916b1ccb728e52e8ad8574fa256682a5d7c3"
+    }
+  ]
+}

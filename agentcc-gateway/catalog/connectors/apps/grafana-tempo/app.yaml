@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "grafana-tempo"
+version: "1.0.0"
+name: "Grafana Tempo"
+description: "Search distributed traces via TraceQL, inspect span metrics, and manage Grafana Tempo pipelines."
+vendor:
+  name: "Grafana Labs"
+  domains:
+    - "grafana.com"
+    - "grafana.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "distributed-tracing"
+  - "observability"
+  - "opentelemetry"
+tags:
+  - "tempo"
+  - "traceql"
+  - "traces"
+  - "spans"
+docsUrl: "https://grafana.com/docs/tempo/latest/api_docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://grafana.com/docs/tempo/latest/api_docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

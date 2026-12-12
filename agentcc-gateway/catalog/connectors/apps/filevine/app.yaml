@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "filevine"
+version: "1.0.0"
+name: "Filevine"
+description: "Legal work platform built for high-volume litigation, case timelines, legal documents, and billing."
+vendor:
+  name: "Filevine"
+  domains:
+    - "filevine.com"
+    - "filevine.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-practice"
+  - "litigation"
+  - "legal-ops"
+tags:
+  - "filevine"
+  - "litigation-mgmt"
+  - "dockets"
+  - "case-files"
+docsUrl: "https://developer.filevine.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.filevine.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,787 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.podio.com",
+    "sha256": "0ea4931a3b1226400d0634da9f1db18a7271dfefaba632f4c621f971cb85c7c8"
+  },
+  "tools": [
+    {
+      "name": "list_podio_spaces",
+      "title": "List Podio podio spaces",
+      "description": "Retrieve a paginated list of podio spaces from Podio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/space"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum podio spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_podio_space",
+      "title": "Get Podio podio space",
+      "description": "Fetch full details for one Podio podio space by podio_space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/space/{podio_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podio_space_id": {
+            "type": "string",
+            "description": "Podio podio space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "podio_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_podio_space",
+      "title": "Create Podio podio space",
+      "description": "Create a new podio space record in Podio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/space"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "org_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_podio_space",
+      "title": "Update Podio podio space",
+      "description": "Update fields on an existing Podio podio space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/space/{podio_space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podio_space_id": {
+            "type": "string",
+            "description": "Podio podio space identifier"
+          },
+          "org_id": {
+            "type": "integer",
+            "description": "Organization ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "podio_space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_podio_apps",
+      "title": "List Podio podio apps",
+      "description": "Retrieve a paginated list of podio apps from Podio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum podio apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_podio_app",
+      "title": "Get Podio podio app",
+      "description": "Fetch full details for one Podio podio app by podio_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/app/{podio_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podio_app_id": {
+            "type": "string",
+            "description": "Podio podio app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "podio_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_podio_app",
+      "title": "Create Podio podio app",
+      "description": "Create a new podio app record in Podio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/app"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "config": {
+            "type": "object",
+            "description": "App name and item labels"
+          },
+          "fields": {
+            "type": "array",
+            "description": "App field definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "space_id",
+          "config",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_podio_app",
+      "title": "Update Podio podio app",
+      "description": "Update fields on an existing Podio podio app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/app/{podio_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podio_app_id": {
+            "type": "string",
+            "description": "Podio podio app identifier"
+          },
+          "space_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "config": {
+            "type": "object",
+            "description": "App name and item labels"
+          },
+          "fields": {
+            "type": "array",
+            "description": "App field definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "podio_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_podio_items",
+      "title": "List Podio podio items",
+      "description": "Retrieve a paginated list of podio items from Podio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/item/app/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "integer",
+            "description": "App ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum podio items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_podio_item",
+      "title": "Get Podio podio item",
+      "description": "Fetch full details for one Podio podio item by podio_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/item/app/{app_id}/{podio_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "integer",
+            "description": "App ID"
+          },
+          "podio_item_id": {
+            "type": "string",
+            "description": "Podio podio item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "app_id",
+          "podio_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_podio_item",
+      "title": "Create Podio podio item",
+      "description": "Create a new podio item record in Podio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/item/app/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "integer",
+            "description": "App ID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "App item field values"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Item tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "app_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_podio_item",
+      "title": "Update Podio podio item",
+      "description": "Update fields on an existing Podio podio item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/item/app/{app_id}/{podio_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "integer",
+            "description": "App ID"
+          },
+          "podio_item_id": {
+            "type": "string",
+            "description": "Podio podio item identifier"
+          },
+          "fields": {
+            "type": "object",
+            "description": "App item field values"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Item tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "app_id",
+          "podio_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_podio_item",
+      "title": "Delete Podio podio item",
+      "description": "Permanently delete a podio item from Podio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/item/app/{app_id}/{podio_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "integer",
+            "description": "App ID"
+          },
+          "podio_item_id": {
+            "type": "string",
+            "description": "Podio podio item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "app_id",
+          "podio_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_podio_tasks",
+      "title": "List Podio podio tasks",
+      "description": "Retrieve a paginated list of podio tasks from Podio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/task"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum podio tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_podio_task",
+      "title": "Get Podio podio task",
+      "description": "Fetch full details for one Podio podio task by podio_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/task/{podio_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podio_task_id": {
+            "type": "string",
+            "description": "Podio podio task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "podio_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_podio_task",
+      "title": "Create Podio podio task",
+      "description": "Create a new podio task record in Podio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/task"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          },
+          "responsible": {
+            "type": "integer",
+            "description": "Assignee user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_podio_task",
+      "title": "Update Podio podio task",
+      "description": "Update fields on an existing Podio podio task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/task/{podio_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podio_task_id": {
+            "type": "string",
+            "description": "Podio podio task identifier"
+          },
+          "text": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due YYYY-MM-DD"
+          },
+          "responsible": {
+            "type": "integer",
+            "description": "Assignee user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "podio_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_podio_task",
+      "title": "Delete Podio podio task",
+      "description": "Permanently delete a podio task from Podio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/task/{podio_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "podio_task_id": {
+            "type": "string",
+            "description": "Podio podio task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "podio_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "filter_podio_items",
+      "title": "Filter Podio app items",
+      "description": "Query Podio app items with structured field filters and sort orders.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/item/app/{app_id}/filter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "integer",
+            "description": "App ID"
+          },
+          "filters": {
+            "type": "object",
+            "description": "Field filter criteria"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max items",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "app_id",
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_podio_status",
+      "title": "Post Podio workspace status",
+      "description": "Publish an announcement status update to a Podio workspace stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/status/space/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "integer",
+            "description": "Workspace ID"
+          },
+          "value": {
+            "type": "string",
+            "description": "Status message text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.podio.com",
+        "required": [
+          "space_id",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "chromatic"
+version: "1.0.0"
+name: "Chromatic"
+description: "Automate Chromatic Storybook visual regression builds, UI snapshot reviews, and component baselines."
+vendor:
+  name: "Chromatic"
+  domains:
+    - "chromatic.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "visual-testing"
+  - "storybook"
+  - "frontend-testing"
+tags:
+  - "chromatic"
+  - "storybook"
+  - "snapshots"
+  - "ui-review"
+docsUrl: "https://www.chromatic.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.chromatic.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/advertising/guides/",
+    "sha256": "ad7d906fca9493d512b0d271846ab3f033eb4ce229e93f54482fec120d3553a1"
+  },
+  "tools": [
+    {
+      "name": "list_msads_campaigns",
+      "title": "List Microsoft Advertising msads campaigns",
+      "description": "Retrieve a paginated list of msads campaigns from Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/CampaignManagement/v13/Campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum msads campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_msads_campaign",
+      "title": "Get Microsoft Advertising msads campaign",
+      "description": "Fetch full details for one Microsoft Advertising msads campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/CampaignManagement/v13/Campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Microsoft Advertising msads campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_msads_campaign",
+      "title": "Create Microsoft Advertising msads campaign",
+      "description": "Create a new msads campaign record in Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/CampaignManagement/v13/Campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Campaign title"
+          },
+          "budget_type": {
+            "type": "string",
+            "description": "DailyBudgetStandard"
+          },
+          "daily_budget": {
+            "type": "number",
+            "description": "Daily spend cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "name",
+          "budget_type",
+          "daily_budget"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_msads_campaign",
+      "title": "Update Microsoft Advertising msads campaign",
+      "description": "Update fields on an existing Microsoft Advertising msads campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/CampaignManagement/v13/Campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Microsoft Advertising msads campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign title"
+          },
+          "budget_type": {
+            "type": "string",
+            "description": "DailyBudgetStandard"
+          },
+          "daily_budget": {
+            "type": "number",
+            "description": "Daily spend cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_msads_campaign",
+      "title": "Delete Microsoft Advertising msads campaign",
+      "description": "Permanently delete a msads campaign from Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/CampaignManagement/v13/Campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Microsoft Advertising msads campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_msads_adgroups",
+      "title": "List Microsoft Advertising msads adgroups",
+      "description": "Retrieve a paginated list of msads adgroups from Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/CampaignManagement/v13/AdGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum msads adgroups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_msads_adgroup",
+      "title": "Get Microsoft Advertising msads adgroup",
+      "description": "Fetch full details for one Microsoft Advertising msads adgroup by ad_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/CampaignManagement/v13/AdGroups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_group_id": {
+            "type": "string",
+            "description": "Microsoft Advertising msads adgroup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_msads_adgroup",
+      "title": "Create Microsoft Advertising msads adgroup",
+      "description": "Create a new msads adgroup record in Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/CampaignManagement/v13/AdGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "campaign_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_msads_adgroup",
+      "title": "Update Microsoft Advertising msads adgroup",
+      "description": "Update fields on an existing Microsoft Advertising msads adgroup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/CampaignManagement/v13/AdGroups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_group_id": {
+            "type": "string",
+            "description": "Microsoft Advertising msads adgroup identifier"
+          },
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bing_keywords",
+      "title": "List Microsoft Advertising bing keywords",
+      "description": "Retrieve a paginated list of bing keywords from Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/CampaignManagement/v13/Keywords"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bing keywords per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bing_keyword",
+      "title": "Get Microsoft Advertising bing keyword",
+      "description": "Fetch full details for one Microsoft Advertising bing keyword by keyword_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/CampaignManagement/v13/Keywords/{keyword_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword_id": {
+            "type": "string",
+            "description": "Microsoft Advertising bing keyword identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "keyword_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bing_keyword",
+      "title": "Create Microsoft Advertising bing keyword",
+      "description": "Create a new bing keyword record in Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/CampaignManagement/v13/Keywords"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_group_id": {
+            "type": "integer",
+            "description": "Ad group ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Search keyword"
+          },
+          "match_type": {
+            "type": "string",
+            "description": "Exact, Phrase, or Broad"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "ad_group_id",
+          "text",
+          "match_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bing_keyword",
+      "title": "Delete Microsoft Advertising bing keyword",
+      "description": "Permanently delete a bing keyword from Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/CampaignManagement/v13/Keywords/{keyword_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword_id": {
+            "type": "string",
+            "description": "Microsoft Advertising bing keyword identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "keyword_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uet_tags",
+      "title": "List Microsoft Advertising uet tags",
+      "description": "Retrieve a paginated list of uet tags from Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/CampaignManagement/v13/UetTags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uet tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uet_tag",
+      "title": "Get Microsoft Advertising uet tag",
+      "description": "Fetch full details for one Microsoft Advertising uet tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/CampaignManagement/v13/UetTags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Microsoft Advertising uet tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uet_tag",
+      "title": "Create Microsoft Advertising uet tag",
+      "description": "Create a new uet tag record in Microsoft Advertising.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/CampaignManagement/v13/UetTags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Universal Event Tracking tag"
+          },
+          "description": {
+            "type": "string",
+            "description": "Site tracking purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uet_tag",
+      "title": "Update Microsoft Advertising uet tag",
+      "description": "Update fields on an existing Microsoft Advertising uet tag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/CampaignManagement/v13/UetTags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Microsoft Advertising uet tag identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Universal Event Tracking tag"
+          },
+          "description": {
+            "type": "string",
+            "description": "Site tracking purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_msads_report",
+      "title": "Submit Microsoft Ads report request",
+      "description": "Queue an asynchronous campaign or keyword performance report download.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/CampaignManagement/v13/Reporting/SubmitGenerateReport"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_type": {
+            "type": "string",
+            "description": "CampaignPerformanceReport"
+          },
+          "time_period": {
+            "type": "string",
+            "description": "LastSevenDays or Custom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "report_type",
+          "time_period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "apply_msads_negative_keywords",
+      "title": "Attach negative keywords list",
+      "description": "Associate a shared negative keyword list with Microsoft Ads campaigns.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/CampaignManagement/v13/NegativeKeywordLists/Apply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "integer",
+            "description": "Shared list ID"
+          },
+          "campaign_ids": {
+            "type": "array",
+            "description": "Campaign IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://campaign.api.bingads.microsoft.com",
+        "required": [
+          "list_id",
+          "campaign_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stamped-io"
+version: "1.0.0"
+name: "Stamped"
+description: "Ecommerce reviews and loyalty suite managing verified product ratings, Q&A, and VIP rewards."
+vendor:
+  name: "Stamped Technologies"
+  domains:
+    - "stamped.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-reviews"
+  - "loyalty"
+  - "ugc"
+tags:
+  - "reviews"
+  - "loyalty"
+  - "qa"
+  - "ecommerce"
+docsUrl: "https://developers.stamped.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.stamped.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

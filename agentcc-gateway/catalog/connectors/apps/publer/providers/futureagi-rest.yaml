@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "publer"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/publer/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer-API "
+      secret: true
+      label: "Publer API key"
+      help: "API credential from your Publer developer settings."
+      helpUrl: "https://publer.io/docs"
+  verify:
+    tool: "list_publer_accounts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://publer.io/docs"
+    format: "openapi-3"
+    sha256: "f7d599d19d2e6d94e217e0192c27b1b79687ed0ec407628aa1d1c632b15edb90"
+    licence: "Vendor API specification at publer.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://publer.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

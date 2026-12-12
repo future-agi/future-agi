@@ -35,6 +35,11 @@ func defaultInspectionAuth(pattern string) string {
 	if strings.HasPrefix(pattern, "/-/") {
 		return inspectionAuthAdmin
 	}
+	if pattern == "/v1/files" || strings.HasPrefix(pattern, "/v1/files/") ||
+		pattern == "/v1/videos" || strings.HasPrefix(pattern, "/v1/videos/") ||
+		pattern == "/v1/scheduled" || strings.HasPrefix(pattern, "/v1/scheduled/") {
+		return inspectionAuthStored
+	}
 	return inspectionAuthStandard
 }
 
@@ -101,6 +106,11 @@ func inspectionAuthorization(r *http.Request, mode string) string {
 		header := r.Header.Get("Authorization")
 		if len(header) > 7 && strings.EqualFold(header[:7], "Bearer ") {
 			return "Bearer " + strings.TrimSpace(header[7:])
+		}
+		if header == "" {
+			if key := r.Header.Get("x-api-key"); key != "" {
+				return "Bearer " + key
+			}
 		}
 		return ""
 	case inspectionAuthStored:
@@ -176,9 +186,20 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 
 		// These are the existing public/separately authenticated surfaces, not
 		// content-capability exemptions. No API-key principal exists on them.
-		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) {
+		_, _, isBatchKey := auth.BatchKeyPrincipal(r.Context())
+		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) && !middleware.IsInternalService(r.Context()) && auth.DelegatedPrincipal(r.Context()) == nil && !isBatchKey {
 			key, authorization := inspectionCredential(r, registration.Auth, keys)
 			if key == nil {
+				// MCP OAuth access tokens pass KeyAuth without an API key; let the
+				// MCP resource server verify the OAuth JWT itself.
+				if registration.Auth == inspectionAuthMCP {
+					if _, hasKey := middleware.KeyIdentity(r.Context()); !hasKey {
+						guard, guarded := newInspectionWriter(w, state)
+						handler(guarded, r)
+						guard.finish()
+						return
+					}
+				}
 				models.WriteError(w, models.ErrUnauthorized("Invalid or missing API key"))
 				return
 			}
@@ -189,7 +210,7 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 			rc.Metadata["inspection_operation"] = state.Contract().Operation
 			rc.Metadata["authorization"] = authorization
 			rc.Metadata["client_ip"] = trustedClientIP(r, ipcfg.TrustedProxies)
-			orgID := key.Metadata["org_id"]
+			orgID := keys.Identity(key).OrgID
 			rc.Metadata["org_id"], rc.Metadata[tenant.MetadataKeyOrgID], rc.Metadata["auth_key_id"] = orgID, orgID, key.ID
 			if orgID != "" {
 				state.BindPrincipal(orgID, key.ID)

@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "order-co"
+version: "1.0.0"
+name: "Order.co"
+description: "Guided B2B purchasing platform consolidating multi-vendor ordering, budgets, and unified invoicing."
+vendor:
+  name: "Order.co"
+  domains:
+    - "order.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "spend-mgmt"
+  - "ap-automation"
+tags:
+  - "order-co"
+  - "curated-catalogs"
+  - "consolidated-billing"
+docsUrl: "https://developers.order.co/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.order.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

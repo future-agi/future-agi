@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "datahub-cloud"
+version: "1.0.0"
+name: "DataHub Cloud"
+description: "Real-time metadata graph, column lineage, and data contracts via URN entities."
+vendor:
+  name: "Acryl Data"
+  domains:
+    - "datahubproject.io"
+    - "acryldata.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-catalog"
+  - "metadata"
+  - "lineage"
+tags:
+  - "datahub"
+  - "urns"
+  - "metadata"
+  - "lineage"
+docsUrl: "https://datahubproject.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://datahubproject.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

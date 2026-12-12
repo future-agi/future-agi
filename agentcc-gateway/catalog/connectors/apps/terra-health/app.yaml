@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "terra-health"
+version: "1.0.0"
+name: "Terra"
+description: "Stream unified activity, HRV, sleep, body composition, and nutrition telemetry from 50+ wearables."
+vendor:
+  name: "Terra API"
+  domains:
+    - "tryterra.co"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "wearables"
+  - "fitness"
+tags:
+  - "terra"
+  - "garmin"
+  - "whoop"
+  - "biometrics"
+docsUrl: "https://docs.tryterra.co/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.tryterra.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
