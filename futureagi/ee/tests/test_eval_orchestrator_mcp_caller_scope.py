@@ -179,6 +179,22 @@ def scope():
 
 
 @pytest.fixture
+def outsider(scope):
+    """A user with write access in another organization, and none in this one."""
+    other_org = Organization.objects.create(name="Another organization")
+    user, _ = _org_user(other_org, "outsider", OrganizationRoles.OWNER, Level.OWNER)
+    workspace = Workspace.objects.create(
+        name="Outside", organization=other_org, created_by=user, is_default=True
+    )
+    # Preconditions: write access at home, no access to the scope's org.
+    assert user.can_write_to_workspace(workspace)
+    assert not user.can_access_organization(scope.org)
+    assert not user.can_access_workspace(scope.ws_a)
+    clear_workspace_context()
+    return SimpleNamespace(org=other_org, user=user, workspace=workspace)
+
+
+@pytest.fixture
 def outbound():
     """Replace only the outbound MCP request. Authorization runs for real.
 
@@ -372,6 +388,67 @@ def test_other_workspace_tool_is_refused_for_the_request_caller(scope, outbound)
 
 
 # ---------------------------------------------------------------------------
+# A member of another organization
+# ---------------------------------------------------------------------------
+
+OUTSIDER_CLAIMS = ["own-organization", "this-organization"]
+
+
+def _outsider_context(scope, outsider, claim):
+    """The outsider in their own workspace, or claiming workspace A."""
+    if claim == "own-organization":
+        organization, workspace = outsider.org, outsider.workspace
+    else:
+        organization, workspace = scope.org, scope.ws_a
+    return ToolContext(
+        user=outsider.user,
+        organization=organization,
+        workspace=workspace,
+        support_session=False,
+    )
+
+
+@pytest.mark.parametrize("claim", OUTSIDER_CLAIMS)
+def test_member_of_another_organization_is_listed_no_tools(scope, outsider, claim):
+    context = _outsider_context(scope, outsider, claim)
+
+    resources = gather_available_resources(str(scope.org.pk), context=context)
+
+    assert resources["mcp_tools"] == []
+    # Control: a member of workspace A is listed its tools.
+    member = _context(scope.member, scope, scope.ws_a)
+    assert gather_available_resources(str(scope.org.pk), context=member)["mcp_tools"]
+
+
+@pytest.mark.parametrize(
+    ("claim", "refusal"),
+    [
+        ("own-organization", UNAVAILABLE),
+        (
+            "this-organization",
+            {"error": f"No connector found with tool '{READ_TOOL['name']}'"},
+        ),
+    ],
+)
+def test_member_of_another_organization_cannot_call_a_tool(
+    scope, outsider, outbound, claim, refusal
+):
+    """The tool is workspace A's read-only one, so the refusal is not the role.
+    The config carries the outsider; no caller is bound to the request."""
+    assert get_current_user() is None
+    orchestrator = _orchestrator(
+        scope,
+        _listing(scope.connector_a, READ_TOOL),
+        caller_context=_outsider_context(scope, outsider, claim),
+    )
+
+    result = _call(orchestrator, READ_TOOL["name"])
+
+    assert result == refusal
+    _assert_not_sent(orchestrator, outbound)
+
+
+# ---------------------------------------------------------------------------
 # Write tools need write access
 # ---------------------------------------------------------------------------
 
@@ -445,6 +522,8 @@ def test_role_lowered_before_send_refuses_the_write_call(scope, outbound):
     }
     assert outbound.mock.call_count == 2
     assert outbound.sent == []
+    # A refused call is not recorded as a resource the evaluation used.
+    assert orchestrator._resources_used == []
 
 
 def test_call_goes_to_the_connector_the_listing_gave(scope, outbound):

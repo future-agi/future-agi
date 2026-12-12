@@ -1210,15 +1210,15 @@ class EvalOrchestrator:
                         f"Tool '{tool_name}' is no longer available in this workspace."
                     )
 
+            # The proxy returns a refusal as an error result, not an exception.
             proxy = MCPConnectorProxy()
-            try:
-                result = proxy.execute_tool_sync(
-                    connector, tool_name, params, before_send=_check_before_send
-                )
-            except AttemptRefused as refused:
-                return {"error": str(refused)}
+            result = proxy.execute_tool_sync(
+                connector, tool_name, params, before_send=_check_before_send
+            )
 
-            if "mcp" not in self._resources_used:
+            # A refused or failed call does not count as consulting MCP.
+            failed = isinstance(result, dict) and result.get("is_error")
+            if not failed and "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")
             return {"tool_name": tool_name, "result": result}
         except Exception as e:

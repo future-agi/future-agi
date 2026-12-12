@@ -1,14 +1,15 @@
-"""An agent evaluation loads connector tools only as the member running it.
+"""An agent evaluation loads connector tools only as the member its user_id names.
 
 Only connectors that the eval's tools config names, and that the member may
 use in the eval's workspace, give tools. A member who cannot write to that
 workspace (a workspace viewer) gets only tools annotated read-only. Without a
-running member no connector tool loads, even though the tool context would
-fall back to another user of the organization.
+user_id no connector tool loads, even though the tool context would fall back
+to another user of the organization.
 
-Each test runs a real evaluation through ``AgentEvaluator.run`` with a stand-in
-model and reads the tools offered to it. Permission checks run against real
-organization, workspace and membership rows.
+Each test constructs ``AgentEvaluator`` with ``user_id`` directly, runs a real
+evaluation through ``AgentEvaluator.run`` with a stand-in model and reads the
+tools offered to it. Permission checks run against real organization,
+workspace and membership rows.
 """
 
 import uuid
@@ -171,6 +172,22 @@ def scope():
     clear_workspace_context()
 
 
+@pytest.fixture
+def outsider(scope):
+    """A user with write access in another organization, and none in this one."""
+    other_org = Organization.objects.create(name="Another organization")
+    user, _ = _org_user(other_org, "outsider", OrganizationRoles.OWNER, Level.OWNER)
+    workspace = Workspace.objects.create(
+        name="Outside", organization=other_org, created_by=user, is_default=True
+    )
+    # Preconditions: write access at home, no access to the scope's org.
+    assert user.can_write_to_workspace(workspace)
+    assert not user.can_access_organization(scope.org)
+    assert not user.can_access_workspace(scope.ws_a)
+    clear_workspace_context()
+    return user
+
+
 def _evaluator(scope, user, connectors):
     """An agent eval of workspace A whose tools config names ``connectors``."""
     return AgentEvaluator(
@@ -241,6 +258,14 @@ def test_inactive_member_loads_no_connector_tools(scope):
     assert _offered_tools(evaluator) == set()
 
 
+def test_member_of_another_organization_loads_no_connector_tools(scope, outsider):
+    """The eval of workspace A names a member of another organization."""
+    evaluator = _evaluator(scope, outsider, [scope.connector_a])
+
+    assert evaluator._load_connector_tools([str(scope.connector_a.pk)]) == []
+    assert _offered_tools(evaluator) == set()
+
+
 def test_member_without_access_to_the_eval_workspace_loads_none(scope):
     """The running member belongs to workspace B; the eval is of workspace A."""
     evaluator = _evaluator(
@@ -251,7 +276,10 @@ def test_member_without_access_to_the_eval_workspace_loads_none(scope):
 
 
 def test_connector_of_another_workspace_is_not_loaded(scope):
-    """The tools config names workspace B's connector too; only A's load."""
+    """Control: the tools config names workspace B's connector too; only A's
+    load. The connector query was already limited to the eval's workspace, so
+    this passes without the member check; the test above is the one that
+    fails without it."""
     evaluator = _evaluator(scope, scope.member, [scope.connector_a, scope.connector_b])
 
     offered = _offered_tools(evaluator)
