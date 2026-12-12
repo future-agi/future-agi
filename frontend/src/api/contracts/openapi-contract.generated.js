@@ -9609,6 +9609,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/FalconErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -9652,6 +9655,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/FalconErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
           502: {
             $ref: "#/definitions/FalconErrorResponse",
           },
@@ -9678,6 +9684,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           502: {
@@ -9728,6 +9737,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             type: "string",
           },
+          409: {
+            type: "string",
+          },
           502: {
             type: "string",
           },
@@ -9754,6 +9766,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/FalconErrorResponse",
           },
           404: {
+            $ref: "#/definitions/FalconErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/FalconErrorResponse",
           },
           502: {
@@ -106850,6 +106865,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
         },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+        oauth_client_secret: {
+          title: "Oauth client secret",
+          type: "string",
+          default: "",
+          "x-nullable": true,
+        },
       },
     },
     MCPConnectorDetailResponse: {
@@ -106960,6 +106987,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         auth_header_value: {
           title: "Auth header value",
           type: "string",
+        },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          maxLength: 500,
+        },
+        oauth_client_secret: {
+          title: "Oauth client secret",
+          type: "string",
+          "x-nullable": true,
         },
         is_active: {
           title: "Is active",
@@ -143877,6 +143914,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           "x-nullable": true,
         },
+        public_signup_open: {
+          title: "Public signup open",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     TelemetryUser: {
@@ -162098,6 +162140,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Auth header name",
           type: "string",
           maxLength: 100,
+        },
+        oauth_client_id: {
+          title: "Oauth client id",
+          type: "string",
+          maxLength: 500,
+        },
+        has_oauth_client_secret: {
+          title: "Has oauth client secret",
+          type: "boolean",
+          readOnly: true,
         },
         is_active: {
           title: "Is active",
