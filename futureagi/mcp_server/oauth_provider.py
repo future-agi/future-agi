@@ -7,12 +7,15 @@ Implements the OAuthAuthorizationServerProvider protocol using Django cache
 import base64
 import hashlib
 import secrets
+import threading
 import time
 from contextvars import ContextVar
+from typing import Any, Literal, cast
 
 import structlog
 from asgiref.sync import sync_to_async
-from django.core.cache import cache
+from django.core.cache import cache, caches
+from django.core.cache.backends.locmem import LocMemCache
 from django.db import DatabaseError, InterfaceError, close_old_connections
 from mcp.server.auth.provider import (
     AccessToken,
@@ -30,6 +33,8 @@ from pydantic import AnyUrl
 from mcp_server.oauth_utils import is_allowed_redirect_uri
 
 logger = structlog.get_logger(__name__)
+_DEFAULT_CACHE = cache
+_COMMIT_EXCHANGE_LOCK = threading.Lock()
 
 # Cache key prefixes
 CLIENT_PREFIX = "mcp_oauth_client:"
@@ -227,23 +232,388 @@ class FutureAGIRefreshToken(RefreshToken):
     access_expires_at: int | None = None
 
 
-def _store_token_pair(
-    access: FutureAGIAccessToken, refresh: FutureAGIRefreshToken
-) -> None:
-    refresh_key = f"{REFRESH_PREFIX}{refresh.token}"
-    cache.set(refresh_key, refresh.model_dump(mode="json"), REFRESH_TTL)
+_COMMIT_EXCHANGE_LUA = """
+-- Atomically verify grant & client registration, renew/backfill client
+-- attribution keys together on Redis's single clock, consume the grant, and
+-- publish the new refresh/access token pair.
+if redis.call('EXISTS', KEYS[1]) == 0 then
+    return 'grant_missing'
+end
+if ARGV[8] == '1' and redis.call('EXISTS', KEYS[7]) == 1 then
+    return 'grant_missing'
+end
+if redis.call('EXISTS', KEYS[2]) == 0 then
+    return 'client_expired'
+end
+local reg_ttl = tonumber(ARGV[1])
+local owner_exists = redis.call('EXISTS', KEYS[4])
+local meta_exists = redis.call('EXISTS', KEYS[3])
+if owner_exists == 1 and ARGV[9] == '0' and meta_exists == 0 then
+    return 'retry'
+end
+redis.call('EXPIRE', KEYS[2], reg_ttl)
+if owner_exists == 1 then
+    redis.call('EXPIRE', KEYS[4], reg_ttl)
+    if meta_exists == 1 then
+        redis.call('EXPIRE', KEYS[3], reg_ttl)
+    else
+        redis.call('SET', KEYS[3], ARGV[5], 'EX', reg_ttl)
+    end
+else
+    redis.call('SET', KEYS[4], ARGV[4], 'EX', reg_ttl, 'NX')
+    redis.call('SET', KEYS[3], ARGV[5], 'EX', reg_ttl)
+end
+redis.call('DEL', KEYS[1])
+redis.call('SET', KEYS[5], ARGV[6], 'EX', tonumber(ARGV[2]))
+redis.call('SET', KEYS[6], ARGV[7], 'EX', tonumber(ARGV[3]))
+return 'ok'
+"""
 
-    # Start the registration's timeout after the grant's. Touch rather than
-    # rewriting client credentials or changing the first account's owner claim.
+
+def _legacy_or_grant_owner(
+    existing_meta: Any, user_id: str, organization_id: str
+) -> dict[str, str]:
+    """Resolve first-account attribution when ``CLIENT_OWNER_PREFIX`` is absent.
+
+    Legacy registrations stored before ``CLIENT_OWNER_PREFIX`` existed may hold
+    ``owner_user_id`` inside ``CLIENT_META_PREFIX``; preserve that original
+    owner. Otherwise attribute the registration to the refreshing grant.
+    """
+    if isinstance(existing_meta, dict) and existing_meta.get("owner_user_id"):
+        return {
+            "owner_user_id": str(existing_meta["owner_user_id"]),
+            "owner_organization_id": str(
+                existing_meta.get("owner_organization_id") or organization_id
+            ),
+        }
+    return {
+        "owner_user_id": str(user_id),
+        "owner_organization_id": str(organization_id),
+    }
+
+
+def _resolve_locmem_backend() -> LocMemCache | None:
+    try:
+        default_backend = caches["default"]
+    except Exception:
+        return None
+    return default_backend if isinstance(default_backend, LocMemCache) else None
+
+
+def _locmem_now() -> float:
+    from django.core.cache.backends import locmem as locmem_backend
+
+    clock = getattr(locmem_backend, "time", time)
+    return float(clock.time())
+
+
+def _locmem_alive(backend: LocMemCache, made_key: str, now: float) -> bool:
+    raw_cache = cast(Any, backend)._cache
+    expire_info = cast(Any, backend)._expire_info
+    if made_key not in raw_cache:
+        return False
+    exp = expire_info.get(made_key, -1)
+    return exp is None or bool(exp > now)
+
+
+def _try_redis_commit_token_exchange(
+    *,
+    grant_key: str,
+    grant_kind: Literal["code", "refresh"],
+    revoked_refresh_key: str,
+    access: FutureAGIAccessToken,
+    refresh: FutureAGIRefreshToken,
+    reg_ttl: int,
+) -> str | None:
+    """Run atomic Lua consume+renew+publish when using unpatched django-redis."""
+    if cache is not _DEFAULT_CACHE:
+        return None
+    try:
+        from django.core.cache.backends.base import InvalidCacheBackendError
+        from django_redis import get_redis_connection
+        from django_redis.cache import RedisCache
+    except ImportError:
+        return None
+    try:
+        default_backend = caches["default"]
+        if not isinstance(default_backend, RedisCache):
+            return None
+        redis_client = getattr(default_backend, "client", None)
+        if (
+            redis_client is None
+            or not hasattr(redis_client, "encode")
+            or not hasattr(redis_client, "decode")
+        ):
+            return None
+        redis_conn = get_redis_connection("default")
+    except (InvalidCacheBackendError, NotImplementedError, AttributeError):
+        return None
+
+    client_key = f"{CLIENT_PREFIX}{refresh.client_id}"
+    meta_key = f"{CLIENT_META_PREFIX}{refresh.client_id}"
+    owner_key = f"{CLIENT_OWNER_PREFIX}{refresh.client_id}"
+    new_refresh_key = f"{REFRESH_PREFIX}{refresh.token}"
+    new_access_key = f"{ACCESS_PREFIX}{access.token}"
+    script = redis_conn.register_script(_COMMIT_EXCHANGE_LUA)
+    raw_keys = [
+        default_backend.make_key(key)
+        for key in (
+            grant_key,
+            client_key,
+            meta_key,
+            owner_key,
+            new_refresh_key,
+            new_access_key,
+            revoked_refresh_key,
+        )
+    ]
+    made_meta_key = raw_keys[2]
+    made_owner_key = raw_keys[3]
+    encoded_refresh = redis_client.encode(refresh.model_dump(mode="json"))
+    encoded_access = redis_client.encode(access.model_dump(mode="json"))
+    check_revoked = "1" if grant_kind == "refresh" else "0"
+
+    for _ in range(3):
+        raw_owner = redis_conn.get(made_owner_key)
+        existing_owner = (
+            redis_client.decode(raw_owner) if raw_owner is not None else None
+        )
+        raw_meta = redis_conn.get(made_meta_key)
+        existing_meta = redis_client.decode(raw_meta) if raw_meta is not None else None
+        if isinstance(existing_owner, dict):
+            owner_payload: dict[str, Any] = existing_owner
+            had_owner = "1"
+        else:
+            owner_payload = _legacy_or_grant_owner(
+                existing_meta, refresh.user_id, refresh.organization_id
+            )
+            had_owner = "0"
+        merged_meta = {
+            **(existing_meta if isinstance(existing_meta, dict) else {}),
+            **owner_payload,
+        }
+        raw_result = script(
+            keys=raw_keys,
+            args=[
+                str(reg_ttl),
+                str(REFRESH_TTL),
+                str(ACCESS_TTL),
+                redis_client.encode(owner_payload),
+                redis_client.encode(merged_meta),
+                encoded_refresh,
+                encoded_access,
+                check_revoked,
+                had_owner,
+            ],
+        )
+        outcome = (
+            raw_result.decode("utf-8")
+            if isinstance(raw_result, bytes)
+            else str(raw_result)
+        )
+        if outcome != "retry":
+            return outcome
+    return "retry"
+
+
+def _commit_token_exchange(
+    *,
+    grant_key: str,
+    grant_kind: Literal["code", "refresh"],
+    grant_token: str,
+    access: FutureAGIAccessToken,
+    refresh: FutureAGIRefreshToken,
+) -> None:
+    """Atomically consume the grant, renew registration keys, and publish tokens.
+
+    If registration renewal or token publication fails (including on expiry or
+    transient cache errors), the grant is not consumed and any partial writes
+    are rolled back so the caller's grant remains usable.
+    """
     ttl = max(CLIENT_TTL, REFRESH_TTL)
-    if not cache.touch(f"{CLIENT_PREFIX}{refresh.client_id}", ttl):
-        cache.delete(refresh_key)
-        raise TokenError(error="invalid_grant", error_description="Client expired")
-    cache.touch(f"{CLIENT_META_PREFIX}{refresh.client_id}", ttl)
-    cache.touch(f"{CLIENT_OWNER_PREFIX}{refresh.client_id}", ttl)
-    cache.set(
-        f"{ACCESS_PREFIX}{access.token}", access.model_dump(mode="json"), ACCESS_TTL
+    revoked_refresh_key = (
+        f"{REVOKED_REFRESH_PREFIX}{_refresh_token_hash(grant_token)}"
+        if grant_kind == "refresh"
+        else f"{REVOKED_REFRESH_PREFIX}unused"
     )
+    redis_outcome = _try_redis_commit_token_exchange(
+        grant_key=grant_key,
+        grant_kind=grant_kind,
+        revoked_refresh_key=revoked_refresh_key,
+        access=access,
+        refresh=refresh,
+        reg_ttl=ttl,
+    )
+    if redis_outcome is not None:
+        if redis_outcome == "ok":
+            return
+        if redis_outcome == "client_expired":
+            raise TokenError(error="invalid_grant", error_description="Client expired")
+        if redis_outcome == "retry":
+            raise RuntimeError(
+                "OAuth client metadata changed concurrently during renewal"
+            )
+        if grant_kind == "code":
+            logger.warning(
+                "oauth_code_replay_rejected",
+                client_id=refresh.client_id,
+                user_id=refresh.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code already used",
+            )
+        raise TokenError(
+            error="invalid_grant",
+            error_description="refresh token is no longer valid",
+        )
+
+    client_key = f"{CLIENT_PREFIX}{refresh.client_id}"
+    meta_key = f"{CLIENT_META_PREFIX}{refresh.client_id}"
+    owner_key = f"{CLIENT_OWNER_PREFIX}{refresh.client_id}"
+    new_refresh_key = f"{REFRESH_PREFIX}{refresh.token}"
+    new_access_key = f"{ACCESS_PREFIX}{access.token}"
+
+    backend = _resolve_locmem_backend()
+    tracked_keys = (
+        grant_key,
+        client_key,
+        meta_key,
+        owner_key,
+        new_refresh_key,
+        new_access_key,
+    )
+
+    with _COMMIT_EXCHANGE_LOCK:
+        made_keys: dict[str, str] = {}
+        snapshot: dict[str, tuple[bool, Any, Any]] = {}
+        if backend is not None:
+            # Never hold LocMemCache's non-reentrant _lock across cache.* calls;
+            # acquire it only for brief in-memory snapshots and deadline updates.
+            with cast(Any, backend)._lock:
+                now = _locmem_now()
+                deadline = now + ttl
+                raw_cache = cast(Any, backend)._cache
+                expire_info = cast(Any, backend)._expire_info
+                for key in tracked_keys:
+                    made = backend.make_key(key)
+                    made_keys[key] = made
+                    if made in raw_cache:
+                        snapshot[made] = (True, raw_cache[made], expire_info.get(made))
+                    else:
+                        snapshot[made] = (False, None, None)
+
+                client_alive = _locmem_alive(backend, made_keys[client_key], now)
+                owner_alive = _locmem_alive(backend, made_keys[owner_key], now)
+                meta_alive = _locmem_alive(backend, made_keys[meta_key], now)
+                grant_alive = _locmem_alive(backend, made_keys[grant_key], now)
+        else:
+            now = time.time()
+            deadline = now + ttl
+            client_alive = cache.get(client_key) is not None
+            owner_alive = cache.get(owner_key) is not None
+            meta_alive = cache.get(meta_key) is not None
+            grant_alive = cache.get(grant_key) is not None
+
+        if not client_alive:
+            raise TokenError(error="invalid_grant", error_description="Client expired")
+        if grant_kind == "refresh" and _refresh_token_is_revoked(grant_token):
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
+
+        prior_grant_val = None if backend is not None else cache.get(grant_key)
+
+        try:
+            if backend is not None:
+                with cast(Any, backend)._lock:
+                    expire_info = cast(Any, backend)._expire_info
+                    if grant_alive:
+                        expire_info[made_keys[grant_key]] = None
+                    if client_alive:
+                        expire_info[made_keys[client_key]] = None
+                    if owner_alive:
+                        expire_info[made_keys[owner_key]] = None
+                    if meta_alive:
+                        expire_info[made_keys[meta_key]] = None
+
+            existing_owner = cache.get(owner_key) if owner_alive else None
+            existing_meta = cache.get(meta_key) if meta_alive else None
+
+            consumed = cache.delete(grant_key)
+            if not grant_alive or not consumed:
+                if grant_kind == "code":
+                    logger.warning(
+                        "oauth_code_replay_rejected",
+                        client_id=refresh.client_id,
+                        user_id=refresh.user_id,
+                    )
+                    raise TokenError(
+                        error="invalid_grant",
+                        error_description="authorization code already used",
+                    )
+                raise TokenError(
+                    error="invalid_grant",
+                    error_description="refresh token is no longer valid",
+                )
+
+            # Renew the registration credentials, owner claim, and metadata
+            # together to the same deadline so first-account attribution cannot
+            # expire independently of the credentials.
+            if not cache.touch(client_key, ttl):
+                raise TokenError(
+                    error="invalid_grant", error_description="Client expired"
+                )
+            if isinstance(existing_owner, dict):
+                cache.touch(owner_key, ttl)
+                if meta_alive:
+                    cache.touch(meta_key, ttl)
+                else:
+                    cache.set(meta_key, dict(existing_owner), ttl)
+            else:
+                legacy_owner = _legacy_or_grant_owner(
+                    existing_meta, refresh.user_id, refresh.organization_id
+                )
+                cache.add(owner_key, legacy_owner, ttl)
+                merged_meta = {
+                    **(existing_meta if isinstance(existing_meta, dict) else {}),
+                    **legacy_owner,
+                }
+                cache.set(meta_key, merged_meta, ttl)
+
+            cache.set(new_refresh_key, refresh.model_dump(mode="json"), REFRESH_TTL)
+            cache.set(new_access_key, access.model_dump(mode="json"), ACCESS_TTL)
+
+            if backend is not None:
+                with cast(Any, backend)._lock:
+                    expire_info = cast(Any, backend)._expire_info
+                    expire_info[made_keys[client_key]] = deadline
+                    expire_info[made_keys[owner_key]] = deadline
+                    expire_info[made_keys[meta_key]] = deadline
+                    expire_info[made_keys[new_refresh_key]] = now + REFRESH_TTL
+                    expire_info[made_keys[new_access_key]] = now + ACCESS_TTL
+        except BaseException:
+            if backend is not None:
+                with cast(Any, backend)._lock:
+                    raw_cache = cast(Any, backend)._cache
+                    expire_info = cast(Any, backend)._expire_info
+                    for made, (was_present, raw_val, raw_exp) in snapshot.items():
+                        if was_present:
+                            raw_cache[made] = raw_val
+                            expire_info[made] = raw_exp
+                        else:
+                            raw_cache.pop(made, None)
+                            expire_info.pop(made, None)
+            elif prior_grant_val is not None:
+                restore_ttl = CODE_TTL if grant_kind == "code" else REFRESH_TTL
+                try:
+                    cache.delete(new_access_key)
+                    cache.delete(new_refresh_key)
+                    cache.set(grant_key, prior_grant_val, restore_ttl)
+                except Exception:
+                    logger.exception("oauth_grant_rollback_failed")
+            raise
 
 
 def _without_disallowed_redirect_uris(
@@ -316,7 +686,8 @@ class FutureAGIOAuthProvider:
                 error_description=(
                     "Redirect URIs must use https, http on a loopback host "
                     "(localhost, 127.0.0.1 or [::1]), or a supported app scheme, "
-                    "and must not contain a fragment or user information."
+                    "and must not contain a fragment, user information, or "
+                    "reserved OAuth response query parameters."
                 ),
             )
         await sync_to_async(cache.set)(
@@ -481,6 +852,10 @@ class FutureAGIOAuthProvider:
                 error_description="authorization code expired or already used",
             )
 
+        client_key = f"{CLIENT_PREFIX}{authorization_code.client_id}"
+        if await sync_to_async(cache.get)(client_key) is None:
+            raise TokenError(error="invalid_grant", error_description="Client expired")
+
         # Claim and mirror the owner before consuming the code or writing tokens.
         # If cache.add or the metadata write fails, the client can retry the code
         # without a consumed grant or orphan token records.
@@ -489,22 +864,6 @@ class FutureAGIOAuthProvider:
             authorization_code.user_id,
             authorization_code.organization_id,
         )
-
-        # Parallel submissions of the same code can all reach the owner claim,
-        # but they carry the same principal. The atomic delete below still allows
-        # only one submission to exchange the code; a losing replay cannot
-        # change the owner's identity.
-        consumed = await sync_to_async(cache.delete)(code_key)
-        if not consumed:
-            logger.warning(
-                "oauth_code_replay_rejected",
-                client_id=authorization_code.client_id,
-                user_id=authorization_code.user_id,
-            )
-            raise TokenError(
-                error="invalid_grant",
-                error_description="authorization code already used",
-            )
 
         # Generate access token
         access_token_str, expires_at = await sync_to_async(generate_oauth_token)(
@@ -548,7 +907,17 @@ class FutureAGIOAuthProvider:
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
         )
-        await sync_to_async(_store_token_pair)(access_data, refresh_data)
+        # Parallel submissions of the same code can all reach the owner claim,
+        # but they carry the same principal. Commit consumes the code, renews
+        # the registration, and publishes the token pair together so a failure
+        # never consumes the code without issuing tokens.
+        await sync_to_async(_commit_token_exchange)(
+            grant_key=code_key,
+            grant_kind="code",
+            grant_token=authorization_code.code,
+            access=access_data,
+            refresh=refresh_data,
+        )
 
         logger.info(
             "oauth_code_exchanged",
@@ -668,9 +1037,6 @@ class FutureAGIOAuthProvider:
                 error_description="refresh token is no longer valid",
             )
 
-        # Delete old refresh token
-        await sync_to_async(cache.delete)(f"{REFRESH_PREFIX}{refresh_token.token}")
-
         effective_scopes = scopes if scopes else refresh_token.scopes
 
         # Generate new access token
@@ -713,7 +1079,13 @@ class FutureAGIOAuthProvider:
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
         )
-        await sync_to_async(_store_token_pair)(access_data, new_refresh_data)
+        await sync_to_async(_commit_token_exchange)(
+            grant_key=f"{REFRESH_PREFIX}{refresh_token.token}",
+            grant_kind="refresh",
+            grant_token=refresh_token.token,
+            access=access_data,
+            refresh=new_refresh_data,
+        )
 
         logger.info(
             "oauth_refresh_exchanged",
