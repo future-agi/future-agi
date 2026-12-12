@@ -22,9 +22,9 @@ import { GatewayAdmin } from '../../../lib/gateway-admin';
 // a release at the URL it already uses.
 //
 // Pinned off the code it drives:
-// - The seed is GW-E2E-023's save (AddMCPServerDialog.jsx handleSave;
+// - The seed is GW-E2E-047's save (AddMCPServerDialog.jsx handleSave;
 //   useMCPConfigPatch.js "Turn on MCP"); the server's next URL is saved the same
-//   way, its bearer sent again (the token is write-only: GW-E2E-023).
+//   way, its bearer sent again (the token is write-only: GW-E2E-047).
 // - Pinning defaults (tenant config_mcp.go MCPPinning): mode quarantine,
 //   new_tools quarantine, auto_baseline on, so a server with no pins serves its
 //   tools as its baseline and an admin's revision list writes those pins
@@ -70,7 +70,7 @@ test(
       userGoal:
         'An Owner trusts that when an MCP server the organization uses changes a tool or adds one, agents cannot use it until an admin has seen what changed and accepted it, while the server\'s other tools keep working',
       steps: [
-        'seed the organization\'s MCP server with its bearer token and MCP on, as GW-E2E-023 saves them, a virtual server over it, and mint a gateway key',
+        'seed the organization\'s MCP server with its bearer token and MCP on, as GW-E2E-047 saves them, a virtual server over it, and mint a gateway key',
         'as the agent, list the virtual server\'s tools',
         'as the Owner, open the tool revisions, which accepts the server\'s tools as its baseline',
         'as the Owner, point the server at its next release, where echo changed and lookup_order is new',

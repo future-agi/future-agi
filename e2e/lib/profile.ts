@@ -172,7 +172,7 @@ export const profileTag = (profile: WalkGatewayProfile) => `@gw-profile-${profil
 // tagged NEW_ORG_DEFAULT_TAG run only then (lib/quarantine.ts), and the inspector
 // accepts the setting only then (lib/managed-mock.ts). Unset, the stack keeps
 // the shipped default (off). A flow that needs a new org to start with Future AGI
-// models off (GW-E2E-007: an admin turns the switch on) carries
+// models off (GW-E2E-045: an admin turns the switch on) carries
 // NEW_ORG_DEFAULT_OFF_TAG and never runs on a declared stack (lib/quarantine.ts).
 export const NEW_ORG_DEFAULT_TAG = '@new-org-default';
 export const NEW_ORG_DEFAULT_OFF_TAG = '@new-org-default-off';
