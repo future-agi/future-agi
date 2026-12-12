@@ -5940,7 +5940,7 @@ def _create_eval_metrics_inline(
             mapping UUIDs from original dataset to snapshot dataset.
         workspace: The workspace from the request header.
         resolved: Optional ``[(template, pin)]`` from ``resolve_eval_entries``
-            (the create view resolves before writing); resolved here if absent.
+            (the creation view resolves before writing); resolved here if absent.
             The template must be one the organization can use, and the pin is
             stored on ``pinned_version`` (the runners read it).
 

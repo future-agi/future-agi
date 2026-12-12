@@ -49,10 +49,12 @@ logger = structlog.get_logger(__name__)
 #     GLEU pools n-gram matches across orders instead of a geometric mean.
 # 42: mean_average_precision takes an optional k (AP@k); non_llm_context_precision
 #     takes an optional noise_score with response/reference_answer inputs.
-# 43: union of main 42 and Omega W14-W18 system evals (backend embedding_similarity,
-#     semantic_list_contains, api_call http/https guard, scalar retrieval normalization),
-#     so a database seeded at either re-seeds.
-SYSTEM_EVALS_VERSION = 43
+# 43: is_refusal matches whole refusal phrases and normalizes curly quotes.
+# 44: add secret_key_detection and prompt_injection_detection to the catalogue.
+# 45: union with datasets/experiments v2 system eval YAML updates (backend
+#     embedding_similarity, semantic_list_contains, api_call http/https guard,
+#     scalar retrieval normalization) so databases already at 44 also re-seed.
+SYSTEM_EVALS_VERSION = 45
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any

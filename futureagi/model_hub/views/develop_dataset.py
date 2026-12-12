@@ -10395,7 +10395,6 @@ class EditAndRunUserEvalView(APIView):
                 request_data.get("model"),
                 request_data.get("template_id"),
                 request_data.get("eval_type"),
-                getattr(request, "organization", None) or request.user.organization,
             )
         if gate is not None:
             return gate
@@ -11081,7 +11080,6 @@ class AddUserEvalView(CreateAPIView):
                 request_data.get("model"),
                 request_data.get("template_id"),
                 request_data.get("eval_type"),
-                getattr(request, "organization", None) or request.user.organization,
             )
         if gate is not None:
             return gate

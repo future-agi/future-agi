@@ -1,7 +1,6 @@
 import ast
 import difflib
 import json
-import re
 import time
 from collections import Counter
 from http import HTTPStatus
@@ -25,6 +24,7 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
+from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.services.huggingface_access import (
     HubAccessTokenNeeded,
     hub_client_token,
@@ -33,42 +33,21 @@ from model_hub.services.huggingface_access import (
     organization_hub_token,
 )
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
-from model_hub.utils.model_endpoints import (
-    INVALID_MODEL_CONFIGURATION,
-    calls_endpoint_url,
-    endpoint_call_error_message,
-    guarded_completion,
-    is_google_credential_other_than_a_service_account_key,
-    names_platform_value,
-    normalize_custom_model_config,
-    vertex_call_has_no_service_account_key,
-)
-from model_hub.utils.model_key import ModelKeyMissing, model_key_missing
-from tfc.utils.clickhouse import ClickHouseClientSingleton
-from tfc.utils.error_codes import get_error_message
-
-try:
-    from tfc.utils.ssrf_guard import (
-        SsrfBlocked,
-        endpoint_status_message,
-        guarded_post,
-    )
-except ImportError:
-    from model_hub._compat.ssrf_guard import (
-        SsrfBlocked,
-        endpoint_status_message,
-        guarded_post,
-    )
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
     VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
+    api_key_kwargs,
     bedrock_api_keys,
     check_litellm_payload_credentials,
+    custom_model_credential_error,
     service_account_info,
+    vertex_location,
     vertex_sign_in_failed,
 )
 from sockets.targets import relay_delivery
+from tfc.utils.clickhouse import ClickHouseClientSingleton
+from tfc.utils.error_codes import get_error_message
 from tfc.utils.types import ClickhouseDatatypes
 
 logger = structlog.get_logger(__name__)
@@ -401,30 +380,18 @@ def _validated_completion(provider, **kwargs):
 
 
 def validate_model_working(model_name, api_key, provider):
-    if names_platform_value(api_key):
-        # A key or setting that holds a reference (such as os.environ/... or
-        # oidc/...) instead of a literal value is never sent: the model is not
-        # called with it.
-        return Exception(INVALID_MODEL_CONFIGURATION)
-    # Nor is one that may not be a model's Google credential: the Vertex
-    # branch below calls the model directly, not through the shared guard.
-    if isinstance(
-        api_key, dict
-    ) and is_google_credential_other_than_a_service_account_key(
-        provider, *api_key.values()
-    ):
-        return Exception(INVALID_MODEL_CONFIGURATION)
-    # Nor is a model without its own key: the check's call would otherwise run
-    # on another key.
-    if model_key_missing(provider, api_key):
-        return ModelKeyMissing()
+    # One spelling for every branch below, so "Vertex_AI" cannot skip the
+    # Vertex AI branch and fall through to the custom-endpoint check.
+    provider = str(provider or "").strip().lower()
+    # Refuse blank or missing credentials before LiteLLM can fill them in
+    # from the environment.
+    credential_error = custom_model_credential_error(provider, api_key)
+    if credential_error:
+        return Exception(credential_error)
     msg = [
         {"role": "system", "content": "Be a helpful Assistant."},
         {"role": "user", "content": "What is the weather like today?"},
     ]
-    # Set when litellm is given a tenant base URL: its errors then reach the
-    # tenant as generic categorised text (endpoint_call_error_message).
-    endpoint_call = False
     try:
         payload = {
             "messages": msg,
@@ -450,144 +417,106 @@ def validate_model_working(model_name, api_key, provider):
                     if name not in ("key", "api_key")
                 }
         if "key" in api_key.keys():
-            arguments = {**payload, "api_key": api_key["key"]}
-            # A customer's Vertex model is not called with a key alone.
-            if vertex_call_has_no_service_account_key(provider, arguments):
-                return Exception(INVALID_MODEL_CONFIGURATION)
-            response = litellm.completion(**arguments)
+            # The saved provider is pinned so the model name cannot pick a
+            # provider that ignores this key (such as SageMaker) and signs
+            # with the environment's credentials instead.
+            key_kwargs = {**payload, "api_key": api_key["key"]}
+            if provider == "openai":
+                key_kwargs["model"] = "openai/" + key_kwargs["model"]
+            else:
+                key_kwargs["custom_llm_provider"] = provider
+            if provider == "bedrock":
+                # A Bedrock API key is used with its own saved region.
+                key_kwargs["aws_region_name"] = api_key.get("aws_region_name")
+            response = _validated_completion(provider, **key_kwargs)
         else:
             if provider == "bedrock" or provider == "sagemaker":
-                aws_region = api_key.get("aws_region_name")
-                if not isinstance(aws_region, str) or not re.fullmatch(
-                    r"[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+",
-                    aws_region.strip(),
-                ):
-                    return Exception("Invalid AWS region name.")
                 response = _validated_completion(
                     provider,
                     **payload,
                     custom_llm_provider=provider,
                     aws_access_key_id=api_key["aws_access_key_id"],
                     aws_secret_access_key=api_key["aws_secret_access_key"],
-                    aws_region_name=aws_region.strip(),
+                    aws_region_name=api_key["aws_region_name"],
                 )
             elif provider == "azure":
-                # The tenant's endpoint, called through a guarded client
-                # (checked, pinned connection; no redirects).
                 normalized = normalize_azure_custom_model_config(api_key)
-                endpoint_call = True
                 if normalized.get("azure_endpoint_type") == "foundry":
                     if isinstance(payload.get("model"), str) and not payload[
                         "model"
                     ].startswith("azure_ai/"):
                         payload["model"] = f"azure_ai/{payload['model']}"
-                    response = guarded_completion(
+                    response = _validated_completion(
+                        provider,
                         **payload,
                         custom_llm_provider="azure_ai",
                         api_base=normalized["api_base"],
                         api_key=normalized["api_key"],
                     )
                 else:
-                    response = guarded_completion(
+                    response = _validated_completion(
+                        provider,
                         **payload,
                         custom_llm_provider=provider,
                         api_base=normalized["api_base"],
                         api_version=normalized["api_version"],
                         api_key=normalized["api_key"],
                     )
-            elif provider == "vertex_ai":
-                # A key given alone (the edit form's) gives no configuration.
-                vertex_config = api_key.get("config_json", {})
-                vertex_location = vertex_config.get("location")
-                creds = {k: v for k, v in vertex_config.items() if k != "location"}  # noqa: F841
+            elif provider.startswith("vertex_ai"):
+                # Only the service account fields are sent, never the rest of
+                # the submitted config.
                 completion_kwargs = {
                     **payload,
                     "custom_llm_provider": provider,
                     "vertex_credentials": json.dumps(service_account_info(api_key)),
                 }
-                if vertex_location:
-                    completion_kwargs["vertex_location"] = vertex_location
-                # Nor with no configuration, or one that gives nothing but
-                # its location.
-                if vertex_call_has_no_service_account_key(provider, completion_kwargs):
-                    return Exception(INVALID_MODEL_CONFIGURATION)
-                response = litellm.completion(**completion_kwargs)
+                location = vertex_location(api_key)
+                if location:
+                    completion_kwargs["vertex_location"] = location
+                response = _validated_completion(provider, **completion_kwargs)
             elif provider == "openai":
-                # Only the arguments an OpenAI-compatible model needs: the
-                # rest of a config (extra_headers, ...) would reach litellm.
                 payload["model"] = "openai/" + payload["model"]
-                payload.update(
-                    {
-                        name: api_key[name]
-                        for name in ("api_key", "api_base", "organization")
-                        if api_key.get(name)
-                    }
-                )
-                endpoint_call = calls_endpoint_url(payload)
-                response = guarded_completion(**payload)
+                payload.update(api_key_kwargs(api_key))
+                response = _validated_completion(provider, **payload)
             else:
                 try:
-                    # One endpoint, the one that is saved, POSTed through the
-                    # address-checked guard (no redirects, capped body,
-                    # generic errors).
-                    config = normalize_custom_model_config(api_key["config_json"])
-                    response = guarded_post(
-                        config["api_base"],
-                        json=payload,
-                        headers=config["headers"],
-                        timeout=30,
+                    config = api_key["config_json"]
+                    url = config.get("endpoint_url") or config.get("api_base")
+                    if not url:
+                        raise Exception("Please provide the API Base.")
+                    response = post_custom_endpoint(
+                        url=url,
+                        headers=config.get("headers", {}),
+                        payload=payload,
                     )
                     # The model's own calls POST to this URL as given too, so
                     # a bare base such as .../v1 is wrong, not just this check.
                     # OpenAI-compatible servers also 404 an unknown model.
-                    # Never repeat the URL, the server's reason text or the
-                    # body: they could describe an internal service.
+                    # Never repeat response.text: it could be an internal page.
                     if response.status_code in (404, 405):
+                        reason = HTTPStatus(response.status_code).phrase
+                        # Credentials can be embedded in the URL path as well
+                        # as its query, so never repeat the configured URL.
                         raise Exception(
-                            f"The endpoint answered {response.status_code} "
-                            f"{HTTPStatus(response.status_code).phrase}. API "
-                            "Base URL must be the full chat-completions URL, "
-                            "such as https://your-host/v1/chat/completions, "
-                            f"and the server must serve model '{model_name}'."
+                            f"Custom model endpoint answered {response.status_code} "
+                            f"{reason}. API Base URL must be the full "
+                            "chat-completions URL, such as "
+                            "https://your-host/v1/chat/completions, and the "
+                            f"server must serve model '{model_name}'."
                         )
-                    if response.status_code >= 400:
-                        raise Exception(endpoint_status_message(response.status_code))
+                    response.raise_for_status()
                     return response.text
                 except Exception as e:
-                    logger.warning(
-                        "custom model validation failed",
-                        provider=provider,
-                        error_type=type(e).__name__,
-                        category=getattr(e, "category", None),
-                    )
                     return Exception(e)
             return response.choices[0].message.content
 
-    except SsrfBlocked as e:
-        # A base URL the address policy refuses: generic text, no host.
-        logger.warning(
-            "model validation refused an endpoint",
-            provider=provider,
-            category=getattr(e, "category", None),
-        )
-        return Exception(str(e))
     except Exception as e:
-        if endpoint_call:
-            # Provider text can carry the endpoint's body (a redirect target's
-            # answer included) or its URL: categorised generic text only.
-            logger.warning(
-                "model validation failed",
-                provider=provider,
-                error_type=type(e).__name__,
-            )
-            return Exception(endpoint_call_error_message(e))
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the
         # error to the caller as an Exception (-> clean 400), so log at WARNING
         # to keep it out of Sentry (event_level=ERROR) while preserving a
-        # breadcrumb. See CORE-BACKEND-119X. Value-free: provider errors can
-        # carry the base URL or an upstream body.
+        # breadcrumb. See CORE-BACKEND-119X.
         if vertex_sign_in_failed(e):
             # A fixed message; Google's token endpoint reply is not shown.
             logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
@@ -595,9 +524,7 @@ def validate_model_working(model_name, api_key, provider):
         if isinstance(e, CustomModelCredentialError):
             # Our own fixed message (e.g. an invalid saved Vertex AI location).
             return Exception(str(e))
-        logger.warning(
-            "model validation failed", provider=provider, error_type=type(e).__name__
-        )
+        logger.warning(f"An error occurred: {str(e)}")
         status = False
         try:
             error_message = str(e).split("litellm.")[1].split("Traceback")[0]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import socket
 from pathlib import Path
 from types import SimpleNamespace
@@ -85,15 +86,24 @@ EVAL_LOGGER_FIELDS = {
         "",
     ),
 }
+DATASETS_V2_FIELDS = {
+    ("model_hub_dataset", "description"): ("String", "", ""),
+    ("model_hub_dataset", "metadata"): ("String", "", ""),
+    ("model_hub_dataset", "tags"): ("String", "", ""),
+    ("model_hub_dataset", "folder_id"): ("Nullable(UUID)", "", ""),
+    ("model_hub_score", "value_updated_at"): ("Nullable(DateTime64(6))", "", ""),
+}
 ADDS.update(AGENT_FIELDS)
 ADDS.update(CALL_EXECUTION_FIELDS)
 ADDS.update(EVAL_LOGGER_FIELDS)
+ADDS.update(DATASETS_V2_FIELDS)
 MIGRATION_NAMES = (
     "cdc_001_catalog_target_fields.sql",
     "cdc_002_usage_eval_fields.sql",
     "cdc_003_agent_definition_fields.sql",
     "cdc_004_call_execution_surface_measurement_status.sql",
     "cdc_005_eval_logger_retry_fields.sql",
+    "cdc_006_datasets_experiments_v2_fields.sql",
 )
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of
 # the packaged views. Keep independent of install()'s physical metadata and of
@@ -565,6 +575,8 @@ def test_exact_create_upgrade_dependent_order_and_postverify_then_noop():
         + [("RECORD", MIGRATION_NAMES[3])]
         + [("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS]
         + [("RECORD", MIGRATION_NAMES[4])]
+        + [("ADD", t, c) for t, c in DATASETS_V2_FIELDS]
+        + [("RECORD", MIGRATION_NAMES[5])]
         + [("CREATE", n) for n in DEPENDENT_NAMES]
     )
     first_write = next(i for i, e in enumerate(client.events) if e[0] == "CREATE")
@@ -593,7 +605,7 @@ def test_known_old_columns_only_get_named_upgrade(ledger):
 def test_complete_physical_schema_with_no_record_is_recorded_once():
     client = MemoryClient(complete=True)
     assert run(client).upgrade_applied
-    assert len([w for w in client.writes if w[0] == "RECORD"]) == 5
+    assert len([w for w in client.writes if w[0] == "RECORD"]) == 6
     assert not run(client).upgrade_applied
 
 
@@ -916,7 +928,7 @@ def test_target_and_select_errors_fail_before_any_write():
 
 def test_full_column_contract_has_independent_sensitive_field_oracles():
     score, _, keys = core._table(core.LANDING["model_hub_score"])
-    assert len(score) == 26
+    assert len(score) == 27
     assert (
         score["project_id"]
         == score["tracer_project_id"]
@@ -1558,7 +1570,7 @@ def test_existing_known_upgrade_allowance_does_not_change_view_inference_inputs(
         )
         for _, column in ADDS:
             assert column not in core._tokens(ddl)
-            assert column not in ddl  # dictionary SELECTs are quoted tokens
+            assert re.search(rf"\b{re.escape(column)}\b", ddl) is None  # dictionary SELECTs are quoted tokens
 
 
 def test_existing_driver_result_header_retains_wrappers_without_manual_inference():
@@ -1682,7 +1694,7 @@ def test_lost_eval_history_ack_is_reconciled_before_explicit_retry(stored):
         ("ADD", t, c) for t, c in AGENT_FIELDS
     ] + [("ADD", t, c) for t, c in CALL_EXECUTION_FIELDS] + [
         ("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS
-    ]
+    ] + [("ADD", t, c) for t, c in DATASETS_V2_FIELDS]
 
 
 def source_client():
@@ -1708,7 +1720,7 @@ def source_client():
                 "pass_rate": "Nullable(Decimal(5,2))",
             }.get(
                 column,
-                {**AGENT_FIELDS, **CALL_EXECUTION_FIELDS, **EVAL_LOGGER_FIELDS}.get(
+                {**AGENT_FIELDS, **CALL_EXECUTION_FIELDS, **EVAL_LOGGER_FIELDS, **DATASETS_V2_FIELDS}.get(
                     (name, column), ("String",)
                 )[0],
             )
@@ -1766,6 +1778,8 @@ def test_source_owned_applies_only_derived_columns_then_dependents_and_repeat_no
         ("RECORD", MIGRATION_NAMES[3]),
         *[("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS],
         ("RECORD", MIGRATION_NAMES[4]),
+        *[("ADD", t, c) for t, c in DATASETS_V2_FIELDS],
+        ("RECORD", MIGRATION_NAMES[5]),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
     assert set(client.versions) == set(MIGRATION_NAMES[1:])
@@ -1946,7 +1960,10 @@ def test_source_owned_existing_cdc001_record_is_preserved_not_required_or_replay
     assert run_source(client).upgrade_applied
     assert set(client.versions) == set(MIGRATION_NAMES)
     assert ("RECORD", MIGRATION_NAMES[0]) not in client.writes
-    assert not any(event[:2] == ("ADD", "model_hub_score") for event in client.writes)
+    assert not any(
+        event in {("ADD", "model_hub_score", "tracer_project_id"), ("ADD", "model_hub_score", "value_history")}
+        for event in client.writes
+    )
 
 
 def test_source_owned_partial_derived_failure_stops_then_explicit_resume_is_idempotent():

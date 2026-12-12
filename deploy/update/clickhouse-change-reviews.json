@@ -902,18 +902,18 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
-      "after_sha256": "03af2398ae61bbacd0dda22bc261a88b32b927e5b0e8d3433d19fd78f4d01f24",
+      "before_sha256": "03af2398ae61bbacd0dda22bc261a88b32b927e5b0e8d3433d19fd78f4d01f24",
+      "after_sha256": "b3e7e987609f85e30277e5356bd016b20220ec923b7a09e5dc9ad461fee7678d",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
           "clickhouse_change"
         ],
         "tables": [
-          "clickhouse:simulate_call_execution",
-          "clickhouse:tracer_eval_logger"
+          "clickhouse:model_hub_dataset",
+          "clickhouse:model_hub_score"
         ],
-        "mitigation": "Declares additive nullable columns surface_measurement_status on CDC_SIMULATE_CALL_EXECUTION and next_attempt_at, upstream_wait on CDC_EVAL_LOGGER so fresh installs match retained installs upgraded via cdc_004/cdc_005.",
+        "mitigation": "Declares additive columns description, metadata, tags, folder_id on CDC_MODEL_HUB_DATASET and value_updated_at on CDC_MODEL_HUB_SCORE so fresh installs match retained installs upgraded via cdc_006.",
         "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
@@ -1021,6 +1021,80 @@
           "clickhouse:tracer_eval_logger"
         ],
         "mitigation": "Operator-run replicated equivalent of cdc_004 and cdc_005 adding Nullable columns surface_measurement_status, next_attempt_at, and upstream_wait ON CLUSTER. Metadata-only (no part rewrite); rollback: DROP COLUMN IF EXISTS.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_006_datasets_experiments_v2_fields.sql",
+      "before_sha256": null,
+      "after_sha256": "845a8e284ce5f66b42106cd1807c9c507e1a20c5baae3b071aaada6c92e5bd9f",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:model_hub_dataset",
+          "clickhouse:model_hub_score"
+        ],
+        "mitigation": "Additive columns ALTER TABLE model_hub_dataset ADD COLUMN IF NOT EXISTS (description String, metadata String, tags String, folder_id Nullable(UUID)) and ALTER TABLE model_hub_score ADD COLUMN IF NOT EXISTS value_updated_at Nullable(DateTime64(6)) on retained OSS PeerDB installs to match Django model_hub.0135. Metadata-only (no part rewrite); rollback: DROP COLUMN IF EXISTS.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_044_cdc_datasets_experiments_v2_fields.sql",
+      "before_sha256": null,
+      "after_sha256": "a8dd1e9d1b14aca56d556c86bfef5e0dc27c28f13079fd85709631180d9e9fe6",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:model_hub_dataset",
+          "clickhouse:model_hub_score"
+        ],
+        "mitigation": "Operator-run replicated equivalent of cdc_006 adding description, metadata, tags, folder_id on model_hub_dataset and value_updated_at on model_hub_score. Metadata-only (no part rewrite); rollback: DROP COLUMN IF EXISTS.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/model_hub/management/commands/gt_roundtrip_test.py",
+      "before_sha256": "814a90ba9284e9b0467bb95a75703f1201493d45518c96b452c06434bde2a968",
+      "after_sha256": "43f139b45c4af4524c58b8eca6ab92cc23dc53b774950300eddfb2ac2cd9b751",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:ground_truth_vectors"
+        ],
+        "mitigation": "Pre-existing operator roundtrip smoke command cleanup statement (unchanged SQL; line offset shifted only due to hard_erase compat import fallback). Never executed during upgrades or production request paths.",
+        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/model_hub/utils/SQL_queries.py",
+      "before_sha256": "4c13a5fce6b43c3be0c663400c8200b5fd3dd4ca312058e1b84ae6c3a3ec5ef1",
+      "after_sha256": "f8dee3439dce0a8108ab6b9c7751aaf5ec0fc723be9d39e266a8eb17dae39bb3",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:model_hub_cell"
+        ],
+        "mitigation": "Pre-existing PostgreSQL helper functions (get_substring_positions, safe_jsonb_parse) unchanged in SQL semantics; line offsets shifted only. No ClickHouse schema mutation is introduced.",
         "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
         "reviewer": "nik13",
         "large_volume_rehearsal": true

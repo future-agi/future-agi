@@ -12,6 +12,7 @@ import logging
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DEFAULT_DB_ALIAS
+
 from model_hub.models.annotation_queues import QueueItem
 from tracer.models.project import Project
 
@@ -63,7 +64,6 @@ def backfill_session_queueitems(
                 project__isnull=True,
                 trace_session_id__isnull=False,
             )
-            .exclude(trace_session_id="")
             .select_related("queue")
             .order_by("id")
         )
