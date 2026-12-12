@@ -243,6 +243,67 @@ prepare_host_update_status() {
   # publishes its own 0644 file atomically and refuses somebody else's report.
 }
 
+# When `up --wait` fails, Compose names only the first unhealthy dependency, and
+# the CI dump keeps the last 200 lines per container, which can drop a crashed
+# first boot. Print one state line for every container, then, for the
+# dependency services below only, the State JSON (exit code, OOM, health probe
+# output) and the last BOOT_REPORT_LOG_LINES log lines across all restarts.
+# Application containers get the state line only: this goes to public CI logs,
+# and their logs and probe output can carry test credentials.
+# Field-specific formats only: a bare `docker inspect` would print .Config.Env.
+# Reporting only: every call is allowed to fail and the caller keeps Compose's
+# exit status.
+BOOT_REPORT_LOG_LINES=300
+
+# Compose services (label com.docker.compose.service) whose logs a failed boot
+# may print: the Kafka broker and its volume and topic jobs, and the database,
+# cache and object-store services of docker-compose.distributed.yml,
+# e2e/stack/*.yml and docker-compose.yml. Exact names, never patterns:
+# postgres-schema-bootstrap, clickhouse-*-bootstrap, peerdb-init and
+# peerdb-temporal-init run the backend image, and PeerDB's server and flow
+# processes and property-catalog-clickhouse-bootstrap hold credentials. temporal and
+# peerdb-temporal stay state-only until the pinned temporalio/auto-setup
+# entrypoint is shown not to echo its environment (no set -x).
+boot_report_dependency() {
+  case $1 in
+    postgres|clickhouse|redis|minio) return 0 ;;
+    peerdb-catalog|peerdb-minio) return 0 ;;
+    property-catalog-kafka|property-catalog-kafka-volume-init) return 0 ;;
+    property-catalog-runtime-volume-init|property-catalog-topic-init) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+boot_failure_report() {
+  local ids id entry service name status code restarts health oom
+  local dependencies=()
+  ids=$("${COMPOSE[@]}" ps --all --quiet 2>/dev/null) || return 0
+  echo "=== E2E boot failed: container state ==="
+  for id in $ids; do
+    read -r service name status code restarts health oom < <(docker inspect --format \
+      '{{with index .Config.Labels "com.docker.compose.service"}}{{.}}{{else}}-{{end}} {{.Name}} {{.State.Status}} {{.State.ExitCode}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.OOMKilled}}' \
+      "$id" 2>/dev/null) || continue
+    echo "${name#/} service=$service status=$status exit=$code restarts=$restarts health=$health oom_killed=$oom"
+    if boot_report_dependency "$service"; then dependencies+=("$id ${name#/}"); fi
+  done
+  for entry in "${dependencies[@]+"${dependencies[@]}"}"; do
+    id=${entry%% *} name=${entry#* }
+    echo "=== $name: state and health probes ==="
+    docker inspect --format '{{json .State}}' "$id" 2>&1 || true
+    echo "=== $name: last $BOOT_REPORT_LOG_LINES log lines, all restarts ==="
+    docker logs --timestamps --tail "$BOOT_REPORT_LOG_LINES" "$id" 2>&1 || true
+  done
+  return 0
+}
+
+# Report, then exit with Compose's own status (never 0). The subshell keeps a
+# fault inside the report from replacing that status.
+boot_failed() {
+  local status=$1
+  ( boot_failure_report ) >&2 || true
+  exit "$status"
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
   up|test|ui) prepare_host_update_status ;;
@@ -255,7 +316,7 @@ esac
 case "$cmd" in
   # PG migrations and initial snapshots precede backend readiness. No hidden
   # force-recreate/retry loop: failed or uncertain setup must be inspected.
-  up)      "${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}"; wait_ready ;;
+  up)      "${COMPOSE[@]}" up -d --wait --wait-timeout 1200 "${SERVICES[@]}" || boot_failed $?; wait_ready ;;
   image-plan) image_plan "${1:?tag required}" ;;
   verify-images) verify_images "${1:?image plan required}" "${2:?tag required}" ;;
   down)    "${COMPOSE[@]}" down "$@" ;;
