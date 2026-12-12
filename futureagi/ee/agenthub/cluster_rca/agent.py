@@ -1138,8 +1138,7 @@ class ClusterAnalysisAgent:
             AgentReasoningEvent(
                 turn=turn,
                 reasoning=(
-                    "Budget exhausted — forcing a synthesis from the "
-                    "evidence gathered."
+                    "Budget exhausted — forcing a synthesis from the evidence gathered."
                 ),
                 content=None,
             )
