@@ -80,7 +80,11 @@ from agentcc.services.org_config_writer import lock_org, write_config_version_wi
 Status = vault.Status
 DESCRIPTION = "Move MCP secrets into the MCP credential vault"
 LABEL = "Moved from the org config"
-VAULT_MIGRATION = ("prism", "0035_mcp_credential")
+VAULT_MIGRATION = ("prism", "0035_gateway_v2_control_plane")
+VAULT_MIGRATIONS = (
+    VAULT_MIGRATION,
+    ("prism", "0035_mcp_credential"),
+)
 # The label prefix of a value migration 0056 kept (0056's KEPT_LABEL, copied
 # here as the migration keeps its own copies: a test pins the two equal).
 KEPT_LABEL = "Kept from the org config, not accepted by the vault, never sent"
@@ -535,16 +539,15 @@ def _cutoff(servers_before):
                 "--servers-before must be an ISO datetime with a timezone"
             )
         return cutoff
-    applied = (
-        MigrationRecorder.Migration.objects.filter(
-            app=VAULT_MIGRATION[0], name=VAULT_MIGRATION[1]
+    for app_label, mig_name in VAULT_MIGRATIONS:
+        applied = (
+            MigrationRecorder.Migration.objects.filter(app=app_label, name=mig_name)
+            .values_list("applied", flat=True)
+            .first()
         )
-        .values_list("applied", flat=True)
-        .first()
-    )
-    if applied is None:
-        raise CommandError(f"migration {'.'.join(VAULT_MIGRATION)} is not applied")
-    return applied
+        if applied is not None:
+            return applied
+    raise CommandError(f"migration {'.'.join(VAULT_MIGRATION)} is not applied")
 
 
 def _secrets_of(mcp):
