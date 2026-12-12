@@ -6,6 +6,7 @@ import { render, screen, within } from "src/utils/test-utils";
 import { updateHarnessEnvironmentSurfaceSites } from "src/api/simulate-environments/harnessEnvironments";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import WorldPanel from "../WorldPanel";
+import { WORLD_STRIP_COPY } from "../world.constants";
 import { toolRemovalInstruction } from "../../contract/contractInstructions";
 import { CONTRACT_EDIT_COPY } from "../../contract/contract.constants";
 
@@ -615,6 +616,121 @@ describe("WorldPanel", () => {
       );
       expect(screen.getByTestId("cua-rl-blocked-banner")).toHaveTextContent(
         "Evals only. RL serving is blocked because this environment uses a live site. Live site — results are not reproducible.",
+      );
+    });
+
+    it("formats WORLD_STRIP_COPY.summary accurately for Live Web and URL-to-Gym replay/hybrid/clone surfaces", () => {
+      const liveSummary = WORLD_STRIP_COPY.summary("WebBot", 3, 0, {
+        surfaceCount: 3,
+        worldSurface: { kind: "browser", works_by: "page", live_sites: true },
+      });
+      expect(liveSummary).toBe(
+        "3 browser actions run against live websites (eval-only).",
+      );
+      expect(liveSummary).not.toMatch(/simulated sites/i);
+
+      const remoteSummary = WORLD_STRIP_COPY.summary(null, 2, 0, {
+        surfaceCount: 2,
+        worldSurface: {
+          kind: "browser",
+          works_by: "page",
+          remote_browser: { provider: "browserbase" },
+        },
+      });
+      expect(remoteSummary).toBe(
+        "2 browser actions run against live websites (eval-only).",
+      );
+      expect(remoteSummary).not.toMatch(/simulated sites/i);
+
+      expect(
+        WORLD_STRIP_COPY.summary(null, 4, 0, {
+          surfaceCount: 4,
+          worldSurface: {
+            kind: "browser",
+            works_by: "page",
+            url_gym: { track: "replay", target_host: "docs.acme.com" },
+          },
+        }),
+      ).toBe("4 browser actions replay a sealed offline capture of docs.acme.com.");
+
+      expect(
+        WORLD_STRIP_COPY.summary(null, 2, 1, {
+          surfaceCount: 2,
+          worldSurface: {
+            kind: "browser",
+            works_by: "page",
+            url_gym: { track: "hybrid", target_host: "docs.acme.com" },
+          },
+        }),
+      ).toBe(
+        "2 browser actions replay a sealed offline capture of docs.acme.com with live write handlers. The world answers 1 additional tool.",
+      );
+
+      expect(
+        WORLD_STRIP_COPY.summary(null, 5, 0, {
+          surfaceCount: 5,
+          worldSurface: {
+            kind: "desktop",
+            works_by: "screen",
+            url_gym: { track: "clone", target_host: "docs.acme.com" },
+          },
+        }),
+      ).toBe("5 desktop actions run against a full-stack clone of docs.acme.com.");
+    });
+
+    it("renders WorldPanel with a URL-to-Gym replay surface and accurate strip summary", () => {
+      render(
+        <WorldPanel
+          env={{
+            ...surfaceEnv,
+            worldSurface: {
+              ...surfaceEnv.worldSurface,
+              kind: "browser",
+              works_by: "page",
+              url_gym: {
+                track: "replay",
+                target_host: "docs.acme.com",
+                capture_date: "2026-12-09",
+                origins: 3,
+                miss_rate: 0.02,
+                structural_score: 0.98,
+              },
+              cua_certification: {
+                certified: true,
+                passed_count: 5,
+                total_checks: 5,
+                checks: [
+                  { name: "reset_idempotency", status: "passed", passed: true },
+                  { name: "zero_action_baseline", status: "passed", passed: true },
+                  { name: "reference_rollout", status: "passed", passed: true },
+                  { name: "cheat_spoof_probe", status: "passed", passed: true },
+                  { name: "clone_integrity", status: "passed", passed: true },
+                ],
+              },
+            },
+            toolStatus: [
+              status("click", "surface"),
+              status("type", "surface"),
+              status("navigate", "surface"),
+            ],
+          }}
+          backed
+        />,
+      );
+
+      expect(
+        screen.getByText(
+          "3 browser actions replay a sealed offline capture of docs.acme.com.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("url-gym-track-chip")).toHaveTextContent(
+        "Replay (pixel-identical)",
+      );
+      expect(screen.getByTestId("url-gym-captured-chip")).toHaveTextContent(
+        "Captured 2026-12-09",
+      );
+      expect(screen.getByTestId("cua-cert-check-clone_integrity")).toHaveTextContent(
+        "Clone integrity · passed",
       );
     });
   });

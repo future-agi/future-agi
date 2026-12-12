@@ -364,6 +364,7 @@ export default function DesignWorkspace({
                 ? "Review the sources to start the builder."
                 : chat.frozenReason
             }
+            unavailable={chat.unavailable}
             answerWithOptions={chat.answerWithOptions}
             onCollapse={collapse}
             collapseRef={collapseRef}

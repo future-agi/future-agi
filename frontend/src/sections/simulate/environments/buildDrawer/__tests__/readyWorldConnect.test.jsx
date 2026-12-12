@@ -78,10 +78,11 @@ afterEach(() => {
   vi.mocked(axios.get).mockRestore();
   if (vi.isMockFunction(axios.post)) axios.post.mockRestore();
 });
-const mount = (channel = "chat", initialTab = "start") =>
+const mount = (channel = "chat", initialTab = "start", onBusyChange) =>
   render(
     <QueryClientProvider client={client}>
       <ReadyEnvironmentPanel
+        onBusyChange={onBusyChange}
         item={{
           initialTab,
           world: readyEnvironmentFrom({
@@ -185,23 +186,26 @@ it("restores the connection panel after returning to a world URL", async () => {
 
 it("keeps the sidebar open while saving", async () => {
   let resolve;
+  const onBusyChange = vi.fn();
   vi.spyOn(axios, "post").mockReturnValue(
     new Promise((done) => {
       resolve = done;
     }),
   );
-  mount();
+  mount("chat", "start", onBusyChange);
   await openRetell();
   fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled(),
   );
+  expect(onBusyChange).toHaveBeenCalledWith(true);
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.getByRole("textbox", { name: "Agent name" })).toBeVisible();
   await act(async () => resolve({ data: { agent: { id: "persisted" } } }));
   expect(
     await screen.findByRole("radio", { name: "New agent" }),
   ).toHaveAttribute("aria-checked", "true");
+  expect(onBusyChange).toHaveBeenLastCalledWith(false);
 });
 it("does not select an incompatible saved agent", async () => {
   saved.agent_type = "voice";

@@ -120,7 +120,7 @@ flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
 flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
 flows/observe/list-pagination-boundaries.spec.ts	factory req=request	3	collector
-flows/observe/list-pagination-interaction.spec.ts	factory req=request	4	collector
+flows/observe/list-pagination-interaction.spec.ts	factory req=request	2	collector
 flows/observe/list-pagination.spec.ts	factory req=request	2	collector
 flows/observe/native-accounting-and-source-details.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-accounting-filters-and-sorts.spec.ts	binding page,request,actor,probe	1	backendRequestContext
