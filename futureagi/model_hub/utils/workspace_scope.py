@@ -1,6 +1,7 @@
 from django.db.models import Q
 
 from model_hub.models.ai_model import AIModel
+from model_hub.models.choices import OwnerChoices
 from model_hub.models.column_config import ColumnConfig
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.develop_optimisation import OptimizationDataset
@@ -70,6 +71,64 @@ def workspace_filter(workspace, field_name="workspace"):
         return scope
 
     return Q(**{field_name: workspace})
+
+
+def _default_or_null_ws_q(organization, field_name="workspace"):
+    default_ws_filters = {
+        f"{field_name}__is_default": True,
+        f"{field_name}__organization": organization,
+    }
+    return Q(**{f"{field_name}__isnull": True}) | Q(**default_ws_filters)
+
+
+def accessible_eval_template_q(
+    organization,
+    *,
+    template_workspace=None,
+    request=None,
+    workspace=None,
+    prefix="",
+):
+    """Return the visibility filter for ``EvalTemplate`` rows on a prompt.
+
+    Active system evaluators stay visible. User evaluators must be active,
+    belong to ``organization``, and satisfy both the caller's workspace scope
+    and ``template_workspace``. When neither side names a workspace, user
+    evaluators stay restricted to null-workspace rows and the organization's
+    default workspace rather than opening org-wide.
+    """
+    active_filter = Q(**{f"{prefix}deleted": False})
+    owner_field = f"{prefix}owner"
+    org_field = f"{prefix}organization"
+    ws_field = f"{prefix}workspace"
+
+    system_scope = Q(**{owner_field: OwnerChoices.SYSTEM.value})
+    if organization is None:
+        return active_filter & system_scope
+
+    if request is not None:
+        caller_workspace = request_workspace(request)
+        caller_scope = request_workspace_filter(request, field_name=ws_field)
+    elif workspace is not None:
+        caller_workspace = workspace
+        caller_scope = workspace_filter(workspace, field_name=ws_field)
+    else:
+        caller_workspace = None
+        caller_scope = no_workspace_q(None) if withholds_workspace_rows() else Q()
+
+    if template_workspace is not None:
+        target_scope = workspace_filter(template_workspace, field_name=ws_field)
+    elif caller_workspace is None:
+        target_scope = _default_or_null_ws_q(organization, field_name=ws_field)
+    else:
+        target_scope = Q()
+
+    user_filters = {
+        owner_field: OwnerChoices.USER.value,
+        org_field: organization,
+    }
+    user_scope = Q(**user_filters) & caller_scope & target_scope
+    return active_filter & (system_scope | user_scope)
 
 
 def scoped_dataset_queryset(request=None):

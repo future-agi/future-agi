@@ -16,7 +16,10 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
-from model_hub.utils.workspace_scope import workspace_filter
+from model_hub.utils.workspace_scope import (
+    accessible_eval_template_q,
+    workspace_filter,
+)
 from model_hub.views.utils.utils import (
     fetch_required_keys_for_eval_template,
     fetch_specific_mapping_for_specific_eval_template,
@@ -442,13 +445,29 @@ def apply_eval_group_to_prompt_template(
     except PromptTemplate.DoesNotExist as e:
         raise Exception("Prompt template not found") from e
 
+    target_org = prompt_template.organization or _org
+    accessible_evals = accessible_eval_template_q(
+        target_org,
+        template_workspace=prompt_template.workspace,
+        workspace=workspace,
+    )
     eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
+    eval_templates = eval_templates.filter(accessible_evals)
 
     kb_id = filters.get("kb_id", None)
     error_localizer = filters.get("error_localizer", False)
 
+    accessible_config_evals = accessible_eval_template_q(
+        target_org,
+        template_workspace=prompt_template.workspace,
+        workspace=workspace,
+        prefix="eval_template__",
+    )
     existing_configs = PromptEvalConfig.objects.filter(
-        prompt_template=prompt_template, deleted=False, eval_group=eval_group
+        accessible_config_evals,
+        prompt_template=prompt_template,
+        deleted=False,
+        eval_group=eval_group,
     ).select_related("eval_template", "eval_group")
 
     config_name_to_config_map = {config.name: config for config in existing_configs}

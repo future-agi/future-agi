@@ -155,6 +155,7 @@ from model_hub.utils.websocket_manager import (
     get_websocket_manager,
 )
 from model_hub.utils.workspace_scope import (
+    accessible_eval_template_q,
     request_workspace_filter,
     scoped_column_queryset,
     scoped_dataset_queryset,
@@ -1417,9 +1418,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 all_variables.update(execution.variable_names)
 
             response["variables"] = all_variables if show_var else None
+            accessible_evals = self._accessible_eval_template_q(
+                request, parent_template, prefix="eval_template__"
+            )
             evals_used = list(
                 PromptEvalConfig.objects.filter(
-                    prompt_template=parent_template, deleted=False
+                    accessible_evals,
+                    prompt_template=parent_template,
+                    deleted=False,
                 ).select_related("eval_template", "eval_group")
             )
 
@@ -2224,6 +2230,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         finally:
             close_old_connections()
 
+    def _accessible_eval_template_q(self, request, template, prefix=""):
+        return accessible_eval_template_q(
+            template.organization,
+            template_workspace=template.workspace,
+            request=request,
+            prefix=prefix,
+        )
+
     @action(detail=True, methods=["get"], url_path="evaluation-configs")
     def get_evaluation_configs(self, request, pk=None):
         """
@@ -2241,8 +2255,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             template = self.get_object()
 
             # Get the evaluation configs
+            accessible_evals = self._accessible_eval_template_q(
+                request, template, prefix="eval_template__"
+            )
             evaluation_configs = PromptEvalConfig.objects.filter(
-                prompt_template=template, deleted=False
+                accessible_evals,
+                prompt_template=template,
+                deleted=False,
             ).select_related("eval_template", "eval_group")
 
             response = []
@@ -2321,21 +2340,26 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    Q(owner=OwnerChoices.SYSTEM.value)
-                    | Q(
-                        owner=OwnerChoices.USER.value,
-                        organization=template.organization,
-                    ),
+                    self._accessible_eval_template_q(request, template),
                     id=eval_id,
+                    deleted=False,
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(
                     f"Evaluation template with ID {eval_id} does not exist."
                 )
 
+            accessible_evals = self._accessible_eval_template_q(
+                request,
+                template,
+                prefix="eval_template__",
+            )
             eval_name = new_config.get("name")
             name_clash_qs = PromptEvalConfig.objects.filter(
-                name=eval_name, prompt_template=template, deleted=False
+                accessible_evals,
+                name=eval_name,
+                prompt_template=template,
+                deleted=False,
             )
             if user_eval_id:
                 name_clash_qs = name_clash_qs.exclude(id=user_eval_id)
@@ -2372,6 +2396,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if user_eval_id:
                 try:
                     prompt_eval = PromptEvalConfig.objects.get(
+                        accessible_evals,
                         id=user_eval_id,
                         prompt_template=template,
                         deleted=False,
@@ -2549,8 +2574,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.bad_request("Evaluation configuration id is required")
 
             try:
+                accessible_evals = self._accessible_eval_template_q(
+                    request,
+                    template,
+                    prefix="eval_template__",
+                )
                 eval_config = PromptEvalConfig.objects.get(
-                    id=config_id, prompt_template=template
+                    accessible_evals,
+                    id=config_id,
+                    prompt_template=template,
+                    deleted=False,
                 )
                 eval_config.deleted = True
                 eval_config.deleted_at = timezone.now()
@@ -2558,9 +2591,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             except PromptEvalConfig.DoesNotExist:
                 return self._gm.bad_request(
-                    get_error_message(
-                        f"Evaluation Configuration does not exist for {config_id}"
-                    )
+                    f"Evaluation config with ID {config_id} does not exist."
                 )
 
             return self._gm.success_response(
@@ -2596,9 +2627,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             except (TypeError, ValueError):
                 return self._gm.bad_request("Invalid evaluation configuration id.")
 
+            accessible_evals = self._accessible_eval_template_q(
+                request, template, prefix="eval_template__"
+            )
             existing_eval_configs = {
                 str(config_id)
                 for config_id in PromptEvalConfig.objects.filter(
+                    accessible_evals,
                     id__in=prompt_eval_config_ids,
                     prompt_template=template,
                     deleted=False,
