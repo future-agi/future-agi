@@ -199,6 +199,15 @@ class TrainerApiKeyAuthentication(APIKeyAuthentication):
     def authenticate(self, request):
         supplied = request.headers.get("X-API-Key")
         if not supplied:
+            parts = get_authorization_header(request).split()
+            if len(parts) == 2 and parts[0].lower() == b"bearer":
+                try:
+                    token = parts[1].decode("utf-8")
+                except UnicodeDecodeError:
+                    return None
+                if ":" in token:
+                    supplied = token
+        if not supplied:
             return None
         api_key, _, secret_key = supplied.partition(":")
         secret_key = secret_key or request.headers.get("X-Secret-Key", "")

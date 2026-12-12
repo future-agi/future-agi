@@ -6,6 +6,7 @@ Each entry must be stored, alerted on and metered under its own org.
 from unittest.mock import patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from accounts.models import Organization
 from agentcc.models import AgentccAPIKey, AgentccRequestLog
@@ -158,3 +159,34 @@ class TestMixedOrgBatch:
             "owner-1": organization.id,
             "owner-2": organization.id,
         }
+
+    @pytest.mark.parametrize(
+        "refused_fields",
+        [
+            {"model": "m" * 300},
+            {"response_body": {"text": "before\u0000after"}},
+        ],
+        ids=["value-longer-than-its-column", "nul-in-json"],
+    )
+    def test_a_row_the_database_refuses_drops_alone(self, organization, refused_fields):
+        with capture_logs() as logs:
+            count = ingest_request_logs(
+                [
+                    _entry("owner-1", "key-owner"),
+                    _entry("refused-1", "key-owner", **refused_fields),
+                    _entry("owner-2", "key-owner"),
+                ]
+            )
+
+        assert count == 2
+        assert _stored_orgs() == {
+            "owner-1": organization.id,
+            "owner-2": organization.id,
+        }
+        refused = [log for log in logs if log["event"] == "request_log_row_refused"]
+        assert len(refused) == 1
+        # The log names the database error (class 22, data exception) by its
+        # code, never the refused value.
+        assert refused[0]["sqlstate"].startswith("22")
+        assert "m" * 300 not in str(logs)
+        assert "before" not in str(logs)

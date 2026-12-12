@@ -158,6 +158,7 @@ RULES: list[tuple[str, dict]] = [
                     },
                     "gracefulShutdownSeconds": {"type": "integer", "minimum": 1},
                     "preStopSleepSeconds": {"type": "integer", "minimum": 0},
+                    "metricsPort": {"type": "integer", "minimum": 0, "maximum": 65535},
                     "pdb": {
                         "type": "object",
                         "additionalProperties": False,
@@ -183,6 +184,7 @@ RULES: list[tuple[str, dict]] = [
     ("gatewayApi.llmGateway.timeout", {"pattern": "^(([0-9]{1,5}(h|m|s|ms)){1,4})?$"}),
     ("gatewayApi.parentRefs", {"items": {"type": "object", "required": ["name"]}}),
     ("*.preStopSleepSeconds", {"minimum": 0}),
+    ("*.metricsPort", {"type": "integer", "minimum": 0, "maximum": 65535}),
     # Enterprise and hardened operations; validate.yaml enforces the same.
     ("edition", {"enum": ["oss", "ee"]}),
     (

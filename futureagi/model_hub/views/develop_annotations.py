@@ -68,7 +68,12 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    for_request_organization,
+    no_workspace_q,
+    workspace_q,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -115,13 +120,7 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("-created_at")
         )
 
-        organization = getattr(self.request, "organization", None)
-        if not organization:
-            from accounts.utils import get_user_organization
-
-            organization = get_user_organization(self.request.user)
-        if organization:
-            queryset = queryset.filter(organization=organization)
+        queryset = for_request_organization(queryset, self.request)
 
         workspace = getattr(self.request, "workspace", None)
         if workspace:
@@ -164,7 +163,37 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         self._validated_query_params = query_serializer.validated_data
         return self._validated_query_params
 
+    def _scope_all_objects_to_request(self, queryset):
+        """Scope an ``AnnotationsLabels.all_objects`` queryset to the request's
+        workspace and organization, as the mixin does for live rows.
+
+        The organization is the request's, else the user's active membership,
+        and neither means no rows (``for_request_organization``).
+        """
+        request = getattr(self, "request", None)
+        if request is None:
+            return queryset.none()
+        queryset = for_request_organization(queryset, request)
+        workspace = getattr(request, "workspace", None)
+        if workspace:
+            org = getattr(request, "organization", None)
+            if org is not None and workspace.organization_id != org.pk:
+                return queryset.none()
+            return queryset.filter(
+                workspace_q(workspace, "workspace", AnnotationsLabels)
+            )
+        if not self._no_workspace_read_allowed(request):
+            return queryset.none()
+        return queryset
+
     def get_queryset(self):
+        if getattr(self, "action", None) == "restore":
+            # Same scoped archived queryset the archived list uses.
+            return self._scope_all_objects_to_request(
+                AnnotationsLabels.all_objects.select_related("project").filter(
+                    deleted=True
+                )
+            )
         query_params = self._get_validated_query_params()
         dataset_id = query_params.get("dataset")
         project_id = query_params.get("project_id")
@@ -179,19 +208,17 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         include_archived = query_params.get("include_archived", False)
 
         if archived is True:
-            queryset = AnnotationsLabels.all_objects.select_related("project").filter(
-                deleted=True
+            queryset = self._scope_all_objects_to_request(
+                AnnotationsLabels.all_objects.select_related("project").filter(
+                    deleted=True
+                )
             )
-            org = getattr(self.request, "organization", None)
-            if org is not None:
-                queryset = queryset.filter(organization=org)
         elif include_archived:
-            queryset = AnnotationsLabels.all_objects.select_related("project")
-            # Re-apply the mixin's organization filter manually since we
-            # bypassed its get_queryset.
-            org = getattr(self.request, "organization", None)
-            if org is not None:
-                queryset = queryset.filter(organization=org)
+            # Re-apply the mixin's workspace and organization scope here: this
+            # list starts from all_objects, not the mixin's get_queryset.
+            queryset = self._scope_all_objects_to_request(
+                AnnotationsLabels.all_objects.select_related("project")
+            )
         else:
             # Get base queryset with automatic filtering from mixin
             queryset = super().get_queryset().select_related("project")
@@ -442,12 +469,8 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
     def restore(self, request, pk=None):
         """Restore a soft-deleted (archived) annotation label."""
         try:
-            label = AnnotationsLabels.all_objects.get(
-                pk=pk,
-                deleted=True,
-                organization=get_request_organization(request),
-            )
-        except AnnotationsLabels.DoesNotExist:
+            label = self.get_object()
+        except Http404:
             return self._gm.not_found("Label not found or not archived.")
 
         label.deleted = False
@@ -472,7 +495,8 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
     def _workspace_filter(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            return Q()
+            # Every workspace for an organization Admin or Owner, else none.
+            return no_workspace_q(self.request)
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})

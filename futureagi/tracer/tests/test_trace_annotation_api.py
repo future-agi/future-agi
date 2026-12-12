@@ -298,6 +298,78 @@ class TestGetAnnotationLabelsAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "projectId" in str(response.data)
 
+    def _member_without_workspace(self, organization):
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+
+        member = User.objects.create_user(
+            email=f"no-seat-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="No Seat Member",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=member,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.MEMBER,
+                "level": Level.MEMBER,
+                "is_active": True,
+            },
+        )
+        return member
+
+    def test_member_without_workspace_gets_no_labels(
+        self, api_client, organization, workspace
+    ):
+        _create_label(
+            name=f"Seat Label {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+        )
+        _create_label(
+            name=f"Seat Null Label {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=None,
+        )
+        member = self._member_without_workspace(organization)
+
+        api_client.force_authenticate(user=member)
+        response = api_client.get(GET_ANNOTATION_LABELS_URL)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert list(_response_result(response)) == []
+
+    def test_admin_without_workspace_gets_organization_labels(
+        self, api_client, organization, workspace, user
+    ):
+        other_workspace = Workspace.no_workspace_objects.create(
+            name=f"Admin Other Workspace {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        mine = _create_label(
+            name=f"Admin Label A {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+        )
+        theirs = _create_label(
+            name=f"Admin Label B {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=other_workspace,
+        )
+
+        api_client.force_authenticate(user=user)
+        response = api_client.get(GET_ANNOTATION_LABELS_URL)
+
+        assert response.status_code == status.HTTP_200_OK
+        label_ids = {str(label["id"]) for label in _response_result(response)}
+        assert str(mine.id) in label_ids
+        assert str(theirs.id) in label_ids
+
 
 @pytest.mark.django_db
 class TestTraceAnnotationAPI:

@@ -95,6 +95,10 @@ ENABLE_GRPC=${ENABLE_GRPC:-true}
 # Enable/disable HTTP server (useful for running gRPC-only microservice)
 ENABLE_HTTP=${ENABLE_HTTP:-true}
 GRANIAN_THREADS=${GRANIAN_THREADS:-2}
+# Allow disabling file-watch --reload in non-prod environments (e.g., E2E) while
+# preserving live reload by default in local development.
+GRANIAN_RELOAD=${GRANIAN_RELOAD:-true}
+TEMPORAL_WORKER_RELOAD=${TEMPORAL_WORKER_RELOAD:-true}
 DB_WAIT_TIMEOUT=${DB_WAIT_TIMEOUT:-60}
 CELERY_QUEUE=${CELERY_QUEUE:-celery}
 
@@ -284,6 +288,12 @@ create_cache_table() {
 
 # Function to collect static files with error handling
 collect_static() {
+    local marker="${STATIC_COLLECTED_MARKER:-/etc/futureagi/static-collected}"
+    local static_dir="${STATIC_ROOT_DIR:-${ENV_PROJECT_ROOT:-/app/backend}/static}"
+    if [ -f "$marker" ] && [ -d "$static_dir" ] && [ -n "$(ls -A "$static_dir" 2>/dev/null)" ]; then
+        echo "Static files already collected ($marker); skipping collectstatic"
+        return 0
+    fi
     echo "Collecting static files..."
     if ! python manage.py collectstatic --noinput --clear; then
         echo "WARNING: Static file collection failed, continuing..."
@@ -342,14 +352,18 @@ print_service_info
 # Run startup checks for services that need them (skip in FAST_STARTUP mode).
 # FAST_STARTUP controls validation latency only. Database mutation permission
 # is independently controlled by NO_STARTUP_DB_MUTATIONS.
+bootstrap_registered_schedules=false
 if [ "$FAST_STARTUP" != "true" ]; then
     case "$SERVICE_TYPE" in
-        "backend"|"worker"|"beat"|"grpc"|"bootstrap")
+        "backend"|"worker"|"beat"|"grpc")
             wait_for_db
             ;;
     esac
 
     if [ "$NO_STARTUP_DB_MUTATIONS" = "true" ]; then
+        if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+            wait_for_db
+        fi
         echo "NO_STARTUP_DB_MUTATIONS=true: skipping cache-table, migration, and seed writes"
         if [ "$SERVICE_TYPE" = "backend" ]; then
             collect_static
@@ -358,25 +372,35 @@ if [ "$FAST_STARTUP" != "true" ]; then
             fi
         fi
     else
-        case "$SERVICE_TYPE" in
-            "backend"|"worker"|"bootstrap")
-                create_cache_table
-                ;;
-        esac
-
-        if [ "$SERVICE_TYPE" = "backend" ] || [ "$SERVICE_TYPE" = "bootstrap" ]; then
-            run_migrations
-            if [ "$SERVICE_TYPE" = "bootstrap" ]; then
-                python manage.py seed_system_evals
-                python manage.py seed_system_personas
-                # Advisory, as in bootstrap_install: a ready environment that cannot be
-                # fetched or registered stays off the shelf until the next run.
-                python manage.py seed_ready_environments --lock \
-                    || echo "seed_ready_environments failed (continuing)"
-            fi
-            collect_static
+        if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+            # Run Postgres wait, cache table, migrations, seeds, optional
+            # deployment checks, and optional Temporal schedule registration
+            # in one Django process. The one-shot bootstrap container never
+            # serves HTTP, so it skips ephemeral collectstatic.
+            bootstrap_args=(--wait-timeout "$DB_WAIT_TIMEOUT")
+            case "$(printf '%s' "${REGISTER_TEMPORAL_SCHEDULES:-}" | tr '[:upper:]' '[:lower:]')" in
+                true|1|yes|y|on|t)
+                    bootstrap_args+=(--with-temporal-schedules)
+                    bootstrap_registered_schedules=true
+                    ;;
+            esac
             if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                validate_django
+                bootstrap_args+=(--validate-deploy)
+            fi
+            python manage.py bootstrap_postgres "${bootstrap_args[@]}"
+        else
+            case "$SERVICE_TYPE" in
+                "backend"|"worker")
+                    create_cache_table
+                    ;;
+            esac
+
+            if [ "$SERVICE_TYPE" = "backend" ]; then
+                run_migrations
+                collect_static
+                if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
+                    validate_django
+                fi
             fi
         fi
     fi
@@ -421,7 +445,9 @@ should_register_temporal_schedules() {
     [ "$SERVICE_TYPE" = "backend" ]
 }
 
-if should_register_temporal_schedules; then
+if [ "${bootstrap_registered_schedules:-false}" = "true" ]; then
+    :
+elif should_register_temporal_schedules; then
     if ! python manage.py register_temporal_schedules; then
         if [ "$SERVICE_TYPE" = "bootstrap" ] || [ "$SERVICE_TYPE" = "temporal-schedules" ]; then
             echo "ERROR: Temporal schedule registration failed; $SERVICE_TYPE is incomplete"
@@ -502,8 +528,8 @@ case "$SERVICE_TYPE" in
 
         # Start HTTP server with Granian
         if [ "$ENABLE_HTTP" = "true" ]; then
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                echo "Starting production backend with Granian..."
+            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ] || [ "$GRANIAN_RELOAD" = "false" ]; then
+                echo "Starting backend with Granian (workers=$GRANIAN_WORKERS, threads=$GRANIAN_THREADS, reload=false)..."
                 granian --interface asgi tfc.asgi:application \
                     --workers $GRANIAN_WORKERS \
                     --runtime-threads $GRANIAN_THREADS \
@@ -704,9 +730,10 @@ case "$SERVICE_TYPE" in
             echo "Resource-based tuning: DISABLED (using fixed concurrency)"
         fi
 
-        if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-            # Production: run worker with graceful shutdown handling
-            exec ./bin/temporal-worker --task-queue "$TEMPORAL_TASK_QUEUE" $RESOURCE_TUNING_ARGS
+        if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ] || [ "$TEMPORAL_WORKER_RELOAD" = "false" ]; then
+            # Production or reload-disabled runs (e.g. E2E): run worker directly
+            # with graceful shutdown handling instead of under watchfiles.
+            exec ./bin/temporal-worker --task-queue "$TEMPORAL_TASK_QUEUE" $ALL_QUEUES_ARG $RESOURCE_TUNING_ARGS
         else
             # Build list of watch paths, skipping any that don't exist.
             # ``watchfiles`` exits immediately with a non-zero code if any

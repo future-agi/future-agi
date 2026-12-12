@@ -155,6 +155,15 @@ if args == ["compose", "down", "-v"]:
 if args == ["compose", "config", "--format", "json"]:
     print('{"name": "e2e-project", "volumes": {"postgres-data": {}}}')
     sys.exit(0)
+if args == ["compose", "ps", "--status", "running", "--services"]:
+    running = os.environ.get("FAKE_RUNNING_SERVICES", "")
+    if running:
+        print(running)
+    sys.exit(0)
+if args[:2] == ["compose", "stop"]:
+    sys.exit(1 if os.environ.get("FAKE_STOP_FAILS") else 0)
+if args[:5] == ["compose", "exec", "-T", "app", "sh"]:
+    sys.exit(1 if os.environ.get("FAKE_STOP_FAILS") else 0)
 assert args[:4] == ["compose", "exec", "-T", "postgres"], args
 program, rest = args[4], args[5:]
 if program == "createdb":
@@ -244,9 +253,11 @@ class RepoWorkspace(Workspace):
             "docker-compose.yml": "standalone",
             "e2e/stack/docker-compose.standalone-e2e.yml": "standalone overlay",
             "e2e/stack/standalone-e2e.env": "standalone env",
+            "deploy/standalone/Dockerfile": "standalone dockerfile",
             "deploy/standalone/bin/bootstrap.py": "bootstrap",
             "e2e/stack/backend/Dockerfile": "fixture layer",
             "e2e/stack/backend/settings_e2e.py": "e2e settings",
+            "e2e/stack/backend/e2e_skills_transport.py": "skills fixture app",
             "e2e/stack/docker-bake.hcl": "image variant",
             "frontend/package.json": "{}",
         }.items():
@@ -298,10 +309,9 @@ class KeyTest(RepoWorkspace):
         "futureagi/.ci/e2e_db_migrate.py",
         "futureagi/.ci/db_dump.py",
         # What builds both stacks' images: the backend variant and the E2E
-        # layer, with the settings Standalone's migrate runs under.
+        # backend layer.
         "e2e/stack/docker-bake.hcl",
         "e2e/stack/backend/Dockerfile",
-        "e2e/stack/backend/settings_e2e.py",
     )
     # The files that name a stack's Postgres image, build its image and hold
     # its settings.
@@ -312,9 +322,12 @@ class KeyTest(RepoWorkspace):
             "e2e/stack/e2e.env",
         ),
         "standalone": (
+            "e2e/stack/backend/settings_e2e.py",
+            "e2e/stack/backend/e2e_skills_transport.py",
             "docker-compose.yml",
             "e2e/stack/docker-compose.standalone-e2e.yml",
             "e2e/stack/standalone-e2e.env",
+            "deploy/standalone/Dockerfile",
             "deploy/standalone/bin/bootstrap.py",
         ),
     }
@@ -385,14 +398,254 @@ class KeyTest(RepoWorkspace):
         compose = ROOT / "e2e/stack/docker-compose.standalone-e2e.yml"
         text = compose.read_text()
         self.assertIn("DJANGO_SETTINGS_MODULE: tfc.settings.e2e\n", text)
-        mounts = re.findall(r"- \./(\S+):/app/backend/\S+\.py:ro", text)
+        mounts = dict(re.findall(r"- \./(\S+):(/app/backend/\S+\.py):ro", text))
         self.assertIn("e2e/stack/backend/settings_e2e.py", mounts)
         layer = (ROOT / "e2e/stack/backend/Dockerfile").read_text()
         copied = image_layer_sources(layer)
         self.assertIn("e2e/stack/backend/settings_e2e.py", copied)
-        for path in {*mounts, *copied}:
-            for stack in e2e_db.STACKS:
-                self.assertTrue(e2e_db.key_input(path, stack), f"{stack}: {path}")
+        # Distributed's postgres-schema-bootstrap migrates under
+        # tfc.settings.settings and never imports settings_e2e.py.
+        dist_base = (ROOT / "docker-compose.distributed.yml").read_text()
+        dist_e2e_proj = e2e_db._project_compose(
+            (ROOT / "e2e/stack/docker-compose.e2e.yml").read_bytes(),
+            e2e_db.COMPOSE_PROJECTIONS["distributed"][
+                "e2e/stack/docker-compose.e2e.yml"
+            ],
+        )
+        self.assertIsNotNone(dist_e2e_proj)
+        self.assertIn("DJANGO_SETTINGS_MODULE: tfc.settings.settings\n", dist_base)
+        self.assertNotIn(b"tfc.settings.e2e", dist_e2e_proj)
+        # Every mounted settings module or module referenced by settings_e2e's
+        # schema slice (e.g., INSTALLED_APPS) must be in standalone's key;
+        # URLconf and view-only E2E fixtures are not read by migrate.
+        settings_mod = e2e_db.schema_settings()
+        settings_part, _, _ = settings_mod.settings_slice(
+            (ROOT / "e2e/stack/backend/settings_e2e.py").read_bytes(),
+            settings_mod.SCHEMA_SETTINGS,
+        )
+        slice_text = "\n".join(settings_part)
+        checked = set()
+        for src, dst in mounts.items():
+            module = (
+                dst.removeprefix("/app/backend/").removesuffix(".py").replace("/", ".")
+            )
+            if "/tfc/settings/" in dst or module in slice_text:
+                checked.add(src)
+                self.assertTrue(
+                    e2e_db.key_input(src, "standalone"), f"standalone: {src}"
+                )
+        self.assertIn("e2e/stack/backend/settings_e2e.py", checked)
+        self.assertIn("e2e/stack/backend/e2e_skills_transport.py", checked)
+        for stack in e2e_db.STACKS:
+            self.assertTrue(
+                e2e_db.key_input("e2e/stack/backend/Dockerfile", stack), stack
+            )
+
+    def test_non_e2e_settings_and_unlisted_image_layer_files_keep_the_key(self):
+        root = self.repo()
+        keys = {stack: e2e_db.inputs_key(root, stack) for stack in e2e_db.STACKS}
+        for path in (
+            "futureagi/tfc/settings/test.py",
+            "futureagi/tfc/settings/xdist_isolation.py",
+            "futureagi/tfc/settings/openapi.py",
+            "e2e/stack/backend/extra_helper.py",
+            "deploy/standalone/supervisord.conf",
+        ):
+            with self.subTest(path):
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("unrelated\n")
+                self.commit(root)
+                self.assertEqual(
+                    {stack: e2e_db.inputs_key(root, stack) for stack in e2e_db.STACKS},
+                    keys,
+                )
+
+    def test_compose_and_bake_projections_isolate_migrate_inputs_and_fail_closed(self):
+        # Every real committed compose and bake file projects cleanly (no raw fallback).
+        for stack, files in e2e_db.COMPOSE_PROJECTIONS.items():
+            for rel, service_keys in files.items():
+                with self.subTest(stack=stack, file=rel):
+                    self.assertIsNotNone(
+                        e2e_db._project_compose((ROOT / rel).read_bytes(), service_keys)
+                    )
+        self.assertIsNotNone(
+            e2e_db._project_bake_hcl((ROOT / e2e_db.BAKE_FILE).read_bytes())
+        )
+
+        # Valid compose: unrelated services, runtime Postgres flags, comments,
+        # and unreferenced extensions keep the key; migrate/Postgres schema
+        # inputs and referenced anchors bust it.
+        base_dist = textwrap.dedent(
+            """\
+            x-backend-env: &backend-env
+              DJANGO_SETTINGS_MODULE: tfc.settings.settings
+            x-other-env: &other-env
+              UI_ONLY: "1"
+
+            services:
+              postgres:
+                image: postgres:16-alpine
+                command: ["postgres", "-c", "max_connections=200"]
+                ports: ["5432:5432"]
+                environment:
+                  POSTGRES_DB: futureagi
+              postgres-schema-bootstrap:
+                image: futureagi/future-agi:e2e-ci
+                environment:
+                  <<: *backend-env
+                  SERVICE_TYPE: bootstrap
+              frontend:
+                image: futureagi/frontend:e2e-ci
+                environment:
+                  VITE_INSIGHTS_HUB: "on"
+            """
+        )
+        base_e2e = textwrap.dedent(
+            """\
+            services:
+              frontend:
+                environment:
+                  VITE_SKILL_TRACES: "off"
+              postgres-schema-bootstrap:
+                environment:
+                  FUTURE_AGI_TELEMETRY_DISABLED: "true"
+            """
+        )
+        base_bake = textwrap.dedent(
+            """\
+            variable "CACHE_REPO" {
+              default = "ghcr.io/future-agi/future-agi/e2e-cache"
+            }
+            variable "VITE_SKILL_TRACES" {
+              default = "off"
+            }
+            target "backend" {
+              context    = "futureagi"
+              dockerfile = "Dockerfile.oss"
+              cache-from = ["type=registry,ref=${CACHE_REPO}:backend"]
+            }
+            target "frontend" {
+              context = "frontend"
+              args = {
+                VITE_SKILL_TRACES = VITE_SKILL_TRACES
+              }
+            }
+            """
+        )
+        root = self.repo()
+        (root / "docker-compose.distributed.yml").write_text(base_dist)
+        (root / "e2e/stack/docker-compose.e2e.yml").write_text(base_e2e)
+        (root / "e2e/stack/docker-bake.hcl").write_text(base_bake)
+        self.commit(root)
+        keys = {stack: e2e_db.inputs_key(root, stack) for stack in e2e_db.STACKS}
+
+        # Unrelated compose + bake changes keep both keys.
+        same_dist = (
+            base_dist.replace('UI_ONLY: "1"', 'UI_ONLY: "2"')
+            .replace("max_connections=200", "fsync=off")
+            .replace('VITE_INSIGHTS_HUB: "on"', 'VITE_INSIGHTS_HUB: "off"')
+        )
+        same_e2e = (
+            base_e2e.replace('VITE_SKILL_TRACES: "off"', 'VITE_SKILL_TRACES: "on"')
+            + "  postgres:\n    command: [postgres, -c, fsync=off]\n"
+        )
+        same_bake = base_bake.replace('default = "off"', 'default = "on"').replace(
+            'context = "frontend"', 'context = "frontend-v2"'
+        )
+        (root / "docker-compose.distributed.yml").write_text(same_dist)
+        (root / "e2e/stack/docker-compose.e2e.yml").write_text(same_e2e)
+        (root / "e2e/stack/docker-bake.hcl").write_text(same_bake)
+        self.commit(root)
+        self.assertEqual(
+            {stack: e2e_db.inputs_key(root, stack) for stack in e2e_db.STACKS}, keys
+        )
+
+        # Schema-relevant compose edits bust ONLY distributed.
+        for label, mutated in (
+            ("postgres image", same_dist.replace("postgres:16-alpine", "postgres:17")),
+            (
+                "postgres env",
+                same_dist.replace("POSTGRES_DB: futureagi", "POSTGRES_DB: other"),
+            ),
+            (
+                "postgres volumes",
+                same_dist.replace(
+                    'ports: ["5432:5432"]',
+                    'ports: ["5432:5432"]\n    volumes:\n      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro',
+                ),
+            ),
+            (
+                "postgres entrypoint",
+                same_dist.replace(
+                    'ports: ["5432:5432"]',
+                    'ports: ["5432:5432"]\n    entrypoint: ["/custom-entrypoint.sh"]',
+                ),
+            ),
+            (
+                "referenced anchor",
+                same_dist.replace("tfc.settings.settings", "tfc.settings.alt"),
+            ),
+            (
+                "bootstrap env",
+                same_dist.replace("SERVICE_TYPE: bootstrap", "SERVICE_TYPE: other"),
+            ),
+        ):
+            with self.subTest(label):
+                changed = self.keys_after(
+                    root, "docker-compose.distributed.yml", mutated
+                )
+                self.assertNotEqual(changed["distributed"], keys["distributed"])
+                self.assertEqual(changed["standalone"], keys["standalone"])
+                (root / "docker-compose.distributed.yml").write_text(same_dist)
+                self.commit(root)
+
+        # Backend target or referenced bake variable busts BOTH stacks.
+        for label, mutated in (
+            ("backend target", same_bake.replace("Dockerfile.oss", "Dockerfile.alt")),
+            ("referenced var", same_bake.replace("e2e-cache", "e2e-cache-v2")),
+        ):
+            with self.subTest(label):
+                changed = self.keys_after(root, "e2e/stack/docker-bake.hcl", mutated)
+                self.assertNotEqual(changed["distributed"], keys["distributed"])
+                self.assertNotEqual(changed["standalone"], keys["standalone"])
+                (root / "e2e/stack/docker-bake.hcl").write_text(same_bake)
+                self.commit(root)
+
+        # Fail-closed checks for compose and bake projections.
+        svc_keys = e2e_db.COMPOSE_PROJECTIONS["distributed"][
+            "docker-compose.distributed.yml"
+        ]
+        for label, raw in (
+            ("tab indent", b"services:\n\tpostgres:\n\t\timage: postgres:16\n"),
+            ("extends", b"services:\n  postgres:\n    extends:\n      service: base\n"),
+            (
+                "unresolved alias",
+                b"services:\n  postgres:\n    environment:\n      <<: *missing\n",
+            ),
+            (
+                "top-level include",
+                b"include:\n  - other.yml\nservices:\n  postgres:\n    image: postgres:16\n",
+            ),
+            (
+                "services merge key",
+                b"services:\n  <<: *base\n  postgres:\n    image: postgres:16\n",
+            ),
+            ("not compose", b"plain text without services\n"),
+        ):
+            with self.subTest(compose_fail_closed=label):
+                self.assertIsNone(e2e_db._project_compose(raw, svc_keys))
+        for label, raw in (
+            ("inherits", b'target "backend" {\n  inherits = ["base"]\n}\n'),
+            (
+                "block comment",
+                b'/* comment */\ntarget "backend" {\n  context = "a"\n}\n',
+            ),
+            ("heredoc", b'target "backend" {\n  x = <<EOF\nhi\nEOF\n}\n'),
+            ("unclosed brace", b'target "backend" {\n  context = "a"\n'),
+        ):
+            with self.subTest(bake_fail_closed=label):
+                self.assertIsNone(e2e_db._project_bake_hcl(raw))
 
     def test_no_form_of_copy_hides_a_file_from_that_test(self):
         for line, sources in {
@@ -476,15 +729,27 @@ class AncestorTest(RepoWorkspace):
                 self.add(root, path, text)
                 with self.assertRaisesRegex(e2e_db.db_dump.DumpError, why):
                     e2e_db.ancestor_keys(root, "distributed", start)
-        # A folder named migrations in the E2E image layer holds no migration.
+        # A folder named migrations outside futureagi/ is never treated as a
+        # Django migration by forward_only, and unlisted files under
+        # e2e/stack/backend/ do not enter the key at all.
+        settings = e2e_db.schema_settings()
+        self.assertIn(
+            "outside a migrations folder",
+            settings.forward_only(
+                root,
+                {},
+                {
+                    "e2e/stack/backend/migrations/0002_a.py": b"100644 blob a\te2e/stack/backend/migrations/0002_a.py"
+                },
+                e2e_db.MIGRATE_SETTINGS,
+            ),
+        )
         shutil.rmtree(self.dir / "repo")
         root = self.repo()
         start = self.rev(root)
+        before = e2e_db.inputs_key(root, "distributed")
         self.add(root, "e2e/stack/backend/migrations/0002_a.py")
-        with self.assertRaisesRegex(
-            e2e_db.db_dump.DumpError, "outside a migrations folder"
-        ):
-            e2e_db.ancestor_keys(root, "distributed", start)
+        self.assertEqual(e2e_db.inputs_key(root, "distributed"), before)
 
     def test_no_more_keys_than_the_fetch_tries(self):
         root = self.repo()
@@ -595,6 +860,10 @@ class AncestorTest(RepoWorkspace):
             "a def that changes the apps when called": (
                 "CACHE_TIMEOUT = 30",
                 "def _more():\n    INSTALLED_APPS.append('x')\n\n\n_more()",
+            ),
+            "a helper returning an alias of the apps mutated at top level": (
+                "CACHE_TIMEOUT = 30",
+                "def _get_apps():\n    return INSTALLED_APPS\n\n\ndef _wrap():\n    return _get_apps()\n\n\n_alias = _wrap()\n_alias.append('b')",
             ),
             "a write that can bind any name": (
                 "CACHE_TIMEOUT = 30",
@@ -726,6 +995,106 @@ class AncestorTest(RepoWorkspace):
             self.assertIn(f"id='{name}'", dumps)
         self.assertLess(len(part), len(ast.parse(source).body) / 5)
         self.assertNotIn(settings.ALL, imports.values())
+        # Same for futureagi/tfc/ee_loader.py: only functions imported by the
+        # migrate settings slice (has_ee, is_cloud_env, ee_feature_enabled and
+        # their helpers) enter the slice, keeping unrelated helpers out.
+        ee_source = (ROOT / "futureagi/tfc/ee_loader.py").read_bytes()
+        wanted = imports[settings.EE_LOADER_MODULE]
+        self.assertTrue({"has_ee", "is_cloud_env"}.issubset(wanted))
+        ee_part, _, _ = settings.settings_slice(ee_source, wanted)
+        ee_dumps = "\n".join(ee_part)
+        for name in ("has_ee", "is_cloud_env", "_is_oss_mode", "CLOUD_DEPLOYMENTS"):
+            self.assertIn(name, ee_dumps)
+        for name in (
+            "api_schema_public",
+            "USAGE_TEMPORAL_MODULES",
+            "usage_event_consumer_available",
+        ):
+            self.assertNotIn(name, ee_dumps)
+
+    def test_ee_loader_changes_outside_migrate_slice_keep_ancestor(self):
+        ee_loader = textwrap.dedent(
+            """\
+            import os
+
+            CLOUD_DEPLOYMENTS = frozenset({"us", "eu"})
+            USAGE_TEMPORAL_MODULES = ("ee.usage",)
+
+
+            def _is_oss_mode():
+                return os.getenv("OSS") == "true"
+
+
+            def has_ee():
+                return not _is_oss_mode()
+
+
+            def is_cloud_env():
+                return os.getenv("CLOUD_DEPLOYMENT") in CLOUD_DEPLOYMENTS
+
+
+            def api_schema_public():
+                return not is_cloud_env()
+            """
+        )
+        settings_src = (
+            "from tfc.ee_loader import has_ee, is_cloud_env\n"
+            + self.SETTINGS.replace(
+                'if os.getenv("EE"):',
+                "if has_ee() and not is_cloud_env():",
+            )
+        )
+        shutil.rmtree(self.dir / "repo", ignore_errors=True)
+        root = self.repo()
+        (root / "futureagi/tfc/settings/settings.py").write_text(settings_src)
+        (root / "futureagi/tfc/settings/helpers.py").write_text(self.HELPERS)
+        (root / "futureagi/tfc/ee_loader.py").write_text(ee_loader)
+        self.commit(root)
+        start = self.rev(root)
+        # Unrelated constant + uncalled helper edit keeps ancestor across both stacks.
+        self.add(
+            root,
+            "futureagi/tfc/ee_loader.py",
+            ee_loader.replace('("ee.usage",)', '("ee.usage", "ee.billing")').replace(
+                "return not is_cloud_env()", "return False"
+            ),
+        )
+        self.add(root, self.MIGRATIONS + "0002_a.py")
+        for stack in e2e_db.STACKS:
+            self.assertEqual(
+                e2e_db.ancestor_keys(root, stack, start),
+                [e2e_db.inputs_key(root, stack, start)],
+            )
+        # Schema-relevant edits, syntax errors, and deletion stop fail-closed.
+        for label, mutated in (
+            ("helper called by has_ee", ee_loader.replace('"true"', '"1"')),
+            ("CLOUD_DEPLOYMENTS", ee_loader.replace('"eu"', '"ap"')),
+            ("syntax error", "def broken(\n"),
+        ):
+            with self.subTest(label):
+                shutil.rmtree(self.dir / "repo", ignore_errors=True)
+                root = self.repo()
+                (root / "futureagi/tfc/settings/settings.py").write_text(settings_src)
+                (root / "futureagi/tfc/settings/helpers.py").write_text(self.HELPERS)
+                (root / "futureagi/tfc/ee_loader.py").write_text(ee_loader)
+                self.commit(root)
+                start = self.rev(root)
+                self.add(root, "futureagi/tfc/ee_loader.py", mutated)
+                with self.assertRaisesRegex(e2e_db.db_dump.DumpError, "ee_loader.py"):
+                    e2e_db.ancestor_keys(root, "distributed", start)
+        shutil.rmtree(self.dir / "repo", ignore_errors=True)
+        root = self.repo()
+        (root / "futureagi/tfc/settings/settings.py").write_text(settings_src)
+        (root / "futureagi/tfc/settings/helpers.py").write_text(self.HELPERS)
+        (root / "futureagi/tfc/ee_loader.py").write_text(ee_loader)
+        self.commit(root)
+        start = self.rev(root)
+        (root / "futureagi/tfc/ee_loader.py").unlink()
+        self.commit(root)
+        with self.assertRaisesRegex(
+            e2e_db.db_dump.DumpError, "ee_loader.py is changed or deleted"
+        ):
+            e2e_db.ancestor_keys(root, "distributed", start)
 
     def test_the_command_line_prints_the_keys_or_says_why_it_migrates_from_zero(self):
         root = self.repo()
@@ -909,10 +1278,12 @@ class ReceiverTest(Workspace):
         ("agent_playground/apps.py", "_seed_after_migrate"),
         ("ee/usage/apps.py", "self.create_usage_entries_after_migrate"),
         ("model_hub/apps.py", "_seed_prompt_labels_after_migrate"),
+        ("omega_hub/apps.py", "provision_after_migrate"),
         (
             "tfc/management/commands/bootstrap_install.py",
             "_seed_prompt_labels_after_migrate",
         ),
+        ("tracer/apps.py", "_encrypt_monitor_webhooks_after_migrate"),
     ]
 
     def test_the_projects_post_migrate_receivers_are_these(self):
@@ -1090,8 +1461,9 @@ class OutsideTest(unittest.TestCase):
 
 
 class PinPlaceTest(unittest.TestCase):
-    """The pins above run on a pull request that only adds a migration or a
-    receiver: Backend CI's plan job runs every futureagi/.ci/test_*.py."""
+    """The pins above run on every pull request (including a migration or a
+    receiver alone): Backend CI's policy-self-test job runs every
+    futureagi/.ci/test_*.py and gates Backend Tests Pass."""
 
     def test_backend_ci_runs_these_tests_on_every_code_change(self):
         text = (ROOT / ".github/workflows/backend-ci.yml").read_text()
@@ -1100,16 +1472,13 @@ class PinPlaceTest(unittest.TestCase):
         # No path filter: every pull request starts the workflow.
         self.assertNotIn("paths", pr)
         jobs = text.split("\njobs:\n", 1)[1]
-        plan = jobs[jobs.index("\n  plan:\n") : jobs.index("\n  test:\n")]
-        # !cancelled(): queue-pool (runner choice only) is usually skipped.
-        # A draft pull request's run skips plan; marking it ready runs it.
-        self.assertIn(
-            "    if: ${{ !cancelled() && needs.changes.result == 'success'"
-            " && needs.changes.outputs.backend == 'true'"
-            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}\n",
-            plan,
-        )
-        step = plan.split(
+        policy = jobs[
+            jobs.index("\n  policy-self-test:\n") : jobs.index("\n  changes:\n")
+        ]
+        # Unconditional on every non-cancelled run (in parallel with plan so
+        # it does not block the 45 test shards), and required by backend-tests.
+        self.assertIn("    if: ${{ !cancelled() }}\n", policy)
+        step = policy.split(
             "      - name: Test CI asset verification and failure paths\n", 1
         )[1].split("\n      - ", 1)[0]
         self.assertNotIn("if:", step)
@@ -1117,6 +1486,8 @@ class PinPlaceTest(unittest.TestCase):
             "run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v",
             step,
         )
+        gate = jobs[jobs.index("\n  backend-tests:\n") :]
+        self.assertIn('.["policy-self-test"].result == "success"', gate)
 
     def test_a_migration_or_a_receiver_alone_runs_the_backend_suite(self):
         scope = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))
@@ -2253,9 +2624,125 @@ class ControlTest(Workspace):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.migrates(), 0)
 
+    def test_quiesce_stack_stops_non_infra_services_before_fresh_migrate_on_distributed(
+        self,
+    ):
+        running = "\n".join(
+            [
+                "postgres",
+                "redis",
+                "clickhouse",
+                "temporal",
+                "backend",
+                "worker",
+                "peerdb-server",
+                "frontend",
+                "mock-llm",
+            ]
+        )
+        self.save(samples.sql())
+        result = self.control(
+            FOUND="true", PRODUCE="false", FAKE_RUNNING_SERVICES=running
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        stop_call = "compose stop -t 5 backend worker peerdb-server frontend mock-llm"
+        migrate_call = (
+            "compose run --rm --no-deps -T -e PG_DB=e2e_scratch_fresh"
+            " --entrypoint python postgres-schema-bootstrap -c <wrapper>"
+        )
+        self.assertIn(stop_call, calls)
+        self.assertLess(calls.index(stop_call), calls.index(migrate_call))
+        for kept in ("postgres", "redis", "clickhouse", "temporal"):
+            self.assertNotIn(kept, stop_call.split())
+        self.assertFalse(any("compose down" in c or "compose rm" in c for c in calls))
+
+        # Opting out via QUIESCE_STACK=false skips compose stop altogether.
+        (self.state / "calls").unlink()
+        result_off = self.control(
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES=running,
+            QUIESCE_STACK="false",
+        )
+        self.assertEqual(
+            result_off.returncode, 0, result_off.stdout + result_off.stderr
+        )
+        off_calls = (self.state / "calls").read_text().splitlines()
+        self.assertFalse(any(c.startswith("compose stop") for c in off_calls))
+
+    def test_quiesce_stack_stops_app_servers_and_helpers_on_standalone(self):
+        running = "\n".join(
+            ["postgres", "clickhouse", "app", "code-executor", "mock-llm"]
+        )
+        self.save(samples.sql())
+        result = self.control(
+            E2E_STACK="standalone",
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES=running,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        sup_call = (
+            "compose exec -T app sh -c"
+            " if [ -f /run/futureagi/supervisord.conf ]; then"
+            " exec supervisorctl -c /run/futureagi/supervisord.conf"
+            " stop api worker collector gateway sandbox web objects;"
+            " else exec supervisorctl -c /etc/futureagi/supervisord.conf"
+            " stop api collector gateway sandbox web objects; fi"
+        )
+        stop_call = "compose stop -t 5 code-executor mock-llm"
+        migrate_call = (
+            "compose run --rm --no-deps -T -e PG_DB=e2e_scratch_fresh"
+            " -e NO_STARTUP_DB_MUTATIONS=false -e SERVICE_TYPE=bootstrap"
+            " -w /app/backend app python -c <wrapper>"
+        )
+        self.assertIn(sup_call, calls)
+        self.assertIn(stop_call, calls)
+        self.assertLess(calls.index(sup_call), calls.index(migrate_call))
+        self.assertLess(calls.index(stop_call), calls.index(migrate_call))
+        for kept in ("postgres", "clickhouse", "app"):
+            self.assertNotIn(kept, stop_call.split())
+
+    def test_quiesce_stack_is_noop_on_error_feed_and_nonfatal_when_stop_fails(self):
+        self.save(self.BASE)
+        (self.state / "forward.sql").write_text(self.FORWARD)
+        result = self.control(
+            E2E_STACK="error-feed",
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES="postgres\nredis\nclickhouse\ntemporal",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (self.state / "calls").read_text().splitlines()
+        self.assertFalse(any(c.startswith("compose stop") for c in calls))
+
+        # A failing stop never aborts the dump comparison.
+        shutil.rmtree(self.record)
+        self.save(samples.sql())
+        result_fail = self.control(
+            FOUND="true",
+            PRODUCE="false",
+            FAKE_RUNNING_SERVICES="postgres\nbackend\nworker",
+            FAKE_STOP_FAILS="1",
+        )
+        self.assertEqual(
+            result_fail.returncode, 0, result_fail.stdout + result_fail.stderr
+        )
+        self.assertIn("equals a fresh migrate", result_fail.stdout)
+
 
 class WorkflowTest(unittest.TestCase):
     DEV_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/dev'"
+    DEV_MERGE_GROUP = (
+        "github.event_name == 'merge_group'"
+        " && github.event.merge_group.base_ref == 'refs/heads/dev'"
+    )
+    QUEUE_SAVE = (
+        f"({DEV_MERGE_GROUP} && needs.queue-forks.outputs.forks == 'false'"
+        " && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found != true)"
+    )
 
     def setUp(self):
         self.text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
@@ -2426,11 +2913,14 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertNotIn('bash "$restore"', step)
         self.assertNotIn('source "$restore"', step)
-        # A dev push fetches for every stack; any other run only for a named one.
+        # A dev push or dev merge group fetches for every stack; any other run
+        # only for a named one.
         self.assertIn(
-            '[[ $DEV_PUSH == true || $named == *" $stack "* ]] || continue\n', step
+            '[[ $DEV_PUSH == true || ${DEV_MERGE_GROUP:-false} == true || $named == *" $stack "* ]] || continue\n',
+            step,
         )
         self.assertIn(f"DEV_PUSH: ${{{{ {self.DEV_PUSH} }}}}\n", step)
+        self.assertIn(f"DEV_MERGE_GROUP: ${{{{ {self.DEV_MERGE_GROUP} }}}}\n", step)
         self.assertIn("E2E_DB_REUSE: ${{ vars.E2E_DB_REUSE }}\n", step)
         self.assertIn("TOTALS: ${{ steps.shards.outputs.totals }}\n", step)
         self.assertIn("STACKS: ${{ steps.stacks.outputs.stacks }}\n", step)
@@ -2722,8 +3212,61 @@ class WorkflowTest(unittest.TestCase):
         at = [e2e.index(f"      - name: {name}\n") for name in order]
         self.assertEqual(at, sorted(at))
         download = self.step(e2e, order[1])
-        self.assertIn(f"if: ${{{{ {self.MINE}.found == true }}}}\n", download)
+        self.assertIn(
+            f"if: ${{{{ {self.MINE}.found == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
+        )
         self.assertIn("continue-on-error: true\n", download)
+        stage = self.step(e2e, "Stage prefetched database dump")
+        self.assertLess(
+            e2e.index("      - name: Download the images built once for this run\n"),
+            e2e.index(stage),
+        )
+        self.assertLess(
+            e2e.index(stage),
+            e2e.index("      - name: Build the stack images from PR code\n"),
+        )
+        self.assertIn(
+            "if: ${{ steps.download-images.outcome == 'success' && "
+            f"{self.MINE}.found == true && "
+            "needs.changes.outputs.db_artifact != '' }}\n",
+            stage,
+        )
+        self.assertNotRegex(stage, r"secrets\.|github\.token|TOKEN")
+        # Staging moves the prefetched DB dump into $RUNNER_TEMP/e2e-db-record
+        # and reports staged=true; if absent, it leaves staged unset so the
+        # fallback download step still fetches the dump.
+        for present in (True, False):
+            with self.subTest(prefetched=present):
+                work = pathlib.Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+                out = work / "github_output"
+                out.write_text("")
+                if present:
+                    src = work / "e2e-images" / "e2e-db-42-1" / "distributed"
+                    src.mkdir(parents=True)
+                    (src / "dump.sql").write_text("-- ok\n")
+                run = subprocess.run(
+                    ["bash", "-e", "-c", self.run_block(stage)],
+                    env={
+                        **os.environ,
+                        "RUNNER_TEMP": str(work),
+                        "DB_ARTIFACT": "e2e-db-42-1",
+                        "GITHUB_OUTPUT": str(out),
+                    },
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                if present:
+                    self.assertEqual(out.read_text(), "staged=true\n")
+                    staged_dump = work / "e2e-db-record" / "distributed" / "dump.sql"
+                    self.assertEqual(staged_dump.read_text(), "-- ok\n")
+                    self.assertFalse((work / "e2e-images" / "e2e-db-42-1").exists())
+                else:
+                    self.assertEqual(out.read_text(), "")
+                    self.assertFalse((work / "e2e-db-record").exists())
         restore = self.step(e2e, order[2])
         self.assertIn(f"if: ${{{{ {self.MINE}.restore == true }}}}\n", restore)
         self.assertIn(
@@ -2913,7 +3456,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(suite, e2e.index(control))
         self.assertIn(
             f"if: ${{{{ !cancelled() && steps.boot.outcome == 'success' && matrix.shard == 3"
-            f" && ({self.DEV_PUSH} || {self.MINE}.restore == true) }}}}\n",
+            f" && ({self.DEV_PUSH} || {self.MINE}.restore == true || {self.QUEUE_SAVE}) }}}}\n",
             control,
         )
         # Below the step's own limit, or the script's exit code is not read.
@@ -2925,34 +3468,45 @@ class WorkflowTest(unittest.TestCase):
         # nothing in its condition reads the leg's result.
         self.assertNotIn("db-restore", control)
         self.assertIn(f"FOUND: ${{{{ {self.MINE}.found == true }}}}\n", control)
-        self.assertIn(f"PRODUCE: ${{{{ {self.DEV_PUSH} }}}}\n", control)
+        self.assertIn(f"DEV_PUSH: ${{{{ {self.DEV_PUSH} }}}}\n", control)
+        self.assertIn(
+            f"PRODUCE: ${{{{ ({self.DEV_PUSH}) || {self.QUEUE_SAVE} }}}}\n",
+            control,
+        )
         self.assertIn(
             "RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}\n", control
         )
         self.assertNotRegex(control, r"secrets\.|github\.token|TOKEN")
         self.assertIn(f"DUMP_KEY: ${{{{ {self.MINE}.dump }}}}\n", control)
         # An ancestor's dump (DUMP_KEY) was never compared by a dev push: a
-        # control that cannot run fails that run too.
-        for produce, dump, status, fails in (
-            ("true", "", 0, False),
-            ("true", "", 1, True),
-            ("true", "", 3, True),
-            ("false", "", 0, False),
-            ("false", "", 1, False),
-            ("false", "", 3, True),
-            ("false", "anc", 0, False),
-            ("false", "anc", 1, True),
-            ("false", "anc", 124, True),
-            ("false", "anc", 3, True),
+        # control that cannot run fails that run too. On a fork-free dev merge
+        # group saving a fresh dump (DEV_PUSH=false, PRODUCE=true), exit 3
+        # still fails while infra errors warn so valid PRs are not ejected.
+        for dev_push, produce, dump, status, fails in (
+            ("true", "true", "", 0, False),
+            ("true", "true", "", 1, True),
+            ("true", "true", "", 3, True),
+            ("false", "true", "", 0, False),
+            ("false", "true", "", 1, False),
+            ("false", "true", "", 3, True),
+            ("false", "false", "", 0, False),
+            ("false", "false", "", 1, False),
+            ("false", "false", "", 3, True),
+            ("false", "false", "anc", 0, False),
+            ("false", "false", "anc", 1, True),
+            ("false", "false", "anc", 124, True),
+            ("false", "false", "anc", 3, True),
         ):
-            with self.subTest(produce=produce, dump=dump, status=status):
+            with self.subTest(
+                dev_push=dev_push, produce=produce, dump=dump, status=status
+            ):
                 run, _calls = self.run_step(
                     control,
                     {"futureagi/.ci/e2e-db-control.sh": f"exit {status}\n"},
-                    {"PRODUCE": produce, "DUMP_KEY": dump},
+                    {"DEV_PUSH": dev_push, "PRODUCE": produce, "DUMP_KEY": dump},
                 )
                 self.assertEqual(run.returncode != 0, fails, run.stdout)
-                if status == 1 and produce == "false" and not dump:
+                if status == 1 and dev_push == "false" and not dump:
                     self.assertIn("::warning", run.stdout)
 
     def test_a_dev_push_fails_a_fallen_back_leg_after_its_suite_and_uploads(self):
@@ -3018,13 +3572,20 @@ class WorkflowTest(unittest.TestCase):
     def test_the_dev_push_producer_still_saves_by_key(self):
         e2e = self.job("e2e")
         save = self.step(e2e, "Save the database dump for later dev runs")
-        self.assertIn(f"{self.DEV_PUSH} && matrix.shard == 3", save)
+        self.assertIn(
+            f"if: ${{{{ !cancelled() && steps.db-control.outcome == 'success'"
+            f" && matrix.shard == 3 && ({self.DEV_PUSH} || {self.QUEUE_SAVE}) }}}}\n",
+            save,
+        )
+        self.assertIn("needs.queue-forks.outputs.forks == 'false'", save)
         self.assertIn(f"name: ${{{{ {self.MINE}.key }}}}\n", save)
         self.assertIn("if-no-files-found: ignore\n", save)
         self.assertIn("retention-days: 7\n", save)
         self.assertIn("overwrite: true\n", save)
         self.assertNotRegex(save, r"secrets\.|github\.token|TOKEN")
-        self.assertEqual(e2e.count("db_artifact"), 1)
+        # Referenced in the combined download pattern (2), stage step (2), and
+        # fallback download step (1).
+        self.assertEqual(e2e.count("db_artifact"), 5)
         # Every read of the plan's answer survives a run without one.
         for job in ("e2e", "db-reuse"):
             reads = re.findall(
@@ -3076,10 +3637,11 @@ class WorkflowTest(unittest.TestCase):
         # No gate reads it.
         self.assertNotRegex(self.text, r"needs: \[[^]]*db-reuse")
 
-    # The Skills cohorts restore the same dump. The campaign-executor job
-    # carries the same steps (e2e/scripts/skills-ci.test.mjs keeps the two
-    # cohort jobs' steps equal), switched off there by this condition.
-    COHORTS = "matrix.cohort != 'campaign-executor' && matrix.cohort != 'native'"
+    # The Skills cohorts (including native on Standalone) restore the same dump.
+    # The campaign-executor job carries the same steps
+    # (e2e/scripts/skills-ci.test.mjs keeps the two cohort jobs' steps equal),
+    # switched off there by this condition.
+    COHORTS = "matrix.cohort != 'campaign-executor'"
 
     def without_if(self, step):
         return [
@@ -3102,7 +3664,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(at, sorted(at))
         download = self.step(skills, order[2])
         self.assertIn(
-            f"if: ${{{{ {self.COHORTS} && {self.MINE}.found == true }}}}\n", download
+            f"if: ${{{{ {self.COHORTS} && {self.MINE}.found == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
         )
         self.assertIn("continue-on-error: true\n", download)
         # The same artifact, into the same place, as the ordinary legs.
@@ -3154,7 +3718,7 @@ class WorkflowTest(unittest.TestCase):
             if "upload-artifact" in step:
                 self.assertNotIn("e2e-db", step)
         self.assertNotIn("e2e-db-control.sh", skills)
-        self.assertEqual(skills.count("db_artifact"), 1)
+        self.assertEqual(skills.count("db_artifact"), 5)
 
     def test_a_skills_leg_of_a_restoring_run_checks_temporals_attributes(self):
         e2e, skills = self.job("e2e"), self.job("skills")
@@ -3207,16 +3771,19 @@ class WorkflowTest(unittest.TestCase):
     def test_no_job_gained_a_permission_or_a_dependency(self):
         # queue-forks: a merge group's fork answer for the read-only cache
         # login (merge-queue-runners.test.mjs); it reads no database state.
+        # e2e-images: the images built once for the run (.github/scripts/
+        # e2e_images.py); it reads no database state either.
         # Whitespace-insensitive: a formatter may wrap a long `needs` list.
         def flat(text):
-            return " ".join(text.split())
+            return " ".join(text.split()).replace("[ ", "[").replace(", ]", "]")
 
         self.assertIn(
-            "needs: [changes, lock-wheels, queue-forks]", flat(self.job("e2e"))
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend]",
+            flat(self.job("e2e")),
         )
         self.assertNotIn("actions: read", self.job("e2e"))
         self.assertIn(
-            "needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks]",
+            "needs: [changes, lock-wheels, skill-packages, queue-forks, e2e-images, e2e-images-frontend]",
             flat(self.job("skills")),
         )
         self.assertNotIn("actions: read", self.job("skills"))
@@ -3236,8 +3803,12 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(
             job.index("Generate a one-day profile licence"), job.index(restore)
         )
-        for step in (download, restore):
-            self.assertIn(f"if: ${{{{ {self.EF}.restore == true }}}}\n", step)
+        self.assertIn(
+            f"if: ${{{{ {self.EF}.restore == true"
+            " && steps.db-prefetched.outputs.staged != 'true' }}\n",
+            download,
+        )
+        self.assertIn(f"if: ${{{{ {self.EF}.restore == true }}}}\n", restore)
         # No zero leg: every leg, whatever its number.
         self.assertNotIn("matrix.leg", restore)
         for line in (
@@ -3301,7 +3872,9 @@ class WorkflowTest(unittest.TestCase):
     def test_the_error_feed_control_runs_on_every_event_and_gates_the_run(self):
         job = self.job("error-feed-db-control")
         self.assertIn("    name: Error Feed E2E (db control)\n", job)
-        self.assertIn("    needs: [changes, lock-wheels, queue-forks]\n", job)
+        self.assertIn(
+            "    needs: [changes, lock-wheels, queue-forks, e2e-images]\n", job
+        )
         condition = re.search(r"\n    if: (.*)\n", job).group(1)
         self.assertIn(f"{self.EF}.restore == true", condition)
         self.assertIn("needs.changes.outputs.error_feed_needed == 'true'", condition)
@@ -3324,9 +3897,14 @@ class WorkflowTest(unittest.TestCase):
             "run: timeout 2000 bash futureagi/.ci/e2e-db-control.sh\n",
         ):
             self.assertIn(line, compare)
-        # Never at the job: the cache login step alone may continue on error.
+        # Never at the job: only the cache login and the download of the run's
+        # images (a missing image makes the job build it) continue on error.
         self.assertNotIn("\n    continue-on-error", job)
-        self.assertEqual(job.count("continue-on-error"), 1)
+        self.assertEqual(job.count("continue-on-error"), 2)
+        self.assertIn(
+            "continue-on-error: true\n",
+            self.step(job, "Download the images built once for this run"),
+        )
         self.assertIn("      E2E_STACK: error-feed\n", job)
         gate = self.job("e2e-tests")
         self.assertRegex(gate, r"    needs:\s*\[[^\]]*\berror-feed-db-control\b")

@@ -11,7 +11,7 @@ from django.test import RequestFactory
 from structlog.testing import capture_logs
 
 from accounts.admin import SOSLoginProxy
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import SOS_ORIGIN, AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.user import User
 
@@ -246,6 +246,23 @@ class TestSOSLoginAdminSession:
             == 1
         )
         assert AuthToken.objects.filter(user=sos_operator).count() == 0
+
+    def test_marks_both_tokens_as_a_support_session(
+        self, sos_admin, sos_operator, user, settings
+    ):
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        request = _request(
+            RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": str(user.id)}
+        )
+
+        sos_admin.start_sos_session_view(request)
+
+        minted = AuthToken.objects.filter(user=user, is_active=True)
+        assert sorted(minted.values_list("auth_type", "auth_origin")) == [
+            (AuthTokenType.ACCESS.value, SOS_ORIGIN),
+            (AuthTokenType.REFRESH.value, SOS_ORIGIN),
+        ]
 
     def test_does_not_revoke_the_targets_existing_session(
         self, sos_admin, sos_operator, user, settings
@@ -504,3 +521,86 @@ class TestSOSAuditLog:
         assert entry["operator_email"] == sos_operator.email
         assert entry["target_user_id"] == str(user.id)
         assert entry["source"] == "django_admin"
+
+
+@pytest.mark.django_db
+class TestSOSStaffEscalationGuard:
+    """Non-superuser staff cannot search or impersonate staff or superuser accounts."""
+
+    def test_non_superuser_search_excludes_staff_and_superusers(
+        self, sos_admin, sos_operator, superuser, organization
+    ):
+        other_staff = _make_user(
+            organization, "peerstaff", is_staff=True, is_superuser=False
+        )
+        customer = _make_user(
+            organization, "peerstaffcust", is_staff=False, is_superuser=False
+        )
+        rf = RequestFactory()
+
+        staff_ctx = sos_admin.sos_login_view(
+            _request(rf.get, f"{CHANGELIST_URL}?q=peerstaff", sos_operator)
+        ).context_data
+        assert customer in staff_ctx["users"]
+        assert other_staff not in staff_ctx["users"]
+
+        root_ctx = sos_admin.sos_login_view(
+            _request(rf.get, f"{CHANGELIST_URL}?q={superuser.email}", sos_operator)
+        ).context_data
+        assert superuser not in root_ctx["users"]
+
+        super_ctx = sos_admin.sos_login_view(
+            _request(rf.get, f"{CHANGELIST_URL}?q={other_staff.email}", superuser)
+        ).context_data
+        assert other_staff in super_ctx["users"]
+
+    def test_non_superuser_cannot_impersonate_staff_or_superuser(
+        self, sos_admin, sos_operator, superuser, organization, settings
+    ):
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        other_staff = _make_user(
+            organization, "targetstaff", is_staff=True, is_superuser=False
+        )
+
+        for target in (other_staff, superuser):
+            copy_req = _request(
+                RequestFactory().post,
+                COPY_LINK_URL,
+                sos_operator,
+                {"user_id": str(target.id)},
+            )
+            copy_resp = sos_admin.copy_sos_link_view(copy_req)
+            assert copy_resp.status_code == 400
+            assert "Only superusers" in json.loads(copy_resp.content)["error"]
+            assert AuthToken.objects.filter(user=target).count() == 0
+
+            login_req = _request(
+                RequestFactory().post,
+                LOGIN_URL,
+                sos_operator,
+                {"user_id": str(target.id)},
+            )
+            login_resp = sos_admin.start_sos_session_view(login_req)
+            assert login_resp.status_code == 302
+            assert login_resp["Location"] == "../"
+            assert AuthToken.objects.filter(user=target).count() == 0
+
+    def test_superuser_may_impersonate_staff_target(
+        self, sos_admin, superuser, organization, settings
+    ):
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        other_staff = _make_user(
+            organization, "allowedstaff", is_staff=True, is_superuser=False
+        )
+        copy_req = _request(
+            RequestFactory().post,
+            COPY_LINK_URL,
+            superuser,
+            {"user_id": str(other_staff.id)},
+        )
+        copy_resp = sos_admin.copy_sos_link_view(copy_req)
+        assert copy_resp.status_code == 200
+        assert "app.futureagi.com/sos?" in json.loads(copy_resp.content)["url"]
+        assert AuthToken.objects.filter(user=other_staff).count() == 2

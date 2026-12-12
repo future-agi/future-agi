@@ -53,6 +53,7 @@ type Server struct {
 	videoAudit          *audit.Logger
 	videoAuditOnce      sync.Once
 	cfg                 *config.Config
+	adminMu             sync.RWMutex // snapshots the admin token pair across config reloads
 	configPath          string
 	httpServer          *http.Server
 	registry            *providers.Registry
@@ -73,10 +74,13 @@ type Server struct {
 	shadowFlusher       *routing.ShadowFlusher
 	scheduler           *scheduled.Scheduler
 	closeMCP            func()
+	a2aServer           *a2a.Server
 	onCloseStep         func(name string) // tests: called after each close step of Shutdown
 	router              *Router
 	internalInspections []RouteInspection
 	ready               atomic.Bool
+	redisClient         *redisstate.Client
+	initialSyncDone     atomic.Bool
 
 	// httpsServer serves the same handler over TLS when server.tls is on;
 	// certs feeds it the certificate and reloads it when its files change.
@@ -299,12 +303,27 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handlers.trustedProxies = cfg.IPACL.TrustedProxies
 	s.handlers = handlers
 
+	redisPrefix := cfg.Redis.Prefix
+	if redisPrefix == "" {
+		redisPrefix = "agentcc:"
+	}
+
 	// Set up Files API store.
-	fileStore := files.NewStore()
+	var fileStore *files.Store
+	if redisClient != nil {
+		fileStore = files.NewRedisStore(redisClient, redisPrefix+"files:v1:")
+	} else {
+		fileStore = files.NewStore()
+	}
 	handlers.fileStore = fileStore
 
 	// Set up Responses API store.
-	responsesStore := responses.NewStore(responses.DefaultResponseTTL)
+	var responsesStore *responses.Store
+	if redisClient != nil {
+		responsesStore = responses.NewRedisStore(redisClient, redisPrefix+"responses:v1:", responses.DefaultResponseTTL)
+	} else {
+		responsesStore = responses.NewStore(responses.DefaultResponseTTL)
+	}
 	handlers.responsesStore = responsesStore
 
 	// Video routes stay unconfigured when disabled (pin N2).
@@ -320,7 +339,12 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	// Set up async inference support.
-	asyncStore := async.NewStore()
+	var asyncStore *async.Store
+	if redisClient != nil {
+		asyncStore = async.NewRedisStore(redisClient, redisPrefix+"async:v1:")
+	} else {
+		asyncStore = async.NewStore()
+	}
 	handlers.asyncStore = asyncStore
 	handlers.asyncKeyRequired = !authEnabled && cfg.LicenseAuth.Enabled
 	handlers.resultIPACL = cfg.IPACL
@@ -336,6 +360,20 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		rc.IsStream = false
 		for k, v := range metadata {
 			rc.Metadata[k] = v
+		}
+		if keyID, subOrgID, keyHash, ok := async.SubmitterFromContext(ctx); ok && authKeyStore != nil {
+			ident := (&auth.APIKey{
+				ID:       keyID,
+				KeyHash:  keyHash,
+				Metadata: map[string]string{"org_id": subOrgID},
+			}).ScheduledIdentity()
+			var bound bool
+			ctx, bound = authKeyStore.BindScheduledKey(ctx, ident)
+			if !bound {
+				rc.Release()
+				return nil, nil, models.ErrUnauthorized("Invalid or missing API key")
+			}
+			delete(rc.Metadata, "authorization")
 		}
 
 		var provider providers.Provider
@@ -388,6 +426,13 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	}
 
 	asyncWorker := async.NewWorker(asyncStore, asyncProviderFn, async.DefaultMaxWorkers)
+	s.redisClient = redisClient
+	if cfg.ControlPlane.URL != "" && cfg.ControlPlane.SyncOnStartup {
+		s.initialSyncDone.Store(false)
+		asyncWorker.SetClaimReady(s.initialSyncDone.Load)
+	} else {
+		s.initialSyncDone.Store(true)
+	}
 	handlers.asyncWorker = asyncWorker
 	s.asyncWorker = asyncWorker
 	asyncWorker.Start()
@@ -448,7 +493,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Build route table. Every registration, including future Handle calls,
 	// inherits declaration admission and the nonbuffering release boundary.
 	router := NewRouter()
-	router.configureInspection(engine, authKeyStore, cfg.IPACL, tenantStore)
+	router.configureInspection(engine, authKeyStore, cfg.IPACL, tenantStore, cfg.Server.MaxRequestBodySize)
 
 	// Text support is declared at registration, not guessed from an endpoint
 	// label later in the pipeline. Actual complete projections remain required.
@@ -668,7 +713,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Admin key management endpoints.
 	if keyStore != nil {
-		s.keyHandlers = NewKeyHandlers(keyStore, cfg.Admin.Token)
+		s.keyHandlers = NewKeyHandlers(keyStore, s.matchAdminBearer)
 		router.Handle("GET", "/-/keys", s.keyHandlers.ListKeys)
 		router.Handle("POST", "/-/keys", s.keyHandlers.CreateKey)
 		router.Handle("POST", "/-/keys/sync", s.keyHandlers.ImportKeys)
@@ -680,7 +725,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Per-org config admin endpoints (multi-tenant).
 	{
-		orgHandlers := NewOrgConfigHandlers(tenantStore, cfg.Admin.Token, orgProviderCache)
+		orgHandlers := NewOrgConfigHandlers(tenantStore, s.matchAdminBearer, orgProviderCache)
 		if onOrgConfigChange != nil {
 			orgHandlers.SetOnConfigChange(onOrgConfigChange)
 		}
@@ -706,7 +751,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			}
 		}
 
-		rotHandlers := NewRotationHandlers(rotMgr, cfg.Admin.Token)
+		rotHandlers := NewRotationHandlers(rotMgr, s.matchAdminBearer)
 		router.Handle("POST", "/-/admin/providers/{id}/rotate", rotHandlers.StartRotation)
 		router.Handle("GET", "/-/admin/providers/{id}/rotation", rotHandlers.GetRotationStatus)
 		router.Handle("POST", "/-/admin/providers/{id}/rotate/promote", rotHandlers.PromoteRotation)
@@ -722,7 +767,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if cfg.Cluster.Enabled {
 		clusterMgr := cluster.NewManager(cfg.Cluster, cfg.ServingAddr(), "0.1.0")
 		s.clusterMgr = clusterMgr
-		clusterHandlers := NewClusterHandlers(clusterMgr, cfg.Admin.Token)
+		clusterHandlers := NewClusterHandlers(clusterMgr, s.matchAdminBearer)
 		router.Handle("GET", "/-/cluster/nodes", clusterHandlers.ListNodes)
 	}
 
@@ -751,12 +796,17 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if endpoint == "" {
 			endpoint = "/mcp"
 		}
-		mcpServer := mcp.NewServer(mcp.ServerConfig{
+		mcpCfg := mcp.ServerConfig{
 			MaxAgentDepth:   cfg.MCP.MaxAgentDepth,
 			ToolCallTimeout: cfg.MCP.ToolCallTimeout,
 			SessionTTL:      cfg.MCP.SessionTTL,
 			Separator:       cfg.MCP.Separator,
-		})
+		}
+		if redisClient != nil {
+			mcpCfg.RedisClient = redisClient
+			mcpCfg.RedisPrefix = redisPrefix + "mcp:v1:"
+		}
+		mcpServer := mcp.NewServer(mcpCfg)
 
 		s.closeMCP = sync.OnceFunc(mcpServer.Close)
 
@@ -974,11 +1024,19 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return &resp, nil
 		}
 
+		a2aOpts := []a2a.ServerOption{
+			a2a.WithPipeline(engine, registry),
+			a2a.WithChatCompletionExecutor(a2aExecutor),
+		}
+		if redisClient != nil {
+			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(redisClient, redisPrefix+"a2a:v1:"))
+		}
 		a2aServer := a2a.NewServer(a2a.CardConfig{
 			Name:        cfg.A2A.Card.Name,
 			Description: cfg.A2A.Card.Description,
 			Version:     cfg.A2A.Card.Version,
-		}, a2aRegistry, a2a.WithPipeline(engine, registry), a2a.WithChatCompletionExecutor(a2aExecutor))
+		}, a2aRegistry, a2aOpts...)
+		s.a2aServer = a2aServer
 
 		// Fetch agent cards in background.
 		go a2aRegistry.FetchCards(context.Background())
@@ -1037,12 +1095,16 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Apply middleware: outermost wraps first.
 	var handler http.Handler = router
+	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	handler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(handler)
 	handler = requireKeyForServedPaths(router, middleware.KeyAuth(authKeyStore, authEnabled), handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight)(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
+	} else {
+		handler = rejectDisabledCORSPreflight(handler)
 	}
 	handler = middleware.Recovery(handler)
 	// Outermost, so every response carries them, including the ones the
@@ -1232,14 +1294,26 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 		return s.batchProcessor.Drain(ctx)
 	}
+	drainAsync := func() error {
+		if s.asyncWorker == nil {
+			return nil
+		}
+		return s.asyncWorker.Drain(ctx)
+	}
+	drainA2A := func() error {
+		if s.a2aServer == nil {
+			return nil
+		}
+		return s.a2aServer.Drain(ctx)
+	}
 
 	// Stop video calls and release leases before closing shared Redis.
 	if s.videoWorker != nil {
 		if err := s.videoWorker.Stop(ctx); err != nil {
-			return errors.Join(err, drainBatches())
+			return errors.Join(err, drainBatches(), drainAsync(), drainA2A())
 		}
 	}
-	// Stop async workers.
+	// Stop async workers from claiming new jobs while listeners shut down.
 	if s.asyncWorker != nil {
 		s.asyncWorker.Stop()
 	}
@@ -1257,9 +1331,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.shadowFlusher != nil {
 		s.shadowFlusher.Close(ctx)
 	}
-	// A listener or batch drain that ran out of time is reported, but never
+	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches())
+	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A())
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
@@ -1363,18 +1437,39 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
+// MarkInitialSyncDone signals that the initial control-plane key and org sync
+// has completed so shared async workers may claim queued jobs safely.
+func (s *Server) MarkInitialSyncDone() {
+	s.initialSyncDone.Store(true)
+}
+
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if s.ready.Load() {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ready"}`))
-	} else {
+	if !s.ready.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready"}`))
+		return
 	}
+	if s.redisClient != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+		err := s.redisClient.Ping(ctx)
+		cancel()
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"not_ready","reason":"redis_unavailable"}`))
+			return
+		}
+	}
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(`{"status":"ready"}`))
 }
 
 func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
+	s.reloadConfig(w, r, config.Load)
+}
+
+func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request, load func(string) (*config.Config, error)) {
+	base := s.currentConfig()
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
@@ -1391,7 +1486,7 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Re-read config from disk.
-	newCfg, err := config.Load(s.configPath)
+	newCfg, err := load(s.configPath)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]interface{}{
@@ -1401,18 +1496,28 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Reload routing components.
-	if err := s.handlers.ReloadRouting(newCfg, s.registry); err != nil {
+	// Key and organization sync both keep the effective token from startup.
+	if subtle.ConstantTimeCompare([]byte(base.ControlPlane.AdminToken), []byte(newCfg.ControlPlane.AdminToken)) != 1 {
 		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status": "validation_failed",
+			"errors": []string{"changing the control-plane token requires a gateway restart"},
+		})
+		return
+	}
+
+	if err := s.applyReload(base, newCfg); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errStaleReload) {
+			status = http.StatusConflict
+		}
+		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "reload_failed",
 			"errors": []string{err.Error()},
 		})
 		return
 	}
-
-	// Update stored config.
-	s.cfg = newCfg
 
 	slog.Info("config reloaded successfully", "config_path", s.configPath)
 
@@ -1428,17 +1533,43 @@ func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// currentConfig returns the active config pointer under adminMu. Handlers read
+// the config only through it, so a reload cannot race with them.
+func (s *Server) currentConfig() *config.Config {
+	s.adminMu.RLock()
+	defer s.adminMu.RUnlock()
+	return s.cfg
+}
+
+var errStaleReload = errors.New("configuration changed during reload; retry")
+
+func (s *Server) applyReload(base, next *config.Config) error {
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+	// Each successful reload publishes a fresh pointer. Only apply a file
+	// snapshot if the configuration from before the read is still current.
+	if s.cfg != base {
+		return errStaleReload
+	}
+	if err := s.handlers.ReloadRouting(next, s.registry); err != nil {
+		return err
+	}
+	s.cfg = next
+	return nil
+}
+
 func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
 	}
 
+	cfg := s.currentConfig()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"server":          servingInfo(s.cfg),
+		"server":          servingInfo(cfg),
 		"providers_count": s.registry.ProviderCount(),
-		"models_count":    len(s.cfg.ModelMap),
+		"models_count":    len(cfg.ModelMap),
 		"plugins_count":   s.engine.PluginCount(),
 	})
 }
@@ -1854,19 +1985,37 @@ func ConvertModelOverrides(cfgOverrides map[string]config.ModelOverrideConfig) m
 	return out
 }
 
+type adminBearerCheck func(header string) (configured, authorized bool)
+
+func (s *Server) matchAdminBearer(header string) (configured, authorized bool) {
+	admin := s.currentConfig().Admin
+
+	return compareAdminBearer(header, admin, subtle.ConstantTimeCompare)
+}
+
+func compareAdminBearer(header string, admin config.AdminConfig, compare func([]byte, []byte) int) (configured, authorized bool) {
+	bearer := []byte(header)
+	current := compare(bearer, []byte("Bearer "+admin.Token))
+	previous := compare(bearer, []byte("Bearer "+admin.PreviousToken))
+	if admin.PreviousToken == "" {
+		previous = 0
+	}
+	configured = admin.Token != ""
+	return configured, configured && current|previous == 1
+}
+
 // checkAdminAuth validates the admin token using constant-time comparison.
 // Returns true if authorized, false if rejected (and writes 401 response).
 func (s *Server) checkAdminAuth(w http.ResponseWriter, r *http.Request) bool {
-	if s.cfg.Admin.Token == "" {
+	configured, authorized := s.matchAdminBearer(r.Header.Get("Authorization"))
+	if !configured {
 		// No token configured — deny all admin requests for safety.
 		slog.Warn("admin request denied: AGENTCC_ADMIN_TOKEN not configured")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"admin token not configured"}`))
 		return false
 	}
-	token := r.Header.Get("Authorization")
-	expected := "Bearer " + s.cfg.Admin.Token
-	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+	if !authorized {
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized"}`))
 		return false

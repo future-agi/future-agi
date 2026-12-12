@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import { format } from "../../detail/analytics/DashboardCharts";
@@ -43,63 +44,106 @@ describe("SummaryTable Pass column", () => {
   });
 });
 
-describe("SummaryTable change from the previous run", () => {
-  it("marks scenario pass and flaky against the run before, by the server's change", () => {
-    const counts = { passed: 6, flaky: 2, failed: 2, scored: 10 };
+describe("SummaryTable changes against the baseline run", () => {
+  it("measures scenario pass, call pass and flaky against defaultBaseline and marks the baseline row with Baseline", () => {
+    const defaultBaseline = {
+      id: "a",
+      executionId: "ex-1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 50,
+      scenarioPassRate: 40,
+      scenarioCounts: { flaky: 3 },
+    };
     render(
       <SummaryTable
         evals={[]}
         rows={[
           {
-            id: "b",
-            executionId: "ex-2",
-            label: "Run 2",
-            scenarioPassRate: 60,
-            scenarioCounts: counts,
-            previousRunId: "ex-1",
-            deltaScenarioPassRate: 12,
-            deltaFlaky: -1,
+            id: "c",
+            executionId: "ex-3",
+            ordinal: 3,
+            label: "Run 3",
+            passRate: 85,
+            scenarioPassRate: 75,
+            scenarioCounts: { passed: 7, flaky: 1, failed: 2, scored: 10 },
+            environmentVersion: { id: "e1", label: "v1" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline,
           },
           {
             id: "a",
             executionId: "ex-1",
+            ordinal: 1,
             label: "Run 1",
-            scenarioPassRate: 48,
-            scenarioCounts: counts,
-            previousRunId: null,
-            deltaScenarioPassRate: null,
-            deltaFlaky: null,
+            passRate: 50,
+            scenarioPassRate: 40,
+            scenarioCounts: { passed: 4, flaky: 3, failed: 3, scored: 10 },
+            environmentVersion: { id: "e1", label: "v1" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline,
           },
         ]}
       />,
     );
-    expect(screen.getByLabelText("+12 pts vs Run 1")).toBeInTheDocument();
-    expect(screen.getByLabelText("−1 vs Run 1")).toBeInTheDocument();
-    expect(screen.getAllByLabelText(/ vs /)).toHaveLength(2);
+    const row = (label) =>
+      screen.getByText(new RegExp(`^${label}`)).closest("tr");
+    expect(within(row("Run 1")).getByText("Baseline")).toBeInTheDocument();
+    expect(within(row("Run 3")).queryByText("Baseline")).toBeNull();
+    // Run 3 compares against defaultBaseline (Run 1: 50 / 40 / 3).
+    expect(screen.getAllByLabelText("+35 pts vs Run 1")).toHaveLength(2);
+    expect(screen.getByLabelText("−2 vs Run 1")).toBeInTheDocument();
   });
 
-  it("marks no change on a run that scored nothing", () => {
+  it("marks no change on a run that scored nothing or has no baseline", () => {
+    const defaultBaseline = {
+      id: "a",
+      executionId: "ex-1",
+      ordinal: 1,
+      label: "Run 1",
+      passRate: 40,
+      scenarioPassRate: 40,
+      scenarioCounts: { flaky: 13 },
+    };
     render(
       <SummaryTable
         evals={[]}
         rows={[
           {
+            id: "c",
+            executionId: "ex-3",
+            ordinal: 3,
+            label: "Run 3",
+            passRate: 80,
+            scenarioPassRate: 80,
+            scenarioCounts: { passed: 8, flaky: 0, failed: 2, scored: 10 },
+            environmentVersion: { id: "e2", label: "v2" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline: null,
+          },
+          {
             id: "b",
             executionId: "ex-2",
+            ordinal: 2,
             label: "Run 2",
+            passRate: null,
             scenarioPassRate: null,
             scenarioCounts: { passed: 0, flaky: 0, failed: 0, scored: 0 },
-            previousRunId: "ex-1",
-            deltaScenarioPassRate: null,
-            deltaFlaky: -13,
+            environmentVersion: { id: "e1", label: "v1" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline,
           },
           {
             id: "a",
             executionId: "ex-1",
+            ordinal: 1,
             label: "Run 1",
+            passRate: 40,
             scenarioPassRate: 40,
             scenarioCounts: { passed: 2, flaky: 13, failed: 0, scored: 15 },
-            previousRunId: null,
+            environmentVersion: { id: "e1", label: "v1" },
+            suiteVersion: { id: "s1", label: "v1" },
+            defaultBaseline,
           },
         ]}
       />,
@@ -222,4 +266,45 @@ describe("SummaryTable unfinished calls flag", () => {
     expect(onOpenRun).toHaveBeenCalledTimes(1);
     expect(onOpenRun).toHaveBeenCalledWith(flaggedRow);
   });
+});
+
+it("keeps a failed adaptation inspectable and links recovery to its composed environment", () => {
+  const onOpenRun = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SummaryTable
+        evals={[]}
+        onOpenRun={onOpenRun}
+        rows={[
+          buildSummaryRow({
+            id: "adapt",
+            adaptationJobId: "adapt",
+            compositionId: "env",
+            label: "Run",
+            runState: "failed",
+            statusLabel: "Failed",
+            statusReason: "No capacity",
+            passRate: null,
+          }),
+        ]}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("No capacity")).toBeVisible();
+  expect(screen.getByRole("link", { name: "View adaptation" })).toHaveAttribute(
+    "href",
+    "/dashboard/simulate/environments/adapt?view=adaptation",
+  );
+  expect(
+    screen.getByRole("link", { name: "Open environment runs" }),
+  ).toHaveAttribute("href", "/dashboard/simulate/environments/env?tab=runs");
+  fireEvent.click(screen.getAllByText("Run").at(-1));
+  expect(onOpenRun).toHaveBeenCalledWith(
+    expect.objectContaining({ adaptationJobId: "adapt", executionId: null }),
+  );
+  expect(
+    within(screen.getAllByText("Run").at(-1).closest("tr")).getAllByRole(
+      "cell",
+    )[5],
+  ).toHaveTextContent("-");
 });

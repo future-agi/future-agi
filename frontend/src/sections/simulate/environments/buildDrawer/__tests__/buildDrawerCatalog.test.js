@@ -11,16 +11,28 @@ import {
 const inTab = (tab) => CATALOG_ITEMS.filter((it) => it.tab === tab);
 
 describe("build drawer catalog", () => {
-  it("lists only the ways live in prod: two per tab", () => {
+  it("lists only the ways live in prod across the three tabs", () => {
     expect(CATALOG_TABS.map((t) => t.id)).toEqual(["code", "hosted", "other"]);
     expect(inTab("code").map((it) => it.id)).toEqual(["github", "upload"]);
     expect(inTab("hosted").map((it) => it.id)).toEqual(["vapi", "retell"]);
-    expect(inTab("other").map((it) => it.id)).toEqual(["livekit", "phone"]);
+    expect(inTab("other").map((it) => it.id)).toEqual([
+      "livekit",
+      "phone",
+      "chat_endpoint",
+      "cua_endpoint",
+      "url_to_gym",
+    ]);
   });
 
   it("offers only the ways with a connector for the agent type", () => {
     const ids = (modality) => connectItemsFor(modality).map((it) => it.id);
-    expect(ids("text")).toEqual(["github", "upload", "retell"]);
+    expect(ids("text")).toEqual([
+      "github",
+      "upload",
+      "retell",
+      "chat_endpoint",
+      "cua_endpoint",
+    ]);
     expect(ids("voice")).toEqual([
       "github",
       "upload",
@@ -40,7 +52,17 @@ describe("build drawer catalog", () => {
       (it) => it.id,
     );
     expect(live.sort()).toEqual(
-      ["github", "livekit", "phone", "retell", "upload", "vapi"].sort(),
+      [
+        "chat_endpoint",
+        "cua_endpoint",
+        "github",
+        "livekit",
+        "phone",
+        "retell",
+        "upload",
+        "url_to_gym",
+        "vapi",
+      ].sort(),
     );
   });
 
@@ -85,10 +107,10 @@ describe("build drawer catalog", () => {
       expect(it.next).toBeUndefined();
   });
 
-  it("lists all 19 SDK frameworks with unique fw-* ids and no em dashes", () => {
-    expect(FRAMEWORK_ITEMS).toHaveLength(19);
+  it("lists all 23 SDK frameworks with unique fw-* ids and no em dashes", () => {
+    expect(FRAMEWORK_ITEMS).toHaveLength(23);
     const ids = FRAMEWORK_ITEMS.map((it) => it.id);
-    expect(new Set(ids).size).toBe(19);
+    expect(new Set(ids).size).toBe(23);
     for (const id of ids) expect(id.startsWith("fw-")).toBe(true);
     expect(ids).toContain("fw-langchain");
     expect(ids).toContain("fw-deepagents");

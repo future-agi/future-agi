@@ -306,21 +306,22 @@ type LicenseAuthPublicKey struct {
 
 // AuthKeyConfig is a single API key definition in config.
 type AuthKeyConfig struct {
-	Name          string                    `yaml:"name" json:"name"`
-	Key           string                    `yaml:"key" json:"-"`
-	Owner         string                    `yaml:"owner" json:"owner"`
-	KeyType       string                    `yaml:"key_type" json:"key_type"`             // "byok" (default) or "managed"
-	CreditBalance float64                   `yaml:"credit_balance" json:"credit_balance"` // initial USD balance for managed keys
-	Models        []string                  `yaml:"models" json:"models"`
-	Providers     []string                  `yaml:"providers" json:"providers"`
-	RateLimitRPM  int                       `yaml:"rate_limit_rpm" json:"rate_limit_rpm"`
-	RateLimitTPM  int                       `yaml:"rate_limit_tpm" json:"rate_limit_tpm"`
-	Metadata      map[string]string         `yaml:"metadata" json:"metadata"`
-	ExpiresAt     string                    `yaml:"expires_at" json:"expires_at"`
-	AllowedIPs    []string                  `yaml:"allowed_ips" json:"allowed_ips,omitempty"`
-	AllowedTools  []string                  `yaml:"allowed_tools" json:"allowed_tools,omitempty"`
-	DeniedTools   []string                  `yaml:"denied_tools" json:"denied_tools,omitempty"`
-	Guardrails    *KeyGuardrailPolicyConfig `yaml:"guardrails" json:"guardrails,omitempty"`
+	MetadataEnforcement string                    `yaml:"metadata_enforcement" json:"metadata_enforcement"`
+	Name                string                    `yaml:"name" json:"name"`
+	Key                 string                    `yaml:"key" json:"-"`
+	Owner               string                    `yaml:"owner" json:"owner"`
+	KeyType             string                    `yaml:"key_type" json:"key_type"`             // "byok" (default) or "managed"
+	CreditBalance       float64                   `yaml:"credit_balance" json:"credit_balance"` // initial USD balance for managed keys
+	Models              []string                  `yaml:"models" json:"models"`
+	Providers           []string                  `yaml:"providers" json:"providers"`
+	RateLimitRPM        int                       `yaml:"rate_limit_rpm" json:"rate_limit_rpm"`
+	RateLimitTPM        int                       `yaml:"rate_limit_tpm" json:"rate_limit_tpm"`
+	Metadata            map[string]string         `yaml:"metadata" json:"metadata"`
+	ExpiresAt           string                    `yaml:"expires_at" json:"expires_at"`
+	AllowedIPs          []string                  `yaml:"allowed_ips" json:"allowed_ips,omitempty"`
+	AllowedTools        []string                  `yaml:"allowed_tools" json:"allowed_tools,omitempty"`
+	DeniedTools         []string                  `yaml:"denied_tools" json:"denied_tools,omitempty"`
+	Guardrails          *KeyGuardrailPolicyConfig `yaml:"guardrails" json:"guardrails,omitempty"`
 }
 
 // KeyGuardrailPolicyConfig defines per-key guardrail policy overrides.
@@ -346,6 +347,7 @@ type ServerConfig struct {
 	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
@@ -513,7 +515,8 @@ type ProviderConfig struct {
 // ProviderCredentials lists the credential values of every configured
 // provider: API keys, AWS secret keys and session tokens, the private key of
 // a Google service account, and the values of headers whose name marks a
-// credential (with the token alone as well, for a "Bearer <token>" value).
+// credential (with the token alone as well, for a value that follows a known
+// scheme such as "Bearer <token>").
 // The gateway removes them from the error text it records, since an upstream
 // can quote its key back.
 func (c *Config) ProviderCredentials() []string {
@@ -533,8 +536,8 @@ func (c *Config) ProviderCredentials() []string {
 				continue
 			}
 			out = append(out, value)
-			if _, token, ok := strings.Cut(value, " "); ok {
-				out = append(out, strings.TrimSpace(token))
+			if token := schemeToken(value); token != "" {
+				out = append(out, token)
 			}
 		}
 	}
@@ -602,10 +605,49 @@ func (c *Config) AgentCredentials() []string {
 	return out
 }
 
+// credentialSchemes are the authorization schemes after which a header value
+// carries the token as its second word.
+var credentialSchemes = []string{"bearer", "basic", "token", "apikey", "digest", "key"}
+
+// nonCredentialHeaderSuffixes end the names of headers that carry an
+// identifier, a type, a version or a limit rather than a credential.
+var nonCredentialHeaderSuffixes = []string{
+	"-id", "-type", "-scheme", "-version", "-scope", "-scopes", "-limit", "-budget",
+}
+
+// nonCredentialHeaderNames are exact header names known to carry no
+// credential. Only whole names are listed, never a prefix.
+var nonCredentialHeaderNames = []string{"idempotency-key", "x-portkey-provider"}
+
+// schemeToken returns the token of a "<scheme> <token>" header value when the
+// scheme is a known one, or "" otherwise.
+func schemeToken(value string) string {
+	scheme, token, ok := strings.Cut(value, " ")
+	if !ok {
+		return ""
+	}
+	for _, known := range credentialSchemes {
+		if strings.EqualFold(scheme, known) {
+			return strings.TrimSpace(token)
+		}
+	}
+	return ""
+}
+
 // credentialHeaderName reports whether a configured header carries a
 // credential, such as Authorization, x-api-key or api-key.
 func credentialHeaderName(name string) bool {
-	lower := strings.ToLower(name)
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, known := range nonCredentialHeaderNames {
+		if lower == known {
+			return false
+		}
+	}
+	for _, suffix := range nonCredentialHeaderSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return false
+		}
+	}
 	for _, needle := range []string{"auth", "key", "token", "secret", "password", "credential", "signature", "cookie"} {
 		if strings.Contains(lower, needle) {
 			return true
@@ -622,11 +664,12 @@ type LoggingConfig struct {
 
 // RequestLoggingConfig controls per-request trace logging.
 type RequestLoggingConfig struct {
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	IncludeBodies bool     `yaml:"include_bodies" json:"include_bodies"`
-	BufferSize    int      `yaml:"buffer_size" json:"buffer_size"`
-	Workers       int      `yaml:"workers" json:"workers"`
-	ExcludePaths  []string `yaml:"exclude_paths" json:"exclude_paths"`
+	Enabled       bool          `yaml:"enabled" json:"enabled"`
+	IncludeBodies bool          `yaml:"include_bodies" json:"include_bodies"`
+	BufferSize    int           `yaml:"buffer_size" json:"buffer_size"`
+	Workers       int           `yaml:"workers" json:"workers"`
+	ExcludePaths  []string      `yaml:"exclude_paths" json:"exclude_paths"`
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
 }
 
 // CostTrackingConfig controls per-request cost calculation.
@@ -1040,6 +1083,10 @@ type OTelConfig struct {
 	// empty means "http/protobuf".
 	Protocol string `yaml:"protocol" json:"protocol"`
 
+	// FlushInterval overrides how often buffered spans flush to the collector.
+	// Zero keeps the exporter's default (5s).
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+
 	// Headers are sent on every OTLP request. Hosted collectors authenticate
 	// this way, so write credentials as ${VAR} and keep them in the
 	// environment rather than in this file.
@@ -1127,7 +1174,8 @@ type AlertChannelConfig struct {
 }
 
 type AdminConfig struct {
-	Token string `yaml:"token" json:"-"`
+	Token         string `yaml:"token" json:"-"`
+	PreviousToken string `yaml:"previous_token" json:"-"`
 }
 
 // RotationConfig controls key rotation for a provider.
@@ -1381,14 +1429,34 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+func expandEnvWithDefaults(s string) string {
+	return os.Expand(s, func(expr string) string {
+		if idx := strings.Index(expr, ":-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+2:]
+			if val := os.Getenv(name); val != "" {
+				return val
+			}
+			return fallback
+		}
+		if idx := strings.Index(expr, "-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+1:]
+			if val, ok := os.LookupEnv(name); ok {
+				return val
+			}
+			return fallback
+		}
+		return os.Getenv(expr)
+	})
+}
+
 func loadFromFile(cfg *Config, path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	warnUnreadKeys(data)
-	// Expand ${VAR} and $VAR references from environment variables.
-	expanded := os.ExpandEnv(string(data))
+	// Expand ${VAR}, $VAR, ${VAR:-default}, and ${VAR-default} references from environment variables.
+	expanded := expandEnvWithDefaults(string(data))
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
 		return err
@@ -1582,8 +1650,11 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_LOG_LEVEL"); v != "" {
 		cfg.Logging.Level = v
 	}
-	if v := os.Getenv("AGENTCC_ADMIN_TOKEN"); v != "" {
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN"); ok {
 		cfg.Admin.Token = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
+		cfg.Admin.PreviousToken = v
 	}
 	envDuration("AGENTCC_DEFAULT_REQUEST_TIMEOUT", &cfg.Server.DefaultRequestTimeout)
 	envDuration("AGENTCC_MAX_REQUEST_TIMEOUT", &cfg.Server.MaxRequestTimeout)
@@ -1631,6 +1702,8 @@ func loadFromEnv(cfg *Config) {
 		cfg.ControlPlane.SyncOnStartup = v == "true" || v == "1"
 	}
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
+	envDuration("AGENTCC_LOG_FLUSH_INTERVAL", &cfg.Logging.RequestLogging.FlushInterval)
+	envDuration("AGENTCC_OTLP_FLUSH_INTERVAL", &cfg.OTel.FlushInterval)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
 	}
@@ -1701,6 +1774,12 @@ func loadFromEnv(cfg *Config) {
 
 // Validate checks that the config is valid.
 func (c *Config) Validate() error {
+	for _, key := range c.Auth.Keys {
+		if !ValidMetadataEnforcement(key.MetadataEnforcement) {
+			return fmt.Errorf("invalid metadata_enforcement for key %q", key.Name)
+		}
+	}
+
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
@@ -2265,4 +2344,9 @@ func videoCredentialValid(s string) bool {
 		return true
 	}
 	return rest != "" && (scheme == "vault" || scheme == "aws-sm" || scheme == "gcp-sm" || scheme == "azure-kv")
+}
+
+// ValidMetadataEnforcement accepts the omitted legacy mode as Off.
+func ValidMetadataEnforcement(mode string) bool {
+	return mode == "" || mode == "off" || mode == "log_only" || mode == "reject"
 }

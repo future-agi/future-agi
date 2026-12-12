@@ -432,6 +432,9 @@ class AgentVersionChangeResponseSerializer(serializers.Serializer):
     missing_required_names = serializers.ListField(
         child=serializers.CharField(), read_only=True
     )
+    missing_required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
+    )
     # For a values change: how many environments that follow production keep their
     # values until they are rebuilt, because nothing can be prepared for them here.
     followers_to_rebuild = serializers.IntegerField(read_only=True)
@@ -453,6 +456,12 @@ class AgentVersionValuesResponseSerializer(serializers.Serializer):
     names = AgentValueNameSerializer(many=True, read_only=True)
     missing_required_names = serializers.ListField(
         child=serializers.CharField(), read_only=True
+    )
+    required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
+    )
+    missing_required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
     )
     made_by_environment = serializers.ListField(
         child=serializers.CharField(), read_only=True

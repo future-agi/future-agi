@@ -1,16 +1,33 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 
 import { getEvalTargetGlyph } from "src/sections/projects/LLMTracing/evalGlyph";
 
-const EvalTargetGlyph = ({ targetType }) => {
+const EvalTargetGlyph = ({ targetType, variant = "glyph" }) => {
   const glyph = getEvalTargetGlyph(targetType);
   if (!glyph) return null;
+
+  const target = targetType === "span" ? "Span" : "Trace";
+  if (variant === "word") {
+    return (
+      <Typography
+        component="span"
+        variant="s3"
+        color="text.secondary"
+        sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+      >
+        {`${target} eval`}
+      </Typography>
+    );
+  }
+
+  const label = `${target} evaluation`;
   return (
     <Box
       component="span"
-      aria-label={targetType === "span" ? "Span evaluation" : "Trace evaluation"}
+      aria-label={label}
+      title={label}
       sx={{
         display: "inline-flex",
         alignItems: "center",
@@ -32,6 +49,7 @@ const EvalTargetGlyph = ({ targetType }) => {
 
 EvalTargetGlyph.propTypes = {
   targetType: PropTypes.string,
+  variant: PropTypes.oneOf(["glyph", "word"]),
 };
 
 export default EvalTargetGlyph;
