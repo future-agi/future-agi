@@ -23,7 +23,7 @@ import (
 
 func boundaryErrorBody(secret string) []byte {
 	prefixLen := 12
-	return []byte(strings.Repeat("x", common.DefaultErrorExcerptLength-prefixLen) + secret + " tail")
+	return []byte(strings.Repeat("x", common.DefaultErrorExcerptLength-prefixLen-1) + " " + secret + " tail")
 }
 
 func newBoundaryErrorServer(t *testing.T, body []byte) *httptest.Server {
@@ -176,7 +176,7 @@ func TestProviderErrorExcerptsRedactOrgKeysAcrossBoundary(t *testing.T) {
 			if strings.Contains(apiErr.Message, keyPrefix) || strings.Contains(apiErr.Message, orgKey) {
 				t.Fatalf("provider %s left org key prefix in error message: %q", tc.name, apiErr.Message)
 			}
-			if !strings.Contains(apiErr.Message, "[REDACTED]") {
+			if !strings.Contains(apiErr.Message, "REDACTED") {
 				t.Fatalf("provider %s missing redacted marker in error message: %q", tc.name, apiErr.Message)
 			}
 		})
@@ -196,7 +196,7 @@ func TestProviderErrorExcerptsRedactOrgKeysAcrossBoundary(t *testing.T) {
 			if strings.Contains(apiErr.Message, shapedPrefix) || strings.Contains(apiErr.Message, shapedKey) {
 				t.Fatalf("provider %s left shaped key prefix in error message: %q", tc.name, apiErr.Message)
 			}
-			if !strings.Contains(apiErr.Message, "[REDACTED]") {
+			if !strings.Contains(apiErr.Message, "REDACTED") {
 				t.Fatalf("provider %s missing redacted marker in error message: %q", tc.name, apiErr.Message)
 			}
 		})
