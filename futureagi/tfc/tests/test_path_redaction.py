@@ -191,6 +191,26 @@ def test_request_event_shows_the_placeholder():
     )
 
 
+@pytest.mark.parametrize("path", ["/model-hub/skills/", "/model-hub/skills"])
+@pytest.mark.parametrize("name", ["content_search", "contentsearch", "q"])
+def test_request_event_drops_any_query_on_the_skills_collection(path, name):
+    from tfc.logging.middleware import CallbackRequestMiddleware
+
+    request = RequestFactory().get(path, {name: "synthetic-phrase-marker"})
+
+    assert CallbackRequestMiddleware.format_request(request) == f"GET {path}"
+
+
+def test_request_event_keeps_the_query_elsewhere():
+    from tfc.logging.middleware import CallbackRequestMiddleware
+
+    request = RequestFactory().get("/model-hub/skills/library/", {"page": "2"})
+
+    assert CallbackRequestMiddleware.format_request(request) == (
+        "GET /model-hub/skills/library/?page=2"
+    )
+
+
 def test_request_context_path_shows_the_placeholder():
     from tfc.telemetry.middleware import OTelContextMiddleware
 

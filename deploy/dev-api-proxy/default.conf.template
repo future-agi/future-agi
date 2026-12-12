@@ -26,8 +26,17 @@ map $http_upgrade $dev_ws_connection {
     default       close;
 }
 
+# The collection accepts private file-search text. Match the normalized path,
+# not the spelling or presence of a query parameter in the raw request line.
+map $uri $dev_api_access_log {
+    default 1;
+    /model-hub/skills 0;
+    /model-hub/skills/ 0;
+}
+
 server {
     listen 8000;
+    access_log /var/log/nginx/access.log combined if=$dev_api_access_log;
     server_name _;
 
     # The public DEV API accepts only the two exact OTLP/HTTP trace paths.
@@ -104,6 +113,27 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $dev_ws_upgrade;
         proxy_set_header Connection $dev_ws_connection;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # The skills collection takes private file-search text in its query. When
+    # proxying fails (a 502 while the backend is recreated, a 504 past the read
+    # timeout) nginx writes the whole request line into its error log, so this
+    # location logs critical errors only.
+    location ~ ^/model-hub/skills/?$ {
+        access_log off;
+        error_log /var/log/nginx/error.log crit;
+        client_max_body_size 0;
+
+        proxy_pass http://dev_backend;
+        proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};
+        proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};
+        proxy_send_timeout ${DEV_API_PROXY_SEND_TIMEOUT};
+
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
