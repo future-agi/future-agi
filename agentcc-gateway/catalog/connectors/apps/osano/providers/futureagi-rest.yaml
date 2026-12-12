@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "osano"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/osano/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-osano-api-key"
+      secret: true
+      label: "Osano API key"
+      help: "API credential from your Osano developer settings."
+      helpUrl: "https://docs.osano.com/"
+  verify:
+    tool: "list_osano_dsars"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.osano.com/"
+    format: "openapi-3"
+    sha256: "3f83d7537645afaa6bd8fe3fe8c36fa5b85213b9e51324daeda04883fb53b400"
+    licence: "Vendor API specification at osano.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.osano.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

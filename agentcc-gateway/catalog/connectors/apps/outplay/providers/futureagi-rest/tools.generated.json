@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.outplayhq.com/",
+    "sha256": "79a24ab0f178683c0ed3f51e6a192015592fb241a05aab599c3abdb0f5e4d640"
+  },
+  "tools": [
+    {
+      "name": "list_outplay_prospects",
+      "title": "List Outplay outplay prospects",
+      "description": "Retrieve a paginated list of outplay prospects from Outplay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/prospect"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum outplay prospects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_outplay_prospect",
+      "title": "Get Outplay outplay prospect",
+      "description": "Fetch full details for one Outplay outplay prospect by prospect_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/prospect/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Outplay outplay prospect identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_outplay_prospect",
+      "title": "Create Outplay outplay prospect",
+      "description": "Create a new outplay prospect record in Outplay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/prospect"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_id": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "email_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_outplay_prospect",
+      "title": "Update Outplay outplay prospect",
+      "description": "Update fields on an existing Outplay outplay prospect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/prospect/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Outplay outplay prospect identifier"
+          },
+          "email_id": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_outplay_prospect",
+      "title": "Delete Outplay outplay prospect",
+      "description": "Permanently delete a outplay prospect from Outplay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/prospect/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Outplay outplay prospect identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_outbound_sequences",
+      "title": "List Outplay outbound sequences",
+      "description": "Retrieve a paginated list of outbound sequences from Outplay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sequence"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum outbound sequences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_outbound_sequence",
+      "title": "Get Outplay outbound sequence",
+      "description": "Fetch full details for one Outplay outbound sequence by sequence_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sequence/{sequence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_id": {
+            "type": "string",
+            "description": "Outplay outbound sequence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "sequence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_outbound_sequence",
+      "title": "Create Outplay outbound sequence",
+      "description": "Create a new outbound sequence record in Outplay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sequence"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sequence name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Sending timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_outbound_sequence",
+      "title": "Update Outplay outbound sequence",
+      "description": "Update fields on an existing Outplay outbound sequence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/sequence/{sequence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_id": {
+            "type": "string",
+            "description": "Outplay outbound sequence identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sequence name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Sending timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "sequence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sequence_tasks",
+      "title": "List Outplay sequence tasks",
+      "description": "Retrieve a paginated list of sequence tasks from Outplay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sequence tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sequence_task",
+      "title": "Get Outplay sequence task",
+      "description": "Fetch full details for one Outplay sequence task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Outplay sequence task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sequence_task",
+      "title": "Create Outplay sequence task",
+      "description": "Create a new sequence task record in Outplay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "integer",
+            "description": "Prospect ID"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "Call, email, or LinkedIn"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "prospect_id",
+          "task_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sequence_task",
+      "title": "Delete Outplay sequence task",
+      "description": "Permanently delete a sequence task from Outplay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Outplay sequence task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dialer_logs",
+      "title": "List Outplay dialer logs",
+      "description": "Retrieve a paginated list of dialer logs from Outplay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calllogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dialer logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dialer_log",
+      "title": "Get Outplay dialer log",
+      "description": "Fetch full details for one Outplay dialer log by call_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/calllogs/{call_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_log_id": {
+            "type": "string",
+            "description": "Outplay dialer log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "call_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dialer_log",
+      "title": "Create Outplay dialer log",
+      "description": "Create a new dialer log record in Outplay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/calllogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "integer",
+            "description": "Prospect ID"
+          },
+          "disposition": {
+            "type": "string",
+            "description": "Call outcome"
+          },
+          "duration_sec": {
+            "type": "integer",
+            "description": "Call duration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "prospect_id",
+          "disposition"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dialer_log",
+      "title": "Update Outplay dialer log",
+      "description": "Update fields on an existing Outplay dialer log.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/calllogs/{call_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_log_id": {
+            "type": "string",
+            "description": "Outplay dialer log identifier"
+          },
+          "prospect_id": {
+            "type": "integer",
+            "description": "Prospect ID"
+          },
+          "disposition": {
+            "type": "string",
+            "description": "Call outcome"
+          },
+          "duration_sec": {
+            "type": "integer",
+            "description": "Call duration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "call_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enroll_outplay_sequence",
+      "title": "Enroll prospect in Outplay",
+      "description": "Add a prospect into an active Outplay multichannel outbound sequence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sequence/addprospect"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sequence_id": {
+            "type": "integer",
+            "description": "Sequence ID"
+          },
+          "prospect_id": {
+            "type": "integer",
+            "description": "Prospect ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "sequence_id",
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_outplay_prospect",
+      "title": "Pause Outplay prospect",
+      "description": "Pause all scheduled outbound touches for a prospect across sequences.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/prospect/{prospect_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "integer",
+            "description": "Prospect ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us4-api.outplayhq.com",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

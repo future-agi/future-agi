@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ghost-inspector"
+version: "1.0.0"
+name: "Ghost Inspector"
+description: "Execute Ghost Inspector automated browser suites, visual diff checks, and scheduled test runs."
+vendor:
+  name: "Ghost Inspector"
+  domains:
+    - "ghostinspector.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "e2e-testing"
+  - "visual-testing"
+  - "qa-testing"
+tags:
+  - "ghost-inspector"
+  - "suites"
+  - "screenshots"
+  - "ci"
+docsUrl: "https://ghostinspector.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://ghostinspector.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

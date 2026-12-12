@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "dremio-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dremio-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Dremio Cloud API key"
+      help: "API credential from your Dremio Cloud developer settings."
+      helpUrl: "https://docs.dremio.com"
+  verify:
+    tool: "list_dremio_engines"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.dremio.com"
+    format: "openapi-3"
+    sha256: "afb7b7eab24587a9379d52a1ae52c4817596b2b94dd16bdbb17b29fa4b599aed"
+    licence: "Vendor API specification at dremio.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.dremio.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

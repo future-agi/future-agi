@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "kong-konnect"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kong-konnect/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Kong Konnect API key"
+      help: "API credential from your Kong Konnect developer settings."
+      helpUrl: "https://docs.konghq.com/konnect/api/"
+  verify:
+    tool: "list_kong_control_planes"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.konghq.com/konnect/api/"
+    format: "openapi-3"
+    sha256: "439166fa37e99ace2dd546103b3addfc965fd51b96a640f5ac9b9ab04a0ed9f6"
+    licence: "Vendor API specification at konghq.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.konghq.com/konnect/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

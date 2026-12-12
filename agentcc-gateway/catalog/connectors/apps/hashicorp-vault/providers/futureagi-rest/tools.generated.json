@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.hashicorp.com/vault/api-docs",
+    "sha256": "09dad08d067b8af5f20dcbb3b38d7dd8810d8f517191675ff8a90ed1c014e4f5"
+  },
+  "tools": [
+    {
+      "name": "list_vault_kv_secrets",
+      "title": "List HashiCorp Vault vault kv secrets",
+      "description": "Retrieve a paginated list of vault kv secrets from HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/secret/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mount": {
+            "type": "string",
+            "description": "Secrets engine mount"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vault kv secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vault_kv_secret",
+      "title": "Get HashiCorp Vault vault kv secret",
+      "description": "Fetch full details for one HashiCorp Vault vault kv secret by vault_kv_secret_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/secret/data/{vault_kv_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mount": {
+            "type": "string",
+            "description": "Secrets engine mount"
+          },
+          "vault_kv_secret_id": {
+            "type": "string",
+            "description": "HashiCorp Vault vault kv secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "vault_kv_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vault_kv_secret",
+      "title": "Create HashiCorp Vault vault kv secret",
+      "description": "Create a new vault kv secret record in HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/secret/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mount": {
+            "type": "string",
+            "description": "Secrets engine mount"
+          },
+          "secret_path": {
+            "type": "string",
+            "description": "KV mount secret path"
+          },
+          "data": {
+            "type": "object",
+            "description": "Key-value secret payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "secret_path",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vault_kv_secret",
+      "title": "Delete HashiCorp Vault vault kv secret",
+      "description": "Permanently delete a vault kv secret from HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/secret/data/{vault_kv_secret_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mount": {
+            "type": "string",
+            "description": "Secrets engine mount"
+          },
+          "vault_kv_secret_id": {
+            "type": "string",
+            "description": "HashiCorp Vault vault kv secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "vault_kv_secret_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vault_acl_policies",
+      "title": "List HashiCorp Vault vault acl policies",
+      "description": "Retrieve a paginated list of vault acl policies from HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sys/policies/acl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Vault namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vault acl policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vault_acl_policy",
+      "title": "Get HashiCorp Vault vault acl policy",
+      "description": "Fetch full details for one HashiCorp Vault vault acl policy by vault_acl_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sys/policies/acl/{vault_acl_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Vault namespace"
+          },
+          "vault_acl_policy_id": {
+            "type": "string",
+            "description": "HashiCorp Vault vault acl policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "vault_acl_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vault_acl_policy",
+      "title": "Create HashiCorp Vault vault acl policy",
+      "description": "Create a new vault acl policy record in HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sys/policies/acl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Vault namespace"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "ACL policy name"
+          },
+          "hcl_rules": {
+            "type": "string",
+            "description": "HCL capability rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "policy_name",
+          "hcl_rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vault_acl_policy",
+      "title": "Delete HashiCorp Vault vault acl policy",
+      "description": "Permanently delete a vault acl policy from HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/sys/policies/acl/{vault_acl_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Vault namespace"
+          },
+          "vault_acl_policy_id": {
+            "type": "string",
+            "description": "HashiCorp Vault vault acl policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "vault_acl_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vault_auth_mounts",
+      "title": "List HashiCorp Vault vault auth mounts",
+      "description": "Retrieve a paginated list of vault auth mounts from HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sys/auth"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vault auth mounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vault_auth_mount",
+      "title": "Get HashiCorp Vault vault auth mount",
+      "description": "Fetch full details for one HashiCorp Vault vault auth mount by vault_auth_mount_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sys/auth/{vault_auth_mount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vault_auth_mount_id": {
+            "type": "string",
+            "description": "HashiCorp Vault vault auth mount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "vault_auth_mount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vault_auth_mount",
+      "title": "Create HashiCorp Vault vault auth mount",
+      "description": "Create a new vault auth mount record in HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sys/auth"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mount_path": {
+            "type": "string",
+            "description": "Auth mount path"
+          },
+          "auth_type": {
+            "type": "string",
+            "description": "Auth method type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "mount_path",
+          "auth_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vault_auth_mount",
+      "title": "Update HashiCorp Vault vault auth mount",
+      "description": "Update fields on an existing HashiCorp Vault vault auth mount.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/sys/auth/{vault_auth_mount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vault_auth_mount_id": {
+            "type": "string",
+            "description": "HashiCorp Vault vault auth mount identifier"
+          },
+          "mount_path": {
+            "type": "string",
+            "description": "Auth mount path"
+          },
+          "auth_type": {
+            "type": "string",
+            "description": "Auth method type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "vault_auth_mount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vault_pki_certs",
+      "title": "List HashiCorp Vault vault pki certs",
+      "description": "Retrieve a paginated list of vault pki certs from HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pki/certs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pki_mount": {
+            "type": "string",
+            "description": "PKI mount path"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vault pki certs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vault_pki_cert",
+      "title": "Get HashiCorp Vault vault pki cert",
+      "description": "Fetch full details for one HashiCorp Vault vault pki cert by vault_pki_cert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pki/certs/{vault_pki_cert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pki_mount": {
+            "type": "string",
+            "description": "PKI mount path"
+          },
+          "vault_pki_cert_id": {
+            "type": "string",
+            "description": "HashiCorp Vault vault pki cert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "vault_pki_cert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vault_pki_certs",
+      "title": "Search HashiCorp Vault vault pki certs",
+      "description": "Search and filter HashiCorp Vault vault pki certs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pki/certs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pki_mount": {
+            "type": "string",
+            "description": "PKI mount path"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for vault pki certs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "renew_vault_lease",
+      "title": "Renew Vault Lease",
+      "description": "Extend TTL on an active dynamic secret lease in HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sys/leases/renew"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "description": "Vault lease identifier"
+          },
+          "increment_sec": {
+            "type": "integer",
+            "description": "Requested TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "lease_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_vault_lease",
+      "title": "Revoke Vault Lease",
+      "description": "Immediately revoke a dynamic credential lease in HashiCorp Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/sys/leases/revoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "description": "Vault lease identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com",
+        "required": [
+          "lease_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_vault_health",
+      "title": "Inspect Vault Seal Health",
+      "description": "Check initialization, seal state, and replication health of Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sys/health"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "standbyok": {
+            "type": "boolean",
+            "description": "Treat standby node as healthy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.hashicorp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

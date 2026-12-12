@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "opslevel"
+version: "1.0.0"
+name: "OpsLevel"
+description: "Operate OpsLevel service catalogs, ownership teams, maturity checks, rubrics, and campaigns."
+vendor:
+  name: "OpsLevel"
+  domains:
+    - "opslevel.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "developer-portal"
+  - "service-catalog"
+  - "platform-engineering"
+tags:
+  - "opslevel"
+  - "maturity"
+  - "checks"
+  - "campaigns"
+docsUrl: "https://docs.opslevel.com/docs/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.opslevel.com/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

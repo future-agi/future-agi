@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "fishbowl-inv"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fishbowl-inv/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Fishbowl Inventory API key"
+      help: "API credential from your Fishbowl Inventory developer settings."
+      helpUrl: "https://www.fishbowlinventory.com/wiki/API"
+  verify:
+    tool: "list_fb_parts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.fishbowlinventory.com/wiki/API"
+    format: "openapi-3"
+    sha256: "82f90922bfd32357120de73a5ece44f70f1b630982bcb2488fac42fb05c52368"
+    licence: "Vendor API specification at fishbowlinventory.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.fishbowlinventory.com/wiki/API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

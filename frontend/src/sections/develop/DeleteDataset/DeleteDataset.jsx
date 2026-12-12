@@ -2,18 +2,16 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React from "react";
 import { useNavigate } from "react-router";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import axios, { endpoints } from "src/utils/axios";
 import { trackEvent, Events } from "src/utils/Mixpanel";
@@ -44,7 +42,7 @@ const DeleteDataset = ({ open, onClose, refreshGrid, selected, redirect }) => {
   });
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -68,9 +66,6 @@ const DeleteDataset = ({ open, onClose, refreshGrid, selected, redirect }) => {
               Delete Dataset
               {selected?.length > 1 && "s"}
             </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
           <HelperText
             text={`Are you sure you want to delete ${selected?.length > 1 ? `the selected ${selected?.length} datasets?` : "this dataset?"}`}
@@ -106,7 +101,7 @@ const DeleteDataset = ({ open, onClose, refreshGrid, selected, redirect }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

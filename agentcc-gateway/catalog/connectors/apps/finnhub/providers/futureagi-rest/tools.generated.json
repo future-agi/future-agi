@@ -1,0 +1,580 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://finnhub.io/docs/api",
+    "sha256": "5bf266a2f58f7dcc6d44b2f5023b512084dfbc3e8a6c9706667752edf4fe6735"
+  },
+  "tools": [
+    {
+      "name": "list_fh_news_items",
+      "title": "List Finnhub fh news items",
+      "description": "Retrieve a paginated list of fh news items from Finnhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/company-news"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fh news items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fh_news_item",
+      "title": "Get Finnhub fh news item",
+      "description": "Fetch full details for one Finnhub fh news item by fh_news_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/company-news/{fh_news_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "fh_news_item_id": {
+            "type": "string",
+            "description": "Finnhub fh news item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "fh_news_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fh_news_items",
+      "title": "Search Finnhub fh news items",
+      "description": "Search and filter Finnhub fh news items by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/company-news/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fh news items"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fh_sec_filings",
+      "title": "List Finnhub fh sec filings",
+      "description": "Retrieve a paginated list of fh sec filings from Finnhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/filings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "description": "10-K/10-Q/8-K"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fh sec filings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fh_sec_filing",
+      "title": "Get Finnhub fh sec filing",
+      "description": "Fetch full details for one Finnhub fh sec filing by fh_sec_filing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/filings/{fh_sec_filing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "description": "10-K/10-Q/8-K"
+          },
+          "fh_sec_filing_id": {
+            "type": "string",
+            "description": "Finnhub fh sec filing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "fh_sec_filing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fh_sec_filings",
+      "title": "Search Finnhub fh sec filings",
+      "description": "Search and filter Finnhub fh sec filings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/filings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form": {
+            "type": "string",
+            "description": "10-K/10-Q/8-K"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fh sec filings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fh_insider_txns",
+      "title": "List Finnhub fh insider txns",
+      "description": "Retrieve a paginated list of fh insider txns from Finnhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/insider-transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Filing start date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fh insider txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fh_insider_txn",
+      "title": "Get Finnhub fh insider txn",
+      "description": "Fetch full details for one Finnhub fh insider txn by fh_insider_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/insider-transactions/{fh_insider_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Filing start date"
+          },
+          "fh_insider_txn_id": {
+            "type": "string",
+            "description": "Finnhub fh insider txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "fh_insider_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fh_insider_txns",
+      "title": "Search Finnhub fh insider txns",
+      "description": "Search and filter Finnhub fh insider txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/insider-transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Filing start date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for fh insider txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fh_price_webhooks",
+      "title": "List Finnhub fh price webhooks",
+      "description": "Retrieve a paginated list of fh price webhooks from Finnhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/webhook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fh price webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fh_price_webhook",
+      "title": "Get Finnhub fh price webhook",
+      "description": "Fetch full details for one Finnhub fh price webhook by fh_price_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/webhook/{fh_price_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fh_price_webhook_id": {
+            "type": "string",
+            "description": "Finnhub fh price webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "fh_price_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fh_price_webhook",
+      "title": "Create Finnhub fh price webhook",
+      "description": "Create a new fh price webhook record in Finnhub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/webhook"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Ticker symbol"
+          },
+          "event": {
+            "type": "string",
+            "description": "earnings/filing/news"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "symbol",
+          "event"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fh_price_webhook",
+      "title": "Delete Finnhub fh price webhook",
+      "description": "Permanently delete a fh price webhook from Finnhub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/webhook/{fh_price_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fh_price_webhook_id": {
+            "type": "string",
+            "description": "Finnhub fh price webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "fh_price_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fh_quote",
+      "title": "Fetch Finnhub Real-Time Quote",
+      "description": "Get real-time last price, open, high, low, and percent change.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/quote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Stock ticker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fh_earnings_surp",
+      "title": "Fetch Finnhub Earnings Surprises",
+      "description": "Retrieve historical EPS actual vs consensus estimate surprises.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/earnings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Stock ticker"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Quarters count",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fh_analyst_recs",
+      "title": "Fetch Finnhub Analyst Consensus",
+      "description": "Retrieve monthly strong-buy to sell Wall Street analyst trends.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/stock/recommendation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Stock ticker"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://finnhub.io",
+        "required": [
+          "symbol"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

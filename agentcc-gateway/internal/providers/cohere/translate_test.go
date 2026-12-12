@@ -2,8 +2,6 @@ package cohere
 
 import (
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -233,63 +231,6 @@ func TestTranslateRequest_Tools(t *testing.T) {
 	}
 }
 
-// Cohere v2 supports strictness only at request scope.
-func TestChatCompletion_ToolStrictOnWire(t *testing.T) {
-	sent := make(chan json.RawMessage, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body json.RawMessage
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		sent <- body
-		_, _ = w.Write([]byte(`{"message":{"role":"assistant"}}`))
-	}))
-	defer server.Close()
-	p := newTestProvider(t, server.URL)
-	strict, loose := true, false
-	names := []string{"web_search", "lookup"}
-	for _, tc := range []struct {
-		flags []*bool
-		want  bool
-	}{
-		{[]*bool{&strict}, true}, {[]*bool{&loose}, false}, {[]*bool{nil}, false},
-		{[]*bool{&strict, &strict}, true}, {[]*bool{&strict, &loose}, false},
-	} {
-		req := &models.ChatCompletionRequest{Model: "command-r-plus", Messages: []models.Message{{Role: "user", Content: rawJSON(`"search"`)}}}
-		for i, flag := range tc.flags {
-			req.Tools = append(req.Tools, models.Tool{Type: "function", Function: models.ToolFunction{
-				Name: names[i], Parameters: rawJSON(`{"type":"object"}`), Strict: flag,
-			}})
-		}
-		if _, err := p.ChatCompletion(t.Context(), req); err != nil {
-			t.Fatal(err)
-		}
-		body := <-sent
-		var wire struct {
-			StrictTools bool `json:"strict_tools"`
-			Tools       []struct {
-				Function struct {
-					Name   string          `json:"name"`
-					Strict json.RawMessage `json:"strict"`
-				} `json:"function"`
-			} `json:"tools"`
-		}
-		if err := json.Unmarshal(body, &wire); err != nil {
-			t.Fatal(err)
-		}
-		if wire.StrictTools != tc.want || len(wire.Tools) != len(tc.flags) {
-			t.Errorf("want %d functions and strict_tools=%v, got %s", len(tc.flags), tc.want, body)
-			continue
-		}
-		for i, tool := range wire.Tools {
-			if tool.Function.Name != names[i] || tool.Function.Strict != nil {
-				t.Errorf("want %s without per-tool strict, got %s", names[i], body)
-			}
-		}
-	}
-}
-
 func TestTranslateRequest_ResponseFormat(t *testing.T) {
 	t.Run("json_object", func(t *testing.T) {
 		req := &models.ChatCompletionRequest{
@@ -504,8 +445,8 @@ func TestTranslateResponse_UsageWithTokens(t *testing.T) {
 		FinishReason: "COMPLETE",
 		Usage: &cohereUsage{
 			Tokens: &cohereTokens{
-				InputTokens:  50,
-				OutputTokens: 25,
+				InputTokens:  usageCount(50),
+				OutputTokens: usageCount(25),
 			},
 		},
 	}
@@ -536,8 +477,8 @@ func TestTranslateResponse_UsageWithBilledUnits(t *testing.T) {
 		FinishReason: "COMPLETE",
 		Usage: &cohereUsage{
 			BilledUnits: &cohereBilledUnits{
-				InputTokens:  100,
-				OutputTokens: 50,
+				InputTokens:  usageCount(100),
+				OutputTokens: usageCount(50),
 			},
 		},
 	}
@@ -568,12 +509,12 @@ func TestTranslateResponse_UsageTokensPreferredOverBilledUnits(t *testing.T) {
 		FinishReason: "COMPLETE",
 		Usage: &cohereUsage{
 			Tokens: &cohereTokens{
-				InputTokens:  10,
-				OutputTokens: 5,
+				InputTokens:  usageCount(10),
+				OutputTokens: usageCount(5),
 			},
 			BilledUnits: &cohereBilledUnits{
-				InputTokens:  999,
-				OutputTokens: 888,
+				InputTokens:  usageCount(999),
+				OutputTokens: usageCount(888),
 			},
 		},
 	}

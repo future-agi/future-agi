@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hostaway"
+version: "1.0.0"
+name: "Hostaway"
+description: "Sync Airbnb, Vrbo, and Booking.com listings, guest messages, and owner statements in Hostaway."
+vendor:
+  name: "Hostaway"
+  domains:
+    - "hostaway.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "short-term-rentals"
+  - "hospitality"
+  - "channel-manager"
+tags:
+  - "hostaway"
+  - "vrbo"
+  - "airbnb"
+  - "pms"
+docsUrl: "https://api.hostaway.com/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.hostaway.com/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

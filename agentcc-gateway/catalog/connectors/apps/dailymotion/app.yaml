@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dailymotion"
+version: "1.0.0"
+name: "Dailymotion"
+description: "Global video publishing and player platform API for managing videos, channels, and playlists."
+vendor:
+  name: "Vivendi"
+  domains:
+    - "dailymotion.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video-publishing"
+  - "media-platform"
+  - "broadcast"
+tags:
+  - "video"
+  - "channels"
+  - "playlists"
+  - "publishing"
+docsUrl: "https://developers.dailymotion.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.dailymotion.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

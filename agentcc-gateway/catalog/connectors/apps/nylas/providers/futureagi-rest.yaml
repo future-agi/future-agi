@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "nylas"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nylas/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Nylas API key"
+      help: "API credential from your Nylas developer settings."
+      helpUrl: "https://developer.nylas.com/docs/api/v3/"
+  verify:
+    tool: "list_nylas_messages"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.nylas.com/docs/api/v3/"
+    format: "openapi-3"
+    sha256: "408c12af684e38ee1f5c715a23732fe3e455333e13b0fd510dad1b63ef7e36b3"
+    licence: "Vendor API specification at nylas.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.nylas.com/docs/api/v3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

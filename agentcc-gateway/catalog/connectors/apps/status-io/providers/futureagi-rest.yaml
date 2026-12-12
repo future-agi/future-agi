@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "status-io"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/status-io/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "Status.io API key"
+      help: "API credential from your Status.io developer settings."
+      helpUrl: "https://kb.status.io/developers/public-status-api/"
+  verify:
+    tool: "list_sio_components"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://kb.status.io/developers/public-status-api/"
+    format: "openapi-3"
+    sha256: "d6b34e669249364bb0f4f7a12a7af6f5c3fd901efc86b884aed58c1f43dbaa2f"
+    licence: "Vendor API specification at status.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://kb.status.io/developers/public-status-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

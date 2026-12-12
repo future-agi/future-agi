@@ -1,0 +1,618 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://portable.io/docs",
+    "sha256": "d652cbec05dda98f206e527eb5962693360a098ba2136d00b53e1645e0ecf615"
+  },
+  "tools": [
+    {
+      "name": "list_portable_flows",
+      "title": "List Portable portable flows",
+      "description": "Retrieve a paginated list of portable flows from Portable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum portable flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_portable_flow",
+      "title": "Get Portable portable flow",
+      "description": "Fetch full details for one Portable portable flow by portable_flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/flows/{portable_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portable_flow_id": {
+            "type": "string",
+            "description": "Portable portable flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "portable_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_portable_flow",
+      "title": "Create Portable portable flow",
+      "description": "Create a new portable flow record in Portable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Flow name"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Source connector ID"
+          },
+          "destination_id": {
+            "type": "string",
+            "description": "Warehouse destination ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "name",
+          "source_id",
+          "destination_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_portable_flow",
+      "title": "Update Portable portable flow",
+      "description": "Update fields on an existing Portable portable flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/flows/{portable_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portable_flow_id": {
+            "type": "string",
+            "description": "Portable portable flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Flow name"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Source connector ID"
+          },
+          "destination_id": {
+            "type": "string",
+            "description": "Warehouse destination ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "portable_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_portable_flow",
+      "title": "Delete Portable portable flow",
+      "description": "Permanently delete a portable flow from Portable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/flows/{portable_flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portable_flow_id": {
+            "type": "string",
+            "description": "Portable portable flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "portable_flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_portable_sources",
+      "title": "List Portable portable sources",
+      "description": "Retrieve a paginated list of portable sources from Portable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum portable sources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_portable_source",
+      "title": "Get Portable portable source",
+      "description": "Fetch full details for one Portable portable source by portable_source_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/sources/{portable_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portable_source_id": {
+            "type": "string",
+            "description": "Portable portable source identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "portable_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_portable_source",
+      "title": "Create Portable portable source",
+      "description": "Create a new portable source record in Portable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connector_type": {
+            "type": "string",
+            "description": "Long-tail source slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Source label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "connector_type",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_portable_source",
+      "title": "Update Portable portable source",
+      "description": "Update fields on an existing Portable portable source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/sources/{portable_source_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portable_source_id": {
+            "type": "string",
+            "description": "Portable portable source identifier"
+          },
+          "connector_type": {
+            "type": "string",
+            "description": "Long-tail source slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Source label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "portable_source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_portable_invocations",
+      "title": "List Portable portable invocations",
+      "description": "Retrieve a paginated list of portable invocations from Portable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/invocations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum portable invocations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_portable_invocation",
+      "title": "Get Portable portable invocation",
+      "description": "Fetch full details for one Portable portable invocation by portable_invocation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/invocations/{portable_invocation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "portable_invocation_id": {
+            "type": "string",
+            "description": "Portable portable invocation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "portable_invocation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_portable_invocations",
+      "title": "Search Portable portable invocations",
+      "description": "Search and filter Portable portable invocations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/invocations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for portable invocations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_portable_warehouses",
+      "title": "List Portable portable warehouses",
+      "description": "Retrieve a paginated list of portable warehouses from Portable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum portable warehouses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_portable_warehouse",
+      "title": "Get Portable portable warehouse",
+      "description": "Fetch full details for one Portable portable warehouse by portable_warehouse_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/destinations/{portable_warehouse_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portable_warehouse_id": {
+            "type": "string",
+            "description": "Portable portable warehouse identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "portable_warehouse_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_portable_warehouse",
+      "title": "Create Portable portable warehouse",
+      "description": "Create a new portable warehouse record in Portable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/destinations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Destination label"
+          },
+          "warehouse_type": {
+            "type": "string",
+            "description": "Snowflake, BigQuery, or Redshift"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "name",
+          "warehouse_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_portable_flow",
+      "title": "Run Portable flow",
+      "description": "Trigger an immediate sync run for a Portable ELT flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/flows/{flow_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_portable_cursor",
+      "title": "Reset Portable sync cursor",
+      "description": "Clear incremental bookmark state to trigger a full reload.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/flows/{flow_id}/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Flow ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portable.io",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

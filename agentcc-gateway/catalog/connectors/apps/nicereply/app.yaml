@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nicereply"
+version: "1.0.0"
+name: "Nicereply"
+description: "One-click CSAT, CES, and NPS customer satisfaction survey tool integrated into support tickets."
+vendor:
+  name: "Nicereply"
+  domains:
+    - "nicereply.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "csat"
+  - "support-surveys"
+  - "cx"
+tags:
+  - "csat"
+  - "ces"
+  - "helpdesk-ratings"
+  - "cx"
+docsUrl: "https://docs.nicereply.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.nicereply.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,579 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.chrobinson.com/",
+    "sha256": "3a20a26a2028a6d2e21e52dba2b08a3c454a462034c871038b91be5e08399e3a"
+  },
+  "tools": [
+    {
+      "name": "list_navi_quotes",
+      "title": "List C.H. Robinson Navisphere navi quotes",
+      "description": "Retrieve a paginated list of navi quotes from C.H. Robinson Navisphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navi quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navi_quote",
+      "title": "Get C.H. Robinson Navisphere navi quote",
+      "description": "Fetch full details for one C.H. Robinson Navisphere navi quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/quotes/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "C.H. Robinson Navisphere navi quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_navi_quote",
+      "title": "Create C.H. Robinson Navisphere navi quote",
+      "description": "Create a new navi quote record in C.H. Robinson Navisphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "description": "LTL, TL, Air, or Ocean"
+          },
+          "origin": {
+            "type": "object",
+            "description": "Origin address object"
+          },
+          "destination": {
+            "type": "object",
+            "description": "Destination address object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "mode",
+          "origin",
+          "destination"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_navi_shipments",
+      "title": "List C.H. Robinson Navisphere navi shipments",
+      "description": "Retrieve a paginated list of navi shipments from C.H. Robinson Navisphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navi shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navi_shipment",
+      "title": "Get C.H. Robinson Navisphere navi shipment",
+      "description": "Fetch full details for one C.H. Robinson Navisphere navi shipment by shipment_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_number": {
+            "type": "string",
+            "description": "C.H. Robinson Navisphere navi shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "shipment_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_navi_shipments",
+      "title": "Search C.H. Robinson Navisphere navi shipments",
+      "description": "Search and filter C.H. Robinson Navisphere navi shipments by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for navi shipments"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_navi_shipment",
+      "title": "Create C.H. Robinson Navisphere navi shipment",
+      "description": "Create a new navi shipment record in C.H. Robinson Navisphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Navisphere quote identifier"
+          },
+          "items": {
+            "type": "array",
+            "description": "Palletized freight line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "quote_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_navi_shipment",
+      "title": "Update C.H. Robinson Navisphere navi shipment",
+      "description": "Update fields on an existing C.H. Robinson Navisphere navi shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/shipments/{shipment_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_number": {
+            "type": "string",
+            "description": "C.H. Robinson Navisphere navi shipment identifier"
+          },
+          "quote_id": {
+            "type": "string",
+            "description": "Navisphere quote identifier"
+          },
+          "items": {
+            "type": "array",
+            "description": "Palletized freight line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "shipment_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_navi_shipment",
+      "title": "Delete C.H. Robinson Navisphere navi shipment",
+      "description": "Permanently delete a navi shipment from C.H. Robinson Navisphere.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/shipments/{shipment_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_number": {
+            "type": "string",
+            "description": "C.H. Robinson Navisphere navi shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "shipment_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_navi_milestones",
+      "title": "List C.H. Robinson Navisphere navi milestones",
+      "description": "Retrieve a paginated list of navi milestones from C.H. Robinson Navisphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_number}/milestones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_number": {
+            "type": "string",
+            "description": "Navisphere load number"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navi milestones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "shipment_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navi_milestone",
+      "title": "Get C.H. Robinson Navisphere navi milestone",
+      "description": "Fetch full details for one C.H. Robinson Navisphere navi milestone by milestone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_number}/milestones/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_number": {
+            "type": "string",
+            "description": "Navisphere load number"
+          },
+          "milestone_id": {
+            "type": "string",
+            "description": "C.H. Robinson Navisphere navi milestone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "shipment_number",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_navi_invoices",
+      "title": "List C.H. Robinson Navisphere navi invoices",
+      "description": "Retrieve a paginated list of navi invoices from C.H. Robinson Navisphere.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum navi invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_navi_invoice",
+      "title": "Get C.H. Robinson Navisphere navi invoice",
+      "description": "Fetch full details for one C.H. Robinson Navisphere navi invoice by invoice_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/{invoice_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_number": {
+            "type": "string",
+            "description": "C.H. Robinson Navisphere navi invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "invoice_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_navi_invoices",
+      "title": "Search C.H. Robinson Navisphere navi invoices",
+      "description": "Search and filter C.H. Robinson Navisphere navi invoices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invoices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for navi invoices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_navi_bol",
+      "title": "Download Navisphere BOL PDF",
+      "description": "Generate a barcoded Bill of Lading and pallet labels for a booked shipment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/shipments/{shipment_number}/bol"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_number": {
+            "type": "string",
+            "description": "Navisphere shipment number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "shipment_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "subscribe_load_alerts",
+      "title": "Subscribe Navisphere webhook events",
+      "description": "Register real-time milestone push alerts for a freight shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_number": {
+            "type": "string",
+            "description": "Shipment number"
+          },
+          "callback_url": {
+            "type": "string",
+            "description": "Webhook HTTPS endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.navisphere.com",
+        "required": [
+          "shipment_number",
+          "callback_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

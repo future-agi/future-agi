@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "planhat"
+version: "1.0.0"
+name: "Planhat"
+description: "Customer platform unifying customer success portals, health metrics, and B2B revenue workflows."
+vendor:
+  name: "Planhat"
+  domains:
+    - "planhat.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-success"
+  - "crm"
+  - "revenue"
+tags:
+  - "cs"
+  - "health-scores"
+  - "portals"
+  - "nrr"
+docsUrl: "https://docs.planhat.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.planhat.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

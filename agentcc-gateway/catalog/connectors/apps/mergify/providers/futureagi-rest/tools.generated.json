@@ -1,0 +1,748 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.mergify.com/api/",
+    "sha256": "f510b8309e92097170d75fc280d4d0fe45cace3e67cf03b1d63f07625f625a76"
+  },
+  "tools": [
+    {
+      "name": "list_mfy_queues",
+      "title": "List Mergify mfy queues",
+      "description": "Retrieve a paginated list of mfy queues from Mergify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mfy queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mfy_queue",
+      "title": "Get Mergify mfy queue",
+      "description": "Fetch full details for one Mergify mfy queue by queue_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/queues/{queue_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "queue_name": {
+            "type": "string",
+            "description": "Mergify mfy queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "queue_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mfy_freezes",
+      "title": "List Mergify mfy freezes",
+      "description": "Retrieve a paginated list of mfy freezes from Mergify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/queues/freeze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mfy freezes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mfy_freeze",
+      "title": "Get Mergify mfy freeze",
+      "description": "Fetch full details for one Mergify mfy freeze by freeze_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/queues/freeze/{freeze_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "freeze_id": {
+            "type": "string",
+            "description": "Mergify mfy freeze identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "freeze_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mfy_freeze",
+      "title": "Create Mergify mfy freeze",
+      "description": "Create a new mfy freeze record in Mergify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/queues/freeze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Queue freeze label"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Freeze rationale"
+          },
+          "queues": {
+            "type": "array",
+            "description": "Affected queue names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "name",
+          "reason",
+          "queues"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mfy_freeze",
+      "title": "Update Mergify mfy freeze",
+      "description": "Update fields on an existing Mergify mfy freeze.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/repos/{owner}/{repo}/queues/freeze/{freeze_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "freeze_id": {
+            "type": "string",
+            "description": "Mergify mfy freeze identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Queue freeze label"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Freeze rationale"
+          },
+          "queues": {
+            "type": "array",
+            "description": "Affected queue names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "freeze_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mfy_freeze",
+      "title": "Delete Mergify mfy freeze",
+      "description": "Permanently delete a mfy freeze from Mergify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/repos/{owner}/{repo}/queues/freeze/{freeze_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "freeze_id": {
+            "type": "string",
+            "description": "Mergify mfy freeze identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "freeze_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mfy_scopes",
+      "title": "List Mergify mfy scopes",
+      "description": "Retrieve a paginated list of mfy scopes from Mergify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/scopes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mfy scopes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mfy_scope",
+      "title": "Get Mergify mfy scope",
+      "description": "Fetch full details for one Mergify mfy scope by scope_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/scopes/{scope_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "scope_name": {
+            "type": "string",
+            "description": "Mergify mfy scope identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "scope_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mfy_scope",
+      "title": "Create Mergify mfy scope",
+      "description": "Create a new mfy scope record in Mergify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/scopes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monorepo scope name"
+          },
+          "files": {
+            "type": "object",
+            "description": "Include/exclude path globs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "name",
+          "files"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mfy_scope",
+      "title": "Delete Mergify mfy scope",
+      "description": "Permanently delete a mfy scope from Mergify.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/repos/{owner}/{repo}/scopes/{scope_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "scope_name": {
+            "type": "string",
+            "description": "Mergify mfy scope identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "scope_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mfy_events",
+      "title": "List Mergify mfy events",
+      "description": "Retrieve a paginated list of mfy events from Mergify.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/pulls/{pull_number}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "pull_number": {
+            "type": "integer",
+            "description": "PR number"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mfy events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "pull_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mfy_event",
+      "title": "Get Mergify mfy event",
+      "description": "Fetch full details for one Mergify mfy event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/pulls/{pull_number}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "GitHub org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "pull_number": {
+            "type": "integer",
+            "description": "PR number"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Mergify mfy event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "pull_number",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_mfy_pull_checks",
+      "title": "Inspect Mergify PR queue status",
+      "description": "Check rule evaluation and merge queue eligibility for a pull request.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo}/pulls/{pull_number}/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "pull_number": {
+            "type": "integer",
+            "description": "PR number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "pull_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "simulate_mfy_config",
+      "title": "Simulate Mergify YAML config",
+      "description": "Validate .mergify.yml rules against an existing PR without mutating state.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/simulator"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "mergify_yml": {
+            "type": "string",
+            "description": "YAML config content"
+          },
+          "pull_request": {
+            "type": "string",
+            "description": "PR URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "mergify_yml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reset_mfy_queue",
+      "title": "Reset Mergify merge queue",
+      "description": "Evict speculative draft batches and re-sync a Mergify merge queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}/{repo}/queues/{queue_name}/reset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Org"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo"
+          },
+          "queue_name": {
+            "type": "string",
+            "description": "Queue name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mergify.com",
+        "required": [
+          "owner",
+          "repo",
+          "queue_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

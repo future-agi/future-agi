@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: lokalise
+version: 1.0.0
+name: Lokalise
+description: "Manage Lokalise localization projects, keys, translations, tasks, files and glossaries."
+vendor:
+  name: Lokalise
+  domains: [lokalise.com]
+eeCategory: productivity
+group: other
+categories: [localization, translation]
+tags: [i18n, translation]
+docsUrl: https://docs.lokalise.com/en/articles/13547066-setting-up-and-using-the-lokalise-mcp-server.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.lokalise.com/en/articles/13547066-setting-up-and-using-the-lokalise-mcp-server.md
+    fetchedAt: 2026-11-21

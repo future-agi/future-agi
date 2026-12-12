@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from accounts.views.audit_log_views import OrganizationAuditLogListAPIView
 from accounts.views.aws_marketplace import (
     aws_marketplace_launch_software,
     aws_marketplace_signup,
@@ -12,6 +13,7 @@ from accounts.views.gcp_marketplace import (
     gcp_marketplace_signup,
     gcp_marketplace_verify_token,
 )
+from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
@@ -38,6 +40,7 @@ from accounts.views.rbac_views import (
 from accounts.views.signup import (
     accept_invitation_mail,
     activate_account,
+    change_password,
     delete_users,
     get_user_profile_details,
     initiate_password_reset,
@@ -96,6 +99,8 @@ router.register("key", SecretKeyAPIViewSet, basename="user-secret-keys")
 auth_urls = [
     path("token/", CustomTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("token/refresh/", CustomTokenRefreshView.as_view(), name="token_refresh"),
+    path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
+    path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
 ]
 
 signup_urls = [
@@ -111,6 +116,11 @@ signup_urls = [
         "password-reset-confirm/<uidb64>/<token>/",
         reset_password_confirm,
         name="reset-password-confirm",
+    ),
+    path(
+        "change-password/",
+        change_password,
+        name="change-password",
     ),
     path(
         "resend-invitation-emails/",
@@ -243,6 +253,11 @@ rbac_urls = [
         "organization/members/reactivate/",
         MemberReactivateAPIView.as_view(),
         name="rbac_member_reactivate",
+    ),
+    path(
+        "organization/audit-logs/",
+        OrganizationAuditLogListAPIView.as_view(),
+        name="rbac_audit_log_list",
     ),
 ]
 

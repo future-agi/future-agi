@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "robin-workplace"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/robin-workplace/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Robin Workplace API key"
+      help: "API credential from your Robin Workplace developer settings."
+      helpUrl: "https://docs.robinpowered.com/"
+  verify:
+    tool: "list_office_spaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.robinpowered.com/"
+    format: "openapi-3"
+    sha256: "6c000cf9373fc95f6fa916aa80c6a90ba42250a531b6a1124cc018102d9d1ed9"
+    licence: "Vendor API specification at robinpowered.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.robinpowered.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

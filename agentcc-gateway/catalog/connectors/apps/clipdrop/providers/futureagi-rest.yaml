@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "clipdrop"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/clipdrop/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Clipdrop API key"
+      help: "API credential from your Clipdrop developer settings."
+      helpUrl: "https://clipdrop.co/apis/docs"
+  verify:
+    tool: "list_cleanup_tasks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://clipdrop.co/apis/docs"
+    format: "openapi-3"
+    sha256: "3183f53cf879d8951b22967711d0e52f36203e3be1b310d7808476b2e060293d"
+    licence: "Vendor API specification at clipdrop.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://clipdrop.co/apis/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

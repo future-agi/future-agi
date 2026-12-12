@@ -1,0 +1,765 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.firehydrant.io/docs/api",
+    "sha256": "61f9d8527fb122c26935d11c3f29d830524b4adc7ed4de80f0f63416feadf1ce"
+  },
+  "tools": [
+    {
+      "name": "list_fh_incidents",
+      "title": "List FireHydrant fh incidents",
+      "description": "Retrieve a paginated list of fh incidents from FireHydrant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fh incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fh_incident",
+      "title": "Get FireHydrant fh incident",
+      "description": "Fetch full details for one FireHydrant fh incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "FireHydrant fh incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fh_incident",
+      "title": "Create FireHydrant fh incident",
+      "description": "Create a new fh incident record in FireHydrant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Incident title"
+          },
+          "severity": {
+            "type": "string",
+            "description": "SEV1, SEV2, or SEV3"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Impact summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "name",
+          "severity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fh_incident",
+      "title": "Update FireHydrant fh incident",
+      "description": "Update fields on an existing FireHydrant fh incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "FireHydrant fh incident identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Incident title"
+          },
+          "severity": {
+            "type": "string",
+            "description": "SEV1, SEV2, or SEV3"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Impact summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fh_incident",
+      "title": "Delete FireHydrant fh incident",
+      "description": "Permanently delete a fh incident from FireHydrant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/incidents/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "FireHydrant fh incident identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fh_services",
+      "title": "List FireHydrant fh services",
+      "description": "Retrieve a paginated list of fh services from FireHydrant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fh services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fh_service",
+      "title": "Get FireHydrant fh service",
+      "description": "Fetch full details for one FireHydrant fh service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "FireHydrant fh service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fh_service",
+      "title": "Create FireHydrant fh service",
+      "description": "Create a new fh service record in FireHydrant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Catalog service name"
+          },
+          "service_tier": {
+            "type": "integer",
+            "description": "Criticality tier 1-5"
+          },
+          "description": {
+            "type": "string",
+            "description": "Service overview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fh_service",
+      "title": "Update FireHydrant fh service",
+      "description": "Update fields on an existing FireHydrant fh service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "FireHydrant fh service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Catalog service name"
+          },
+          "service_tier": {
+            "type": "integer",
+            "description": "Criticality tier 1-5"
+          },
+          "description": {
+            "type": "string",
+            "description": "Service overview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fh_service",
+      "title": "Delete FireHydrant fh service",
+      "description": "Permanently delete a fh service from FireHydrant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "FireHydrant fh service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fh_runbooks",
+      "title": "List FireHydrant fh runbooks",
+      "description": "Retrieve a paginated list of fh runbooks from FireHydrant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fh runbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fh_runbook",
+      "title": "Get FireHydrant fh runbook",
+      "description": "Fetch full details for one FireHydrant fh runbook by runbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runbooks/{runbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runbook_id": {
+            "type": "string",
+            "description": "FireHydrant fh runbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "runbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fh_runbook",
+      "title": "Create FireHydrant fh runbook",
+      "description": "Create a new fh runbook record in FireHydrant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/runbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Runbook name"
+          },
+          "type": {
+            "type": "string",
+            "description": "incident"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Automated runbook steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "name",
+          "type",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fh_runbook",
+      "title": "Delete FireHydrant fh runbook",
+      "description": "Permanently delete a fh runbook from FireHydrant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/runbooks/{runbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runbook_id": {
+            "type": "string",
+            "description": "FireHydrant fh runbook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "runbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fh_signals_rules",
+      "title": "List FireHydrant fh signals rules",
+      "description": "Retrieve a paginated list of fh signals rules from FireHydrant.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams/{team_id}/signal_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "FireHydrant team UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fh signals rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fh_signals_rule",
+      "title": "Get FireHydrant fh signals rule",
+      "description": "Fetch full details for one FireHydrant fh signals rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams/{team_id}/signal_rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "FireHydrant team UUID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "FireHydrant fh signals rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "team_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fh_signals_rule",
+      "title": "Create FireHydrant fh signals rule",
+      "description": "Create a new fh signals rule record in FireHydrant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/teams/{team_id}/signal_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "FireHydrant team UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Signals alert routing rule"
+          },
+          "expression": {
+            "type": "string",
+            "description": "CEL match expression"
+          },
+          "target_type": {
+            "type": "string",
+            "description": "EscalationPolicy or User"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "team_id",
+          "name",
+          "expression",
+          "target_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fh_signals_rule",
+      "title": "Delete FireHydrant fh signals rule",
+      "description": "Permanently delete a fh signals rule from FireHydrant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/teams/{team_id}/signal_rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "description": "FireHydrant team UUID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "FireHydrant fh signals rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "team_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_fh_incident_update",
+      "title": "Post FireHydrant status update",
+      "description": "Broadcast an internal or external milestone update for an active incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/incidents/{incident_id}/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident UUID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Update markdown text"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "OPEN_TO_PUBLIC or INTERNAL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "incident_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "attach_fh_runbook",
+      "title": "Attach FireHydrant runbook",
+      "description": "Execute an automated remediation runbook on an active incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/incidents/{incident_id}/runbook_executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident UUID"
+          },
+          "runbook_id": {
+            "type": "string",
+            "description": "Runbook UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.firehydrant.io",
+        "required": [
+          "incident_id",
+          "runbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

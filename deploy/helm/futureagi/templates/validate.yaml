@@ -151,6 +151,22 @@ Renders nothing when the values are consistent.
 {{- if and $v.frontend.tls.enabled (hasPrefix "http://" (lower $appUrl)) (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
 {{- $errors = append $errors "frontend.tls.enabled needs an HTTPS urls.app: CORS and CSRF allow only that origin, so the API would refuse the HTTPS dashboard. While frontend.tls.httpEnabled=true, add the http:// origin to config.extraCsrfOrigins for users still on the HTTP listener" -}}
 {{- end -}}
+{{- $apiIsPublic := and (ne $apiUrl "") (eq (include "futureagi.isLocalUrl" $apiUrl) "") -}}
+{{- $appIsPublic := and (ne $appUrl "") (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
+{{- $allowedHostsVal := trim (toString ($v.config.allowedHosts | default "")) -}}
+{{- $corsVal := trim (toString ($v.config.corsAllowedOrigins | default "")) -}}
+{{- if and (or $apiIsPublic $v.ingress.enabled $v.gatewayApi.enabled) (eq $allowedHostsVal "*") -}}
+{{- $errors = append $errors "config.allowedHosts cannot be '*' when the API has a public URL: leave it empty to restrict to the API host, or list explicit hostnames" -}}
+{{- end -}}
+{{- if and (or $appIsPublic $v.ingress.enabled $v.gatewayApi.enabled) (eq $corsVal "*") -}}
+{{- $errors = append $errors "config.corsAllowedOrigins cannot be '*' when the UI has a public URL: leave it empty to restrict to the UI origin, or list explicit origins" -}}
+{{- end -}}
+{{- if and (eq $v.config.envType "production") (eq $v.postgres.mode "external") (not $apiIsPublic) (or (eq $allowedHostsVal "") (eq $allowedHostsVal "*")) -}}
+{{- $errors = append $errors "production install with external postgres requires a public API URL (urls.api, ingress.api.host, or gatewayApi.api.host) or explicit non-wildcard config.allowedHosts" -}}
+{{- end -}}
+{{- if and (eq $v.config.envType "production") (eq $v.postgres.mode "external") (not $appIsPublic) (or (eq $corsVal "") (eq $corsVal "*")) -}}
+{{- $errors = append $errors "production install with external postgres requires a public UI URL (urls.app, ingress.app.host, or gatewayApi.app.host) or explicit non-wildcard config.corsAllowedOrigins" -}}
+{{- end -}}
 {{- /* The gateway's own check: a Go duration above zero and at most 1m. The
 schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- $interval := toString $gw.tls.reloadInterval -}}

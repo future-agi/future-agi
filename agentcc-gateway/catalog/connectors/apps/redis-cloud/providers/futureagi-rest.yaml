@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "redis-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/redis-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "Redis Cloud API key"
+      help: "API credential from your Redis Cloud developer settings."
+      helpUrl: "https://docs.redis.com/latest/rc/api/"
+  verify:
+    tool: "list_redis_subscriptions"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.redis.com/latest/rc/api/"
+    format: "openapi-3"
+    sha256: "5b999ac2cdb5176885d84a3d4313d784deceb98df6efadf00bb0298193665ebd"
+    licence: "Vendor API specification at redis.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.redis.com/latest/rc/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

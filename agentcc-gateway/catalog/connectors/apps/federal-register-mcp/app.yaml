@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "federal-register-mcp"
+version: "1.0.0"
+name: "US Federal Register MCP"
+description: "Local stdio MCP server querying US Federal Register rules, agency notices, and executive orders."
+vendor:
+  name: "US National Archives"
+  domains:
+    - "federalregister.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "regulatory"
+  - "public-data"
+  - "compliance"
+tags:
+  - "federal-register"
+  - "rulemaking"
+  - "cfr"
+  - "agencies"
+docsUrl: "https://www.federalregister.gov/developers/documentation/api/v1"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.federalregister.gov/developers/documentation/api/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
