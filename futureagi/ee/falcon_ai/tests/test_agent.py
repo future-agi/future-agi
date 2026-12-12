@@ -6,6 +6,7 @@ Tests cover:
 - OpenAI function format conversion
 - Completion card building
 - Agent run with mocked LLM
+- Background analysis refusing tools off its allowlist
 """
 
 import json
@@ -14,7 +15,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from asgiref.sync import sync_to_async
+from pydantic import BaseModel
 
+from ai_tools.base import ToolResult
+from ai_tools.registry import registry as tool_registry
+from ee.falcon_ai import _compat
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.models import Skill
 from ee.falcon_ai.modes import CORE_TOOLS
@@ -694,3 +699,118 @@ class TestApiKeyCreatedFromFalcon:
         )
         assert len(follow_up_requests) == 1
         assert values_in(follow_up_requests[0]) == []
+
+
+class _BackgroundJob:
+    """A background analysis job that may still run: each check hands back
+    the job's context."""
+
+    remaining = 60.0
+
+    def __init__(self, context):
+        self.context = context
+
+    async def checkpoint(self):
+        return self.context
+
+    def check(self):
+        return self.context
+
+    def abort(self, reason):
+        raise RuntimeError(reason)
+
+
+class _NoParams(BaseModel):
+    pass
+
+
+class _RegistryTool:
+    """A registered tool that is not on the background allowlist. It records
+    each run."""
+
+    name = "synthetic_registry_tool"
+    description = "Synthetic registry tool"
+    category = "synthetic"
+    input_model = _NoParams
+
+    def __init__(self):
+        self.runs = []
+
+    def run(self, params, context):
+        self.runs.append(params)
+        return ToolResult(content="ran")
+
+
+class _AsyncRegistryTool(_RegistryTool):
+    # An async tool skips the thread pool's own check: the loop's check is
+    # the only one before it runs.
+    async def async_execute(self, params, context):
+        self.runs.append(params)
+        return ToolResult(content="ran")
+
+
+def _model_that_names(tool_name, offered_tool_names):
+    """Names ``tool_name`` on the first request, offered or not."""
+
+    async def stream(messages, tools=None):
+        offered_tool_names.append({t["function"]["name"] for t in tools or []})
+        if len(offered_tool_names) == 1:
+            call = {
+                "index": 0,
+                "id": "call_1",
+                "function": {"name": tool_name, "arguments": "{}"},
+            }
+            yield {
+                "choices": [
+                    {"delta": {"tool_calls": [call]}, "finish_reason": "tool_calls"}
+                ],
+                "model": "test-model",
+            }
+            return
+        yield {
+            "choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}],
+            "model": "test-model",
+        }
+
+    return stream
+
+
+@pytest.mark.django_db
+class TestBackgroundAnalysisTools:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("tool_class", [_RegistryTool, _AsyncRegistryTool])
+    async def test_a_registry_tool_off_the_allowlist_is_refused_and_not_run(
+        self, falcon_context, conversation, monkeypatch, tool_class
+    ):
+        tool = tool_class()
+        assert tool.name not in _compat.BACKGROUND_TOOL_ALLOWLIST
+        monkeypatch.setitem(tool_registry._tools, tool.name, tool)
+        assert tool_registry.get(tool.name) is tool
+        # The job is offered no tools here; the model names one anyway, and
+        # the loop finds it in the registry.
+        monkeypatch.setattr(_compat, "background_tools", lambda registry, ctx: ())
+        refusals = []
+        real_denial = _compat.background_tool_denial
+
+        def recorded_denial(checked, context):
+            refusal = real_denial(checked, context)
+            refusals.append((checked, refusal))
+            return refusal
+
+        monkeypatch.setattr(_compat, "background_tool_denial", recorded_denial)
+        job = _BackgroundJob(falcon_context)
+        monkeypatch.setattr(falcon_context, "background_analysis", job, raising=False)
+        agent = AgentLoop(falcon_context, conversation)
+        offered = []
+        agent.llm_client.stream_completion = _model_that_names(tool.name, offered)
+
+        result = await agent.run("Analyse this trace", [], AsyncMock())
+
+        assert tool.name not in offered[0]
+        assert tool.runs == []
+        [(checked, refusal)] = refusals
+        assert checked is tool
+        assert refusal is not None and refusal.is_error
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == (tool.name, "error")
+        assert call["result_full"] == refusal.content
