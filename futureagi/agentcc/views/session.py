@@ -11,6 +11,11 @@ from rest_framework.viewsets import ModelViewSet
 from agentcc.models import AgentccRequestLog
 from agentcc.models.session import AgentccSession
 from agentcc.serializers.session import AgentccSessionSerializer
+from agentcc.services.cost_pricing import (
+    PRICED_LOG_Q,
+    UNPRICED_LOG_Q,
+    priced_total_or_none,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -58,6 +63,8 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _empty_stats():
         return {
             "request_count": 0,
+            "priced_request_count": 0,
+            "unpriced_request_count": 0,
             "total_tokens": 0,
             "total_cost": Decimal("0"),
             "avg_latency_ms": 0,
@@ -81,14 +88,23 @@ class AgentccSessionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         logs = self._session_logs(session)
         aggregates = logs.aggregate(
             request_count=Count("id"),
+            priced_request_count=Count("id", filter=PRICED_LOG_Q),
+            unpriced_request_count=Count("id", filter=UNPRICED_LOG_Q),
             total_tokens=Sum("total_tokens"),
-            total_cost=Sum("cost"),
+            total_cost=Sum("cost", filter=PRICED_LOG_Q),
             avg_latency_ms=Avg("latency_ms"),
+        )
+        priced_count = aggregates["priced_request_count"] or 0
+        unpriced_count = aggregates["unpriced_request_count"] or 0
+        total_cost = priced_total_or_none(
+            aggregates["total_cost"], priced_count, unpriced_count
         )
         return {
             "request_count": aggregates["request_count"] or 0,
+            "priced_request_count": priced_count,
+            "unpriced_request_count": unpriced_count,
             "total_tokens": aggregates["total_tokens"] or 0,
-            "total_cost": aggregates["total_cost"] or Decimal("0"),
+            "total_cost": total_cost,
             "avg_latency_ms": float(aggregates["avg_latency_ms"] or 0),
         }
 

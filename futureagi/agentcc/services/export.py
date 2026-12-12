@@ -3,6 +3,8 @@ import io
 import json
 from decimal import Decimal
 
+from agentcc.services.cost_pricing import is_unpriced_log, log_cost_source
+
 CSV_COLUMNS = [
     "started_at",
     "request_id",
@@ -14,6 +16,7 @@ CSV_COLUMNS = [
     "output_tokens",
     "total_tokens",
     "cost",
+    "cost_source",
     "is_error",
     "error_message",
     "cache_hit",
@@ -25,6 +28,29 @@ CSV_COLUMNS = [
 ]
 
 MAX_EXPORT_ROWS = 10_000
+
+
+def _csv_cell(log, col):
+    if col == "cost_source":
+        return log_cost_source(log)
+    if col == "cost" and is_unpriced_log(log):
+        return ""
+    return getattr(log, col, "")
+
+
+def _json_field(log, col):
+    if col == "cost_source":
+        return log_cost_source(log) or None
+    if col == "cost" and is_unpriced_log(log):
+        return None
+    val = getattr(log, col, "")
+    if hasattr(val, "isoformat"):
+        return val.isoformat()
+    if isinstance(val, Decimal):
+        return float(val)
+    if isinstance(val, (int, float, bool)):
+        return val
+    return str(val) if val is not None else None
 
 
 def export_csv(queryset):
@@ -40,7 +66,7 @@ def export_csv(queryset):
     buf.truncate()
 
     for log in queryset.iterator(chunk_size=1000):
-        writer.writerow([getattr(log, col, "") for col in CSV_COLUMNS])
+        writer.writerow([_csv_cell(log, col) for col in CSV_COLUMNS])
         buf.seek(0)
         yield buf.read()
         buf.seek(0)
@@ -50,16 +76,5 @@ def export_csv(queryset):
 def export_json(queryset):
     """Generator that yields NDJSON lines from a request log queryset."""
     for log in queryset.iterator(chunk_size=1000):
-        row = {}
-        for col in CSV_COLUMNS:
-            val = getattr(log, col, "")
-            if hasattr(val, "isoformat"):
-                val = val.isoformat()
-            elif isinstance(val, Decimal):
-                val = float(val)
-            elif isinstance(val, (int, float, bool)):
-                pass  # Keep as-is
-            else:
-                val = str(val) if val is not None else None
-            row[col] = val
+        row = {col: _json_field(log, col) for col in CSV_COLUMNS}
         yield json.dumps(row) + "\n"
