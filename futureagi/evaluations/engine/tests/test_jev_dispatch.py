@@ -249,7 +249,7 @@ def test_r18_existing_provider_path(model):
         patch("evaluations.engine.instance.resolve_version", return_value=None),
         patch(
             "evaluations.engine.instance._get_credentials_and_model",
-            side_effect=lambda model, *_: ("fixture-key", "openai", model),
+            side_effect=lambda model, *_, **_kw: ("fixture-key", "openai", model),
         ) as key,
         patch(
             "model_hub.utils.llm_providers.get_provider_for_model",
@@ -277,7 +277,7 @@ def test_r04_explicit_model_equal_to_template_still_beats_jev_version():
         patch("evaluations.engine.instance.resolve_version", return_value=version()),
         patch(
             "evaluations.engine.instance._get_credentials_and_model",
-            side_effect=lambda model, *_: ("fixture-key", "openai", model),
+            side_effect=lambda model, *_, **_kw: ("fixture-key", "openai", model),
         ),
         patch(
             "model_hub.utils.llm_providers.get_provider_for_model",

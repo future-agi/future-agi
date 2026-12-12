@@ -750,7 +750,11 @@ def test_eval_config_of_a_custom_model_without_a_provider_is_refused(
 def test_eval_config_never_falls_back_to_the_template_provider(monkeypatch):
     from evaluations.engine import instance
 
-    monkeypatch.setattr(instance, "_get_credentials", Mock(return_value=("k", "")))
+    monkeypatch.setattr(
+        instance,
+        "_get_credentials_and_model",
+        Mock(return_value=("k", "", "local-model")),
+    )
     provider_lookup = Mock(return_value="openai")
     monkeypatch.setattr(
         "model_hub.utils.llm_providers.get_provider_for_model", provider_lookup

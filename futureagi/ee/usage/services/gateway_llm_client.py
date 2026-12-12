@@ -194,7 +194,7 @@ def get_gateway_client(force_new: bool = False):
         return None
 
     try:
-        from openai import DefaultHttpxClient, OpenAI
+        from openai import OpenAI
 
         # Cloud keeps its internal key and SDK default HTTP options; a
         # self-hosted client re-checks the license key before every SDK
@@ -208,6 +208,8 @@ def get_gateway_client(force_new: bool = False):
                 "http_client": _license_bound_http_client(is_async=False),
             }
         elif mark_hook is not None:
+            from openai import DefaultHttpxClient
+
             license_bound = {
                 "api_key": api_key,
                 "http_client": DefaultHttpxClient(event_hooks={"request": [mark_hook]}),
