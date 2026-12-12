@@ -27,6 +27,7 @@ from urllib3.exceptions import HTTPError
 from integrations.services import github_app
 from simulate.models import (
     AgentFixCandidate,
+    AgentFixEvalTopUp,
     AgentFixRun,
     AgentVersion,
     CallExecution,
@@ -5189,6 +5190,39 @@ class TestRetryGrading:
         )
         assert now[retried.id] - spent[retried.id] == Decimal("0.25")
         assert now[failed.id] == spent[failed.id]
+
+    def test_a_top_up_of_a_run_a_retry_adopted_is_its_payer_s_spend_alone(
+        self, source_run, user, temporal
+    ):
+        """A later winner's top-up of a baseline a retry adopted bills that winner only:
+        the adopter keeps what its own grading billed, and the failed fix nothing."""
+        _mapped_eval(source_run)
+        failed, retried, finished = self._retry(source_run, user)
+        _check(retried, label="baseline-r1")
+        run = finished["baseline-r1"]
+        run.refresh_from_db()
+        assert run.graded_for_id == retried.id
+        later = _fix_run(source_run, state=State.READY)
+        AgentFixEvalTopUp.no_workspace_objects.create(fix_run=later, run=run)
+        ids = [failed.id, retried.id, later.id]
+
+        def spent():
+            return dict(
+                with_spend(
+                    AgentFixRun.no_workspace_objects.filter(id__in=ids)
+                ).values_list("id", "fix_spent_usd")
+            )
+
+        before = spent()
+        accrue_run_eval_cost(run.test_execution_id, 25)
+        accrue_run_eval_cost(run.test_execution_id, 100, top_up_for=str(later.id))
+        now = spent()
+
+        assert {one: now[one] - before[one] for one in ids} == {
+            failed.id: 0,
+            retried.id: Decimal("0.25"),
+            later.id: Decimal("1.00"),
+        }
 
     def test_the_same_baseline_asked_for_twice_at_once_is_adopted_once(
         self, source_run, user, settings, temporal
