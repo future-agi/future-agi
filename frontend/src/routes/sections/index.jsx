@@ -28,7 +28,7 @@ const OssSetupView = lazyWithRetry(
 // ----------------------------------------------------------------------
 
 export default function Router() {
-  const { user } = useAuthContext();
+  const { user, authenticated } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
   const {
     isOSS,
@@ -45,8 +45,14 @@ export default function Router() {
   registerPreloadRoutes(dashboardRoutesArray);
 
   // Confirmed read required, or a failed probe sends cloud users to /setup.
+  // Signed-in users already completed authentication and must go to the app.
   let rootTarget = postLoginPath;
-  if (isDeploymentModeConfirmed && isOSS && !isValidationDone()) {
+  if (
+    !authenticated &&
+    isDeploymentModeConfirmed &&
+    isOSS &&
+    !isValidationDone()
+  ) {
     rootTarget = paths.ossSetup;
   }
 
