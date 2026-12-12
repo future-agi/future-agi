@@ -8284,6 +8284,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "reviewer requests changes."
             )
 
+        # A delegated import writes scores as the target annotator, so targeted
+        # rework still applies to that annotator without a reviewer override.
+        if delegated and _targeted_rework_denies_user(item, annotator):
+            return self._gm.forbidden_response(
+                "This item was sent back to a different annotator."
+            )
+
         reason = _manual_assignment_denial_reason(queue, item, annotator)
         if reason and delegated and not _queue_item_has_assignments(item):
             # The importing manager can claim an unassigned item for the annotator.
@@ -8324,6 +8331,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         imported = 0
         try:
+            validated_entries = []
             for ann_data in annotations_data:
                 label_id = ann_data.get("label_id")
                 value = ann_data.get("value")
@@ -8346,41 +8354,48 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 except ValueError as exc:
                     return self._gm.bad_request(str(exc))
 
-                if source_id and source_fk_field:
-                    # Scope the upsert by queue_item so an import lands in this
-                    # queue's review context. Without queue_item in the lookup
-                    # we'd hit the per-queue uniqueness constraint as soon as
-                    # the same (source, label, annotator) is imported into a
-                    # second queue.
-                    score, _ = Score.no_workspace_objects.update_or_create(
-                        **{f"{source_fk_field}_id": source_id},
-                        label_id=label.pk,
-                        annotator_id=annotator.pk,
-                        queue_item=item,
-                        deleted=False,
-                        defaults={
-                            "source_type": item.source_type,
-                            "value": value,
-                            "score_source": ScoreSource.IMPORTED.value,
-                            "notes": notes,
-                            "organization": request.organization,
-                            "workspace": getattr(request, "workspace", None)
-                            or item.workspace,
-                            # Denormalized tracer project id (QueueItem.project
-                            # is the tracer.Project; null for non-tracer
-                            # sources).
-                            **(
-                                {"tracer_project_id": item.project_id}
-                                if item.project_id
-                                else {}
-                            ),
-                        },
-                    )
-                    imported += 1
+                validated_entries.append((label, value, notes))
+
+            if validated_entries and source_id and source_fk_field:
+                score_workspace = getattr(request, "workspace", None) or item.workspace
+                with transaction.atomic():
+                    for label, value, notes in validated_entries:
+                        # Scope the upsert by queue_item so an import lands in this
+                        # queue's review context. Without queue_item in the lookup
+                        # we'd hit the per-queue uniqueness constraint as soon as
+                        # the same (source, label, annotator) is imported into a
+                        # second queue.
+                        Score.no_workspace_objects.update_or_create(
+                            **{f"{source_fk_field}_id": source_id},
+                            label_id=label.pk,
+                            annotator_id=annotator.pk,
+                            queue_item=item,
+                            deleted=False,
+                            defaults={
+                                "source_type": item.source_type,
+                                "value": value,
+                                "score_source": ScoreSource.IMPORTED.value,
+                                "notes": notes,
+                                "organization": request.organization,
+                                "workspace": score_workspace,
+                                # Denormalized tracer project id (QueueItem.project
+                                # is the tracer.Project; null for non-tracer
+                                # sources).
+                                **(
+                                    {"tracer_project_id": item.project_id}
+                                    if item.project_id
+                                    else {}
+                                ),
+                            },
+                        )
+                    if item.status == QueueItemStatus.PENDING.value:
+                        item.status = QueueItemStatus.IN_PROGRESS.value
+                        item.save(update_fields=["status", "updated_at"])
+                imported = len(validated_entries)
         finally:
             if delegated:
                 # Records how many scores were written for the other
-                # annotator on every exit, including a 400 part-way through.
+                # annotator on every exit, including a 400 before writes.
                 logger.info(
                     "annotation_import_delegated_finished",
                     **delegation_log_fields,

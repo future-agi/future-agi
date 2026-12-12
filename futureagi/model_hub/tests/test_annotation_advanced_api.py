@@ -917,11 +917,9 @@ class TestImportExportAnnotations:
             )
 
         assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
-        score = Score.no_workspace_objects.get(
+        assert not Score.no_workspace_objects.filter(
             queue_item=item, label=label, deleted=False
-        )
-        assert score.annotator_id == other_annotator.id
-        assert score.value == "Negative"
+        ).exists()
 
         events = [entry["event"] for entry in logs]
         [started] = [
@@ -938,7 +936,7 @@ class TestImportExportAnnotations:
         ]
         assert finished["importer_id"] == str(manager.id)
         assert finished["annotator_id"] == str(other_annotator.id)
-        assert finished["imported"] == 1
+        assert finished["imported"] == 0
         assert events.index("annotation_import_delegated") < events.index(
             "annotation_import_delegated_finished"
         )
