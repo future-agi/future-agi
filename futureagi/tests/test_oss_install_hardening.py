@@ -390,26 +390,203 @@ for arg in "$@"; do last_arg="$arg"; done
 # As in Compose: COMPOSE_FILE from the environment, even empty, wins over .env.
 compose_file=${COMPOSE_FILE-$(env_value COMPOSE_FILE)}
 
-# The project's containers: $state/inventory when a test wrote one.
+# Succeeds when .env has a line Compose reads KEY from.
+dotenv_has() {
+  grep -qE "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" .env 2>/dev/null
+}
+
+json_string() {
+  local s=${1//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '"%s"' "$s"
+}
+
+# The name: of the compose file $1 in the working directory, if it has one.
+file_name() {
+  [ -f "$1" ] || return 0
+  sed -n 's/^name: *//p' "$1" | head -1
+}
+
+# The name: of a docker-compose.override.yml COMPOSE_FILE lists, with its
+# ${FUTURE_AGI_VERSION:-futureagi} read from .env.
+override_name() {
+  local name
+  case ":$compose_file:" in *:docker-compose.override.yml:*) ;; *) return 0 ;; esac
+  name=$(file_name docker-compose.override.yml)
+  case "$name" in
+    '${FUTURE_AGI_VERSION:-futureagi}')
+      name=$(dotenv_value FUTURE_AGI_VERSION)
+      name=${name:-futureagi} ;;
+  esac
+  printf '%s' "$name"
+}
+
+# The project Compose names: -p, else COMPOSE_PROJECT_NAME from the shell, else
+# .env, else the name: of the files it reads (a compose.yaml in this directory
+# when COMPOSE_FILE selects none, else the override COMPOSE_FILE lists), else
+# FAGI_STUB_RENDER_NAME, else futureagi.
+project() {
+  local name=${project_arg:-${COMPOSE_PROJECT_NAME:-$(dotenv_value COMPOSE_PROJECT_NAME)}}
+  if [ -z "$name" ] && [ -z "$compose_file" ]; then name=$(file_name compose.yaml); fi
+  if [ -z "$name" ]; then name=$(override_name); fi
+  printf '%s' "${name:-${FAGI_STUB_RENDER_NAME:-futureagi}}"
+}
+
+# "service image" for each service of the stack COMPOSE_FILE selects, as the
+# YAML `config` below lists them.
+stack_services() {
+  local version collector frontend gateway
+  version=$(env_value FUTURE_AGI_VERSION)
+  collector=${FI_COLLECTOR_VERSION-$(dotenv_value FI_COLLECTOR_VERSION)}
+  if printf '%s' "$compose_file" | grep -q 'docker-compose.distributed.yml'; then
+    frontend=$(env_value FRONTEND_VERSION)
+    gateway=$(env_value AGENTCC_GATEWAY_VERSION)
+    printf '%s\n' "agentcc-gateway futureagi/agentcc-gateway:${gateway:-latest}" \
+      "backend futureagi/future-agi:${version:-latest}" \
+      "fi-collector futureagi/fi-collector:${collector:-local}" \
+      "frontend futureagi/frontend:${frontend:-latest}" \
+      "postgres postgres:16"
+  else
+    printf '%s\n' "app futureagi/standalone:${version:-latest}" \
+      "clickhouse clickhouse/clickhouse-server:25.3-alpine" \
+      "postgres postgres:16"
+  fi
+}
+
+# KEY=value lines of the telemetry keys SERVICE's environment holds as
+# Compose resolves them. app and backend read .env through env_file, so
+# DO_NOT_TRACK and FUTURE_AGI_ANALYTICS come only from there, never from the
+# shell, and interpolate FUTURE_AGI_TELEMETRY_DISABLED (the shell, even
+# empty, over .env; false when empty). A docker-compose.override.yml in
+# COMPOSE_FILE adds the KEY: value entries its service's environment: lists,
+# and FAGI_STUB_OVERRIDE_ENV's service:KEY=value entries; both come last and
+# so win.
+override_env() {
+  local entry fallback version
+  [ -f docker-compose.override.yml ] || return 0
+  version=$(dotenv_value FUTURE_AGI_VERSION)
+  # A value written ${FUTURE_AGI_VERSION:-X} is the tag in .env, else X.
+  override_entries "$1" | while IFS= read -r entry; do
+    case "$entry" in
+      *'${FUTURE_AGI_VERSION:-'*'}')
+        fallback=${entry#*'${FUTURE_AGI_VERSION:-'}
+        fallback=${fallback%'}'}
+        entry="${entry%%=*}=${version:-$fallback}" ;;
+    esac
+    printf '%s\n' "$entry"
+  done
+}
+
+override_entries() {
+  awk -v svc="$1" '
+    /^[^ ]/ { in_services = ($0 ~ /^services:/); next }
+    in_services && /^  [^ ]/ { current = $1; sub(/:$/, "", current); in_env = 0; next }
+    in_services && current == svc && /^    environment:/ { in_env = 1; next }
+    in_services && current == svc && /^    [^ ]/ { in_env = 0; next }
+    in_services && current == svc && in_env && /^      [A-Za-z_]+:/ {
+      entry = $0; sub(/^ +/, "", entry)
+      key = entry; sub(/:.*/, "", key)
+      value = entry; sub(/^[^:]*: */, "", value); gsub(/^"|"$/, "", value)
+      print key "=" value
+    }' docker-compose.override.yml
+}
+
+service_env() {
+  local key disabled entry
+  case "$1" in
+    app|backend)
+      for key in DO_NOT_TRACK FUTURE_AGI_ANALYTICS; do
+        if dotenv_has "$key"; then printf '%s=%s\n' "$key" "$(dotenv_value "$key")"; fi
+      done
+      disabled=${FUTURE_AGI_TELEMETRY_DISABLED-$(dotenv_value FUTURE_AGI_TELEMETRY_DISABLED)}
+      printf 'FUTURE_AGI_TELEMETRY_DISABLED=%s\n' "${disabled:-false}" ;;
+  esac
+  case ":$compose_file:" in
+    *:docker-compose.override.yml:*)
+      override_env "$1"
+      for entry in $FAGI_STUB_OVERRIDE_ENV; do
+        if [ "${entry%%:*}" = "$1" ]; then printf '%s\n' "${entry#*:}"; fi
+      done ;;
+  esac
+}
+
+# `config --format json` for that stack: services at four spaces.
+render_json() {
+  local service image entry first=1 sep
+  printf '{\n  "name": %s,\n  "services": {' "$(json_string "$(project)")"
+  while read -r service image; do
+    [ "$first" = 1 ] || printf ','
+    first=0
+    printf '\n    %s: {\n      "image": %s,\n      "environment": {' \
+      "$(json_string "$service")" "$(json_string "$image")"
+    sep=""
+    while IFS= read -r entry; do
+      printf '%s\n        %s: %s' "$sep" "$(json_string "${entry%%=*}")" "$(json_string "${entry#*=}")"
+      sep=","
+    done < <(service_env "$service")
+    printf '\n      }\n    }'
+  done < <(stack_services)
+  printf '\n  },\n  "volumes": {\n    "postgres-data": {\n      "name": "futureagi_postgres-data"\n    }\n  }\n}\n'
+}
+
+# The installers' inspect template's lines for one container of each of
+# those services, as `up` creates them.
+inventory_lines() {
+  local service image entry
+  while read -r service image; do
+    printf '%s %s %s' "$(json_string "$service")" "$(json_string "$image")" \
+      "$(json_string "/$(project)-$service-1")"
+    while IFS= read -r entry; do
+      printf ' %s' "$(json_string "$entry")"
+    done < <(service_env "$service")
+    printf '\n'
+  done < <(stack_services)
+}
+
+# The project's containers: $state/inventory when a test wrote one, else
+# those `up` created.
 inventory_file() {
   if [ -f "$state/inventory" ]; then printf '%s' "$state/inventory"; return 0; fi
+  if [ -f "$state/inventory_at_up" ]; then printf '%s' "$state/inventory_at_up"; fi
   return 0
 }
 
 if [ "$1" = "compose" ]; then
   shift
+  # Global options before the subcommand: -p names the project (and wins over
+  # every other way of naming it), -f is read and ignored.
+  project_arg=""
+  while :; do
+    case "$1" in
+      -p) project_arg=$2; shift 2 ;;
+      -f) shift 2 ;;
+      *) break ;;
+    esac
+  done
   case "$1" in
-    version) printf '2.31.0\n'; exit 0 ;;
+    version)
+      # FAGI_STUB_PLUGIN=missing: no plugin, only the standalone
+      # docker-compose stub (which sets FAGI_STUB_STANDALONE).
+      if [ "$FAGI_STUB_PLUGIN" = missing ] && [ -z "$FAGI_STUB_STANDALONE" ]; then exit 1; fi
+      printf '%s\n' "${FAGI_STUB_COMPOSE_VERSION:-2.31.0}"
+      exit 0 ;;
     config)
       # The configuration as JSON: $state/render.<COMPOSE_FILE>.json when
       # COMPOSE_FILE, as Compose takes it, is not empty and a test wrote that
       # file; else $state/render.json when a test wrote one.
       if [ "$2 $3" = "--format json" ]; then
+        [ "$FAGI_STUB_RENDER" = "fail" ] && exit 1
         [ -f "$state/render.fail" ] && exit 1
+        # FAGI_STUB_RENDER_FAIL_FIRST=N: the first N renders fail, later ones work.
+        if [ -n "$FAGI_STUB_RENDER_FAIL_FIRST" ]; then
+          [ "$(bump render_calls)" -le "$FAGI_STUB_RENDER_FAIL_FIRST" ] && exit 1
+        fi
         if [ -n "$compose_file" ] && [ -f "$state/render.$compose_file.json" ]; then
           cat "$state/render.$compose_file.json"
         elif [ -f "$state/render.json" ]; then
           cat "$state/render.json"
+        else
+          render_json
         fi
         exit 0
       fi
@@ -475,6 +652,8 @@ if [ "$1" = "compose" ]; then
       exit 0 ;;
     down)
       printf '%s\n' "$*" >> "$state/compose_down.log"
+      # The project and files this down acts on.
+      printf 'project=%s compose_file=%s\n' "$(project)" "$compose_file" >> "$state/compose_down_target.log"
       exit 0 ;;
     up)
       # What the stack starts with, and from which compose files.
@@ -482,6 +661,7 @@ if [ "$1" = "compose" ]; then
       printf 'up\n' >> "$state/compose_calls.log"
       cp .env "$state/env_at_up"
       printf '%s\n' "$compose_file" > "$state/compose_file_at_up"
+      inventory_lines > "$state/inventory_at_up"
       exit 0 ;;
     ps)
       [ "$3" = "-q" ] || exit 0
@@ -524,6 +704,7 @@ case "$1" in
     case "$3" in
       *com.docker.compose.service*)
         # The installers' telemetry template: one line per container.
+        [ "$FAGI_STUB_INSPECT" = "fail" ] && exit 1
         file=$(inventory_file)
         if [ -n "$file" ]; then cat "$file"; fi
         exit 0 ;;
@@ -663,8 +844,13 @@ esac
 exit 1
 """
 
+# A standalone docker-compose: the stub docker's compose, reporting
+# FAGI_STUB_COMPOSE_VERSION even with FAGI_STUB_PLUGIN=missing.
+STUB_DOCKER_COMPOSE = '#!/bin/bash\nFAGI_STUB_STANDALONE=1 exec docker compose "$@"\n'
+
 STUB_SCRIPTS = {
     "docker": STUB_DOCKER,
+    "docker-compose": STUB_DOCKER_COMPOSE,
     "curl": STUB_CURL,
     "date": STUB_DATE,
     "sleep": STUB_SLEEP,
@@ -720,6 +906,15 @@ def _installer_sandbox(
         # Its clickhouse container's environment, space-separated. Empty: this
         # project has no clickhouse container.
         "FAGI_STUB_CLICKHOUSE_ENV": "",
+        # Compose: the plugin (missing: only a standalone docker-compose), its
+        # version, whether `config --format json` fails, service:KEY=value
+        # entries a docker-compose.override.yml in COMPOSE_FILE adds, and
+        # whether inspecting the project's containers fails.
+        "FAGI_STUB_PLUGIN": "",
+        "FAGI_STUB_COMPOSE_VERSION": "2.31.0",
+        "FAGI_STUB_RENDER": "ok",
+        "FAGI_STUB_OVERRIDE_ENV": "",
+        "FAGI_STUB_INSPECT": "ok",
     }
     environment.update(stub_env)
     return script, environment, state
@@ -912,6 +1107,15 @@ def _power_shell_section(text: str, header: str) -> str:
     """install.ps1 from a `# ---- <header> ----` line to the next one."""
     start = text.index(f"# ---- {header} ----")
     return text[start : text.index("\n# ---- ", start + 1)]
+
+
+def _power_shell_slice(text: str, first: str, last: str) -> str:
+    """install.ps1 from the `# ---- <first> ----` line through the whole of the
+    `<last>` section, every section between them included, in the order the
+    installer runs them."""
+    start = text.index(f"# ---- {first} ----")
+    after = text.index(f"# ---- {last} ----", start)
+    return text[start : text.index("\n# ---- ", after + 1)]
 
 
 def test_power_shell_installer_pipes_the_admin_password_to_create_user(
@@ -1278,6 +1482,57 @@ def test_distributed_with_wipe_volumes_replaces_a_standalone_install(
     )
     assert _lines(state / "volume_rm.log") == [
         "futureagi_app-data futureagi_postgres-data"
+    ]
+
+
+def test_the_wipe_stops_the_project_and_files_the_check_rendered(
+    tmp_path: Path,
+) -> None:
+    """The check renders the pending distributed setting, whose project is the
+    inventoried one. A compose.yaml here that names another project is what a
+    bare `down`, with no -p and no files, would act on instead."""
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_APP_CONTAINER="1",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    repo = script.parents[1]
+    (repo / "compose.yaml").write_text("name: other\nservices: {}\n", encoding="utf-8")
+
+    code, _, stderr = _run_installer(
+        script, environment, "--distributed", "--wipe-volumes", "--no-up"
+    )
+
+    assert code == 0, stderr
+    assert _lines(state / "compose_down_target.log") == [
+        "project=futureagi compose_file=docker-compose.distributed.yml"
+    ]
+    assert _lines(state / "volume_rm.log") == [
+        "futureagi_app-data futureagi_postgres-data"
+    ]
+
+
+def test_a_wipe_under_the_shells_compose_file_stops_that_project(
+    tmp_path: Path,
+) -> None:
+    """With COMPOSE_FILE exported, the check and `down` both read it; -p still
+    names the verified project."""
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        COMPOSE_FILE="docker-compose.yml",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    (script.parents[1] / "compose.yaml").write_text(
+        "name: other\nservices: {}\n", encoding="utf-8"
+    )
+
+    code, _, stderr = _run_installer(script, environment, "--wipe-volumes", "--no-up")
+
+    assert code == 0, stderr
+    assert _lines(state / "compose_down_target.log") == [
+        "project=futureagi compose_file=docker-compose.yml"
     ]
 
 
@@ -2217,6 +2472,96 @@ def test_a_local_tag_without_its_image_points_at_from_source(tmp_path: Path) -> 
     assert "--from-source" in stderr
 
 
+def test_from_source_stops_when_its_tag_renames_the_project(tmp_path: Path) -> None:
+    """An override naming the project ${FUTURE_AGI_VERSION:-futureagi} starts
+    project `local` once --from-source writes the tag; the notice's render has
+    the tag, so the install stops there rather than inspecting project
+    futureagi after the start."""
+    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / "docker-compose.override.yml").write_text(
+        "name: ${FUTURE_AGI_VERSION:-futureagi}\nservices: {}\n", encoding="utf-8"
+    )
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE
+        + "COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml\n",
+        encoding="utf-8",
+    )
+
+    code, _, stderr = _run_installer(
+        script, environment, "--from-source", "--skip-user-creation"
+    )
+
+    assert code == 1
+    assert (
+        "Docker Compose would now run this install as project local, but the "
+        "installer checked project futureagi"
+    ) in stderr
+    assert "Nothing was started." in stderr
+    assert not (state / "pull.argv").exists()
+    assert not (state / "up.argv").exists()
+
+
+def test_from_source_tags_are_final_before_the_telemetry_notice(
+    tmp_path: Path,
+) -> None:
+    """An override keyed on the image tag reads as off until --from-source
+    writes the tag; the notice has to be read from the configuration with the
+    tag already in .env, so what it says is what the stack starts with."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / "docker-compose.override.yml").write_text(
+        "services:\n"
+        "  app:\n"
+        "    environment:\n"
+        '      FUTURE_AGI_TELEMETRY_DISABLED: "${FUTURE_AGI_VERSION:-true}"\n',
+        encoding="utf-8",
+    )
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE
+        + "COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml\n",
+        encoding="utf-8",
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--from-source", "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    assert _env_values(repo)["FUTURE_AGI_VERSION"] == "local"
+    assert "Telemetry: off in the current Compose configuration" not in stdout
+    assert "Telemetry: off in every container" not in stdout
+    assert "this install registers with" in stdout
+    assert stdout.index("this install registers with") < stdout.index(
+        "Building images from this checkout"
+    )
+
+
+def test_a_render_that_fails_first_and_names_another_project_later_stops_the_install(
+    tmp_path: Path,
+) -> None:
+    """After the secrets are written the notice renders again; a render that
+    works then is checked for its project, not only read for telemetry."""
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_RENDER_FAIL_FIRST="1",
+        FAGI_STUB_RENDER_NAME="other",
+    )
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 1
+    assert "its project name and telemetry settings are not checked" in stderr
+    assert (
+        "Docker Compose would now run this install as project other, but the "
+        "installer checked project futureagi"
+    ) in stderr
+    assert "Nothing was started." in stderr
+    assert not (state / "pull.argv").exists()
+    assert not (state / "up.argv").exists()
+
+
 def test_placeholders_next_to_existing_volumes_are_never_replaced(
     tmp_path: Path,
 ) -> None:
@@ -2523,9 +2868,12 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
         "admins and staff/superuser accounts",
         "usage counts every 6 h",
         "Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env",
-        "registration remains: instance id, version, deployment type, timestamp.",
+        "With telemetry off, this install sends nothing, no registration included.",
     ):
         assert fact in stdout
+    # Off sends no registration at all, so the notice names none.
+    assert "registration remains" not in stdout
+    assert "minimal registration" not in stdout
 
 
 def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
@@ -2538,34 +2886,60 @@ def test_no_telemetry_is_in_env_before_the_stack_starts(tmp_path: Path) -> None:
     assert code == 0, stderr
     env_at_up = _read(state / "env_at_up").splitlines()
     assert "FUTURE_AGI_TELEMETRY_DISABLED=true" in env_at_up
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
-    assert "instance id, version, deployment type, timestamp" in stdout
+    # The write line claims no state; the state comes from Compose.
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env\n" in stdout
+    assert "telemetry is off" not in stdout
+    assert RENDER_OFF_LINE.format(keys="FUTURE_AGI_TELEMETRY_DISABLED") in stdout
+    assert "One minimal registration" not in stdout
+    assert "Telemetry: off in every container of project futureagi." in stdout
 
     # .env keeps it: a later run without the flag stays opted out.
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
     assert code == 0, stderr
-    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
+    assert RENDER_OFF_LINE.format(keys="FUTURE_AGI_TELEMETRY_DISABLED") in stdout
+
+
+# The telemetry notice's line for a configuration with telemetry off.
+RENDER_OFF_LINE = (
+    "Telemetry: off in the current Compose configuration ({keys}). "
+    "Containers that read it send nothing."
+)
 
 
 @pytest.mark.parametrize(
-    "name, value, off",
+    "dotenv_line, shell, off",
     [
-        ("DO_NOT_TRACK", "1", True),
-        ("FUTURE_AGI_ANALYTICS", "off", True),
-        ("DO_NOT_TRACK", "0", False),
-        ("FUTURE_AGI_ANALYTICS", "on", False),
+        pytest.param("DO_NOT_TRACK=1\n", {}, True, id="dotenv-do-not-track"),
+        pytest.param("FUTURE_AGI_ANALYTICS=off\n", {}, True, id="dotenv-analytics-off"),
+        pytest.param("DO_NOT_TRACK=0\n", {}, False, id="dotenv-do-not-track-0"),
+        pytest.param("FUTURE_AGI_ANALYTICS=on\n", {}, False, id="dotenv-analytics-on"),
+        # Compose hands DO_NOT_TRACK to the containers only through env_file
+        # (.env): exported in the shell, the app never sees it.
+        pytest.param("", {"DO_NOT_TRACK": "1"}, False, id="shell-only-do-not-track"),
+        # FUTURE_AGI_TELEMETRY_DISABLED is interpolated: the shell wins.
+        pytest.param(
+            "", {"FUTURE_AGI_TELEMETRY_DISABLED": "true"}, True, id="shell-disabled"
+        ),
+        pytest.param(
+            "FUTURE_AGI_TELEMETRY_DISABLED=true\n",
+            {"FUTURE_AGI_TELEMETRY_DISABLED": "false"},
+            False,
+            id="shell-false-over-dotenv-true",
+        ),
     ],
 )
-def test_the_telemetry_notice_honours_every_off_switch(
-    tmp_path: Path, name: str, value: str, off: bool
+def test_the_telemetry_notice_reads_the_configuration_compose_will_use(
+    tmp_path: Path, dotenv_line: str, shell: dict[str, str], off: bool
 ) -> None:
-    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
-    environment[name] = value
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1", **shell)
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + dotenv_line, encoding="utf-8"
+    )
 
     code, stdout, stderr = _run_installer(script, environment, "--skip-user-creation")
 
     assert code == 0, stderr
-    assert ("Off (" in stdout) is off
+    assert ("Telemetry: off in the current Compose configuration (" in stdout) is off
     assert ("this install registers with" in stdout) is not off
 
 
@@ -3318,6 +3692,7 @@ class TestInstallersKeepAPinnedCollector:
                 "$Distributed = $true; $IsDistributed = $true; $AppService = 'backend'",
                 f"$FromSource = ${str(from_source).lower()}",
                 "$VmArch = ''; $projectServices = @(); $projectName = 'futureagi'",
+                _power_shell_section(installer, "source image tags (-FromSource)"),
                 _power_shell_section(installer, "build from source (-FromSource)"),
                 _power_shell_section(installer, "pull"),
                 _power_shell_section(installer, "bring up"),
@@ -4169,6 +4544,7 @@ def test_power_shell_example_merge_never_adds_a_key_dotenv_sets_another_way(
             "function Step { param($m) }",
             "function Ok { param($m) Write-Output $m }",
             "function Die { param($m) Write-Output $m; exit 1 }",
+            "$NoTelemetry = $false",
             f"Set-Location -LiteralPath '{repo}'",
             _power_shell_section(_read(INSTALL_PS1), ".env"),
         ]
@@ -4194,6 +4570,139 @@ def test_power_shell_example_merge_never_adds_a_key_dotenv_sets_another_way(
     ]
     assert (tmp_path / ".env.example").read_bytes() == decoy_example
     assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY
+
+
+def _power_shell_in_repo(tmp_path: Path, repo: Path, *parts: str):
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'",
+            "function Step { param($m) }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            "$NoTelemetry = $false",
+            f"Set-Location -LiteralPath '{repo}'",
+            *parts,
+        ]
+    )
+    return subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="needs a non-root POSIX user to make .env unreadable",
+)
+def test_power_shell_installer_never_overwrites_an_unreadable_env(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env.example").write_text("NEW_KEY=added\n", encoding="utf-8")
+    env = repo / ".env"
+    env.write_text("SECRET_KEY=synthetic-do-not-print\n", encoding="utf-8")
+    env.chmod(0o000)
+    try:
+        result = _power_shell_in_repo(
+            tmp_path, repo, _power_shell_section(_read(INSTALL_PS1), ".env")
+        )
+    finally:
+        env.chmod(0o600)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Could not read .env" in result.stdout
+    kept = env.read_text(encoding="utf-8") == "SECRET_KEY=synthetic-do-not-print\n"
+    assert kept, ".env contents changed"
+    assert "synthetic-do-not-print" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0 or sys.platform == "win32",
+    reason="needs a non-root POSIX user for a meaningful mode check",
+)
+def test_power_shell_installer_tightens_a_complete_env_without_changing_it(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env.example").write_text("SOME_KEY=default\n", encoding="utf-8")
+    original = b"SOME_KEY=synthetic-do-not-print\n"
+    env = repo / ".env"
+    env.write_bytes(original)
+    env.chmod(0o644)
+
+    result = _power_shell_in_repo(
+        tmp_path, repo, _power_shell_section(_read(INSTALL_PS1), ".env")
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "already exists" in result.stdout
+    private = (env.stat().st_mode & 0o777) == 0o600
+    assert private, "a complete .env was not tightened to 0600"
+    unchanged = env.read_bytes() == original
+    assert unchanged, ".env contents changed"
+    assert not list(repo.glob(".env.tmp.*"))
+    assert "synthetic-do-not-print" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0 or sys.platform == "win32",
+    reason="needs a non-root POSIX user for a meaningful mode check",
+)
+def test_power_shell_installer_creates_env_owner_only(tmp_path: Path) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    example = repo / ".env.example"
+    example.write_text("SOME_KEY=default\n", encoding="utf-8")
+    example.chmod(0o644)
+
+    result = _power_shell_in_repo(
+        tmp_path, repo, _power_shell_section(_read(INSTALL_PS1), ".env")
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    env = repo / ".env"
+    private = (env.stat().st_mode & 0o777) == 0o600
+    assert private, "a fresh .env was not created at 0600"
+    as_example = env.read_text(encoding="utf-8") == "SOME_KEY=default\n"
+    assert as_example, ".env does not match the example"
+    assert not list(repo.glob(".env.tmp.*"))
+
+
+def test_power_shell_writer_refuses_an_unparsable_suffix_after_a_quoted_value(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    original = 'FUTURE_AGI_TELEMETRY_DISABLED: "false" BAD KEY="\n'
+    (repo / ".env").write_text(original, encoding="utf-8")
+
+    result = _power_shell_in_repo(
+        tmp_path,
+        repo,
+        "try { Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true' }"
+        " catch { Write-Output $_.Exception.Message }",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FUTURE_AGI_TELEMETRY_DISABLED is on line 1" in result.stdout
+    unchanged = (repo / ".env").read_text(encoding="utf-8") == original
+    assert unchanged, ".env contents changed"
 
 
 # ---------------------------------------------------------------------------
@@ -4347,15 +4856,19 @@ def _require_docker_daemon() -> None:
 
 
 def _stub_environment(tmp_path: Path, **extra: str) -> dict[str, str]:
-    """PATH with the installer tests' stub docker first."""
+    """PATH with the installer tests' stub docker and docker-compose first."""
     stubs = tmp_path / "compose-stubs"
     stubs.mkdir(exist_ok=True)
-    stub = stubs / "docker"
-    stub.write_text(STUB_SCRIPTS["docker"], encoding="utf-8")
-    stub.chmod(0o755)
+    for name in ("docker", "docker-compose"):
+        stub = stubs / name
+        stub.write_text(STUB_SCRIPTS[name], encoding="utf-8")
+        stub.chmod(0o755)
     return {
         "PATH": f"{stubs}:{os.environ['PATH']}",
         "HOME": str(tmp_path),
+        "FAGI_STUB_RENDER": "ok",
+        "FAGI_STUB_INSPECT": "ok",
+        "FAGI_STUB_OVERRIDE_ENV": "",
         **extra,
     }
 
@@ -5386,6 +5899,1383 @@ def test_a_docker_compose_renders_from_version_2(shell: str) -> None:
     ]
 
 
+# ---- the installer, end to end against the stub docker ----
+
+
+# A compose override that turns telemetry back on for one service.
+OVERRIDE_TELEMETRY_ON = (
+    "services:\n"
+    "  {service}:\n"
+    "    environment:\n"
+    '      FUTURE_AGI_TELEMETRY_DISABLED: "false"\n'
+)
+
+
+def test_no_telemetry_names_the_senders_a_shell_value_keeps_on(tmp_path: Path) -> None:
+    """Compose interpolates FUTURE_AGI_TELEMETRY_DISABLED, so the shell's false
+    wins over the true written to .env."""
+    script, environment, _ = _installer_sandbox(
+        tmp_path, CI="1", FUTURE_AGI_TELEMETRY_DISABLED="false"
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--no-up"
+    )
+
+    assert code == 0, stderr
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env\n" in stdout
+    assert (
+        "Telemetry stays on in the configuration Docker Compose will use, for app, "
+        "although .env now has FUTURE_AGI_TELEMETRY_DISABLED=true."
+    ) in stderr
+    assert "Possible causes:" in stderr
+    assert "COMPOSE_ENV_FILES" in stderr
+    assert "Telemetry: off in the current Compose configuration" not in stdout
+    assert "this install registers with" in stdout
+
+
+def test_no_telemetry_checks_the_distributed_stack_and_its_override(
+    tmp_path: Path,
+) -> None:
+    """The check renders the stack the install chose, with the override it
+    carries along, not the Standalone default."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    # The setting comes from the override file itself, which the render reads.
+    (repo / "docker-compose.override.yml").write_text(
+        OVERRIDE_TELEMETRY_ON.format(service="backend"), encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--distributed", "--no-telemetry", "--no-up"
+    )
+
+    assert code == 0, stderr
+    warnings = [line for line in stderr.splitlines() if "Telemetry stays on" in line]
+    assert len(warnings) == 1, stderr
+    assert "for backend," in warnings[0]
+    assert "app" not in warnings[0]
+
+
+def test_a_shell_compose_file_that_adds_an_override_is_checked(tmp_path: Path) -> None:
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        COMPOSE_FILE="docker-compose.yml:docker-compose.override.yml",
+    )
+    (script.parents[1] / "docker-compose.override.yml").write_text(
+        OVERRIDE_TELEMETRY_ON.format(service="app"), encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--no-up"
+    )
+
+    assert code == 0, stderr
+    assert (
+        "Telemetry stays on in the configuration Docker Compose will use, for app,"
+        in stderr
+    )
+    assert "Telemetry: off in the current Compose configuration" not in stdout
+
+
+def test_another_project_in_the_render_stops_before_the_wipe_and_secrets(
+    tmp_path: Path,
+) -> None:
+    """A name: in a compose override renames the project Compose runs, so the
+    inventoried volumes would belong to another one."""
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_RENDER_NAME="other",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    repo = script.parents[1]
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--wipe-volumes", "--no-telemetry", "--no-up"
+    )
+
+    assert code == 1
+    assert (
+        "Docker Compose would run this install as project other, but the installer "
+        "checked project futureagi"
+    ) in stderr
+    assert "Nothing was wiped and no secrets were written." in stderr
+    assert "re-run ./bin/install --no-up --wipe-volumes --no-telemetry" in stderr
+    assert not (state / "compose_down.log").exists()
+    assert not (state / "volume_rm.log").exists()
+    values = _env_values(repo)
+    assert "PG_PASSWORD" not in values
+    # Written before the check, and kept.
+    assert values["FUTURE_AGI_TELEMETRY_DISABLED"] == "true"
+
+
+def test_a_wipe_without_a_render_stops_before_anything_is_deleted(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_RENDER="fail",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+
+    code, _, stderr = _run_installer(script, environment, "--wipe-volumes", "--no-up")
+
+    assert code == 1
+    assert (
+        "Could not read the configuration Docker Compose will use (`docker compose "
+        "config` failed), so the installer cannot confirm which project's volumes "
+        "the wipe would delete."
+    ) in stderr
+    assert "re-run ./bin/install --no-up --wipe-volumes" in stderr
+    assert not (state / "compose_down.log").exists()
+    assert not (state / "volume_rm.log").exists()
+
+
+def test_without_a_render_an_install_that_wipes_nothing_warns_and_continues(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(
+        tmp_path, CI="1", FAGI_STUB_RENDER="fail"
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--no-up"
+    )
+
+    assert code == 0, stderr
+    assert "its project name and telemetry settings are not checked" in stderr
+    assert (
+        "Telemetry: could not read the configuration Docker Compose will use "
+        "(`docker compose config` failed), so the installer cannot confirm it is off."
+    ) in stderr
+    assert (
+        "docker compose exec app printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS "
+        "FUTURE_AGI_TELEMETRY_DISABLED"
+    ) in stdout
+    assert "Telemetry: off in the current Compose configuration" not in stdout
+
+
+def test_an_interactive_wipe_with_compose_v1_stops(tmp_path: Path) -> None:
+    script, environment, state = _installer_sandbox(
+        tmp_path,
+        FAGI_STUB_PLUGIN="missing",
+        FAGI_STUB_COMPOSE_VERSION="1.29.2",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "PG_PASSWORD=CHANGEME-pg\n", encoding="utf-8"
+    )
+
+    # [w]: wipe the volumes.
+    code, _, stderr = _run_installer(
+        script, environment, "--no-up", typed=b"w\n", timeout=120
+    )
+
+    assert code == 1
+    assert "Using legacy docker-compose v1" in stderr
+    assert "(Compose v1 cannot print it)" in stderr
+    assert "cannot confirm which project's volumes the wipe would delete" in stderr
+    assert not (state / "compose_down.log").exists()
+    assert not (state / "volume_rm.log").exists()
+
+
+@pytest.mark.parametrize("version, renders", [("2.29.1", True), ("1.29.2", False)])
+def test_a_standalone_docker_compose_is_v1_by_its_version_not_its_name(
+    tmp_path: Path, version: str, renders: bool
+) -> None:
+    script, environment, _ = _installer_sandbox(
+        tmp_path, CI="1", FAGI_STUB_PLUGIN="missing", FAGI_STUB_COMPOSE_VERSION=version
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--no-up"
+    )
+
+    assert code == 0, stderr
+    assert ("Using legacy docker-compose v1" in stderr) is not renders
+    off_line = RENDER_OFF_LINE.format(keys="FUTURE_AGI_TELEMETRY_DISABLED")
+    assert (off_line in stdout) is renders
+    assert ("(Compose v1 cannot print it)" in stderr) is not renders
+    # Hints name the compose command in use.
+    assert "docker-compose up -d" in stdout
+
+
+def test_a_pending_opt_out_is_named_for_the_compose_configuration_not_env(
+    tmp_path: Path,
+) -> None:
+    """.env says false and the shell says true: the configuration is off, and
+    the notice does not attribute that to .env."""
+    script, environment, state = _installer_sandbox(
+        tmp_path, CI="1", FUTURE_AGI_TELEMETRY_DISABLED="true"
+    )
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_TELEMETRY_DISABLED=false\n", encoding="utf-8"
+    )
+    (state / "inventory").write_text(
+        _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + "\n",
+        encoding="utf-8",
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    assert RENDER_OFF_LINE.format(keys="FUTURE_AGI_TELEMETRY_DISABLED") in stdout
+    assert "in .env" not in stdout
+
+
+def test_containers_this_configuration_no_longer_has_are_named_after_up(
+    tmp_path: Path,
+) -> None:
+    """`up` leaves an orphan worker with telemetry on; no live OFF line."""
+    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+    (state / "inventory").write_text(
+        APP_OFF
+        + "\n"
+        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + "\n",
+        encoding="utf-8",
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    assert RENDER_OFF_LINE.format(keys="FUTURE_AGI_TELEMETRY_DISABLED") in stdout
+    assert (
+        "Containers with telemetry on or not confirmed off: worker (project futureagi). "
+        "They keep their settings until recreated with the same files and environment "
+        "(docker compose up -d). Containers of services this configuration no longer "
+        "has stay until removed: docker rm -f futureagi-worker-1."
+    ) in stderr
+    assert "off in every container" not in stdout
+
+
+def test_a_container_the_stack_still_needs_is_not_offered_for_removal(
+    tmp_path: Path,
+) -> None:
+    """The app of this configuration is recreated by `up -d`; only the worker,
+    which the configuration no longer defines, is named for `docker rm`."""
+    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+    (state / "inventory").write_text(
+        _container("app", APP_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + "\n"
+        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + "\n",
+        encoding="utf-8",
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    # The installer prints its warnings after a "  ! " marker.
+    warning = next(
+        (
+            line
+            for line in stderr.splitlines()
+            if "Containers with telemetry on or not confirmed off" in line
+        ),
+        None,
+    )
+    assert warning is not None, stderr
+    assert "app, worker" in warning
+    assert "docker rm -f futureagi-worker-1." in warning
+    assert "futureagi-app-1" not in warning
+
+
+# After `up`: an unknown service on another image with no telemetry setting
+# (here a copy of the app retagged by the user), which neither installer
+# reads as off or on.
+UNCHECKED_INVENTORY = APP_OFF + "\n" + _container("custom-api", "mycorp/fa:1") + "\n"
+UNCHECKED_CONTAINERS_LINE = (
+    "Telemetry not checked (services the installer does not know, with no telemetry "
+    "setting): custom-api (project futureagi; containers: futureagi-custom-api-1)."
+)
+
+
+def test_a_container_the_installer_does_not_check_is_named_not_reported_off(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+    (state / "inventory").write_text(UNCHECKED_INVENTORY, encoding="utf-8")
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    assert RENDER_OFF_LINE.format(keys="FUTURE_AGI_TELEMETRY_DISABLED") in stdout
+    assert UNCHECKED_CONTAINERS_LINE in stderr
+    assert "off in every container" not in stdout + stderr
+
+
+def test_a_failed_container_inspect_is_not_reported_as_off(tmp_path: Path) -> None:
+    script, environment, _ = _installer_sandbox(
+        tmp_path, CI="1", FAGI_STUB_INSPECT="fail"
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    assert (
+        "Telemetry: could not inspect the containers of project futureagi "
+        "(docker inspect failed)"
+    ) in stderr
+    assert "off in every container" not in stdout
+
+
+def test_bash_tracing_never_shows_the_render_or_the_containers(tmp_path: Path) -> None:
+    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (state / "render.json").write_text(json.dumps(SENTINEL_RENDER), encoding="utf-8")
+    (state / "inventory").write_text(SENTINEL_INVENTORY, encoding="utf-8")
+
+    result = subprocess.run(
+        ["bash", "-x", str(script), "--no-telemetry", "--skip-user-creation"],
+        cwd=repo,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        # The trace shows the installer's raw-byte constants (a BOM among
+        # them), which are not UTF-8; SENTINEL is ASCII either way.
+        errors="replace",
+        stdin=subprocess.DEVNULL,
+        timeout=300,
+    )
+
+    assert result.returncode == 0, result.stderr[-4000:]
+    # Both were read: DO_NOT_TRACK turns telemetry off in each.
+    assert RENDER_OFF_LINE.format(keys="DO_NOT_TRACK") in result.stdout
+    assert "Telemetry: off in every container of project futureagi." in result.stdout
+    assert SENTINEL not in result.stdout + result.stderr
+    logs = list(repo.glob("install-*.log"))
+    assert logs
+    for log in logs:
+        assert SENTINEL not in log.read_text(encoding="utf-8", errors="replace")
+
+
+def test_the_write_refusal_is_the_message_not_the_error_banner(tmp_path: Path) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    before = SANDBOX_ENV_EXAMPLE + 'FUTURE_AGI_TELEMETRY_DISABLED="false\nx"\n'
+    (repo / ".env").write_text(before, encoding="utf-8")
+
+    code, _, stderr = _run_installer(script, environment, "--no-telemetry", "--no-up")
+
+    assert code == 1
+    assert (
+        "FUTURE_AGI_TELEMETRY_DISABLED in .env spans more than one line; "
+        "edit it by hand (.env unchanged)"
+    ) in stderr
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env" in stderr
+    assert "install failed" not in stderr
+    assert _read(repo / ".env") == before
+
+
+def test_a_quoted_value_never_closed_stops_the_merge(tmp_path: Path) -> None:
+    """Every line after it would be part of that value."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + "NEW_KEY=added\n", encoding="utf-8"
+    )
+    before = SANDBOX_ENV_EXAMPLE + 'NOTE="never closed\n'
+    (repo / ".env").write_text(before, encoding="utf-8")
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 1
+    line = SANDBOX_ENV_EXAMPLE.count("\n") + 1
+    message = f"The quoted value that starts on line {line} of .env is never closed"
+    assert message in stderr
+    assert "Could not merge .env.example; existing .env preserved" in stderr
+    assert _read(repo / ".env") == before
+
+
+def test_a_quoted_value_a_later_assignment_opens_stops_the_merge(
+    tmp_path: Path,
+) -> None:
+    """A="x" NOTE="never closed: the second assignment's quote swallows every
+    line the merge would add."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + "NEW_KEY=added\n", encoding="utf-8"
+    )
+    before = SANDBOX_ENV_EXAMPLE + 'A="x" NOTE="never closed\n'
+    (repo / ".env").write_text(before, encoding="utf-8")
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 1
+    line = SANDBOX_ENV_EXAMPLE.count("\n") + 1
+    assert (
+        f"The quoted value that starts on line {line} of .env is never closed" in stderr
+    )
+    assert "Could not merge .env.example; existing .env preserved" in stderr
+    assert _read(repo / ".env") == before
+
+
+def test_the_example_merge_counts_a_key_compose_reads_after_a_closing_quote(
+    tmp_path: Path,
+) -> None:
+    """An appended `KEY=` would come after it and win, blanking it."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + "INTEGRATION_ENCRYPTION_KEY=\n", encoding="utf-8"
+    )
+    line = 'SITE_LABEL="west" INTEGRATION_ENCRYPTION_KEY=kept-trailing'
+    (repo / ".env").write_text(SANDBOX_ENV_EXAMPLE + line + "\n", encoding="utf-8")
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    kept = [
+        text for text in _lines(repo / ".env") if "INTEGRATION_ENCRYPTION_KEY" in text
+    ]
+    assert kept == [line]
+    assert _bash_env_values(repo, "INTEGRATION_ENCRYPTION_KEY") == ["kept-trailing"]
+
+
+def test_a_refused_telemetry_write_leaves_env_unchanged_even_when_the_example_adds_a_key(
+    tmp_path: Path,
+) -> None:
+    """The refusal says .env is unchanged; the example merge must not have
+    written it first."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + "NEW_KEY=added\n", encoding="utf-8"
+    )
+    before = SANDBOX_ENV_EXAMPLE + 'FUTURE_AGI_TELEMETRY_DISABLED="false\nx"\n'
+    (repo / ".env").write_text(before, encoding="utf-8")
+
+    code, _, stderr = _run_installer(script, environment, "--no-telemetry", "--no-up")
+
+    assert code == 1
+    assert "spans more than one line; edit it by hand (.env unchanged)" in stderr
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env" in stderr
+    assert _read(repo / ".env") == before
+
+
+def test_the_merge_reports_what_it_wrote(tmp_path: Path) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + "NEW_KEY=added\n", encoding="utf-8"
+    )
+    (repo / ".env").write_text(SANDBOX_ENV_EXAMPLE, encoding="utf-8")
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+    assert code == 0, stderr
+    assert "added 1 new key(s) from .env.example" in stdout
+
+    # Nothing to add, and a last line without its line break: the merge
+    # rewrites .env, and says so instead of reporting it unchanged.
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE.rstrip("\n") + "\nNEW_KEY=kept", encoding="utf-8"
+    )
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+    assert code == 0, stderr
+    assert "a missing final line break was added" in stdout
+    assert "existing values preserved)" not in stdout
+
+
+def test_the_example_merge_counts_a_key_compose_reads_from_a_colon_line(
+    tmp_path: Path,
+) -> None:
+    """An appended `KEY=` would come after `KEY: value` and win, blanking it."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / ".env.example").write_text(
+        SANDBOX_ENV_EXAMPLE + "INTEGRATION_ENCRYPTION_KEY=\n", encoding="utf-8"
+    )
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "INTEGRATION_ENCRYPTION_KEY: kept-colon-value\n",
+        encoding="utf-8",
+    )
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    lines = [
+        line for line in _lines(repo / ".env") if "INTEGRATION_ENCRYPTION_KEY" in line
+    ]
+    assert lines == ["INTEGRATION_ENCRYPTION_KEY: kept-colon-value"]
+    assert _bash_env_values(repo, "INTEGRATION_ENCRYPTION_KEY") == ["kept-colon-value"]
+
+
+def test_power_shell_example_merge_counts_a_colon_line(tmp_path: Path) -> None:
+    _require_pwsh()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env.example").write_text(
+        "INTEGRATION_ENCRYPTION_KEY=\n", encoding="utf-8"
+    )
+    before = "INTEGRATION_ENCRYPTION_KEY: kept-colon-value\n"
+    (repo / ".env").write_text(before, encoding="utf-8")
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'",
+            "function Step { param($m) }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            "$NoTelemetry = $false",
+            f"Set-Location -LiteralPath '{repo}'",
+            _power_shell_section(_read(INSTALL_PS1), ".env"),
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ".env already exists (existing values preserved)" in result.stdout
+    assert _read(repo / ".env") == before
+
+
+PS_EXAMPLE_PART = (
+    "Set-Content -LiteralPath '.env.example' -Value @('NEW_KEY=added', "
+    "'INTEGRATION_ENCRYPTION_KEY=')"
+)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        pytest.param('NOTE="never closed\n', id="plain"),
+        pytest.param('A="x" NOTE="never closed\n', id="after-a-closing-quote"),
+    ],
+)
+def test_power_shell_installer_stops_the_example_merge_at_an_unclosed_quote(
+    tmp_path: Path, tail: str
+) -> None:
+    _require_pwsh()
+    before = SANDBOX_ENV_EXAMPLE + tail
+
+    result, repo, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            PS_EXAMPLE_PART,
+            _power_shell_section(_read(INSTALL_PS1), ".env"),
+            "Write-Output 'went on'",
+        ],
+        dotenv=before,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    line = SANDBOX_ENV_EXAMPLE.count("\n") + 1
+    assert (
+        f"The quoted value that starts on line {line} of .env is never closed"
+        in result.stdout
+    )
+    assert "went on" not in result.stdout
+    assert _read(repo / ".env") == before
+
+
+def test_power_shell_example_merge_counts_a_key_compose_reads_after_a_closing_quote(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    before = (
+        'SITE_LABEL="west" INTEGRATION_ENCRYPTION_KEY=kept-trailing\nNEW_KEY=kept\n'
+    )
+
+    result, repo, _ = _power_shell_install_parts(
+        tmp_path,
+        [PS_EXAMPLE_PART, _power_shell_section(_read(INSTALL_PS1), ".env")],
+        dotenv=before,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ".env already exists (existing values preserved)" in result.stdout
+    assert _read(repo / ".env") == before
+
+
+def test_power_shell_refused_telemetry_write_leaves_env_unchanged_even_when_the_example_adds_a_key(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    before = SANDBOX_ENV_EXAMPLE + 'FUTURE_AGI_TELEMETRY_DISABLED="false\nx"\n'
+
+    result, repo, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            "$NoTelemetry = $true",
+            PS_EXAMPLE_PART,
+            _power_shell_section(_read(INSTALL_PS1), ".env"),
+            _power_shell_section(_read(INSTALL_PS1), POWER_SHELL_TELEMETRY),
+            "Write-Output 'went on'",
+        ],
+        dotenv=before,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "spans more than one line; edit it by hand (.env unchanged)" in result.stdout
+    assert "went on" not in result.stdout
+    assert _read(repo / ".env") == before
+
+
+# (id, .env before, what setting FUTURE_AGI_TELEMETRY_DISABLED=true gives,
+# .env after (None: unchanged), then FUTURE_AGI_TELEMETRY_DISABLED and
+# SECRET_KEY as read back)
+SPANS_REFUSAL = (
+    "refused: FUTURE_AGI_TELEMETRY_DISABLED in .env spans more than one line; "
+    "edit it by hand (.env unchanged)"
+)
+APPENDED = b"FUTURE_AGI_TELEMETRY_DISABLED=true\n"
+# The text before a malformed line's `=`, which a refusal must never print.
+MALFORMED_LINE_TEXT = "fagi-envline-sentinel-7e21c4"
+WRITER_CASES = [
+    (
+        "target-like-line-inside-another-value",
+        b'NOTE="first\nFUTURE_AGI_TELEMETRY_DISABLED=false\nlast"\nSECRET_KEY=kept\n',
+        "written",
+        b'NOTE="first\nFUTURE_AGI_TELEMETRY_DISABLED=false\nlast"\nSECRET_KEY=kept\n'
+        + APPENDED,
+        "true",
+        "kept",
+    ),
+    (
+        "target-spanning-lines",
+        b'FUTURE_AGI_TELEMETRY_DISABLED="false\nx"\nSECRET_KEY=kept\n',
+        SPANS_REFUSAL,
+        None,
+        "false\nx",
+        "kept",
+    ),
+    (
+        "colon-form-after-equals-form",
+        b"FUTURE_AGI_TELEMETRY_DISABLED=false\nFUTURE_AGI_TELEMETRY_DISABLED: false\n"
+        b"SECRET_KEY=kept\n",
+        "written",
+        b"FUTURE_AGI_TELEMETRY_DISABLED=true\nSECRET_KEY=kept\n",
+        "true",
+        "kept",
+    ),
+    (
+        "colon-form-value",
+        b"SECRET_KEY: colon value\n",
+        "written",
+        b"SECRET_KEY: colon value\n" + APPENDED,
+        "true",
+        "colon value",
+    ),
+    (
+        "single-quoted-value-across-lines",
+        b"NOTE='a\nSECRET_KEY=inside\nb'\n",
+        "written",
+        b"NOTE='a\nSECRET_KEY=inside\nb'\n" + APPENDED,
+        "true",
+        "",
+    ),
+    (
+        "escaped-quote-does-not-close",
+        b'NOTE="a\\"\nSECRET_KEY=inside\n"\n',
+        "written",
+        b'NOTE="a\\"\nSECRET_KEY=inside\n"\n' + APPENDED,
+        "true",
+        "",
+    ),
+    (
+        "escaped-backslash-then-quote-closes",
+        b'NOTE="a\\\\"\nSECRET_KEY=outside\n',
+        "written",
+        b'NOTE="a\\\\"\nSECRET_KEY=outside\n' + APPENDED,
+        "true",
+        "outside",
+    ),
+    (
+        "quote-never-closed",
+        b'NOTE="never closed\nSECRET_KEY=kept\n',
+        "refused: The quoted value that starts on line 1 of .env is never closed, so "
+        "Docker Compose cannot read .env; close it by hand (.env unchanged)",
+        None,
+        "",
+        "kept",
+    ),
+    # On a malformed line, the text before the first `=` or `:` can be part of
+    # a value: the refusal names the line, never that text.
+    (
+        "malformed-line-quote-never-closed",
+        (
+            b"NOTE=first\n"
+            + MALFORMED_LINE_TEXT.encode()
+            + b' tail="never closed\nSECRET_KEY=kept\n'
+        ),
+        "refused: The quoted value that starts on line 2 of .env is never closed, so "
+        "Docker Compose cannot read .env; close it by hand (.env unchanged)",
+        None,
+        "",
+        "kept",
+    ),
+    # A quoted value never closed is refused by its line before the target
+    # spanning lines is: the same refusal in both shells.
+    (
+        "target-quote-never-closed",
+        b'FUTURE_AGI_TELEMETRY_DISABLED="false\nSECRET_KEY=kept\n',
+        "refused: The quoted value that starts on line 1 of .env is never closed, so "
+        "Docker Compose cannot read .env; close it by hand (.env unchanged)",
+        None,
+        '"false',
+        "kept",
+    ),
+    (
+        "target-spans-then-quote-never-closed",
+        b'FUTURE_AGI_TELEMETRY_DISABLED="false\nx"\n'
+        b'NOTE="never closed\nSECRET_KEY=kept\n',
+        "refused: The quoted value that starts on line 3 of .env is never closed, so "
+        "Docker Compose cannot read .env; close it by hand (.env unchanged)",
+        None,
+        "false\nx",
+        "kept",
+    ),
+    # A second assignment on the target's line opens a quote that is never
+    # closed: the lines after it are part of that value, so nothing is written.
+    (
+        "unterminated-second-value-after-the-target",
+        b'FUTURE_AGI_TELEMETRY_DISABLED="false" NOTE="never closed\nSECRET_KEY=kept\n',
+        "refused: The quoted value that starts on line 1 of .env is never closed, so "
+        "Docker Compose cannot read .env; close it by hand (.env unchanged)",
+        None,
+        "false",
+        "kept",
+    ),
+    (
+        "unterminated-second-value-before-the-target",
+        b'NOTE="a" OTHER=\'never closed\nFUTURE_AGI_TELEMETRY_DISABLED=false\n'
+        b"SECRET_KEY=kept\n",
+        "refused: The quoted value that starts on line 1 of .env is never closed, so "
+        "Docker Compose cannot read .env; close it by hand (.env unchanged)",
+        None,
+        "false",
+        "kept",
+    ),
+]
+
+# Settings that share a line with the target: the writer replaces only the
+# target's assignment. (id, .env before, the other settings as Compose reads
+# them.)
+SAME_LINE_CASES = [
+    (
+        "setting-after-the-closing-quote",
+        b'FUTURE_AGI_TELEMETRY_DISABLED: "false" SITE_LABEL=west\nSECRET_KEY=kept\n',
+        {"SITE_LABEL": "west"},
+    ),
+    (
+        "setting-before-the-target",
+        b'SITE_LABEL="west" FUTURE_AGI_TELEMETRY_DISABLED=false\nSECRET_KEY=kept\n',
+        {"SITE_LABEL": "west"},
+    ),
+    (
+        "settings-on-both-sides",
+        b'A="1" FUTURE_AGI_TELEMETRY_DISABLED="false" B=\'2\'\nSECRET_KEY=kept\n',
+        {"A": "1", "B": "2"},
+    ),
+    (
+        "target-twice-on-one-line",
+        b'FUTURE_AGI_TELEMETRY_DISABLED="x" FUTURE_AGI_TELEMETRY_DISABLED="y" B=2\n'
+        b"SECRET_KEY=kept\n",
+        {"B": "2"},
+    ),
+    (
+        "comment-after-the-closing-quote",
+        b'FUTURE_AGI_TELEMETRY_DISABLED="false" # keep this\nSECRET_KEY=kept\n',
+        {},
+    ),
+    (
+        "target-on-the-closing-line-of-a-multiline-value",
+        b'NOTE="a\nb" FUTURE_AGI_TELEMETRY_DISABLED=false\nSECRET_KEY=kept\n',
+        {"NOTE": "a\nb"},
+    ),
+    (
+        "target-after-a-colon-line-setting",
+        b'SITE_LABEL: "west" FUTURE_AGI_TELEMETRY_DISABLED: "false"\nSECRET_KEY=kept\n',
+        {"SITE_LABEL": "west"},
+    ),
+]
+
+WRITER_BASH = r"""set -uo pipefail
+source "$1"
+shift
+for dir in "$@"; do
+  cd "$dir"
+  if set_env_var FUTURE_AGI_TELEMETRY_DISABLED true 2>"$dir.stderr"; then
+    printf 'written'
+  else
+    printf 'refused: %s' "$(cat "$dir.stderr")"
+  fi
+  printf '\0'
+  env_value FUTURE_AGI_TELEMETRY_DISABLED
+  printf '\0'
+  env_value SECRET_KEY
+  printf '\0'
+done
+"""
+
+WRITER_POWER_SHELL = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{INSTALL_LIB / 'env.ps1'}'",
+        "[Environment]::CurrentDirectory = $env:HOME",
+        '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
+        "  Set-Location -LiteralPath $dir",
+        "  try { Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'; 'written' }",
+        "  catch { 'refused: ' + $_.Exception.Message }",
+        "  [string](Get-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED')",
+        "  [string](Get-EnvValue 'SECRET_KEY')",
+        "})",
+        "ConvertTo-Json -InputObject $values -Compress -EscapeHandling EscapeNonAscii",
+    ]
+)
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_the_writers_keep_values_that_span_lines_and_replace_colon_lines(
+    tmp_path: Path, shell: str
+) -> None:
+    if shell == "pwsh":
+        _require_pwsh()
+    directories = []
+    for case_id, before, *_ in WRITER_CASES:
+        directory = tmp_path / case_id
+        directory.mkdir()
+        (directory / ".env").write_bytes(before)
+        directories.append(directory)
+    script = WRITER_BASH if shell == "bash" else WRITER_POWER_SHELL
+
+    values = _dotenv_harness(shell, script, directories)
+
+    for index, case in enumerate(WRITER_CASES):
+        case_id, before, outcome, after, disabled, secret = case
+        directory = directories[index]
+        assert values[3 * index : 3 * index + 3] == [outcome, disabled, secret], case_id
+        assert MALFORMED_LINE_TEXT not in values[3 * index], case_id
+        assert (directory / ".env").read_bytes() == (before if after is None else after)
+
+
+def _compose_reads(env_file: Path) -> dict[str, str]:
+    """ENV_FILE as Compose reads it, by the update planner's reader of
+    Compose's rules (deploy/update/envfile.py)."""
+    sys.path.insert(0, str(ROOT))
+    try:
+        from deploy.update.envfile import read_env
+    finally:
+        sys.path.remove(str(ROOT))
+    return read_env(env_file)
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_the_writers_replace_only_the_target_assignment_on_a_line(
+    tmp_path: Path, shell: str
+) -> None:
+    """Compose reads on after a closing quote (A="x" B=1 defines both), so the
+    settings that share the target's line must survive its replacement."""
+    if shell == "pwsh":
+        _require_pwsh()
+    directories = []
+    for case_id, before, _ in SAME_LINE_CASES:
+        directory = tmp_path / case_id
+        directory.mkdir()
+        (directory / ".env").write_bytes(before)
+        directories.append(directory)
+    script = WRITER_BASH if shell == "bash" else WRITER_POWER_SHELL
+
+    values = _dotenv_harness(shell, script, directories)
+
+    for index, (case_id, _, others) in enumerate(SAME_LINE_CASES):
+        outcome, disabled, secret = values[3 * index : 3 * index + 3]
+        assert outcome == "written", case_id
+        # The installer's own reader and Compose's agree on every setting.
+        assert (disabled, secret) == ("true", "kept"), case_id
+        env_file = directories[index] / ".env"
+        compose = _compose_reads(env_file)
+        assert compose["FUTURE_AGI_TELEMETRY_DISABLED"] == "true", case_id
+        assert compose["SECRET_KEY"] == "kept", case_id
+        for key, value in others.items():
+            assert compose[key] == value, (case_id, key)
+        # One assignment of the target is left.
+        assert (
+            env_file.read_text(encoding="utf-8").count("FUTURE_AGI_TELEMETRY_DISABLED")
+            == 1
+        ), case_id
+
+
+READ_SAME_LINE_BASH = r"""set -uo pipefail
+source "$1"
+shift
+for dir in "$@"; do
+  cd "$dir"
+  env_value SITE_LABEL
+  printf '\0'
+  env_value CH_PASSWORD
+  printf '\0'
+done
+"""
+
+READ_SAME_LINE_POWER_SHELL = "\n".join(
+    [
+        "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+        f". '{INSTALL_LIB / 'env.ps1'}'",
+        "[Environment]::CurrentDirectory = $env:HOME",
+        '$values = @(foreach ($dir in ($env:FAGI_DIRS -split "`n")) {',
+        "  Set-Location -LiteralPath $dir",
+        "  [string](Get-EnvValue 'SITE_LABEL')",
+        "  [string](Get-EnvValue 'CH_PASSWORD')",
+        "})",
+        "ConvertTo-Json -InputObject $values -Compress -EscapeHandling EscapeNonAscii",
+    ]
+)
+
+
+@pytest.mark.parametrize("shell", ["bash", "pwsh"])
+def test_the_readers_see_a_setting_after_a_closing_quote_and_a_whole_multiline_value(
+    tmp_path: Path, shell: str
+) -> None:
+    if shell == "pwsh":
+        _require_pwsh()
+    cases = [
+        (b'A="x" SITE_LABEL=west\n', "west", ""),
+        (b"A='x' B=\"y\" SITE_LABEL='west'\n", "west", ""),
+        (b'CH_PASSWORD="one\ntwo" SITE_LABEL=west\n', "west", "one\ntwo"),
+        (b"CH_PASSWORD='first\nsecond\nthird'\n", "", "first\nsecond\nthird"),
+        # The value is never closed: its first line, as before.
+        (b'CH_PASSWORD="first\nsecond\n', "", '"first'),
+    ]
+    directories = []
+    for index, (before, _, _) in enumerate(cases):
+        directory = tmp_path / f"case-{index}"
+        directory.mkdir()
+        (directory / ".env").write_bytes(before)
+        directories.append(directory)
+    script = READ_SAME_LINE_BASH if shell == "bash" else READ_SAME_LINE_POWER_SHELL
+
+    values = _dotenv_harness(shell, script, directories)
+
+    for index, (before, label, password) in enumerate(cases):
+        assert values[2 * index : 2 * index + 2] == [label, password], before
+
+
+def test_a_multiline_clickhouse_password_is_compared_whole(tmp_path: Path) -> None:
+    """A quoted CH_PASSWORD that spans lines is the password ClickHouse runs
+    with when the container holds the same lines."""
+    password = "ch-multi-8c1d\nsecond-line-5e"
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+        FAGI_STUB_CLICKHOUSE_ENV=_clickhouse_running(password),
+    )
+    repo = script.parents[1]
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + f'CH_PASSWORD="{password}"\n', encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    assert CLICKHOUSE_PASSWORD_REFUSAL not in stderr
+    assert "ch-multi-8c1d" not in stdout + stderr
+
+
+# ---- the PowerShell installer's sections against the stub docker ----
+
+
+def _power_shell_install_parts(
+    tmp_path: Path, parts: list[str], dotenv: str = SANDBOX_ENV_EXAMPLE, **env: str
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    """PARTS of install.ps1 run under pwsh in a repository holding DOTENV, with
+    the switches off unless PARTS set them."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env").write_text(dotenv, encoding="utf-8")
+    state = tmp_path / "state"
+    state.mkdir()
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'; . '{COMPOSE_STATE_PS1}'",
+            "function Invoke-Probe { param($Command) & $Command }",
+            "function Step { param($m) }",
+            "function Say { param($m) Write-Output $m }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Warn { param($m) Write-Output $m }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            "$Distributed = $false; $FromSource = $false; $Force = $false",
+            "$SkipUserCreation = $false; $NoUp = $false; $WipeVolumes = $false",
+            "$NoTelemetry = $false; $NonInteractive = $false",
+            "$DcCmd = 'docker'; $DcArgs = @('compose'); $DcText = 'docker compose'",
+            "$ComposeRenders = $true; $AppService = 'app'; $projectName = 'futureagi'",
+            *parts,
+        ]
+    )
+    environment = _stub_environment(tmp_path, FAGI_STUB_STATE=str(state), **env)
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=repo,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    return result, repo, state
+
+
+POWER_SHELL_CHECK = "the configuration Compose will use"
+POWER_SHELL_TELEMETRY = "telemetry and unsafe settings"
+
+
+def _power_shell_wipe_parts(
+    installer: str, *, no_telemetry: bool, compose_setting: str
+) -> list[str]:
+    """The installer's sections from the check of the configuration Compose
+    will use through the secrets, as it runs them, around recording stand-ins
+    for what lies outside them: a wipe that runs before the check, or secrets
+    written before it, shows in the output and the stub's logs."""
+    return [
+        f"$NoUp = $true; $WipeVolumes = $true; $NoTelemetry = ${str(no_telemetry).lower()}",
+        "function Invoke-Compose { & $DcCmd @DcArgs @args }",
+        "function Append-Log { param($m) }",
+        "function Write-Secrets { Write-Output 'SECRETS-WRITTEN' }",
+        "$existingVolumes = @('futureagi_app-data')",
+        "$wipe = $WipeVolumes -and $existingVolumes.Count -gt 0",
+        "$freshInstall = $false; $IsDistributed = $true",
+        f"$shellComposeFile = $null; $newComposeSetting = '{compose_setting}'",
+        _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+        _power_shell_slice(installer, POWER_SHELL_CHECK, "secrets"),
+        "Write-Output 'went on'",
+    ]
+
+
+def test_power_shell_wipe_stops_the_project_and_files_the_check_rendered(
+    tmp_path: Path,
+) -> None:
+    """The check renders the pending distributed setting. A compose.yaml here
+    that names another project is what a bare `down` would act on."""
+    _require_pwsh()
+
+    result, _, state = _power_shell_install_parts(
+        tmp_path,
+        [
+            "Set-Content -LiteralPath 'compose.yaml' -Value @('name: other', 'services: {}')",
+            *_power_shell_wipe_parts(
+                _read(INSTALL_PS1),
+                no_telemetry=False,
+                compose_setting="docker-compose.distributed.yml",
+            ),
+            'Write-Output "after=[$([Environment]::GetEnvironmentVariable("COMPOSE_FILE"))]'
+            ' present=$(Test-Path Env:COMPOSE_FILE)"',
+        ],
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _lines(state / "compose_down_target.log") == [
+        "project=futureagi compose_file=docker-compose.distributed.yml"
+    ]
+    assert _lines(state / "volume_rm.log") == ["futureagi_app-data"]
+    # The setting is back to what the shell had: none.
+    assert "after=[] present=False" in result.stdout
+    assert result.stdout.index("SECRETS-WRITTEN") < result.stdout.index("went on")
+
+
+def test_power_shell_installer_stops_on_another_project_before_the_wipe(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+
+    result, repo, state = _power_shell_install_parts(
+        tmp_path,
+        _power_shell_wipe_parts(
+            _read(INSTALL_PS1), no_telemetry=True, compose_setting=""
+        ),
+        FAGI_STUB_RENDER_NAME="other",
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    # Nothing was stopped, wiped or generated.
+    assert not (state / "compose_down.log").exists()
+    assert not (state / "volume_rm.log").exists()
+    assert "SECRETS-WRITTEN" not in result.stdout
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env" in result.stdout
+    assert "telemetry is off" not in result.stdout
+    assert (
+        "Docker Compose would run this install as project other, but the installer "
+        "checked project futureagi"
+    ) in result.stdout
+    assert r"re-run .\bin\install.ps1 -NoUp -WipeVolumes -NoTelemetry" in result.stdout
+    assert "went on" not in result.stdout
+    assert _env_values(repo)["FUTURE_AGI_TELEMETRY_DISABLED"] == "true"
+
+
+def test_power_shell_wipe_without_a_render_stops_before_anything_is_deleted(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+
+    result, _, state = _power_shell_install_parts(
+        tmp_path,
+        _power_shell_wipe_parts(
+            _read(INSTALL_PS1), no_telemetry=False, compose_setting=""
+        ),
+        FAGI_STUB_RENDER="fail",
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert not (state / "compose_down.log").exists()
+    assert not (state / "volume_rm.log").exists()
+    assert "SECRETS-WRITTEN" not in result.stdout
+    assert (
+        "Could not read the configuration Docker Compose will use (`docker compose "
+        "config` failed), so the installer cannot confirm which project's volumes "
+        "the wipe would delete."
+    ) in result.stdout
+    assert "Nothing was wiped and no secrets were written." in result.stdout
+    assert r"re-run .\bin\install.ps1 -NoUp -WipeVolumes" in result.stdout
+    assert "went on" not in result.stdout
+
+
+def test_power_shell_no_telemetry_names_the_senders_a_shell_value_keeps_on(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    installer = _read(INSTALL_PS1)
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            "$NoTelemetry = $true",
+            "$shellComposeFile = $null; $newComposeSetting = ''; $wipe = $false",
+            _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            _power_shell_section(installer, POWER_SHELL_CHECK),
+            "Write-Output 'went on'",
+        ],
+        FUTURE_AGI_TELEMETRY_DISABLED="false",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        "Telemetry stays on in the configuration Docker Compose will use, for app,"
+    ) in result.stdout
+    assert "Possible causes:" in result.stdout
+    assert "went on" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "dotenv_line, shell, off",
+    [
+        pytest.param("DO_NOT_TRACK=1\n", {}, True, id="dotenv-do-not-track"),
+        pytest.param("", {"DO_NOT_TRACK": "1"}, False, id="shell-only-do-not-track"),
+        pytest.param(
+            "FUTURE_AGI_TELEMETRY_DISABLED=true\n",
+            {"FUTURE_AGI_TELEMETRY_DISABLED": "false"},
+            False,
+            id="shell-false-over-dotenv-true",
+        ),
+    ],
+)
+def test_power_shell_telemetry_notice_reads_the_configuration_compose_will_use(
+    tmp_path: Path, dotenv_line: str, shell: dict[str, str], off: bool
+) -> None:
+    _require_pwsh()
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            _power_shell_section(_read(INSTALL_PS1), POWER_SHELL_TELEMETRY),
+            "Show-TelemetryNotice",
+        ],
+        dotenv=SANDBOX_ENV_EXAMPLE + dotenv_line,
+        **shell,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    off_line = "Telemetry: off in the current Compose configuration ("
+    assert (off_line in result.stdout) is off
+    assert ("this install registers with" in result.stdout) is not off
+
+
+def test_power_shell_notice_stops_when_the_render_names_another_project(
+    tmp_path: Path,
+) -> None:
+    """The notice renders after the secrets are written; a render that works
+    only then is checked for its project, not only read for telemetry."""
+    _require_pwsh()
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            _power_shell_section(_read(INSTALL_PS1), POWER_SHELL_TELEMETRY),
+            "Show-TelemetryNotice",
+            "Write-Output 'went on'",
+        ],
+        FAGI_STUB_RENDER_NAME="other",
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "Docker Compose would now run this install as project other, but the "
+        "installer checked project futureagi"
+    ) in result.stdout
+    assert "Nothing was started." in result.stdout
+    assert "went on" not in result.stdout
+
+
+def test_power_shell_from_source_stops_when_its_tag_renames_the_project(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    installer = _read(INSTALL_PS1)
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            "Set-Content -LiteralPath 'docker-compose.override.yml' "
+            "-Value @('name: ${FUTURE_AGI_VERSION:-futureagi}', 'services: {}')",
+            "$env:COMPOSE_FILE = 'docker-compose.yml:docker-compose.override.yml'",
+            "$FromSource = $true; $IsDistributed = $false",
+            "function Build-LocalImages { param($Distributed) }",
+            _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            _power_shell_section(installer, "source image tags (-FromSource)"),
+            "Show-TelemetryNotice",
+            "Write-Output 'went on'",
+        ],
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "Docker Compose would now run this install as project local, but the "
+        "installer checked project futureagi"
+    ) in result.stdout
+    assert "went on" not in result.stdout
+
+
+def test_power_shell_installer_names_containers_left_on_after_up(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    installer = _read(INSTALL_PS1)
+    state = tmp_path / "state"
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            "$TelemetryRenderState = 'off'",
+            "$TelemetryRenderServices = @('app', 'clickhouse', 'postgres')",
+            f"[System.IO.File]::WriteAllText('{state / 'inventory'}', $env:FAGI_INVENTORY)",
+            _power_shell_section(installer, "telemetry in this project's containers"),
+        ],
+        FAGI_INVENTORY=_container(
+            "app", APP_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false"
+        )
+        + "\n"
+        + _container("worker", BACKEND_IMAGE, "FUTURE_AGI_TELEMETRY_DISABLED=false")
+        + "\n",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    # The app is in the configuration, so `up -d` recreates it; only the
+    # worker, which the configuration no longer defines, is removed.
+    assert (
+        "Containers with telemetry on or not confirmed off: app, worker (project futureagi). "
+        "They keep their settings until recreated with the same files and environment "
+        "(docker compose up -d). Containers of services this configuration no longer "
+        "has stay until removed: docker rm -f futureagi-worker-1."
+    ) in result.stdout
+    assert "futureagi-app-1" not in result.stdout
+    assert "off in every container" not in result.stdout
+
+
+@pytest.mark.parametrize("helper", [True, False], ids=["with-helper", "without-helper"])
+def test_power_shell_names_a_container_it_does_not_check_not_reported_off(
+    tmp_path: Path, helper: bool
+) -> None:
+    """Without the compiled helper, PowerShell inspects through docker itself
+    and must name the same container."""
+    _require_pwsh()
+    installer = _read(INSTALL_PS1)
+    state = tmp_path / "state"
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            "" if helper else "function Add-Type { throw 'cannot compile here' }",
+            _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            "$TelemetryRenderState = 'off'",
+            f"[System.IO.File]::WriteAllText('{state / 'inventory'}', $env:FAGI_INVENTORY)",
+            _power_shell_section(installer, "telemetry in this project's containers"),
+        ],
+        FAGI_INVENTORY=UNCHECKED_INVENTORY,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert UNCHECKED_CONTAINERS_LINE in result.stdout
+    assert "off in every container" not in result.stdout
+
+
+@pytest.mark.parametrize("version, renders", [("2.29.1", True), ("1.29.2", False)])
+def test_power_shell_docker_compose_is_v1_by_its_version_not_its_name(
+    tmp_path: Path, version: str, renders: bool
+) -> None:
+    _require_pwsh()
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            _power_shell_section(_read(INSTALL_PS1), "preflight"),
+            'Write-Output "renders=$ComposeRenders dc=$DcText"',
+        ],
+        FAGI_STUB_PLUGIN="missing",
+        FAGI_STUB_COMPOSE_VERSION=version,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"renders={renders} dc=docker-compose" in result.stdout
+    assert ("Using legacy docker-compose v1" in result.stdout) is not renders
+
+
+def test_power_shell_no_telemetry_refuses_a_value_that_spans_lines(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    before = SANDBOX_ENV_EXAMPLE + 'FUTURE_AGI_TELEMETRY_DISABLED="false\nx"\n'
+
+    result, repo, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            "$NoTelemetry = $true",
+            _power_shell_section(_read(INSTALL_PS1), POWER_SHELL_TELEMETRY),
+        ],
+        dotenv=before,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "FUTURE_AGI_TELEMETRY_DISABLED in .env spans more than one line; "
+        "edit it by hand (.env unchanged)"
+    ) in result.stdout
+    assert _read(repo / ".env") == before
+
+
 # ---- real Docker Compose and Docker ----
 # Each shell path has its own test id. The render tests run Bash and the
 # compiled PowerShell helper: without the helper PowerShell does not read the
@@ -5525,6 +7415,64 @@ def test_the_render_reads_the_files_an_exported_compose_file_selects(
     )
 
     assert [block["state"] for block in blocks] == ["on", "off"], blocks
+
+
+WRITER_THEN_COMPOSE = r"""set -Eeuo pipefail
+source "$1"
+cd "$2"
+set_env_var FUTURE_AGI_TELEMETRY_DISABLED true
+"""
+
+
+@pytest.mark.parametrize(
+    "dotenv, note",
+    [
+        pytest.param(
+            "FUTURE_AGI_TELEMETRY_DISABLED=true\nFUTURE_AGI_TELEMETRY_DISABLED: false\n",
+            None,
+            id="colon-form-wins-until-replaced",
+        ),
+        pytest.param(
+            'NOTE="first\nFUTURE_AGI_TELEMETRY_DISABLED=false\nlast"\n',
+            "first\nFUTURE_AGI_TELEMETRY_DISABLED=false\nlast",
+            id="assignment-like-line-inside-another-value",
+        ),
+    ],
+)
+def test_compose_reads_the_value_the_writer_meant(
+    tmp_path: Path, dotenv: str, note: str | None
+) -> None:
+    """Compose reads `KEY: value` and continues a quoted value across lines;
+    after the writer, it reads true and leaves the other value whole."""
+    _require_docker_compose()
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "docker-compose.yml").write_text(REAL_COMPOSE_FILE, encoding="utf-8")
+    (project / ".env").write_text(dotenv, encoding="utf-8")
+    before = _real_config(project)["services"]["app"]["environment"]  # type: ignore[index]
+    assert before["FUTURE_AGI_TELEMETRY_DISABLED"] == "false"
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            WRITER_THEN_COMPOSE,
+            "-",
+            str(INSTALL_LIB / "env.sh"),
+            str(project),
+        ],
+        env={"PATH": os.environ["PATH"], "LC_ALL": "C"},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    after = _real_config(project)["services"]["app"]["environment"]  # type: ignore[index]
+    assert after["FUTURE_AGI_TELEMETRY_DISABLED"] == "true"
+    if note is not None:
+        assert after["NOTE"] == note
 
 
 def _empty_image() -> str:

@@ -74,6 +74,7 @@ Set-StrictMode -Version 3.0
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $Root
 . (Join-Path $PSScriptRoot 'lib/env.ps1')
+. (Join-Path $PSScriptRoot 'lib/compose_state.ps1')
 . (Join-Path $PSScriptRoot 'lib/secrets.ps1')
 . (Join-Path $PSScriptRoot 'lib/ports.ps1')
 . (Join-Path $PSScriptRoot 'lib/summary.ps1')
@@ -141,15 +142,25 @@ if ($LASTEXITCODE -ne 0) {
 }
 Ok "Docker daemon reachable"
 
+# The plugin, else a standalone docker-compose. Compose v2 and later, either
+# way, print the configuration they will use ($ComposeRenders), which the
+# project and telemetry checks below read. A docker-compose is v1 by its
+# version, not its name; with v1, or a version that cannot be read, those
+# checks are unknown.
 $DcCmd = $null
 $DcArgs = @()
+$ComposeRenders = $true
 & docker compose version *> $null
 if ($LASTEXITCODE -eq 0) {
   $DcCmd = 'docker'
   $DcArgs = @('compose')
 } elseif (Get-Command 'docker-compose' -ErrorAction SilentlyContinue) {
   $DcCmd = 'docker-compose'
-  Warn "Using legacy docker-compose v1. Consider upgrading to Compose v2 (built into Docker Desktop)."
+  $standaloneVersion = "$(Invoke-Probe { & docker-compose version --short } | Select-Object -First 1)"
+  if (-not (Test-ComposeVersionRenders $standaloneVersion.Trim())) {
+    $ComposeRenders = $false
+    Warn "Using legacy docker-compose v1. Consider upgrading to Compose v2 (built into Docker Desktop)."
+  }
 } else {
   Die "Neither 'docker compose' nor 'docker-compose' is available."
 }
@@ -169,18 +180,37 @@ if (-not (Test-Path '.env.example')) {
 }
 
 if (-not (Test-Path '.env')) {
-  Copy-Item '.env.example' '.env'
-  Write-EnvLines (Read-EnvLines)  # rewrite without any inherited BOM
+  # Written through Write-EnvLines (no inherited BOM, owner-only on Linux and macOS).
+  Write-EnvLines ([System.IO.File]::ReadAllLines((Join-Path (Get-Location) '.env.example')))
   Ok "Created .env from .env.example"
 } else {
-  # A key counts as present when Compose would read it from .env (an indented
-  # or `export KEY=` line too), so the example's line never lands after it
-  # and wins.
-  $existingLines = @(Read-EnvLines)
+  # A key counts as present when Compose would read it from .env (an indented,
+  # `export KEY=` or `KEY: value` line too, but not a line inside a quoted
+  # value that continues across lines), so the example's line never lands
+  # after it and wins. Behind a quoted value that is never closed, an added
+  # line would be part of that value.
+  #
+  # -NoTelemetry writes FUTURE_AGI_TELEMETRY_DISABLED below. When that write
+  # would be refused, say so now, before the merge changes .env, so the
+  # refusal's "(.env unchanged)" is true.
+  if ($NoTelemetry) {
+    $writeRefusal = Get-EnvWriteRefusal 'FUTURE_AGI_TELEMETRY_DISABLED'
+    if ($writeRefusal) {
+      Die "$writeRefusal`nFUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env."
+    }
+  }
+  # An .env that cannot be read is never taken for an empty one: the merge
+  # would then write the example's defaults over it.
+  try {
+    $existingLines = @(Read-EnvLines)
+  } catch {
+    Die "Could not read .env ($($_.Exception.GetType().Name)); it was left unchanged."
+  }
+  $parsedEnv = Get-EnvAssignments $existingLines
+  if ($null -ne $parsedEnv.Unclosed) { Die (Get-EnvUnclosedQuoteMessage $parsedEnv.Unclosed) }
   $existingKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-  foreach ($line in $existingLines) {
-    $assignment = Split-EnvLine $line
-    if ($null -ne $assignment) { [void]$existingKeys.Add($assignment.Key) }
+  foreach ($assignment in $parsedEnv.Assignments) {
+    [void]$existingKeys.Add($assignment.Key)
   }
   $added = 0
   $newLines = @() + $existingLines
@@ -195,6 +225,7 @@ if (-not (Test-Path '.env')) {
     Write-EnvLines $newLines
     Ok ".env exists -- added $added new key(s) from .env.example"
   } else {
+    Protect-EnvFile
     Ok ".env already exists (existing values preserved)"
   }
 }
@@ -203,26 +234,55 @@ if (-not (Test-Path '.env')) {
 # Written before anything starts, so the first account's registration is
 # already the minimal opt-out one.
 if ($NoTelemetry) {
-  Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
-  Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
+  try {
+    Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
+  } catch {
+    Die "$($_.Exception.Message)"
+  }
+  Ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env"
 }
 # .env files made from an older .env.example turned this on.
 if ((Get-EnvValue 'OSS_RETURN_PASSWORD_RESET_LINK') -eq 'true') {
   Warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md > Reset a password)."
 }
 
-# Any off switch wins, as in the app (tfc/deployment_telemetry/config.py).
-function Test-TelemetryOff {
-  $dnt = "$(Get-ComposeEnvValue 'DO_NOT_TRACK')".Trim()
-  $analytics = "$(Get-ComposeEnvValue 'FUTURE_AGI_ANALYTICS')".Trim().ToLower()
-  $disabled = "$(Get-ComposeEnvValue 'FUTURE_AGI_TELEMETRY_DISABLED')".Trim()
-  if ($dnt -and $dnt -ne '0') { return $true }
-  if ($analytics -and $analytics -notmatch '^(1|true|yes|on)$') { return $true }
-  return ($disabled -match '^(1|true|yes|on)$')
+# The command that re-runs this install with the switches it was given.
+function Get-InstallRetryCommand {
+  $command = '.\bin\install.ps1'
+  if ($Distributed) { $command += ' -Distributed' }
+  if ($FromSource) { $command += ' -FromSource' }
+  if ($Force) { $command += ' -Force' }
+  if ($SkipUserCreation) { $command += ' -SkipUserCreation' }
+  if ($NoUp) { $command += ' -NoUp' }
+  if ($WipeVolumes) { $command += ' -WipeVolumes' }
+  if ($NoTelemetry) { $command += ' -NoTelemetry' }
+  if ($NonInteractive) { $command += ' -NonInteractive' }
+  return $command
+}
+
+# The telemetry state of the configuration Compose will use, as the
+# telemetry notice found it: on, off or unknown.
+$TelemetryRenderState = 'unknown'
+# The services the configuration Compose will use defines, as the telemetry
+# notice found them (none when it could not read them).
+$TelemetryRenderServices = @()
+
+# Stops, before anything starts, when the configuration Compose would use now
+# (Render, from Get-ComposeRender) names another project than $projectName,
+# whose volumes and secrets were checked. A later write to .env, or a render
+# that failed before, can change what a compose override computes its name
+# from. Reason, when given, says what changed.
+function Assert-RenderProject {
+  param($Render, [string]$Reason = '')
+  if ($Render.Project -cne $projectName) {
+    Die "Docker Compose would now run this install as project $($Render.Project), but the installer checked project $projectName for existing volumes and secrets$Reason. Nothing was started. Set COMPOSE_PROJECT_NAME in .env to the project you mean (a name: in a compose override also renames it), then re-run $(Get-InstallRetryCommand)"
+  }
 }
 
 # What deployment telemetry sends, before any account (and so any admin
-# email) exists. Worded as the telemetry page,
+# email) exists, judged from the configuration Docker Compose will use (any
+# off switch wins, as in the app: tfc/deployment_telemetry/config.py), never
+# from the shell or .env by hand. Worded as the telemetry page,
 # https://docs.futureagi.com/docs/self-hosting/configuration/telemetry.
 function Show-TelemetryNotice {
   $url = Get-EnvValue 'FUTURE_AGI_TELEMETRY_URL'
@@ -231,17 +291,93 @@ function Show-TelemetryNotice {
   $hours = Get-EnvValue 'FUTURE_AGI_TELEMETRY_INTERVAL_HOURS'
   if (-not $hours) { $hours = 6 }
   Step "Telemetry"
-  if (Test-TelemetryOff) {
-    Ok "Off (FUTURE_AGI_TELEMETRY_DISABLED=true). One minimal registration still goes to ${telemetryHost}: instance id, version, deployment type, timestamp."
+  $script:TelemetryRenderState = 'unknown'
+  $script:TelemetryRenderServices = @()
+  $cause = ''
+  $notChecked = @()
+  $offKeys = @()
+  $render = Get-ComposeRender
+  if ($null -ne $render.Records) {
+    # Read again here, after the secrets and the stack were written to .env: a
+    # render that failed before may succeed now, and then names its project.
+    Assert-RenderProject $render
+    $script:TelemetryRenderServices = @($render.Records | ForEach-Object {
+      $fields = "$_" -split ' '
+      if ($fields.Count -ge 2 -and $fields[0] -ceq 'S') { $fields[1] }
+    })
+    $state = Get-ComposeTelemetryState $render.Records
+    $script:TelemetryRenderState = $state.State
+    $cause = $state.Cause
+    $notChecked = @($state.NotChecked)
+    $offKeys = @($state.OffKeys)
   } else {
+    $cause = $render.Cause
+  }
+  if ($script:TelemetryRenderState -eq 'off') {
+    Ok "Telemetry: off in the current Compose configuration ($($offKeys -join ', ')). Containers that read it send nothing."
+  } else {
+    if ($script:TelemetryRenderState -eq 'unknown') {
+      Warn "Telemetry: could not read the configuration Docker Compose will use ($cause), so the installer cannot confirm it is off."
+      Say "  Check it once the stack runs: $DcText exec $AppService printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
+    }
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
     Say "  instance id, version, deployment type, and the emails and domains of owners,"
     Say "  admins and staff/superuser accounts. Then it"
     Say "  sends usage counts every $hours h; never traces, prompts or other content."
-    Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. One minimal"
-    Say "  registration remains: instance id, version, deployment type, timestamp."
+    Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
+    Say "  With telemetry off, this install sends nothing, no registration included."
+  }
+  if ($notChecked.Count -gt 0) {
+    Say "  Not checked (services the installer does not know, with no telemetry setting): $($notChecked -join ', ')"
   }
   Say "  Details: https://docs.futureagi.com/docs/self-hosting/configuration/telemetry"
+}
+
+# After `up`: telemetry in every container of Project, running or not. `up`
+# recreates only this configuration's containers whose settings changed;
+# others (orphans, services of other profiles) keep what they were created
+# with. "Off in every container" needs the configuration and every container
+# off, with none not checked; otherwise the containers that are on or not
+# confirmed off are named. Containers of services the installer does not
+# know, on another image and with no telemetry setting, are named as not
+# checked.
+function Show-TelemetryContainersNotice {
+  param([string]$Project)
+  $inventory = Get-ComposeInventory $Project
+  if ($null -eq $inventory.Records) {
+    Warn "Telemetry: could not inspect the containers of project $Project ($($inventory.Cause)), so the installer cannot confirm it is off in them."
+    return
+  }
+  $state = Get-ComposeTelemetryState $inventory.Records
+  $services = @($state.On) + @($state.Unresolved | Where-Object { @($state.On) -cnotcontains $_ })
+  $notChecked = @($state.NotChecked)
+  if ($state.State -eq 'off' -and $script:TelemetryRenderState -eq 'off' -and $notChecked.Count -eq 0) {
+    Ok "Telemetry: off in every container of project $Project."
+  } elseif ($services.Count -gt 0) {
+    # Containers of services this configuration no longer defines are the
+    # ones to remove; `up` recreates the others, which the stack still needs.
+    # Without a render that lists the services, none is named for removal.
+    $orphans = @()
+    if (@($script:TelemetryRenderServices).Count -gt 0) {
+      foreach ($record in @($inventory.Records)) {
+        $fields = "$record" -split ' '
+        if ($fields.Count -lt 9 -or $fields[0] -cne 'S') { continue }
+        if ($services -cnotcontains $fields[1]) { continue }
+        if (@($script:TelemetryRenderServices) -ccontains $fields[1]) { continue }
+        if ($fields[8] -cne '-' -and $orphans -cnotcontains $fields[8]) { $orphans += $fields[8] }
+      }
+    }
+    $removal = ''
+    if ($orphans.Count -gt 0) {
+      $removal = " Containers of services this configuration no longer has stay until removed: docker rm -f $($orphans -join ' ')."
+    }
+    Warn "Containers with telemetry on or not confirmed off: $($services -join ', ') (project $Project). They keep their settings until recreated with the same files and environment ($DcText up -d).$removal"
+  } elseif ($state.State -eq 'unknown') {
+    Warn "Telemetry: could not confirm it is off in the containers of project $Project ($($state.Cause))."
+  }
+  if ($notChecked.Count -gt 0) {
+    Warn "Telemetry not checked (services the installer does not know, with no telemetry setting): $($notChecked -join ', ') (project $Project; containers: $(@($state.NotCheckedContainers) -join ', '))."
+  }
 }
 
 # ---- this project's existing state ----
@@ -468,14 +604,65 @@ if (-not (Test-Path $ComposePath)) {
   Die "$ComposePath missing -- are you running this from a complete checkout?"
 }
 
+# ---- the configuration Compose will use ----
+# Rendered as the final `up` will see it: this directory, the shell and .env,
+# and the stack chosen above (COMPOSE_FILE from the shell when it is set
+# there, else the setting Save-Mode will write). Its project has to be the
+# one whose volumes were inventoried above, or the wipe and the secrets below
+# would belong to another project. Without a render that cannot be checked,
+# so a pending wipe stops here.
+$renderComposeFile = ''
+if ($null -eq $shellComposeFile) { $renderComposeFile = $newComposeSetting }
+$installRender = Get-ComposeRender $renderComposeFile
+if ($null -ne $installRender.Records) {
+  if ($installRender.Project -cne $projectName) {
+    Die "Docker Compose would run this install as project $($installRender.Project), but the installer checked project $projectName for existing volumes and secrets (COMPOSE_PROJECT_NAME from your shell or .env, else futureagi). Nothing was wiped and no secrets were written. Set COMPOSE_PROJECT_NAME in .env to the project you mean (a name: in a compose override also renames it), then re-run $(Get-InstallRetryCommand)"
+  }
+  if ($NoTelemetry) {
+    $installState = Get-ComposeTelemetryState $installRender.Records
+    if ($installState.State -eq 'on') {
+      Warn "Telemetry stays on in the configuration Docker Compose will use, for $($installState.On -join ', '), although .env now has FUTURE_AGI_TELEMETRY_DISABLED=true."
+    } elseif ($installState.State -eq 'unknown') {
+      Warn "The configuration Docker Compose will use does not confirm telemetry is off ($($installState.Cause)), although .env now has FUTURE_AGI_TELEMETRY_DISABLED=true."
+    }
+    if ($installState.State -ne 'off') {
+      Warn "  Possible causes: FUTURE_AGI_TELEMETRY_DISABLED, DO_NOT_TRACK or FUTURE_AGI_ANALYTICS set in your shell, an env file listed in COMPOSE_ENV_FILES, or a compose override that sets one of them."
+    }
+  }
+} elseif ($wipe) {
+  Die "Could not read the configuration Docker Compose will use ($($installRender.Cause)), so the installer cannot confirm which project's volumes the wipe would delete. Nothing was wiped and no secrets were written. Fix that ('$DcText config' shows the error; Compose v1 cannot do this, Compose v2 can), then re-run $(Get-InstallRetryCommand)"
+} else {
+  Warn "Could not read the configuration Docker Compose will use ($($installRender.Cause)); its project name and telemetry settings are not checked."
+}
+
+# ---- wipe volumes ----
 if ($WipeVolumes) {
   if ($existingVolumes.Count -eq 0) {
     Ok "No existing project volumes found; nothing to wipe"
   } else {
     Step "Wiping explicitly requested project volumes"
-    # --remove-orphans also takes the other stack's containers.
-    Invoke-Compose down --remove-orphans
-    if ($LASTEXITCODE -ne 0) {
+    # Stop only the Compose project the check above verified (--remove-orphans
+    # also takes the other stack's containers), named with -p and with the same
+    # compose files that check rendered, so the ambient selection (another
+    # project's name in a compose.yaml, say) cannot decide what goes down.
+    $downArgs = @('-p', $projectName, 'down', '--remove-orphans')
+    $downExit = 1
+    $savedComposeFile = [Environment]::GetEnvironmentVariable('COMPOSE_FILE')
+    try {
+      if ($renderComposeFile) { $env:COMPOSE_FILE = $renderComposeFile }
+      Invoke-Compose @downArgs
+      $downExit = $LASTEXITCODE
+    } finally {
+      # Back to what the shell had: removed when it had none.
+      if ($renderComposeFile) {
+        if ($null -eq $savedComposeFile) {
+          Remove-Item Env:COMPOSE_FILE -ErrorAction SilentlyContinue
+        } else {
+          $env:COMPOSE_FILE = $savedComposeFile
+        }
+      }
+    }
+    if ($downExit -ne 0) {
       Die "Could not stop the existing Compose project before the requested volume wipe."
     }
     foreach ($volumeName in $existingVolumes) {
@@ -517,7 +704,7 @@ if ($NoUp) {
   Step "Done (-NoUp)"
   if ($FromSource) { Warn "-FromSource builds nothing with -NoUp; re-run without -NoUp to build." }
   Say "  .env is ready. Bring up the stack with:"
-  Say "    docker compose up -d"
+  Say "    $DcText up -d"
   exit 0
 }
 
@@ -604,6 +791,23 @@ if ($vmProbeRan) {
 
 # Every preflight check passed, so -Distributed can be recorded now.
 Save-Mode
+
+# ---- source image tags (-FromSource) ----
+# Written before the telemetry notice: a compose override can compute a project
+# name or a telemetry setting from them (name: ${FUTURE_AGI_VERSION:-futureagi}),
+# so the render the notice reads, the project check and the account prompt all
+# see the configuration the stack will start with, and nothing later in .env
+# changes whether telemetry is on.
+if ($FromSource) {
+  Set-EnvValue 'FUTURE_AGI_VERSION' 'local'
+  if ($IsDistributed) {
+    # The distributed stack tags these images separately.
+    Set-EnvValue 'FRONTEND_VERSION' 'local'
+    Set-EnvValue 'AGENTCC_GATEWAY_VERSION' 'local'
+    Set-EnvValue 'FI_COLLECTOR_VERSION' 'local'
+  }
+  Ok "FUTURE_AGI_VERSION=local written to .env"
+}
 
 # ---- collect first-user creds (up-front so the rest runs unattended) ----
 # The telemetry notice comes first: the first account's email is part of the
@@ -694,14 +898,6 @@ if (-not $SkipUserCreation -and -not $NonInteractive) {
 if ($FromSource) {
   Step "Building images from this checkout"
   Build-LocalImages $IsDistributed
-  Set-EnvValue 'FUTURE_AGI_VERSION' 'local'
-  if ($IsDistributed) {
-    # The distributed stack tags these images separately.
-    Set-EnvValue 'FRONTEND_VERSION' 'local'
-    Set-EnvValue 'AGENTCC_GATEWAY_VERSION' 'local'
-    Set-EnvValue 'FI_COLLECTOR_VERSION' 'local'
-  }
-  Ok "FUTURE_AGI_VERSION=local written to .env"
 }
 
 # ---- pull ----
@@ -1080,6 +1276,13 @@ while ($true) {
     Die "Stack did not become fully ready, still waiting on $gate. Relevant service logs were appended to $LogFile. The stack keeps starting: on a slow host, check 'docker compose logs -f $AppService', or raise INSTALL_READY_MAX_SECONDS (up to 7200) in .env and run the installer again."
   }
   Start-Sleep -Seconds 5
+}
+
+# ---- telemetry in this project's containers ----
+# After `up`, checked when the configuration is off or unknown; an install
+# that keeps telemetry on was told so before it started.
+if ($TelemetryRenderState -ne 'on') {
+  Show-TelemetryContainersNotice $projectName
 }
 
 # ---- create user ----

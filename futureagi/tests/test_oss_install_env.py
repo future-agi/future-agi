@@ -53,6 +53,65 @@ def test_env_creation_and_reinstall_keep_secrets_private(tmp_path, mask, existin
         assert not list(tmp_path.glob(".env.tmp.*"))
 
 
+def test_a_complete_env_that_others_can_read_is_made_private_by_a_rerun(tmp_path):
+    (tmp_path / ".env.example").write_text("SECRET_KEY=example\nNEW_SETTING=default\n")
+    env = tmp_path / ".env"
+    original = SECRET + "NEW_SETTING=custom\n"
+    env.write_text(original)
+    env.chmod(0o644)
+    result = configure_env(tmp_path)
+    assert result.returncode == 0, result.stderr
+    unchanged = env.read_text() == original
+    assert unchanged, ".env contents changed"
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert not list(tmp_path.glob(".env.tmp.*"))
+    assert "synthetic-do-not-print" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root can read any file, so .env cannot be unreadable"
+)
+def test_an_unreadable_env_stops_the_install_and_is_never_overwritten(tmp_path):
+    (tmp_path / ".env.example").write_text("SECRET_KEY=example\nNEW_SETTING=default\n")
+    env = tmp_path / ".env"
+    env.write_text(SECRET)
+    env.chmod(0o000)
+    try:
+        result = configure_env(tmp_path)
+    finally:
+        env.chmod(0o600)
+    assert result.returncode != 0
+    assert "Could not read .env" in result.stderr
+    unchanged = env.read_text() == SECRET
+    assert unchanged, ".env contents changed"
+    assert not list(tmp_path.glob(".env.tmp*"))
+    assert "synthetic-do-not-print" not in result.stdout + result.stderr
+
+
+def test_an_unparsable_suffix_after_the_quoted_opt_out_is_refused(tmp_path):
+    (tmp_path / ".env.example").write_text("NEW_SETTING=default\n")
+    env = tmp_path / ".env"
+    original = 'FUTURE_AGI_TELEMETRY_DISABLED: "false" BAD KEY="\n' + SECRET
+    env.write_text(original)
+    env.chmod(0o600)
+    result = configure_env(tmp_path, prelude="NO_TELEMETRY=1; ")
+    assert result.returncode != 0
+    assert "FUTURE_AGI_TELEMETRY_DISABLED is on line 1" in result.stderr
+    unchanged = env.read_text() == original
+    assert unchanged, ".env contents changed"
+    assert not list(tmp_path.glob(".env.tmp*"))
+    assert "synthetic-do-not-print" not in result.stdout + result.stderr
+
+
+def test_a_valid_assignment_after_the_quoted_opt_out_is_still_accepted(tmp_path):
+    (tmp_path / ".env.example").write_text("NEW_SETTING=default\n")
+    env = tmp_path / ".env"
+    env.write_text('FUTURE_AGI_TELEMETRY_DISABLED: "false" SITE_LABEL=west # note\n')
+    env.chmod(0o600)
+    result = configure_env(tmp_path, prelude="NO_TELEMETRY=1; ")
+    assert result.returncode == 0, result.stderr
+
+
 def test_env_merge_does_not_follow_a_preexisting_temporary_symlink(tmp_path):
     (tmp_path / ".env.example").write_text("NEW_SETTING=default\n")
     env = tmp_path / ".env"
@@ -80,7 +139,8 @@ def test_failed_merge_preserves_original_env_and_removes_only_own_temp(tmp_path)
     )
     result = configure_env(tmp_path, prelude=failing_merge)
     assert result.returncode != 0
-    assert env.read_text() == SECRET
+    unchanged = env.read_text() == SECRET
+    assert unchanged, ".env contents changed"
     assert stat.S_IMODE(env.stat().st_mode) == 0o600
     assert not list(tmp_path.glob(".env.tmp*"))
     assert "synthetic-do-not-print" not in result.stdout + result.stderr

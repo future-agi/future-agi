@@ -135,10 +135,9 @@ when you staged.
 
 `check` changes nothing. It prints the next command to run, or why the update
 is blocked: each reason names what fixes it. Step 3 reads `.env` as Compose
-does, `export`, indentation and spaces around `=` included, but one line at a
-time. If yours has `KEY: value` lines, a definition after a closing quote, or
-a quoted value that spans lines, `check` names the missing keys and you copy
-them from `.env.example` by hand.
+does, `export`, indentation, spaces around `=`, `KEY: value` lines,
+definitions after a closing quote and quoted values that span lines included,
+so `./bin/install --no-up -y` adds exactly the keys `check` names as missing.
 
 ## Update a production install
 

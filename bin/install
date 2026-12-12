@@ -219,6 +219,8 @@ trap 'on_err $LINENO' ERR
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/env.sh
 . "$ROOT/bin/lib/env.sh"
+# shellcheck source=lib/compose_state.sh
+. "$ROOT/bin/lib/compose_state.sh"
 # shellcheck source=lib/secrets.sh
 . "$ROOT/bin/lib/secrets.sh"
 # shellcheck source=lib/ports.sh
@@ -237,8 +239,10 @@ DISTRIBUTED=0
 FROM_SOURCE=0
 FORCE=0
 SKIP_USER=${SKIP_USER_CREATION:-0}
+SKIP_USER_FLAG=0
 NO_UP=0
 NON_INTERACTIVE=0
+NON_INTERACTIVE_FLAG=0
 WIPE_VOLUMES_FLAG=0
 NEW_INSTANCE_FLAG=0
 NO_TELEMETRY=0
@@ -248,7 +252,7 @@ while [[ $# -gt 0 ]]; do
     --distributed|--full) DISTRIBUTED=1 ;;
     --from-source) FROM_SOURCE=1 ;;
     --force) FORCE=1 ;;
-    --skip-user-creation) SKIP_USER=1 ;;
+    --skip-user-creation) SKIP_USER=1; SKIP_USER_FLAG=1 ;;
     --no-up) NO_UP=1 ;;
     --wipe-volumes) WIPE_VOLUMES_FLAG=1 ;;
     --new-instance) NEW_INSTANCE_FLAG=1 ;;
@@ -257,7 +261,7 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || die "--auto-update requires notify, download or apply"
       case "$2" in notify|download|apply) AUTO_UPDATE_MODE="$2" ;; *) die "--auto-update requires notify, download or apply" ;; esac
       shift ;;
-    -y|--non-interactive) NON_INTERACTIVE=1 ;;
+    -y|--non-interactive) NON_INTERACTIVE=1; NON_INTERACTIVE_FLAG=1 ;;
     -h|--help)
       sed -n '4,/^# =\{20,\}$/p' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
@@ -305,12 +309,20 @@ else
   die "docker not found in PATH. Install Docker first: https://docs.docker.com/get-docker/"
 fi
 
-# Pick docker compose flavor (plugin v2 preferred; fall back to standalone v1).
+# Pick docker compose flavor: the plugin, else a standalone docker-compose.
+# Compose v2 and later, either way, print the configuration they will use
+# (COMPOSE_RENDERS=1), which the project and telemetry checks below read. A
+# docker-compose is v1 by its version, not its name; with v1, or a version
+# that cannot be read, those checks are unknown.
+COMPOSE_RENDERS=1
 if docker compose version >/dev/null 2>&1; then
   DC="docker compose"
 elif command -v docker-compose >/dev/null 2>&1; then
   DC="docker-compose"
-  warn "Using legacy docker-compose v1. Consider upgrading to Compose v2 (built into Docker Desktop)."
+  if ! compose_version_renders "$(docker-compose version --short 2>/dev/null || true)"; then
+    COMPOSE_RENDERS=0
+    warn "Using legacy docker-compose v1. Consider upgrading to Compose v2 (built into Docker Desktop)."
+  fi
 else
   die "Neither 'docker compose' nor 'docker-compose' is available."
 fi
@@ -338,9 +350,16 @@ if [[ ! -f .env ]]; then
 else
   # Merge any new keys added to .env.example since the user's last install,
   # without overwriting existing values. A key counts as present when Compose
-  # would read it from .env (an indented or `export KEY=` line too), so the
-  # example's line never lands after it and wins.
-  before=$(wc -l <.env | tr -d ' ')
+  # would read it from .env (an indented, `export KEY=` or `KEY: value` line
+  # too), so the example's line never lands after it and wins.
+  #
+  # --no-telemetry writes FUTURE_AGI_TELEMETRY_DISABLED below. When that write
+  # would be refused, say so now, before the merge changes .env, so the
+  # refusal's "(.env unchanged)" is true.
+  if (( ${NO_TELEMETRY:-0} == 1 )); then
+    env_can_set_var FUTURE_AGI_TELEMETRY_DISABLED \
+      || die "FUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env (the line above says why)."
+  fi
   # Keep secrets private during merging and after atomic replacement. mktemp
   # also avoids following a pre-existing .env.tmp symlink.
   env_tmp=$(mktemp .env.tmp.XXXXXX)
@@ -348,12 +367,27 @@ else
     rm -f -- "$env_tmp"
     die "Could not merge .env.example; existing .env preserved"
   fi
-  mv -- "$env_tmp" .env
-  after=$(wc -l <.env | tr -d ' ')
-  if [[ "$after" -gt "$before" ]]; then
-    ok ".env exists — added $((after - before)) new key(s) from .env.example"
-  else
+  # cmp exits 1 when the files differ and 2 when it cannot read one of them,
+  # which must never be taken for "differ": the merged copy would replace a
+  # .env the installer could not compare.
+  env_cmp=0
+  cmp -s -- "$env_tmp" .env || env_cmp=$?
+  if (( env_cmp > 1 )); then
+    rm -f -- "$env_tmp"
+    die "Could not compare .env with the merged copy; existing .env preserved"
+  elif (( env_cmp == 0 )); then
+    # Equal bytes, but the private copy still replaces .env (the rename never
+    # follows a symlink), so a .env that was readable by others is private
+    # again after any run.
+    mv -- "$env_tmp" .env
     ok ".env already exists (existing values preserved)"
+  else
+    mv -- "$env_tmp" .env
+    if (( ENV_EXAMPLE_ADDED > 0 )); then
+      ok ".env exists — added ${ENV_EXAMPLE_ADDED} new key(s) from .env.example"
+    else
+      ok ".env exists — existing values preserved; a missing final line break was added"
+    fi
   fi
 fi
 
@@ -361,27 +395,54 @@ fi
 # Written before anything starts, so the first account's registration is
 # already the minimal opt-out one.
 if (( NO_TELEMETRY == 1 )); then
-  set_env_var FUTURE_AGI_TELEMETRY_DISABLED true
-  ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
+  # set_env_var says why it refused, naming only the key.
+  set_env_var FUTURE_AGI_TELEMETRY_DISABLED true \
+    || die "FUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env (the line above says why)."
+  ok "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env"
 fi
 # .env files made from an older .env.example turned this on.
 if [[ "$(env_value OSS_RETURN_PASSWORD_RESET_LINK "" | tr '[:upper:]' '[:lower:]')" == true ]]; then
   warn "OSS_RETURN_PASSWORD_RESET_LINK=true hands password-reset links to anyone who can reach the API, so anyone can take over any account. Delete it from .env unless every user of this host is trusted (INSTALLATION.md › Reset a password)."
 fi
 
-# Any off switch wins, as in the app (tfc/deployment_telemetry/config.py).
-telemetry_is_off() {
-  local dnt analytics disabled
-  dnt=$(compose_env_value DO_NOT_TRACK | tr -d '[:space:]')
-  analytics=$(compose_env_value FUTURE_AGI_ANALYTICS | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
-  disabled=$(compose_env_value FUTURE_AGI_TELEMETRY_DISABLED | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
-  [[ -n "$dnt" && "$dnt" != 0 ]] && return 0
-  [[ -n "$analytics" && ! "$analytics" =~ ^(1|true|yes|on)$ ]] && return 0
-  [[ "$disabled" =~ ^(1|true|yes|on)$ ]]
+# The command that re-runs this install with the flags it was given.
+install_retry_command() {
+  local command=./bin/install
+  if (( DISTRIBUTED_REQUESTED == 1 )); then command+=" --distributed"; fi
+  if (( FROM_SOURCE == 1 )); then command+=" --from-source"; fi
+  if (( FORCE == 1 )); then command+=" --force"; fi
+  if (( SKIP_USER_FLAG == 1 )); then command+=" --skip-user-creation"; fi
+  if (( NO_UP == 1 )); then command+=" --no-up"; fi
+  if (( WIPE_VOLUMES_FLAG == 1 )); then command+=" --wipe-volumes"; fi
+  if (( NEW_INSTANCE_FLAG == 1 )); then command+=" --new-instance"; fi
+  if (( NO_TELEMETRY == 1 )); then command+=" --no-telemetry"; fi
+  if [[ -n "$AUTO_UPDATE_MODE" ]]; then command+=" --auto-update $AUTO_UPDATE_MODE"; fi
+  if (( NON_INTERACTIVE_FLAG == 1 )); then command+=" -y"; fi
+  printf '%s' "$command"
+}
+
+# The telemetry state of the configuration Compose will use, as the
+# telemetry notice found it: on, off or unknown.
+TELEMETRY_RENDER_STATE=unknown
+# The services the configuration Compose will use defines, space-separated,
+# as the telemetry notice found them (empty when it could not read them).
+TELEMETRY_RENDER_SERVICES=""
+
+# Stops, before anything starts, when the configuration Compose would use now
+# (COMPOSE_RENDER_PROJECT, from compose_state_render) names another project
+# than project_name, whose volumes and secrets were checked. A later write to
+# .env, or a render that failed before, can change what a compose override
+# computes its name from. REASON, when given, says what changed.
+require_render_project() { # [REASON]
+  if [[ "$COMPOSE_RENDER_PROJECT" != "$project_name" ]]; then
+    die "Docker Compose would now run this install as project ${COMPOSE_RENDER_PROJECT}, but the installer checked project ${project_name} for existing volumes and secrets${1:-}. Nothing was started. Set COMPOSE_PROJECT_NAME in .env to the project you mean (a name: in a compose override also renames it), then re-run $(install_retry_command)"
+  fi
 }
 
 # What deployment telemetry sends, before any account (and so any admin
-# email) exists. Worded as the telemetry page,
+# email) exists, judged from the configuration Docker Compose will use (any
+# off switch wins, as in the app: tfc/deployment_telemetry/config.py), never
+# from the shell or .env by hand. Worded as the telemetry page,
 # https://docs.futureagi.com/docs/self-hosting/configuration/telemetry.
 telemetry_notice() {
   local url host hours
@@ -390,17 +451,82 @@ telemetry_notice() {
   host="${host%%/*}"
   hours=$(env_value FUTURE_AGI_TELEMETRY_INTERVAL_HOURS 6)
   step "Telemetry"
-  if telemetry_is_off; then
-    ok "Off (FUTURE_AGI_TELEMETRY_DISABLED=true). One minimal registration still goes to ${host}: instance id, version, deployment type, timestamp."
+  TELEMETRY_RENDER_STATE=unknown
+  TELEMETRY_RENDER_SERVICES=""
+  if compose_state_render; then
+    # Read again here, after the secrets and the stack were written to .env:
+    # a render that failed before may succeed now, and then names its project.
+    require_render_project
+    compose_state_classify "$COMPOSE_RENDER"
+    TELEMETRY_RENDER_STATE="$COMPOSE_STATE"
+    local kind service rest
+    while read -r kind service rest; do
+      if [[ "$kind" == S ]]; then _compose_add TELEMETRY_RENDER_SERVICES "$service"; fi
+    done <<<"$COMPOSE_RENDER"
   else
+    COMPOSE_STATE_CAUSE="$COMPOSE_RENDER_CAUSE"
+    COMPOSE_STATE_NOT_CHECKED=""
+  fi
+  if [[ "$TELEMETRY_RENDER_STATE" == off ]]; then
+    ok "Telemetry: off in the current Compose configuration (${COMPOSE_STATE_OFF_KEYS// /, }). Containers that read it send nothing."
+  else
+    if [[ "$TELEMETRY_RENDER_STATE" == unknown ]]; then
+      warn "Telemetry: could not read the configuration Docker Compose will use (${COMPOSE_STATE_CAUSE}), so the installer cannot confirm it is off."
+      say "  Check it once the stack runs: $DC exec ${APP_SVC} printenv DO_NOT_TRACK FUTURE_AGI_ANALYTICS FUTURE_AGI_TELEMETRY_DISABLED"
+    fi
     say "  When the first account is created, this install registers with ${host}:"
     say "  instance id, version, deployment type, and the emails and domains of owners,"
     say "  admins and staff/superuser accounts. Then it"
     say "  sends usage counts every ${hours} h; never traces, prompts or other content."
-    say "  Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env. One minimal"
-    say "  registration remains: instance id, version, deployment type, timestamp."
+    say "  Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
+    say "  With telemetry off, this install sends nothing, no registration included."
+  fi
+  if [[ -n "$COMPOSE_STATE_NOT_CHECKED" ]]; then
+    say "  Not checked (services the installer does not know, with no telemetry setting): ${COMPOSE_STATE_NOT_CHECKED// /, }"
   fi
   say "  ${DIM}Details: https://docs.futureagi.com/docs/self-hosting/configuration/telemetry${RESET}"
+}
+
+# After `up`: telemetry in every container of PROJECT, running or not. `up`
+# recreates only this configuration's containers whose settings changed;
+# others (orphans, services of other profiles) keep what they were created
+# with. "Off in every container" needs the configuration and every container
+# off, with none not checked; otherwise the containers that are on or not
+# confirmed off are named. Containers of services the installer does not
+# know, on another image and with no telemetry setting, are named as not
+# checked.
+telemetry_containers_notice() { # PROJECT
+  if ! compose_state_inventory "$1"; then
+    warn "Telemetry: could not inspect the containers of project $1 (${COMPOSE_INVENTORY_CAUSE}), so the installer cannot confirm it is off in them."
+    return 0
+  fi
+  compose_state_classify "$COMPOSE_INVENTORY"
+  if [[ "$COMPOSE_STATE" == off && "$TELEMETRY_RENDER_STATE" == off && -z "$COMPOSE_STATE_NOT_CHECKED" ]]; then
+    ok "Telemetry: off in every container of project $1."
+  elif [[ -n "$COMPOSE_STATE_ON$COMPOSE_STATE_UNRESOLVED" ]]; then
+    local services="$COMPOSE_STATE_ON" service orphans="" kind rest container removal=""
+    for service in $COMPOSE_STATE_UNRESOLVED; do _compose_add services "$service"; done
+    # Containers of services this configuration no longer defines are the
+    # ones to remove; `up` recreates the others, which the stack still needs.
+    # Without a render that lists the services, none is named for removal.
+    if [[ -n "$TELEMETRY_RENDER_SERVICES" ]]; then
+      while read -r kind service rest; do
+        if [[ "$kind" != S || " $services " != *" $service "* ]]; then continue; fi
+        if [[ " $TELEMETRY_RENDER_SERVICES " == *" $service "* ]]; then continue; fi
+        container="${rest##* }"
+        if [[ -n "$container" && "$container" != - ]]; then _compose_add orphans "$container"; fi
+      done <<<"$COMPOSE_INVENTORY"
+    fi
+    if [[ -n "$orphans" ]]; then
+      removal=" Containers of services this configuration no longer has stay until removed: docker rm -f ${orphans}."
+    fi
+    warn "Containers with telemetry on or not confirmed off: ${services// /, } (project $1). They keep their settings until recreated with the same files and environment ($DC up -d).${removal}"
+  elif [[ "$COMPOSE_STATE" == unknown ]]; then
+    warn "Telemetry: could not confirm it is off in the containers of project $1 (${COMPOSE_STATE_CAUSE})."
+  fi
+  if [[ -n "$COMPOSE_STATE_NOT_CHECKED" ]]; then
+    warn "Telemetry not checked (services the installer does not know, with no telemetry setting): ${COMPOSE_STATE_NOT_CHECKED// /, } (project $1; containers: ${COMPOSE_STATE_NOT_CHECKED_CONTAINERS// /, })."
+  fi
 }
 
 # Find the next free project name in the futureagi-N family by checking
@@ -699,13 +825,51 @@ if [[ -n "${COMPOSE_FILE:-}" ]]; then
 fi
 [[ -f "$COMPOSE_PATH" ]] || die "$COMPOSE_PATH missing — are you running this from a complete checkout?"
 
+# ---------------- the configuration Compose will use ----------------
+# Rendered as the final `up` will see it: this directory, the shell and .env,
+# and the stack chosen above (COMPOSE_FILE from the shell when it is set
+# there, else the setting record_mode will write). Its project has to be the
+# one whose volumes were inventoried above, or the wipe and the secrets
+# below would belong to another project. Without a render that cannot be
+# checked, so a pending wipe stops here.
+render_compose_file=""
+if [[ -z "${COMPOSE_FILE+set}" ]]; then render_compose_file="$new_compose_setting"; fi
+if compose_state_render "$render_compose_file"; then
+  if [[ "$COMPOSE_RENDER_PROJECT" != "$project_name" ]]; then
+    die "Docker Compose would run this install as project ${COMPOSE_RENDER_PROJECT}, but the installer checked project ${project_name} for existing volumes and secrets (COMPOSE_PROJECT_NAME from your shell or .env, else futureagi). Nothing was wiped and no secrets were written. Set COMPOSE_PROJECT_NAME in .env to the project you mean (a name: in a compose override also renames it), then re-run $(install_retry_command)"
+  fi
+  if (( NO_TELEMETRY == 1 )); then
+    compose_state_classify "$COMPOSE_RENDER"
+    if [[ "$COMPOSE_STATE" == on ]]; then
+      warn "Telemetry stays on in the configuration Docker Compose will use, for ${COMPOSE_STATE_ON// /, }, although .env now has FUTURE_AGI_TELEMETRY_DISABLED=true."
+    elif [[ "$COMPOSE_STATE" == unknown ]]; then
+      warn "The configuration Docker Compose will use does not confirm telemetry is off (${COMPOSE_STATE_CAUSE}), although .env now has FUTURE_AGI_TELEMETRY_DISABLED=true."
+    fi
+    if [[ "$COMPOSE_STATE" != off ]]; then
+      warn "  Possible causes: FUTURE_AGI_TELEMETRY_DISABLED, DO_NOT_TRACK or FUTURE_AGI_ANALYTICS set in your shell, an env file listed in COMPOSE_ENV_FILES, or a compose override that sets one of them."
+    fi
+  fi
+elif (( WIPE_VOLS == 1 )); then
+  die "Could not read the configuration Docker Compose will use (${COMPOSE_RENDER_CAUSE}), so the installer cannot confirm which project's volumes the wipe would delete. Nothing was wiped and no secrets were written. Fix that (\`$DC config\` shows the error; Compose v1 cannot do this, Compose v2 can), then re-run $(install_retry_command)"
+else
+  warn "Could not read the configuration Docker Compose will use (${COMPOSE_RENDER_CAUSE}); its project name and telemetry settings are not checked."
+fi
+
 if (( WIPE_VOLS == 1 )); then
   step "Wiping existing volumes"
   # The flag or interactive confirmation is the deletion boundary. Stop only
-  # this Compose project (--remove-orphans also takes the other stack's
-  # containers), then remove the exact inventoried volumes rather than using
-  # a broad `down -v` target.
-  if ! $DC down --remove-orphans; then
+  # the Compose project the check above verified (--remove-orphans also takes
+  # the other stack's containers), named with -p and with the same compose
+  # files that check rendered, so the ambient selection (another project's
+  # name in a compose.yaml, say) cannot decide what goes down. Then remove
+  # the exact inventoried volumes rather than using a broad `down -v` target.
+  down_status=0
+  if [[ -n "$render_compose_file" ]]; then
+    COMPOSE_FILE="$render_compose_file" $DC -p "$project_name" down --remove-orphans || down_status=$?
+  else
+    $DC -p "$project_name" down --remove-orphans || down_status=$?
+  fi
+  if (( down_status != 0 )); then
     die "Could not stop the existing Compose project before the requested volume wipe."
   fi
   docker volume rm "${STALE_VOLS[@]}" 2>&1 | sed 's|^|  |'
@@ -843,6 +1007,22 @@ record_mode
 # email prompt to skip; --skip-user-creation / CI=1 skip without asking.
 # The telemetry notice comes first: the first account's email is part of
 # the registration.
+#
+# A source build's image tags are written first: a compose override can compute
+# a project name or a telemetry setting from them (name:
+# ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads, the
+# project check and the account prompt all see the configuration the stack
+# will start with, and nothing later in .env changes whether telemetry is on.
+if (( FROM_SOURCE == 1 )); then
+  set_env_var FUTURE_AGI_VERSION local
+  if (( DISTRIBUTED == 1 )); then
+    # The distributed stack tags these images separately.
+    set_env_var FRONTEND_VERSION local
+    set_env_var AGENTCC_GATEWAY_VERSION local
+    set_env_var FI_COLLECTOR_VERSION local
+  fi
+  ok "FUTURE_AGI_VERSION=local written to .env"
+fi
 telemetry_notice
 
 readonly ACCOUNT_SKIPPED="skipped"
@@ -933,14 +1113,6 @@ if (( FROM_SOURCE == 1 )); then
   else
     build_local_images standalone
   fi
-  set_env_var FUTURE_AGI_VERSION local
-  if (( DISTRIBUTED == 1 )); then
-    # The distributed stack tags these images separately.
-    set_env_var FRONTEND_VERSION local
-    set_env_var AGENTCC_GATEWAY_VERSION local
-    set_env_var FI_COLLECTOR_VERSION local
-  fi
-  ok "FUTURE_AGI_VERSION=local written to .env"
 fi
 
 # ---------------- pull images ----------------
@@ -1300,6 +1472,13 @@ while true; do
   fi
   sleep 5
 done
+
+# ---------------- telemetry in this project's containers ----------------
+# After `up`, checked when the configuration is off or unknown; an install
+# that keeps telemetry on was told so before it started.
+if [[ "$TELEMETRY_RENDER_STATE" != on ]]; then
+  telemetry_containers_notice "$project_name"
+fi
 
 # ---------------- create captured user ----------------
 if [[ -n "$USER_EMAIL" ]]; then

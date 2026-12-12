@@ -2706,7 +2706,8 @@ class QuotedCommandTests(PlanTestCase):
 
 
 class UnmergeableEnvTests(PlanTestCase):
-    """Finding 23: never send an .env bin/install's merge misreads through bin/install."""
+    """An .env written the way Compose reads it (colon lines, definitions after a closing quote, quoted values
+    that span lines) is merged by bin/install, which reads it as Compose does."""
 
     def with_env(self, text: str, *, encoding: str = "utf-8") -> FakeInstallation:
         self.write(".env.example", ENV_EXAMPLE + "NEW_SETTING=on\n")
@@ -2714,9 +2715,11 @@ class UnmergeableEnvTests(PlanTestCase):
         return self.standalone(PREVIOUS)
 
     def test_definitions_bin_install_reads_as_compose_does_get_bin_install(self):
-        # Its merge reads these as Compose does (bin/lib/env.sh _env_split_line).
+        # Its merge reads these as Compose does (bin/lib/env.sh _env_split_line and _env_scan_line).
         for text in ("export SECRET_KEY=abc\n", "SECRET_KEY = abc\n", "SECRET_KEY =abc\n", "SECRET_KEY= abc\n",
-                     "  SECRET_KEY=abc\n", "\tSECRET_KEY=abc\n", "﻿SECRET_KEY=abc\n"):
+                     "  SECRET_KEY=abc\n", "\tSECRET_KEY=abc\n", "﻿SECRET_KEY=abc\n",
+                     "SECRET_KEY: abc\n", "SECRET_KEY:abc=1\n", "X='a' SECRET_KEY=abc\n", 'X="a"SECRET_KEY=abc\n',
+                     'X="a\nSECRET_KEY=abc"\n'):
             with self.subTest(text=text):
                 plan = self.plan(self.with_env(text + f"FUTURE_AGI_VERSION={PREVIOUS}\n"))
                 self.assertBlocked(plan)
@@ -2727,26 +2730,11 @@ class UnmergeableEnvTests(PlanTestCase):
                     "`./bin/install --no-up -y` to add them (it keeps every existing value and starts nothing), then "
                     "check again"))
 
-    def test_definitions_bin_install_misreads_get_a_by_hand_instruction(self):
-        for text, kind in (("SECRET_KEY: abc\n", "`KEY: value` definitions"),
-                           ("SECRET_KEY:abc=1\n", "`KEY: value` definitions"),
-                           ("X='a' SECRET_KEY=abc\n", "definitions after a closing quote"),
-                           ('X="a"SECRET_KEY=abc\n', "definitions after a closing quote"),
-                           ('X="a\nSECRET_KEY=abc"\n', "quoted values that span lines")):
-            with self.subTest(text=text):
-                plan = self.plan(self.with_env(text + f"FUTURE_AGI_VERSION={PREVIOUS}\n"))
-                self.assertBlocked(plan)
-                self.assertEqual(plan["missing_env_keys"], ["NEW_SETTING"])
-                self.assertNoReasonContaining(plan, "./bin/install --no-up")
-                self.assertReason(plan, (
-                    ".env lacks settings this release's .env.example adds (NEW_SETTING). Copy them from .env.example "
-                    "into .env by hand, then check again: ./bin/install cannot merge this .env (it misreads "
-                    f"{kind}, so it could add a setting .env has again, overriding it, or leave out one it lacks)"))
-
-    def test_every_kind_is_named_once_and_a_plain_env_still_gets_bin_install(self):
+    def test_no_env_reading_gets_a_by_hand_instruction(self):
         plan = self.plan(self.with_env("A: 1\nB: 2\nC='x' D=1 E='y' F=2\nG=\"a\nb\"\nH='c\nd'\n"))
-        self.assertReasonContaining(plan, "it misreads `KEY: value` definitions, definitions after a closing quote, "
-                                          "quoted values that span lines, so")
+        self.assertNoReasonContaining(plan, "Copy them from .env.example")
+        self.assertNoReasonContaining(plan, "cannot merge")
+        self.assertReasonContaining(plan, "Run `./bin/install --no-up -y` to add them")
         plan = self.plan(self.with_env(f"# a comment\n  # an indented comment\nFUTURE_AGI_VERSION={PREVIOUS}\n"
                                        "SECRET_KEY='a b = c' # a: comment\nX=\nY=http://host:1\n"
                                        "export Z = 'kept'\n"))
@@ -5782,15 +5770,15 @@ class MutationCornerTests(PlanTestCase):
         self.assertEqual(_image_name("registry.example:5000/futureagi/backend@sha256:" + "a" * 64),
                          "registry.example:5000/futureagi/backend")
 
-    def test_unmergeable_env_scan_continues_after_comments(self):
+    def test_a_colon_definition_after_comments_gets_bin_install(self):
         self.write(".env.example", ENV_EXAMPLE + "NEW_SETTING=on\n")
         self.write(".env", "# comments are allowed before definitions\nSECRET_KEY: abc\n")
 
         plan = self.plan(self.standalone(PREVIOUS))
 
         self.assertBlocked(plan)
-        self.assertReasonContaining(plan, "Copy them from .env.example into .env by hand")
-        self.assertReasonContaining(plan, "it misreads `KEY: value` definitions")
+        self.assertReasonContaining(plan, "Run `./bin/install --no-up -y` to add them")
+        self.assertNoReasonContaining(plan, "Copy them from .env.example")
 
     def test_explicit_manifest_source_wins_over_latest_download_setting(self):
         from deploy.update.plan import _manifest_of
