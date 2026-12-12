@@ -1770,6 +1770,25 @@ def _source(ref, repository="acme/agent", n=0):
     )
 
 
+@contextlib.contextmanager
+def _anonymous(gh, left):
+    """``_source("main")`` watched with no installation and no fallback token: its
+    head is read anonymously, with ``left`` calls of GitHub's shared anonymous limit
+    recorded as remaining."""
+    gh.anonymous = _GitHub()
+    gh.anonymous.heads[("acme/agent", "main")] = HEAD_Y
+    gh.anonymous.ids["acme/agent"] = 77
+    cache.set(github._remaining_key(None), left, 600)
+    with (
+        patch(
+            "integrations.services.github_app.fallback_read_token",
+            return_value=None,
+        ),
+        patch.object(changes, "watched_sources", return_value=[_source("main")]),
+    ):
+        yield
+
+
 class TestRefsAndBudget:
     @pytest.mark.parametrize(
         ("pushed", "default", "matched"),
@@ -1955,6 +1974,54 @@ class TestRefsAndBudget:
         ):
             assert poll_repository_heads() == {"rate_limited": 1}
         assert head.call_count == 4
+
+    def test_the_poller_leaves_the_anonymous_reserve_until_the_reset(self, gh):
+        with (
+            _anonymous(gh, left=11),
+            patch.object(changes, "observe_repository_head", return_value={}) as seen,
+        ):
+            assert poll_repository_heads(budget=10) == {"rate_limited": 1}
+            assert gh.anonymous.calls == []
+            seen.assert_not_called()
+            assert cache.get(_checked("acme/agent")) is None
+
+            # GitHub's window resets: the recorded remaining expires with it.
+            cache.delete(github._remaining_key(None))
+            assert poll_repository_heads(budget=10) == {}
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == [("acme/agent", "main", None)]
+        assert seen.call_args.kwargs["purpose"] == "poll"
+        assert cache.get(_checked("acme/agent")) > 0
+
+    def test_the_poller_reads_anonymously_down_to_the_reserve(self, gh):
+        with (
+            _anonymous(gh, left=12),
+            patch.object(changes, "observe_repository_head", return_value={}) as seen,
+        ):
+            assert poll_repository_heads(budget=10) == {}
+
+        assert gh.anonymous.calls == [("acme/agent", "main", None)]
+        [heads] = [call.kwargs["heads"] for call in seen.call_args_list]
+        assert list(heads.values()) == [HeadResult("ok", HEAD_Y)]
+
+    @pytest.mark.parametrize("read", ["connect", "direct"])
+    def test_connect_and_a_direct_observe_still_read_under_the_reserve(self, read, gh):
+        with _anonymous(gh, left=11):
+            if read == "connect":
+                source = {"kind": "github", "repository": "acme/agent"}
+                found = validate_github_source(
+                    {"source": {**source, "visibility": "public"}}, required=True
+                )
+                assert found == 77
+            else:
+                # Its purpose is "poll" too: only the poller's own tick keeps the
+                # reserve. The stub names no stored environment, so none moves.
+                outcomes = observe_repository_head(_source("main").definition_id)
+                assert list(outcomes.values()) == ["default_moved"]
+
+        assert gh.calls == []
+        assert len(gh.anonymous.calls) == 1
 
     def test_a_tick_reads_up_to_the_poll_budget(self, settings):
         settings.HARNESS_GITHUB_POLL_BUDGET = 3

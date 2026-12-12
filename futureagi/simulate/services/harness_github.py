@@ -30,6 +30,10 @@ _HOUR = 3600
 _SECONDARY_LIMIT_WAIT = 60
 _HEADROOM_SHARE = 0.2
 _HEADROOM_WARNED_FOR = 600
+# Background reads leave this share of the shared anonymous limit to interactive ones.
+_ANONYMOUS_RESERVE_SHARE = 0.2
+# GitHub's documented hourly limit for reads without a token, when none was reported.
+_ANONYMOUS_HOURLY_LIMIT = 60
 
 ReadStatus = Literal[
     "ok",
@@ -166,6 +170,10 @@ def _remaining_key(installation_id: str | None) -> str:
     return f"harness:gh-remaining:{installation_id}"
 
 
+def _limit_key(installation_id: str | None) -> str:
+    return f"harness:gh-limit:{installation_id}"
+
+
 def waiting_until(credential: ReadCredential) -> float | None:
     if not credential.token and not credential.anonymous_public:
         return None
@@ -177,6 +185,19 @@ def remaining(credential: ReadCredential) -> int | None:
     """GitHub's last reported calls left this hour for the credential's installation."""
     value = cache.get(_remaining_key(credential.installation_id))
     return int(value) if value is not None else None
+
+
+def background_read_allowed(credential: ReadCredential) -> bool:
+    """Whether a background read may spend a call now. Reads without a token share
+    one anonymous limit with interactive ones: below the reserve they wait for the
+    reset, when the recorded remaining expires."""
+    if credential.token or not credential.anonymous_public:
+        return True
+    left = remaining(credential)
+    if left is None:
+        return True
+    limit = cache.get(_limit_key(credential.installation_id))
+    return left >= (limit or _ANONYMOUS_HOURLY_LIMIT) * _ANONYMOUS_RESERVE_SHARE
 
 
 def _header_int(headers: Any, name: str) -> int | None:
@@ -202,6 +223,8 @@ def _note_remaining(
     ttl = max(int(reset - time.time()), 1) if reset else _HOUR
     cache.set(_remaining_key(credential.installation_id), left, ttl)
     limit = _header_int(response.headers, "X-RateLimit-Limit")
+    if limit and credential.anonymous_public:
+        cache.set(_limit_key(credential.installation_id), limit, ttl)
     if (
         limit
         and left < limit * _HEADROOM_SHARE

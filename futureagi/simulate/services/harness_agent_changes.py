@@ -53,6 +53,7 @@ from simulate.services.harness_github import (
     ReadCredential,
     ReadStatus,
     _workspace_installation,
+    background_read_allowed,
     github_get,
     read_credential,
     read_refused,
@@ -922,11 +923,13 @@ def poll_repository_heads(*, budget: int | None = None) -> dict[str, int]:
         credentials: dict[tuple[Any, Any], ReadCredential] = {}
         for read in order[:limit]:
             sources = groups[read]
-            head = read_head(
-                sources[0],
-                purpose="poll",
-                credential=_held_credential(held, credentials, sources[0]),
-            )
+            credential = _held_credential(held, credentials, sources[0])
+            if credential is None or background_read_allowed(credential):
+                head = read_head(sources[0], purpose="poll", credential=credential)
+            else:
+                # The rest of GitHub's shared anonymous limit is kept for interactive
+                # reads: the pair waits for the reset as if limited.
+                head = HeadResult("rate_limited")
             if head.status == "rate_limited":
                 counts[head.status] += 1
                 continue
