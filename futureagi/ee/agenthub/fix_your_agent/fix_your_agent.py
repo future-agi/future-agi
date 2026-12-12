@@ -127,7 +127,7 @@ class SimulationEvaluator(Evaluator):
         workspace: Optional[Any] = None,
         eval_source: str = "fix_your_agent",
         use_temporal_evaluation: bool = False,
-        member: Optional[Any] = None,
+        member: Any | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.issues = issues or []
@@ -1199,7 +1199,7 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
-        member: Optional[Any] = None,
+        member: Any | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1653,7 +1653,7 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
-        member: Optional[Any] = None,
+        member: Any | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.

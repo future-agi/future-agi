@@ -59,7 +59,7 @@ def run_member(member: Any, organization: Any) -> Any:
 
 
 def scope_agent_evaluator(
-    config: Dict[str, Any],
+    config: dict[str, Any],
     eval_template: Any,
     member: Any,
     organization: Any,
@@ -131,7 +131,7 @@ class DirectEvaluator:
         eval_source: str = "dataset_optimization",
         template_variables: Optional[Set[str]] = None,
         max_parallel_evals: int = 5,
-        member: Optional[Any] = None,
+        member: Any | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.execution_model = execution_model
