@@ -76,7 +76,7 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     serializer_class = SharedLinkListSerializer
-    queryset = SharedLink.objects.all()
+    queryset = SharedLink.no_workspace_objects.all()
 
     def get_queryset(self):
         qs = super().get_queryset()

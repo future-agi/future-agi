@@ -312,7 +312,9 @@ class ALKSimulateIngestionViewSet(ViewSet):
         if simulator_agent_id:
             try:
                 simulator_agent = SimulatorAgent.objects.get(
-                    id=simulator_agent_id, deleted=False
+                    id=simulator_agent_id,
+                    organization=run_test.organization,
+                    deleted=False,
                 )
             except SimulatorAgent.DoesNotExist:
                 return self.gm.bad_request(

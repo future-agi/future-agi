@@ -47,7 +47,11 @@ def ensure_urlconf_loaded() -> None:
     whose first request is an MCP call would pin those querysets to one tenant.
     A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None or no_workspace_access_bound():
+    if (
+        get_current_workspace() is not None
+        or get_current_organization() is not None
+        or no_workspace_access_bound()
+    ):
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -65,7 +69,7 @@ def load_urlconf_outside_workspace() -> None:
         get_current_user(),
         no_workspace_access_bound(),
     )
-    if saved[0] is None and not saved[3]:
+    if saved[0] is None and saved[1] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
