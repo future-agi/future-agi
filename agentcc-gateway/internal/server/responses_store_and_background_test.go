@@ -57,9 +57,9 @@ func newResponsesTestHandlers(t *testing.T, p providers.Provider, model string) 
 	reg.RegisterProvider(p.ID(), p, []string{model})
 	engine := pipeline.NewEngine()
 	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
-	kA, orgAKey := keyStore.Create("org-a", "owner", nil, nil, map[string]string{"org_id": "org-a"})
+	kA, orgAKey := keyStore.Create("org-a", "owner", nil, nil, map[string]string{"org_id": "org-a"}, "off")
 	kA.KeyType = "internal"
-	kB, orgBKey := keyStore.Create("org-b", "owner", nil, nil, map[string]string{"org_id": "org-b"})
+	kB, orgBKey := keyStore.Create("org-b", "owner", nil, nil, map[string]string{"org_id": "org-b"}, "off")
 	kB.KeyType = "internal"
 
 	h := NewHandlers(reg, engine, 1<<20, 5*time.Second, 10*time.Second, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenant.NewStore(), nil, keyStore)

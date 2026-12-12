@@ -17,6 +17,7 @@ def _allow_gateway_ee_features_in_agentcc_tests(monkeypatch):
 
     real_check = ee_gating.check_ee_feature
     allowed = {
+        ee_gating.EEFeature.AUDIT_LOGS.value,
         ee_gating.EEFeature.DATA_MASKING.value,
         ee_gating.EEFeature.PROTECT.value,
     }
@@ -27,6 +28,15 @@ def _allow_gateway_ee_features_in_agentcc_tests(monkeypatch):
         return real_check(feature, *args, **kwargs)
 
     monkeypatch.setattr(ee_gating, "check_ee_feature", _check)
+
+
+@pytest.fixture
+def empty_metadata_properties():
+    """Keep config-only unit tests independent of the stored metadata schema."""
+    with patch(
+        "agentcc.services.config_push._load_metadata_properties", return_value=[]
+    ):
+        yield
 
 
 @pytest.fixture

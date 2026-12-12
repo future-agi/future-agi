@@ -9,10 +9,9 @@ Thresholds are calibrated to the evaluator's Turing models
 """
 
 import json
-from typing import Iterable, List, Tuple
+from collections.abc import Iterable
 
 from ee.falcon_ai.context_manager import ContextManager
-
 
 # ── Char-to-token ratio (single source of truth) ─────────────────────────
 #
@@ -67,7 +66,7 @@ PER_MESSAGE_CHARS_CAP = 80_000  # ~23K tokens at char/3.5
 COMPACTION_INPUT_CAP_CHARS = 200_000
 
 
-def budgets_for_model(model_name: str) -> Tuple[int, int, int]:
+def budgets_for_model(model_name: str) -> tuple[int, int, int]:
     """Return ``(soft, hard, guard)`` thresholds for a Turing model."""
     name = (model_name or "").lower()
     if name.endswith("_xl"):
@@ -173,8 +172,8 @@ KEEP_RECENT_PAIRS = 4  # last N assistant→tool pairs preserved verbatim
 
 
 def split_messages(
-    messages: List,
-) -> Tuple[List, List, List]:
+    messages: list,
+) -> tuple[list, list, list]:
     """Partition into ``(anchors, middle, recent)``.
 
     Anchors are the leading run of ``system`` messages plus the first

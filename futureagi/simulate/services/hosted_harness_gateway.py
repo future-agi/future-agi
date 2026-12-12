@@ -1703,29 +1703,26 @@ def _harness_observability_url() -> str:
 def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
     """The sandbox-reachable AgentCC URL and the platform-owned key a sandbox's model calls use.
 
-    ``for_sandbox``: the key is handed to a hosted sandbox. On a hosted deployment
-    (``CLOUD_DEPLOYMENT`` set) only the separately scoped ``AGENTCC_HARNESS_API_KEY`` is
-    used there, never the internal key; without it hosted runs refuse to start.
+    ``for_sandbox``: the key is handed to a sandbox. Only the separately scoped
+    ``AGENTCC_HARNESS_API_KEY`` is ever handed to a sandbox, never the platform-wide
+    ``AGENTCC_INTERNAL_API_KEY``; without a scoped harness key sandbox runs refuse to start.
     """
     url = str(
         os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL")
         or os.environ.get("AGENTCC_BASE_URL")
         or ""
     ).strip()
-    # Prefer a separately scoped authoring key, while preserving compatibility
-    # with deployments that use the platform-owned internal key for both lanes.
     harness_key = str(os.environ.get("AGENTCC_HARNESS_API_KEY") or "").strip()
-    hosted = bool(str(getattr(settings, "CLOUD_DEPLOYMENT", "") or "").strip())
-    if for_sandbox and hosted:
+    if for_sandbox:
         key = harness_key
     else:
         key = (
             harness_key or str(os.environ.get("AGENTCC_INTERNAL_API_KEY") or "").strip()
         )
-    if for_sandbox and hosted and url and not key:
+    if for_sandbox and url and not key:
         raise HostedHarnessError(
             "agentcc_not_configured",
-            "hosted runs need AGENTCC_HARNESS_API_KEY, a key scoped to the harness's models",
+            "sandbox runs need AGENTCC_HARNESS_API_KEY, a key scoped to the harness's models",
             status_code=503,
         )
     if not (url and key):
@@ -2644,10 +2641,11 @@ def _emit_attribution_side_effects(
                 "incident_ref": attempt.incident_ref,
             },
         )
-    transaction.on_commit(
-        lambda attempt_obj=attempt: replay_harness_usage(attempt_obj),
-        robust=True,
-    )
+
+    def _replay_usage() -> None:
+        replay_harness_usage(attempt)
+
+    transaction.on_commit(_replay_usage, robust=True)
 
 
 def guest_failure_cause(tail: str) -> str:
@@ -7538,7 +7536,7 @@ class HostedHarnessGateway:
                 job=job
             ).first()
             blocking = (conv.blocking_input or {}) if conv else {}
-            if blocking.get("source") == "build":
+            if conv is not None and blocking.get("source") == "build":
                 open_qid = blocking.get("question_id")
                 entry = (
                     build_inputs.get(open_qid) if isinstance(open_qid, str) else None

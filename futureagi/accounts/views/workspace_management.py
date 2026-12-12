@@ -2330,7 +2330,9 @@ class ManageTeamView(APIView):
             # Handle organization name update
             org_display_name = validated_data.get("org_name")
             if org_display_name:
+                organization.name = org_display_name
                 organization.display_name = org_display_name
+                organization.name = org_display_name
                 # Subscription tracking requires ee — skip the lookup and report
                 # the org as unmanaged when absent.
                 if OrganizationSubscription is not None:
@@ -2749,6 +2751,20 @@ class ManageTeamView(APIView):
                     existing_deleted_membership.role = role
                     existing_deleted_membership.invited_by = invited_by
                     existing_deleted_membership.save()
+                    from accounts.models.audit_log import AuditAction, AuditScope
+                    from tfc.utils.audit import log_audit
+
+                    log_audit(
+                        organization=workspace.organization,
+                        action=AuditAction.WS_MEMBER_REACTIVATED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=user.id,
+                        changes={
+                            "workspace_id": str(workspace.id),
+                            "role": role,
+                        },
+                        actor=invited_by,
+                    )
                 else:
                     # Create new workspace membership
                     create_workspace_membership(
@@ -2757,6 +2773,20 @@ class ManageTeamView(APIView):
                         role=role,
                         invited_by=invited_by,
                         is_active=True,
+                    )
+                    from accounts.models.audit_log import AuditAction, AuditScope
+                    from tfc.utils.audit import log_audit
+
+                    log_audit(
+                        organization=workspace.organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=user.id,
+                        changes={
+                            "workspace_id": str(workspace.id),
+                            "role": role,
+                        },
+                        actor=invited_by,
                     )
         except Exception as e:
             logger.error(

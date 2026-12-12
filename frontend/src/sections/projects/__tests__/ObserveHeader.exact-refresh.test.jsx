@@ -1,7 +1,9 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import axios from "src/utils/axios";
+import { enqueueSnackbar } from "notistack";
 import ObserveHeader from "../ObserveHeader";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
@@ -65,7 +67,13 @@ vi.mock("../LLMTracing/states", () => ({
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
-  endpoints: { project: {} },
+  endpoints: {
+    project: {
+      getTraceForObserveExport: "/tracer/trace/get_trace_export_data/",
+      projectSessionListExport:
+        "/tracer/trace-session/get_trace_session_export_data/",
+    },
+  },
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/components/iconify", () => ({
@@ -331,23 +339,173 @@ describe("ObserveHeader exact aggregation refresh state", () => {
   });
 
   it.each([
-    ["LLM Tracing", "/dashboard/observe/project-1/llm-tracing"],
-    ["Sessions", "/dashboard/observe/project-1/sessions"],
+    [
+      "LLM Tracing",
+      "/dashboard/observe/project-1/llm-tracing",
+      "/tracer/trace/get_trace_export_data/",
+      {
+        selectedTab: "trace",
+        filterTrace: [
+          {
+            id: "ui-filter-1",
+            column_id: "status",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: "ERROR",
+            },
+          },
+        ],
+      },
+      [
+        {
+          column_id: "status",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "ERROR",
+          },
+        },
+      ],
+    ],
+    [
+      "Sessions",
+      "/dashboard/observe/project-1/sessions",
+      "/tracer/trace-session/get_trace_session_export_data/",
+      {
+        filterSession: [
+          {
+            id: "ui-session-1",
+            column_id: "session_name",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "contains",
+              filter_value: "checkout",
+            },
+          },
+        ],
+      },
+      [
+        {
+          column_id: "session_name",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "contains",
+            filter_value: "checkout",
+          },
+        },
+      ],
+    ],
   ])(
-    "keeps the %s exact CSV export unavailable without creating a request path",
-    (text, pathname) => {
+    "exports a bounded CSV for %s honoring active local filters and disclosing row-limit truncation",
+    async (text, pathname, expectedEndpoint, filterProps, expectedFilters) => {
       h.pathname = pathname;
-      render(<ObserveHeader text={text} refreshData={vi.fn()} />);
-
-      const exportButton = screen.getByRole("button", {
-        name: "Exact CSV export is temporarily unavailable",
+      axios.get.mockResolvedValueOnce({
+        data: "id,name\n1,demo\n# truncated: narrow filters for remaining rows\n",
       });
-      expect(exportButton).toBeDisabled();
+      const createObjectURL = vi.fn(() => "blob:bounded-csv");
+      const revokeObjectURL = vi.fn();
+      const origCreate = URL.createObjectURL;
+      const origRevoke = URL.revokeObjectURL;
+      URL.createObjectURL = createObjectURL;
+      URL.revokeObjectURL = revokeObjectURL;
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
 
-      fireEvent.click(exportButton);
-      expect(h.useMutation).not.toHaveBeenCalled();
+      try {
+        render(
+          <ObserveHeader
+            text={text}
+            refreshData={vi.fn()}
+            {...filterProps}
+          />,
+        );
+
+        const exportButton = screen.getByRole("button", {
+          name: "Export CSV (bounded)",
+        });
+        expect(exportButton).toBeEnabled();
+
+        fireEvent.click(exportButton);
+
+        await waitFor(() =>
+          expect(axios.get).toHaveBeenCalledWith(expectedEndpoint, {
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify(expectedFilters),
+            },
+            responseType: "text",
+          }),
+        );
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeObjectURL).toHaveBeenCalledWith("blob:bounded-csv");
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          "Exported bounded CSV (row limit reached; narrow filters for remaining rows)",
+          { variant: "info" },
+        );
+      } finally {
+        clickSpy.mockRestore();
+        URL.createObjectURL = origCreate;
+        URL.revokeObjectURL = origRevoke;
+      }
     },
   );
+
+  it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    const urlFilters = [
+      {
+        column_id: "status",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: "OK",
+        },
+      },
+    ];
+    window.history.replaceState(
+      {},
+      "",
+      `/dashboard/observe/project-1/llm-tracing?primaryTraceFilter=${encodeURIComponent(JSON.stringify(urlFilters))}`,
+    );
+    axios.get.mockResolvedValueOnce({ data: "id,name\n1,demo\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:url-fallback");
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      render(<ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+      await waitFor(() =>
+        expect(axios.get).toHaveBeenCalledWith(
+          "/tracer/trace/get_trace_export_data/",
+          {
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify(urlFilters),
+            },
+            responseType: "text",
+          },
+        ),
+      );
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Exported CSV (bounded to current export row limit)",
+        { variant: "success" },
+      );
+    } finally {
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      window.history.replaceState({}, "", "/");
+    }
+  });
 
   it("keeps the Users export control hidden", () => {
     h.pathname = "/dashboard/observe/project-1/users";
@@ -355,7 +513,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
 
     expect(
       screen.queryByRole("button", {
-        name: "Exact CSV export is temporarily unavailable",
+        name: "Export CSV (bounded)",
       }),
     ).not.toBeInTheDocument();
   });

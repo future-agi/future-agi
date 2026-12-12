@@ -12,7 +12,6 @@ ACCOUNTS_ERROR_RESULT_SCHEMA = {
         "error_code": {"type": "string"},
         "message": {"type": "string"},
         "blocked": {"type": "boolean"},
-        "remaining_attempts": {"type": "integer"},
         "block_time": {"type": "integer"},
         "block_time_remaining": {"type": "integer"},
     },
@@ -423,6 +422,23 @@ class PasswordResetInitiateResponseSerializer(serializers.Serializer):
 class PasswordResetConfirmRequestSerializer(serializers.Serializer):
     new_password = serializers.CharField(write_only=True)
     repeat_password = serializers.CharField(write_only=True)
+
+
+class ChangePasswordRequestSerializer(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True)
+    repeat_password = serializers.CharField(write_only=True)
+
+
+class ChangePasswordResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    access = serializers.CharField(required=False)
+    refresh = serializers.CharField(required=False)
+
+
+class ChangePasswordResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ChangePasswordResultSerializer()
 
 
 class AcceptInvitationRequestSerializer(serializers.Serializer):
