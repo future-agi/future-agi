@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from fractions import Fraction
 from typing import Any, List
+from urllib.parse import urlsplit
 
 import Levenshtein
 import numpy as np
@@ -28,6 +29,10 @@ from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 from common.utils.link_format import _evaluate_links
+from tfc.utils.api_call_policy import (
+    is_always_refused_hostname,
+    private_api_call_urls_allowed,
+)
 from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
 
@@ -1704,16 +1709,31 @@ def api_call(
         }
         if not any(name.lower() == "content-type" for name in request_headers):
             request_headers["Content-Type"] = "application/json"
+        parsed_url = urlsplit(url)
+        if parsed_url.hostname and is_always_refused_hostname(parsed_url.hostname):
+            raise SsrfBlocked("URL host is not allowed.")
         # The URL comes from the eval's configuration: the request goes only to
-        # a public address, follows no redirect and gives up after a timeout.
-        api_response = safe_fetch(
-            url,
-            method="POST",
-            timeout=API_CALL_TIMEOUT_SECONDS,
-            headers=request_headers,
-            body=json.dumps(payload).encode("utf-8"),
-            follow_redirects=False,
-        )
+        # a public address (or a private/LAN address when a self-hosted
+        # deployment opts in), follows no redirect and gives up after a timeout.
+        if private_api_call_urls_allowed():
+            api_response = safe_fetch(
+                url,
+                method="POST",
+                timeout=API_CALL_TIMEOUT_SECONDS,
+                headers=request_headers,
+                body=json.dumps(payload).encode("utf-8"),
+                follow_redirects=False,
+                allow_private=True,
+            )
+        else:
+            api_response = safe_fetch(
+                url,
+                method="POST",
+                timeout=API_CALL_TIMEOUT_SECONDS,
+                headers=request_headers,
+                body=json.dumps(payload).encode("utf-8"),
+                follow_redirects=False,
+            )
         if api_response.status_code == 200:
             # Success
             body = json.loads(api_response.content)
