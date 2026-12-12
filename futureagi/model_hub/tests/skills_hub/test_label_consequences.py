@@ -6,7 +6,9 @@ integration tests.
 """
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 from time import monotonic
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -377,6 +379,86 @@ def test_unwatched_moves_never_crowd_out_a_due_move(moved, enabled):
     assert [event.pk for event in due_moves(now, limit=1)] == [production_move.pk]
 
 
+@pytest.fixture
+def full_queue(moved):
+    skill, _, _, first = moved
+    events = HubSkillLabelEvent.objects.bulk_create(
+        [
+            HubSkillLabelEvent(
+                skill=skill,
+                label="production",
+                from_version=2 - index % 2,
+                to_version=1 + index % 2,
+            )
+            for index in range(100)
+        ]
+    )
+    # Two tied groups behind the original move. Insertion order is neither
+    # retry order nor the consequence id order within a group.
+    now = timezone.now() + timedelta(seconds=2)
+    rows = HubSkillLabelConsequence.objects.bulk_create(
+        [
+            HubSkillLabelConsequence(
+                id=UUID(int=100 - index),
+                organization_id=skill.organization_id,
+                workspace_id=skill.workspace_id,
+                label_event=event,
+                window_hours=CONSEQUENCE_WINDOW_HOURS,
+                next_attempt_at=now - timedelta(seconds=index % 2),
+            )
+            for index, event in enumerate(events)
+        ]
+    )
+    ordered = sorted(rows, key=lambda row: (row.next_attempt_at, row.pk))
+    return now, [first.pk, *(row.label_event_id for row in ordered)]
+
+
+@pytest.mark.parametrize("batch_size", [100, 101])
+def test_tick_drains_101_due_moves_in_order(full_queue, reads, enabled, batch_size):
+    now, expected = full_queue
+    calls, _ = reads
+    first = evaluate_due_consequences(now=now, batch_size=batch_size)
+    assert first["examined"] == first["recorded"] == 100
+    assert first["deferred"] == 0
+    assert [call["event"].pk for call in calls] == expected[:100]
+    assert [event.pk for event in due_moves(now, limit=101)] == expected[100:]
+
+    second = evaluate_due_consequences(now=now, batch_size=batch_size)
+    assert second["examined"] == second["recorded"] == 1
+    assert [call["event"].pk for call in calls] == expected
+    assert HubSkillLabelConsequence.objects.filter(outcome="regressed").count() == 101
+    assert due_moves(now, limit=101) == []
+
+
+def test_tick_starts_at_the_reserve_and_defers_the_unread_tail(
+    full_queue, reads, enabled, monkeypatch
+):
+    now, expected = full_queue
+    calls, _ = reads
+    # The 90-second tick starts a read with 10 seconds left, but not with 9.
+    clock = iter([0, 80, 81])
+    monkeypatch.setattr(consequences, "monotonic", clock.__next__)
+    result = evaluate_due_consequences(now=now, batch_size=100)
+    assert result["examined"] == result["recorded"] == 1
+    assert result["deferred"] == 99
+    assert [call["deadline"] for call in calls] == [90]
+    assert [event.pk for event in due_moves(now, limit=101)] == expected[1:]
+
+    # Both the minimum batch and a request below it resume with one move.
+    monkeypatch.setattr(consequences, "monotonic", lambda: 90)
+    for size in (0, 1):
+        resumed = evaluate_due_consequences(now=now, batch_size=size)
+        assert resumed["examined"] == resumed["recorded"] == 1
+    assert [call["event"].pk for call in calls] == expected[:3]
+
+
+def test_lookback_includes_the_eighth_day_but_not_a_microsecond_more(moved):
+    event = moved[3]
+    cutoff = event.created_at + timedelta(days=8)
+    assert [row.pk for row in due_moves(cutoff, limit=1)] == [event.pk]
+    assert due_moves(cutoff + timedelta(microseconds=1), limit=1) == []
+
+
 def test_a_due_retry_is_read_before_newer_moves(moved, hub_actor, enabled):
     skill, _, _, production_move = moved
     now = timezone.now()
@@ -483,6 +565,31 @@ def test_failed_reads_back_off_keep_retrying_and_settle_once_on_recovery(
     later = row.evaluated_at + timedelta(hours=7)
     assert evaluate_due_consequences(now=later)["examined"] == 0
     assert len(calls) == reads_before
+
+
+@pytest.mark.parametrize("prior_attempts", [4, 10, 39])
+def test_read_backoff_caps_interval_and_exponent(moved, reads, enabled, prior_attempts):
+    # Failures 5/6 cross the interval ceiling, 11/12 cross the exponent
+    # ceiling, and 40 would overflow a timedelta without the exponent bound.
+    row = HubSkillLabelConsequence.objects.get(label_event=moved[3])
+    row.attempts = prior_attempts
+    row.save(update_fields=["attempts"])
+    calls, state = reads
+    now = timezone.now()
+    assert MAX_BACKOFF == timedelta(hours=6)
+    for offset in (1, 2):
+        attempt = prior_attempts + offset
+        code = "e" * (63 + offset)
+        state["answer"] = SkillsHubError(code, "Unavailable.", status=503)
+        result = evaluate_due_consequences(now=now)
+        assert result["examined"] == result["failed"] == 1
+        row.refresh_from_db()
+        assert row.attempts == attempt and row.last_error_code == "e" * 64
+        assert row.outcome is None and row.abandoned_at is None
+        delay = timedelta(hours=4) if attempt == 5 else MAX_BACKOFF
+        assert row.next_attempt_at == now + delay
+        now = row.next_attempt_at
+    assert len(calls) == 2
 
 
 def test_one_failing_move_does_not_block_the_batch(
@@ -796,6 +903,53 @@ def test_a_spent_tick_deadline_marks_the_read_incomplete(
     assert result["finished"] is False and result["after_project"] is None
 
 
+@pytest.mark.parametrize("count", [1000, 1001])
+def test_closed_window_settles_only_after_the_last_project(
+    moved, batched_reads, enabled, count
+):
+    event = moved[3]
+    projects = [f"project-{index:04d}" for index in range(count)]
+    batched_reads["projects"] = projects
+    end = event.created_at + timedelta(hours=24)
+    result = evaluate_due_consequences(now=end)
+    assert [len(batch) for batch in batched_reads["batches"]] == [50] * 20
+    row = HubSkillLabelConsequence.objects.get(label_event=event)
+    if count == 1001:
+        assert result["incomplete"] == 1 and result["recorded"] == 0
+        assert row.outcome is None and row.scan["after"] == projects[999]
+        result = evaluate_due_consequences(now=end + timedelta(seconds=1))
+        row.refresh_from_db()
+    assert result["recorded"] == 1 and row.outcome == "held"
+    assert row.window_complete and row.window_hours == 24
+    assert row.evidence["agents"] == count and row.scan == {}
+    assert [pk for batch in batched_reads["batches"] for pk in batch] == projects
+
+
+def test_tick_deadline_stops_between_project_batches_and_resumes(
+    moved, batched_reads, enabled, monkeypatch
+):
+    event = moved[3]
+    projects = [f"project-{index:03d}" for index in range(51)]
+    batched_reads["projects"] = projects
+    batched_reads["worse"] = {projects[-1]}
+    now = event.created_at + timedelta(hours=1)
+    monkeypatch.setattr(consequences, "monotonic", lambda: 0)
+    monkeypatch.setattr(runtime_api, "monotonic", iter([89, 90, 91]).__next__)
+    first = evaluate_due_consequences(now=now)
+    assert first["incomplete"] == 1 and first["recorded"] == 0
+    assert batched_reads["batches"] == [projects[:50]]
+    row = HubSkillLabelConsequence.objects.get(label_event=event)
+    assert row.scan["after"] == projects[49] and row.next_attempt_at == now
+
+    monkeypatch.setattr(consequences, "monotonic", lambda: 90)
+    second = evaluate_due_consequences(now=now + timedelta(minutes=1))
+    assert second["recorded"] == 1
+    assert batched_reads["batches"] == [projects[:50], projects[50:]]
+    assert len(batched_reads["windows"]) == 2
+    row.refresh_from_db()
+    assert row.outcome == "regressed" and row.evidence["agents"] == 51
+
+
 @pytest.fixture
 def small_ticks(monkeypatch):
     """Two projects per batch and two batches per tick, so scans span ticks."""
@@ -987,6 +1141,39 @@ def test_a_tick_overlapped_by_another_keeps_the_other_ticks_scan(
     row = HubSkillLabelConsequence.objects.get(label_event=event)
     assert row.outcome is None and row.evaluated_at is None
     assert row.scan == concurrent
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_ticks_can_read_the_same_move_but_only_settle_it_once(
+    moved, reads, enabled
+):
+    from django.db import close_old_connections, connection
+
+    event = moved[3]
+    calls, state = reads
+    ready = Barrier(2)
+    now = timezone.now()
+
+    def overlapping_read(event):
+        ready.wait(timeout=10)
+        return verdict()
+
+    def tick():
+        close_old_connections()
+        try:
+            return evaluate_due_consequences(now=now)
+        finally:
+            connection.close()
+
+    state["answer"] = overlapping_read
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(tick) for _ in range(2)]
+        results = [future.result(timeout=30) for future in futures]
+    assert [call["event"].pk for call in calls] == [event.pk, event.pk]
+    assert all(result["examined"] == 1 and result["failed"] == 0 for result in results)
+    assert sorted(result["recorded"] for result in results) == [0, 1]
+    row = HubSkillLabelConsequence.objects.get(label_event=event)
+    assert row.outcome == "regressed" and row.next_attempt_at is None
 
 
 def test_module_constants_bound_the_schedule():
