@@ -16,6 +16,7 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.core.cache import cache, caches
 from django.core.cache.backends.locmem import LocMemCache
+from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError, InterfaceError, close_old_connections
 from mcp.server.auth.provider import (
     AccessToken,
@@ -295,7 +296,7 @@ def _legacy_or_grant_owner(
 def _resolve_locmem_backend() -> LocMemCache | None:
     try:
         default_backend = caches["default"]
-    except Exception:
+    except (ImproperlyConfigured, KeyError):
         return None
     return default_backend if isinstance(default_backend, LocMemCache) else None
 
