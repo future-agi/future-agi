@@ -26,8 +26,9 @@ type preparedExport struct {
 	ingestionHold           string
 	organization, workspace string
 	projects, hidden        map[string]struct{}
-	// Only this attempt's counts are published on acceptance. Partial success
-	// reports both rejected spans and warnings for accepted, work-limited values.
+	// Only this attempt's identity decisions reach conversion and only its
+	// counts are published on acceptance. Partial success reports both
+	// rejected spans and warnings for accepted, work-limited values.
 	pii piiOutcome
 }
 
