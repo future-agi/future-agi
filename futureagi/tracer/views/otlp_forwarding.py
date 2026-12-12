@@ -10,7 +10,10 @@ from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from integrations.permissions import can_manage_integrations
 from integrations.services.credentials import CredentialManager
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
+    EmptyRequestSerializer,
+)
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 from tracer.serializers.otlp_forwarding import (
@@ -172,8 +175,10 @@ class ProjectOtlpForwardingView(APIView):
 class ProjectOtlpForwardingTestView(APIView):
     permission_classes = [IsAuthenticated, CanManageOtlpForwarding]
 
+    # The test ping takes no request body.
     @validated_request(
-        responses={200: OtlpForwardingTestResultSerializer, **ERROR_RESPONSES}
+        request_serializer=EmptyRequestSerializer,
+        responses={200: OtlpForwardingTestResultSerializer, **ERROR_RESPONSES},
     )
     def post(self, request, project_id):
         project, denied = _admin_project(request, project_id)

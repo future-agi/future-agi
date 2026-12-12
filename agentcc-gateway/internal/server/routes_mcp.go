@@ -85,12 +85,12 @@ func (s *Server) registerMCPRoutes(router *Router) {
 		SessionTTL:            cfg.MCP.SessionTTL,
 		Separator:             cfg.MCP.Separator,
 	}
-	if s.redisClient != nil {
+	if s.stateRedisClient != nil {
 		prefix := cfg.Redis.Prefix
 		if prefix == "" {
 			prefix = "agentcc:"
 		}
-		mcpCfg.RedisClient = s.redisClient
+		mcpCfg.RedisClient = s.stateRedisClient
 		mcpCfg.RedisPrefix = prefix + "mcp:v1:"
 	}
 	mcpServer := mcp.NewServer(mcpCfg)

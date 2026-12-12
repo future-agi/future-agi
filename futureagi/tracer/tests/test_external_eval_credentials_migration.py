@@ -243,11 +243,15 @@ def test_migration_0154_skips_active_encryption_when_key_is_ephemeral(
                 [json.dumps(legacy_creds), str(row_id)],
             )
 
+    # Model save() encrypts, which is refused under an ephemeral key outside
+    # explicit local/test mode, so the rows are created first and the flag is
+    # set only for the migration step.
     settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
     with connection.schema_editor() as schema_editor:
         MIGRATION_0154.encrypt_and_scrub_external_eval_credentials(
             django_apps, schema_editor
         )
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
 
     raw_pending = _raw_db_credentials(pending.id)
     assert raw_pending["langfuse_secret_key"] == "sk-lf-local-ephemeral-test"

@@ -100,6 +100,7 @@ type Server struct {
 	closeMCP               func()
 	a2aServer              *a2a.Server
 	redisClient            *redisstate.Client
+	stateRedisClient       *redisstate.Client
 	initialSyncDone        atomic.Bool
 	startupCtx             context.Context
 	pcaeGate               *pcae.Gate
@@ -284,9 +285,18 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if startup == nil {
 		startup = context.Background()
 	}
-	var redisClient *redisstate.Client
+	// redisClients[0] is the main client; redisClients[1], when given, is the
+	// client the state stores use (its own breaker on the same pool, shared
+	// with the MCP session store the caller wires). Without it the server
+	// makes one.
+	var redisClient, stateRedis *redisstate.Client
 	if len(redisClients) > 0 {
 		redisClient = redisClients[0]
+	}
+	if len(redisClients) > 1 {
+		stateRedis = redisClients[1]
+	} else {
+		stateRedis = redisClient.WithOwnBreaker()
 	}
 	authEnabled := false
 	if cfg != nil {
@@ -482,10 +492,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		redisPrefix = "agentcc:"
 	}
 
+	// The state stores trip a circuit breaker of their own on the same
+	// connection pool: an upload or a job payload that stalls Redis must not
+	// open the breaker that credits, budgets and rate limits depend on.
+	s.stateRedisClient = stateRedis
+
 	// Set up Files API store.
 	var fileStore *files.Store
-	if redisClient != nil {
-		fileStore = files.NewRedisStore(redisClient, redisPrefix+"files:v1:")
+	if stateRedis != nil {
+		fileStore = files.NewRedisStore(stateRedis, redisPrefix+"files:v1:")
 	} else {
 		fileStore = files.NewStore()
 	}
@@ -493,8 +508,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Set up Responses API store.
 	var responsesStore *responses.Store
-	if redisClient != nil {
-		responsesStore = responses.NewRedisStore(redisClient, redisPrefix+"responses:v1:", responses.DefaultResponseTTL)
+	if stateRedis != nil {
+		responsesStore = responses.NewRedisStore(stateRedis, redisPrefix+"responses:v1:", responses.DefaultResponseTTL)
 	} else {
 		responsesStore = responses.NewStore(responses.DefaultResponseTTL)
 	}
@@ -516,8 +531,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Set up async inference support.
 	var asyncStore *async.Store
-	if redisClient != nil {
-		asyncStore = async.NewRedisStore(redisClient, redisPrefix+"async:v1:")
+	if stateRedis != nil {
+		asyncStore = async.NewRedisStore(stateRedis, redisPrefix+"async:v1:")
 	} else {
 		asyncStore = async.NewStore()
 	}
@@ -1004,8 +1019,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			a2a.WithChatCompletionExecutor(a2aExecutor),
 			a2a.WithCaller(handlers.a2aCaller),
 		}
-		if redisClient != nil {
-			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(redisClient, redisPrefix+"a2a:v1:"))
+		if stateRedis != nil {
+			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(stateRedis, redisPrefix+"a2a:v1:"))
 		}
 		a2aServer := a2a.NewServer(a2a.CardConfig{
 			Name:        cfg.A2A.Card.Name,
@@ -1379,15 +1394,19 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"status":"not_ready"}`))
 		return
 	}
+	// Redis is reported, not gated on. /readyz is the Kubernetes readiness probe
+	// (and the GKE Gateway health check when that is on), and every replica shares
+	// the same Redis, so answering 503 here would take every gateway pod out of
+	// service at once during a Redis blip, including requests that do not need
+	// Redis. The Redis-backed stores already answer 503 on their own routes while
+	// Redis is down. The Ping still goes through the circuit breaker so the probe
+	// keeps driving its half-open recovery; a failed Ping adds "redis":"degraded"
+	// to a ready answer and does not skip the not-ready checks below.
+	redisDegraded := false
 	if s.redisClient != nil && !s.hosted && !s.hasCapBudgetPlugin() {
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
-		err := s.redisClient.Ping(ctx)
+		redisDegraded = s.redisClient.Ping(ctx) != nil
 		cancel()
-		if err != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready","reason":"redis_unavailable"}`))
-			return
-		}
 	}
 	switch {
 	case s.accountPoolInitErr != nil:
@@ -1407,12 +1426,16 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready","reason":"waiting for the first key sync from the control plane"}`))
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(map[string]any{
+		body := map[string]any{
 			"status":               "ready",
 			"control_plane":        "pre-733",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
-		})
+		}
+		if redisDegraded {
+			body["redis"] = "degraded"
+		}
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(body)
 	default:
 		// A saturated provider entry (admission) does not make the replica
 		// unready: its other entries still serve, and every replica would
@@ -1434,6 +1457,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if hold := s.budgetHoldSummary(); hold != "" {
 			body["budgets"] = hold
+		}
+		if redisDegraded {
+			body["redis"] = "degraded"
 		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)
