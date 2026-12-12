@@ -10,6 +10,8 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_NAMES,
     check_collision_error,
     guardrail_check_collisions,
+    guardrail_check_config_error,
+    mask_guardrail_config_secrets,
     runtime_check_actions,
 )
 from agentcc.guardrail_settings import (
@@ -74,11 +76,6 @@ def futureagi_check_config(
     if name in _BUILTINS and not (inline and name in BUILTIN_CONFIG_ALIASES):
         return None
     cfg = row.get("config")
-    if rule and isinstance(cfg, list):
-        try:
-            cfg = dict(cfg)  # Rule projection accepts JSON key/value pairs.
-        except (TypeError, ValueError):
-            cfg = None
     config = cfg if isinstance(cfg, dict) else {}
     default = "futureagi" if name == "futureagi-eval" else None
     provider = config.get("provider", default)
@@ -238,8 +235,8 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["mcp"] = masked_mcp_settings(data.get("mcp"))
         # Legacy aliases must not survive hydration: UI edits use canonical keys.
         # Saved versions are read, never refused, so every version stays loadable.
-        data["guardrails"] = normalize_saved_guardrail_settings(
-            data.get("guardrails") or {}
+        data["guardrails"] = mask_guardrail_config_secrets(
+            normalize_saved_guardrail_settings(data.get("guardrails") or {})
         )
         # The credentials in MCP server URLs and their header values, and those
         # in the A2A, cache, alerting and audit sections, read as the same
@@ -328,6 +325,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
         if reason := guardrail_settings_error(value, lookups=lookups):
             raise serializers.ValidationError(reason)
         if reason := check_collision_error(value):
+            raise serializers.ValidationError(reason)
+        if reason := guardrail_check_config_error(value):
             raise serializers.ValidationError(reason)
         try:
             return normalize_guardrail_settings(value)

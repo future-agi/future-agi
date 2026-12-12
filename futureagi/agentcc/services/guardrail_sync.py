@@ -99,6 +99,14 @@ def sync_guardrail_policies(org, user=None, *, push=True):
         for check in policy.checks:
             name = check.get("name")
             if name:
+                config = check.get("config")
+                if config is not None and not isinstance(config, dict):
+                    from agentcc.services.config_push import OrgConfigRejected
+
+                    raise OrgConfigRejected(
+                        "The gateway cannot accept this config: "
+                        "policy check config must be a JSON object."
+                    )
                 merged_checks[name] = {
                     **check,
                     "_policy": str(policy.id),

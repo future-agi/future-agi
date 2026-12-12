@@ -9,6 +9,8 @@ from agentcc.guardrail_config_validation import (
     builtin_config_error,
     colliding_check_names,
     duplicate_check_identity,
+    is_pairs_list_config,
+    mask_policy_check_secrets,
 )
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
@@ -397,6 +399,14 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                     f"Check at index {i} must have a non-empty name"
                 )
             if not strict:
+                if (
+                    "config" in check
+                    and check["config"] is not None
+                    and not isinstance(check["config"], dict)
+                ):
+                    raise serializers.ValidationError(
+                        f"Check at index {i} has invalid config"
+                    )
                 continue
             if "action" in check and check["action"] not in ("block", "warn", "log"):
                 raise serializers.ValidationError(
@@ -422,10 +432,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 scope == AgentccGuardrailPolicy.SCOPE_KEY
                 and check["name"] in BUILTIN_CONFIG_NAMES
             )
-            if (
-                not deferred_config
-                and "config" in check
-                and not isinstance(check["config"], dict)
+            if "config" in check and (
+                (not deferred_config and not isinstance(check["config"], dict))
+                or (deferred_config and is_pairs_list_config(check["config"]))
             ):
                 raise serializers.ValidationError(
                     f"Check at index {i} has invalid config"
@@ -492,3 +501,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             )
 
         return super().update(instance, validated_data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "checks" in data:
+            data["checks"] = mask_policy_check_secrets(data["checks"])
+        return data

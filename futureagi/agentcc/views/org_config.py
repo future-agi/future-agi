@@ -409,10 +409,17 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not other:
                 return self._gm.not_found("Comparison config not found")
 
+            from agentcc.guardrail_config_validation import (
+                mask_guardrail_config_secrets,
+            )
+
             diff = {
                 "from_version": other.version,
                 "to_version": instance.version,
-                "guardrails": _json_diff(other.guardrails, instance.guardrails),
+                "guardrails": _json_diff(
+                    mask_guardrail_config_secrets(other.guardrails),
+                    mask_guardrail_config_secrets(instance.guardrails),
+                ),
                 "routing": _json_diff(other.routing, instance.routing),
                 "rate_limiting": _json_diff(
                     other.rate_limiting or {}, instance.rate_limiting or {}

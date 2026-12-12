@@ -21,6 +21,7 @@ from rest_framework.viewsets import ViewSet
 from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
+    guardrail_check_config_error,
 )
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
@@ -922,6 +923,8 @@ class AgentccGatewayViewSet(ViewSet):
                         # The merged section, so a patch that removes one of
                         # two spellings (a null value) repairs a stored config.
                         reason = check_collision_error(value)
+                        if not reason:
+                            reason = guardrail_check_config_error(value)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -1591,6 +1594,9 @@ class AgentccGatewayViewSet(ViewSet):
             invalid = _invalid_threshold_field(guardrail_config)
             if invalid:
                 return self._gm.bad_request(f"{invalid} must be a number from 0 to 1")
+            inner_config = guardrail_config.get("config")
+            if inner_config is not None and not isinstance(inner_config, dict):
+                return self._gm.bad_request("config.config must be a JSON object.")
             # Each host is looked up once across the payload and the merged
             # entry.
             lookups = Lookups(org, request.user)
