@@ -1133,8 +1133,9 @@ export const FAILURE_ATTRIBUTION_COPY = {
     canceled: "You stopped the build before it finished.",
   },
   whatWeSupport: "What we support",
+  toolShapes: "Supported tool shapes",
   whatWeSupportHref:
-    "https://docs.futureagi.com/docs/environments/supported-agents",
+    "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
   answerQuestion: "Answer question",
   copyRef: "Copy reference",
   copiedRef: "Copied",
@@ -1149,6 +1150,8 @@ export const FAILURE_ATTRIBUTION_COPY = {
       "A tool didn't answer truthfully, so the world wasn't finished.",
     toolUntruthful: (tool) =>
       `${tool} didn't answer truthfully, so the world wasn't finished.`,
+    toolNotBound:
+      "We couldn't connect your agent's tools to the test world. Change the listed tools to a shape the world can bind, then build again.",
     world: "The world couldn't be written for every use case.",
     scenarios: "Some use cases got no scenario that passed all three checks.",
     checks: "Couldn't reach your agent.",

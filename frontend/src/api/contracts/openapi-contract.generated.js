@@ -208471,7 +208471,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     StoredExtension: {
-      required: ["framework", "source", "model_source"],
+      required: ["framework", "source", "model_source", "tool_binding"],
       type: "object",
       properties: {
         framework: {
@@ -208482,6 +208482,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         model_source: {
           $ref: "#/definitions/StoredModelSource",
+        },
+        tool_binding: {
+          $ref: "#/definitions/StoredToolBinding",
         },
       },
     },
@@ -216253,6 +216256,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    StoredToolBinding: {
+      required: ["tools"],
+      type: "object",
+      properties: {
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/StoredToolBindingEntry",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
     StoredToolEndpoint: {
       required: ["url"],
       type: "object",
@@ -217414,6 +217430,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    StoredToolBindingEntry: {
+      required: ["name", "binding", "path", "line"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        binding: {
+          title: "Binding",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
     },
     AgentPromptOptimiserComponentEvalResult: {
       type: "object",

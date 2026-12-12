@@ -54,7 +54,7 @@ describe("BuildStoppedStrip attribution rendering", () => {
     const supportLink = screen.getByRole("link", { name: "What we support" });
     expect(supportLink).toHaveAttribute(
       "href",
-      "https://docs.futureagi.com/docs/environments/supported-agents",
+      "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
     );
   });
 
@@ -252,5 +252,46 @@ describe("BuildStoppedStrip attribution rendering", () => {
     expect(
       screen.queryByRole("link", { name: "Check the connection" }),
     ).toBeNull();
+  });
+
+  it("renders tool_not_bound with a Supported tool shapes docs link and per-tool message", () => {
+    const publicFailure = {
+      attribution: "user_actionable",
+      code: "tool_not_bound",
+      title: "Your repo needs a change",
+      message:
+        "The test world couldn't bind 1 of your agent's tools: verify_requester (built inside a function per conversation, not at module level at src/tools.ts:12). Export each Node/TypeScript tool at module level or serve it over HTTP.",
+      actions: ["edit_source", "retry"],
+      incident_ref: null,
+      charge_waived: false,
+      retryable: true,
+    };
+
+    render(
+      <BuildStoppedStrip
+        envId="env-1"
+        publicFailure={publicFailure}
+        status={{
+          stage: "failed",
+          retry_from: "start",
+          public_failure: publicFailure,
+        }}
+        step={{
+          no: 3,
+          phase: "world",
+          stage: "validating_environment",
+          label: "Validating environment",
+        }}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(publicFailure.message)).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Supported tool shapes" }),
+    ).toHaveAttribute(
+      "href",
+      "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
+    );
   });
 });

@@ -745,3 +745,111 @@ def test_l1_stale_attempt_does_not_bleed_into_retried_job_status(
     assert pub["code"] == "source_unreachable"
     assert pub["incident_ref"] is None
     assert pub["charge_waived"] is False
+
+
+def test_gateway_exit_78_tool_not_bound_renders_public_failure_and_summary(
+    organization, workspace, settings, monkeypatch
+):
+    from simulate.services.harness_failure_attribution import (
+        parse_guest_failure_record,
+        public_failure,
+    )
+    from simulate.services.hosted_harness_gateway import (
+        FailureCause,
+        HostedHarnessGateway,
+    )
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    deadline = timezone.now() + timedelta(hours=1)
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid4(),
+        idempotency_key=uuid4().hex,
+        request_digest=uuid4().hex,
+        schema_version="1.6",
+        current_attempt_number=1,
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=deadline,
+        scenario_count=1,
+        payload={"metadata": {}, "runtime": {"max_duration_seconds": 600}},
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=deadline,
+        provider_ref="sbx-tool-not-bound",
+    )
+    record = parse_guest_failure_record(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {
+                    "code": "tool_not_bound",
+                    "owner": "source",
+                    "candidates": ["src/tools.ts"],
+                },
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 12,
+                    }
+                ],
+            }
+        ).encode("utf-8")
+    )
+    assert record is not None
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = SimpleNamespace(name="e2b")
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: {
+            "exit_code": 78,
+            "logs": (
+                "RuntimeValidationError: Every tool call stopped before the world ran it. "
+                "verify_requester: factory-created (createTools in src/tools.ts:12)"
+            ),
+            "process_logs": "",
+            "failure_cause": record,
+        },
+    )
+    monkeypatch.setattr(gateway, "_delete_and_record", lambda att, **kw: job)
+    monkeypatch.setattr(gateway, "_should_retry", lambda *a, **kw: False)
+
+    with (
+        patch("simulate.services.harness_usage.replay_harness_usage"),
+        patch("simulate.services.harness_versioning.assembly.mark_failed"),
+    ):
+        gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    assert attempt.terminal_failure["cause"] == FailureCause.TOOL_NOT_BOUND
+    assert attempt.failure_attribution == Attribution.USER_ACTIONABLE
+
+    job.state = HostedHarnessJob.State.FAILED
+    job.failure = attempt.terminal_failure
+    job.save(update_fields=["state", "failure"])
+
+    pub = public_failure(job, attempt=attempt)
+    assert pub is not None
+    assert pub["attribution"] == "user_actionable"
+    assert pub["code"] == "tool_not_bound"
+    assert "verify_requester" in pub["message"]
+    assert "src/tools.ts:12" in pub["message"]
+    assert "start the agent on your own machine" not in pub["message"].lower()
+
+    serialized = serialize_job(job, audience="customer")
+    assert serialized["status"]["public_failure"]["code"] == "tool_not_bound"
+    summary = serialized["status"]["failure_summary"]
+    assert summary is not None
+    assert summary["owner"] == "agent_code"
+    assert "Supported agents" in summary["action_hint"]

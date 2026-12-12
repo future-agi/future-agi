@@ -248,6 +248,11 @@ CAUSE_WORDS = {
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
     ),
+    FailureCause.TOOL_NOT_BOUND: (
+        "We couldn't connect your agent's tools to the test world. "
+        "Your agent started and answered, so this isn't a start-up problem. "
+        "Change the tools listed below to a shape the world can bind, then build again."
+    ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
         "We couldn't run this agent version in its environment. "

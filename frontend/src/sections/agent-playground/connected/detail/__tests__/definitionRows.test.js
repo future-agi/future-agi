@@ -590,4 +590,78 @@ describe("storedAgentRows", () => {
     expect(byLabel(storedAgentRows(details)).Framework).toBeUndefined();
     expect(withFramework(undefined)).toBeUndefined();
   });
+
+  it("flags only non-bound tools while keeping items as tool names", () => {
+    const rows = byLabel(
+      storedAgentRows({
+        ...details,
+        agent: {
+          ...details.agent,
+          extension: {
+            framework: { name: "omega", version: null },
+            tool_binding: {
+              tools: [
+                {
+                  name: "create_guest_rider",
+                  binding: "factory_created",
+                  path: "src/tools.ts",
+                  line: 12,
+                },
+                {
+                  name: "get_saved_places",
+                  binding: "bound",
+                  path: "src/tools.ts",
+                  line: 40,
+                },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    expect(rows["Tools · 2"].items).toEqual([
+      "create_guest_rider",
+      "get_saved_places",
+    ]);
+    expect(rows["Tools · 2"].flags).toEqual({
+      create_guest_rider: {
+        name: "create_guest_rider",
+        binding: "factory_created",
+        path: "src/tools.ts",
+        line: 12,
+      },
+    });
+    expect(rows["Tools · 2"].framework).toBe("omega");
+  });
+
+  it("omits flags when every tool is bound or tool_binding is absent", () => {
+    const allBound = byLabel(
+      storedAgentRows({
+        ...details,
+        agent: {
+          ...details.agent,
+          extension: {
+            tool_binding: {
+              tools: [
+                {
+                  name: "create_guest_rider",
+                  binding: "bound",
+                  path: "src/tools.ts",
+                  line: 10,
+                },
+                {
+                  name: "get_saved_places",
+                  binding: "bound",
+                  path: "src/tools.ts",
+                  line: 20,
+                },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    expect(allBound["Tools · 2"].flags).toBeUndefined();
+    expect(byLabel(storedAgentRows(details))["Tools · 2"].flags).toBeUndefined();
+  });
 });

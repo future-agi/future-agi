@@ -199394,11 +199394,59 @@
       },
       "x-nullable": true
     },
+    "StoredToolBindingEntry": {
+      "required": [
+        "name",
+        "binding",
+        "path",
+        "line"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "binding": {
+          "title": "Binding",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer",
+          "x-nullable": true
+        }
+      }
+    },
+    "StoredToolBinding": {
+      "required": [
+        "tools"
+      ],
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StoredToolBindingEntry"
+          }
+        }
+      },
+      "x-nullable": true
+    },
     "StoredExtension": {
       "required": [
         "framework",
         "source",
-        "model_source"
+        "model_source",
+        "tool_binding"
       ],
       "type": "object",
       "properties": {
@@ -199410,6 +199458,9 @@
         },
         "model_source": {
           "$ref": "#/definitions/StoredModelSource"
+        },
+        "tool_binding": {
+          "$ref": "#/definitions/StoredToolBinding"
         }
       }
     },

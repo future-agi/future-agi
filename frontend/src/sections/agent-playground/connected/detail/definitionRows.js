@@ -216,6 +216,43 @@ const modelRow = ({ kind, model, extension }) => {
   };
 };
 
+export const TOOL_SHAPES_DOCS_HREF =
+  "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes";
+
+const toolBindingFlags = (agent) => {
+  const entries = agent?.extension?.tool_binding?.tools;
+  if (!Array.isArray(entries)) return {};
+  const flags = {};
+  for (const entry of entries) {
+    if (
+      entry &&
+      typeof entry.name === "string" &&
+      typeof entry.binding === "string" &&
+      entry.binding &&
+      entry.binding !== "bound"
+    ) {
+      flags[entry.name] = entry;
+    }
+  }
+  return flags;
+};
+
+const toolsRowOf = (agent) => {
+  const flags = toolBindingFlags(agent);
+  const row = {
+    label: `Tools · ${(agent.tools ?? []).length}`,
+    items: (agent.tools ?? []).map((t) => t.name),
+    mono: true,
+  };
+  if (Object.keys(flags).length > 0) {
+    row.flags = flags;
+    if (agent.extension?.framework?.name) {
+      row.framework = agent.extension.framework.name;
+    }
+  }
+  return row;
+};
+
 /** What the SDK stored for a code agent version (the stored Agent). A part the code doesn't describe is left out. */
 export const storedAgentRows = ({ agent }) => {
   const { voice, provider_ref: ref } = agent;
@@ -262,11 +299,7 @@ export const storedAgentRows = ({ agent }) => {
           value: behaviour[0]?.instructions || null,
           multiline: true,
         },
-    {
-      label: `Tools · ${(agent.tools ?? []).length}`,
-      items: (agent.tools ?? []).map((t) => t.name),
-      mono: true,
-    },
+    toolsRowOf(agent),
     agent.telephony?.length
       ? {
           label: "Telephony",

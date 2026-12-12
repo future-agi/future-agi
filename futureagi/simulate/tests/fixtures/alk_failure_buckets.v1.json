@@ -12,6 +12,7 @@
   "runtime_env_var_missing": "user_actionable",
   "runtime_language_unsupported": "outside_scope",
   "source_schema_unsupported": "outside_scope",
+  "tool_not_bound": "user_actionable",
   "unsupported_chat_ingress": "outside_scope",
   "voice_transport_unsupported": "outside_scope"
 }

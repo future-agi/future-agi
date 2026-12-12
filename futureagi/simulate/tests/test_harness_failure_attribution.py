@@ -1082,3 +1082,216 @@ def test_exit_78_missing_failure_cause_gets_guest_evidence_and_keep_delivered_cl
     assert attempt.failure_attribution is None
     assert attempt.failure_signature is None
     assert attempt.incident_ref is None
+
+
+class TestToolNotBoundAttribution:
+    def test_v2_tool_not_bound_parses_tools_and_renders_per_tool_reasons_and_shape(
+        self,
+    ):
+        from simulate.services.harness_failure_attribution import (
+            BINDING_WORDS,
+            EXPECTED_SHAPE,
+            GuestToolBinding,
+            public_failure_for_dict,
+            render_code_sentence,
+        )
+
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {
+                    "code": "tool_not_bound",
+                    "owner": "source",
+                    "candidates": ["src/tools.ts"],
+                },
+                "evidence": [{"path": "src/tools.ts", "line": 12}],
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 12,
+                    },
+                    {
+                        "name": "get_leave_balance",
+                        "binding": "not_module_level",
+                        "path": "src/tools.ts",
+                        "line": 28,
+                    },
+                ],
+                "kit_version": "1.5.0",
+            }
+        ).encode("utf-8")
+
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.cause == "tool_not_bound"
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.tools == (
+            GuestToolBinding(
+                name="verify_requester",
+                binding="factory_created",
+                path="src/tools.ts",
+                line=12,
+            ),
+            GuestToolBinding(
+                name="get_leave_balance",
+                binding="not_module_level",
+                path="src/tools.ts",
+                line=28,
+            ),
+        )
+
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        assert verdict.evidence_source == "guest"
+        assert verdict.fields["tools"] == [
+            {
+                "name": "verify_requester",
+                "binding": "factory_created",
+                "path": "src/tools.ts",
+                "line": 12,
+            },
+            {
+                "name": "get_leave_balance",
+                "binding": "not_module_level",
+                "path": "src/tools.ts",
+                "line": 28,
+            },
+        ]
+
+        attempt = SimpleNamespace(
+            failure_attribution=verdict.attribution,
+            incident_ref=None,
+            terminal_failure={
+                "public_code": verdict.code,
+                "public_fields": verdict.fields,
+                "evidence_source": verdict.evidence_source,
+            },
+        )
+        pub = public_failure_for_dict({}, attempt=attempt)
+        assert pub is not None
+        assert pub["attribution"] == "user_actionable"
+        assert pub["code"] == "tool_not_bound"
+        assert "verify_requester" in pub["message"]
+        assert BINDING_WORDS["factory_created"] in pub["message"]
+        assert "src/tools.ts:12" in pub["message"]
+        assert "get_leave_balance" in pub["message"]
+        assert BINDING_WORDS["not_module_level"] in pub["message"]
+        assert "src/tools.ts:28" in pub["message"]
+        assert EXPECTED_SHAPE["typescript"] in pub["message"]
+        assert "start the agent on your own machine" not in pub["message"].lower()
+
+        # Python and Omega shapes are selectable via path/binding or explicit language
+        py_msg = render_code_sentence(
+            "tool_not_bound",
+            {
+                "tools": [
+                    {
+                        "name": "lookup_order",
+                        "binding": "started_as_script",
+                        "path": "agent/main.py",
+                        "line": 4,
+                    }
+                ]
+            },
+        )
+        assert EXPECTED_SHAPE["python"] in py_msg
+        omega_msg = render_code_sentence(
+            "tool_not_bound",
+            {"tools": [{"name": "verify_requester", "binding": "factory_created"}]},
+            language="omega",
+        )
+        assert EXPECTED_SHAPE["omega"] in omega_msg
+
+    @pytest.mark.parametrize(
+        "bad_tools",
+        [
+            "not-a-list",
+            [{"name": "ok_tool", "binding": "forged_binding"}],
+            [
+                {"name": "good_tool", "binding": "factory_created"},
+                {"name": "bad tool with spaces", "binding": "factory_created"},
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": "../etc/passwd",
+                    "line": 1,
+                }
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": 0,
+                }
+            ],
+            [
+                {
+                    "name": "good_tool",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": True,
+                }
+            ],
+            [{"name": f"t_{i}", "binding": "factory_created"} for i in range(13)],
+        ],
+    )
+    def test_malformed_tools_list_is_dropped_while_reason_is_preserved(self, bad_tools):
+        from simulate.services.harness_failure_attribution import render_code_sentence
+
+        raw = json.dumps(
+            {
+                "schema_version": 2,
+                "cause": "tool_not_bound",
+                "reason": {"code": "tool_not_bound", "owner": "source"},
+                "tools": bad_tools,
+            }
+        ).encode("utf-8")
+        rec = parse_guest_failure_record(raw)
+        assert rec is not None
+        assert rec.reason_code == "tool_not_bound"
+        assert rec.tools == ()
+        verdict = attribute(
+            exit_code=78, platform_cause=None, guest=rec, preflight_reason=None
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "tool_not_bound"
+        assert "tools" not in verdict.fields
+        sentence = render_code_sentence(verdict.code, verdict.fields)
+        assert "The test world couldn't bind your agent's tools." in sentence
+
+    def test_validate_public_fields_drops_unknown_binding(self):
+        cleaned = validate_public_fields(
+            {
+                "tools": [
+                    {
+                        "name": "verify_requester",
+                        "binding": "factory_created",
+                        "path": "src/tools.ts",
+                        "line": 12,
+                    },
+                    {
+                        "name": "bad_binding_tool",
+                        "binding": "made_up_code",
+                    },
+                ]
+            }
+        )
+        assert cleaned == {
+            "tools": [
+                {
+                    "name": "verify_requester",
+                    "binding": "factory_created",
+                    "path": "src/tools.ts",
+                    "line": 12,
+                }
+            ]
+        }

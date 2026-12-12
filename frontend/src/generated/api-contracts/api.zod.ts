@@ -57944,6 +57944,19 @@ export const SimulateAgentDefinitionsVersionsAgentListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      tool_binding: zod.union([
+        zod.object({
+          tools: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              binding: zod.string().min(1),
+              path: zod.union([zod.string().min(1), zod.null()]),
+              line: zod.union([zod.number(), zod.null()]),
+            }),
+          ),
+        }),
+        zod.null(),
+      ]),
     }),
   }),
   sdk_version: zod.string().min(1),

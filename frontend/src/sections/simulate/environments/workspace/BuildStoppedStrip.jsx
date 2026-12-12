@@ -179,6 +179,10 @@ export default function BuildStoppedStrip({
     publicFailure && actions.includes("answer") && onAnswer,
   );
   const showWhatWeSupport = attribution === "outside_scope";
+  const showToolShapes =
+    !showWhatWeSupport &&
+    (publicFailure?.code === "tool_not_bound" ||
+      status?.failure?.cause === "tool_not_bound");
 
   const { label: retryLabel, tip: retryTip } = retryFrom
     ? retryCopyFor(retryFrom, readsAgent)
@@ -321,7 +325,7 @@ export default function BuildStoppedStrip({
                   </Tooltip>
                 </Box>
               )}
-              {showWhatWeSupport && (
+              {(showWhatWeSupport || showToolShapes) && (
                 <Link
                   href={C.whatWeSupportHref}
                   target="_blank"
@@ -329,7 +333,7 @@ export default function BuildStoppedStrip({
                   underline="hover"
                   sx={linkSx}
                 >
-                  {C.whatWeSupport}
+                  {showToolShapes ? C.toolShapes : C.whatWeSupport}
                 </Link>
               )}
               {(metaParts || hasDetails) && (
