@@ -33,7 +33,10 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
             encoding="utf-8"
         )
-        self.assertIn("chown -R objects:objects /data/objects", start_script)
+        self.assertIn(
+            "find /data/objects \\( ! -user objects -o ! -group objects \\) -exec chown objects:objects {} +",
+            start_script,
+        )
 
     def test_standalone_nginx_proxies_9005_and_blocks_cve_2026_40344_headers(self):
         main_nginx = (ROOT / "deploy" / "standalone" / "nginx.conf").read_text(

@@ -27,6 +27,34 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
+### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
+
+Review three chart changes before upgrading an existing release:
+
+1. **Eighth application secret key (`GATEWAY_POOL_MASTER_KEY`).** The gateway now
+   supports an encrypted Connected Accounts vault keyed by `GATEWAY_POOL_MASTER_KEY`
+   (32 random bytes, URL-safe base64). Chart-generated Secrets add and preserve this
+   key automatically on upgrade. If you manage your own Secret via
+   `secrets.existingSecret` (including Argo CD / Flux installs created with the
+   earlier seven-key template), the chart marks `GATEWAY_POOL_MASTER_KEY` as
+   `optional: true` for self-hosted installs so the gateway pod upgrades cleanly
+   with an ephemeral fallback key instead of stalling in `CreateContainerConfigError`.
+   To persist Connected Accounts across restarts (and before enabling hosted/cloud
+   mode with `CLOUD_DEPLOYMENT`, where the key is mandatory), add
+   `GATEWAY_POOL_MASTER_KEY` to your `secrets.existingSecret` or pass
+   `secrets.gatewayPoolMasterKey`.
+2. **Stricter `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` rules.** The chart now
+   refuses wildcard `config.allowedHosts: "*"` or `config.corsAllowedOrigins: "*"`
+   whenever a public URL, Ingress, or Gateway API route is configured, and requires
+   a public URL (or explicit non-wildcard hostnames/origins) for production installs
+   with external PostgreSQL. When no public URLs are set, `ALLOWED_HOSTS` defaults
+   to localhost, the pod IP, and in-cluster service names, and `CORS_ALLOWED_ORIGINS`
+   defaults to `http://localhost:3000`; list any additional hostnames or origins
+   explicitly instead of `"*"`.
+3. **Telemetry default changed to `false`.** `config.telemetry` now defaults to
+   `false` (previously `true`). Set `config.telemetry: true` explicitly if you want
+   to keep anonymous telemetry enabled.
+
 ### Check the collector admin address
 
 A saved `fiCollector.extraEnv.FI_ADMIN_ADDR: ":9500"` now moves the collector's
