@@ -8,8 +8,10 @@ Utility functions for the EvalOrchestrator.
 """
 
 import json
+from contextlib import closing
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import structlog
 
@@ -229,10 +231,34 @@ def serialize_span_full(span: Any) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def default_feedback_vectors(
+    organization_id: str, eval_template_id: str, workspace_id: str
+):
+    """Select default and legacy feedback before vector ranking.
+
+    Playground vectors carry feedback_id but omit workspace_id. Dropping the
+    workspace predicate alone would include sibling feedback on shared templates.
+    """
+    from django.db.models import Q
+
+    from model_hub.models.evals_metric import Feedback
+    from model_hub.utils.optimization_feedback import DatasetFeedbackVectorDB
+
+    feedback_ids = Feedback.no_workspace_objects.filter(
+        Q(workspace_id=workspace_id) | Q(workspace__isnull=True),
+        organization_id=organization_id,
+        eval_template_id=UUID(str(eval_template_id)),
+        deleted=False,
+    ).values_list("id", flat=True)
+    return DatasetFeedbackVectorDB(feedback_ids)
+
+
 def gather_available_resources(
     organization_id: str,
     eval_template_id: str | None = None,
     kb_id: str | None = None,
+    workspace_id: str | None = None,
+    workspace_is_default: bool = False,
 ) -> dict:
     """
     Collect what external resources are connected to this eval.
@@ -242,6 +268,8 @@ def gather_available_resources(
         eval_template_id: UUID of the EvalTemplate (for feedback count).
         organization_id:  Org UUID from request context.
         kb_id:            KnowledgeBaseFile UUID, or None.
+        workspace_id:     Workspace UUID from request context, or None.
+        workspace_is_default: Include workspace-less feedback in the default workspace.
 
     Returns:
         {
@@ -279,22 +307,26 @@ def gather_available_resources(
             )
 
     # Feedback examples count
-    if eval_template_id:
+    if eval_template_id and organization_id:
         try:
             from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 
-            em = EmbeddingManager()
-            try:
-                count = em.get_feedback_count(
-                    eval_id=eval_template_id,
-                    organization_id=organization_id,
-                    workspace_id=None,
-                )
-                resources["feedback_count"] = count or 0
-            except AttributeError:
-                resources["feedback_count"] = 0
-            finally:
-                em.close()
+            if workspace_id and workspace_is_default:
+                with closing(
+                    default_feedback_vectors(
+                        organization_id, eval_template_id, workspace_id
+                    )
+                ) as db:
+                    count = len(db.feedback_vector_ids(eval_template_id))
+            else:
+                with closing(EmbeddingManager()) as em:
+                    scope = {"workspace_id": workspace_id} if workspace_id else {}
+                    count = em.get_feedback_count(
+                        eval_id=eval_template_id,
+                        organization_id=organization_id,
+                        **scope,
+                    )
+            resources["feedback_count"] = count or 0
         except Exception as e:
             logger.debug("Could not fetch feedback count", error=str(e))
 

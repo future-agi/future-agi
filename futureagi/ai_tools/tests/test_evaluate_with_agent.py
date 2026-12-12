@@ -23,6 +23,7 @@ from accounts.models.workspace import Workspace
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tests.fixtures import make_trace
 from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.models.evals_metric import EvalTemplate
 from tfc.ee_gating import EEFeature, FeatureUnavailable
 
 # ---------------------------------------------------------------------------
@@ -31,7 +32,6 @@ from tfc.ee_gating import EEFeature, FeatureUnavailable
 
 _FAKE_TRACE_ID = str(uuid.uuid4())
 _FAKE_SPAN_ID = str(uuid.uuid4())
-_FAKE_TEMPLATE_ID = str(uuid.uuid4())
 
 _EMPTY_RESOURCES = {"knowledge_bases": [], "feedback_count": 0, "mcp_tools": []}
 
@@ -113,6 +113,21 @@ def _make_kb(tool_context, workspace, name="Eval Policies"):
 def knowledge_base(tool_context):
     """A knowledge base in the caller's workspace."""
     return _make_kb(tool_context, tool_context.workspace)
+
+
+def _make_eval_template(tool_context, workspace, name="eval-template"):
+    return EvalTemplate.objects.create(
+        name=name,
+        organization=tool_context.organization,
+        workspace=workspace,
+        owner="user",
+    )
+
+
+@pytest.fixture
+def eval_template(tool_context):
+    """An eval template in the caller's workspace."""
+    return _make_eval_template(tool_context, tool_context.workspace)
 
 
 @pytest.fixture
@@ -449,9 +464,14 @@ class TestOptionalParams:
                 organization_id=str(tool_context.organization_id),
                 eval_template_id=None,
                 kb_id=kb_id,
+                workspace_id=str(tool_context.workspace.id),
+                workspace_is_default=True,
             )
 
-    def test_eval_template_id_passed_to_gather_resources(self, tool_context):
+    def test_eval_template_id_passed_to_gather_resources(
+        self, tool_context, eval_template
+    ):
+        template_id = str(eval_template.id)
         with (
             patch(
                 "ee.agenthub.eval_orchestrator.utils.gather_available_resources",
@@ -473,22 +493,25 @@ class TestOptionalParams:
                     "source_id": _FAKE_TRACE_ID,
                     "input_scope": "trace",
                     "criteria": "Check helpfulness",
-                    "eval_template_id": _FAKE_TEMPLATE_ID,
+                    "eval_template_id": template_id,
                 },
                 tool_context,
             )
 
             mock_gather.assert_called_once_with(
                 organization_id=str(tool_context.organization_id),
-                eval_template_id=_FAKE_TEMPLATE_ID,
+                eval_template_id=template_id,
                 kb_id=None,
+                workspace_id=str(tool_context.workspace.id),
+                workspace_is_default=True,
             )
 
     def test_eval_config_carries_kb_and_template(
-        self, tool_context, knowledge_base, mock_orchestrator
+        self, tool_context, knowledge_base, eval_template, mock_orchestrator
     ):
         MockScout, MockOrchestrator = mock_orchestrator
         kb_id = str(knowledge_base.id)
+        template_id = str(eval_template.id)
 
         run_tool(
             "evaluate_with_agent",
@@ -497,7 +520,7 @@ class TestOptionalParams:
                 "input_scope": "trace",
                 "criteria": "Check accuracy",
                 "kb_id": kb_id,
-                "eval_template_id": _FAKE_TEMPLATE_ID,
+                "eval_template_id": template_id,
             },
             tool_context,
         )
@@ -505,7 +528,7 @@ class TestOptionalParams:
         _, kwargs = MockOrchestrator.call_args
         eval_config = kwargs.get("eval_config") or MockOrchestrator.call_args[0][0]
         assert eval_config.kb_id == kb_id
-        assert eval_config.eval_template_id == _FAKE_TEMPLATE_ID
+        assert eval_config.eval_template_id == template_id
 
     def test_kb_in_another_workspace_is_not_found(
         self, tool_context, mock_orchestrator
