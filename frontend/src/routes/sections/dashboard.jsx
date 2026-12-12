@@ -1694,7 +1694,14 @@ export const dashboardRoutes = (
           children: [
             {
               path: "improvements/:fixId",
-              element: <WorkspaceImprovementDetail />,
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <WorkspaceImprovementDetail />
+                </CapabilityGate>
+              ),
             },
             { path: "compare", element: <WorkspaceRunCompare /> },
             {

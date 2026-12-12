@@ -24,6 +24,7 @@ import {
   CAPABILITY,
   useFeatureAllowed,
   useFeatureDenied,
+  useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
@@ -133,6 +134,8 @@ export function useNavData() {
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsHubLocked = insightsDenied && instantEvalDenied;
+  const errorFeedDenied = useOptionalFeatureDenied(CAPABILITY.ERROR_FEED);
+  const falconAIDenied = useOptionalFeatureDenied(CAPABILITY.FALCON_AI);
   const data = useMemo(() => {
     const buildItems = [
       {
@@ -231,6 +234,7 @@ export function useNavData() {
             title: "Error Feed",
             path: paths.dashboard.errorFeed.root,
             icon: <Iconify icon="solar:bug-linear" />,
+            ...(errorFeedDenied && { info: <EnterpriseMark /> }),
           },
           ...(insightsHubEnabled
             ? [
@@ -364,6 +368,7 @@ export function useNavData() {
           title: "Chat",
           path: paths.dashboard.falconAI,
           icon: ICONS.chat,
+          ...(falconAIDenied && { info: <EnterpriseMark /> }),
         },
       ],
     });
@@ -378,6 +383,8 @@ export function useNavData() {
     epochsAllowed,
     insightsHubEnabled,
     insightsHubLocked,
+    errorFeedDenied,
+    falconAIDenied,
   ]);
   return data;
 }
@@ -478,6 +485,7 @@ export function useNavSettingsData() {
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
   const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
+  const connectorsDenied = useOptionalFeatureDenied(CAPABILITY.FALCON_AI);
 
   const { data: workspaces = [] } = useWorkspacesList({
     enabled: !!user?.ws_enabled,
@@ -558,6 +566,7 @@ export function useNavSettingsData() {
         title: "Connectors",
         path: "/dashboard/settings/connectors",
         icon: SettingsIcons.Integrations,
+        ...(connectorsDenied && { info: <EnterpriseMark /> }),
       });
     }
     if (wsSettingsItems.length > 0) {
@@ -668,6 +677,7 @@ export function useNavSettingsData() {
     workspaces,
     isCloud,
     hostUpdatesAllowed,
+    connectorsDenied,
   ]);
 
   return sections;
