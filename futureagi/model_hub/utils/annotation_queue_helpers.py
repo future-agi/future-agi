@@ -1311,9 +1311,7 @@ def _newest_ch_source_projects(
     if not span_ids and not trace_ids:
         return {}, {}
     strict_scope = (
-        raise_on_error
-        if raise_on_scope_too_large is None
-        else raise_on_scope_too_large
+        raise_on_error if raise_on_scope_too_large is None else raise_on_scope_too_large
     )
     if organization is None and workspace is None and not strict_scope:
         project_ids = _queue_item_source_project_ids(item)
