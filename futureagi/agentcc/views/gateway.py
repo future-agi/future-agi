@@ -2000,6 +2000,9 @@ class AgentccGatewayViewSet(ViewSet):
         }
         # The gateway binds a key to a person at create (user_id): the
         # authenticated user running the playground, passed in by the view.
+        if not user_id:
+            user = getattr(getattr(self, "request", None), "user", None)
+            user_id = getattr(user, "id", None)
         if user_id:
             metadata["user_id"] = str(user_id)
         try:

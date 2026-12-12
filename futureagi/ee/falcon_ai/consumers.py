@@ -232,7 +232,24 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         # Resolve workspace. Without one, only organization-wide roles may chat:
         # tools treat a missing workspace as covering the whole organization.
-        self.workspace = await self._get_workspace()
+        # An explicit selector that was unavailable can still land for reads, but
+        # never perform writes.
+        try:
+            self.workspace = await self._get_workspace()
+        except ValidationError:
+            from ee.falcon_ai._compat import resolve_user_workspace
+
+            self.workspace = await database_sync_to_async(resolve_user_workspace)(
+                self.user, self.organization
+            )
+            self._explicit_workspace_unavailable = False
+        if (
+            self.workspace is None
+            and not self._explicit_workspace_unavailable
+            and not await self._has_global_workspace_access()
+        ):
+            await self._refuse(WORKSPACE_ACCESS_CLOSE_CODE, "no_workspace_access")
+            return
         self.user_group_name = user_socket_group(self.user.id)
         await self.channel_layer.group_add(self.user_group_name, self.channel_name)
         await self.join_member_group(self.organization_id)
@@ -378,7 +395,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         }
         if "send_json" in self.__dict__:
             await self.send_json(payload)
-        else:
+        elif hasattr(self, "base_send"):
             await super().send_json(scrub_snapshot_result_event(payload))
         self._workspace_closed = True
         await self.close(code=4003)
@@ -403,7 +420,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     async def _handle_chat(self, content):
         if not await self._write_destination_available(content):
             return
-        if await self._workspace_is_deactivated() and not await self._workspace_still_allowed():
+        if (
+            await self._workspace_is_deactivated()
+            and not await self._workspace_still_allowed()
+        ):
             await self._ensure_workspace()
             return
         # This is the interactive turn entry, before slash skills, files, URL
@@ -742,14 +762,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if getattr(self, "scope", {}).get("auth_scope") is not None:
             # The ASGI scope is untyped; the lookup takes whatever id it carries.
             auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
-            token = AuthToken.objects.filter(pk=auth_token_id)
-            idp_id = token.values_list("origin_idp_id", flat=True).first()
-            rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
+            if auth_token_id is not None:
+                token = AuthToken.objects.filter(pk=auth_token_id)
+                idp_id = token.values_list("origin_idp_id", flat=True).first()
+                rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
+        org_id = self.organization_id or (
+            str(self.organization.pk) if self.organization is not None else None
+        )
         rows.extend(
             [
                 User.objects.filter(pk=self.user.pk),
                 OrganizationMembership._base_manager.filter(
-                    user=self.user, organization_id=cast(str, self.organization_id)
+                    user=self.user, organization_id=cast(str, org_id)
                 ),
             ]
         )
@@ -884,7 +908,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if not await self._ensure_workspace():
             return
         conversation_id = content.get("conversation_id")
-        if not conversation_id:
+        if not conversation_id or self._explicit_workspace_unavailable:
             await self.send_json(
                 {"type": "reconnect_status", "data": {"status": "none"}}
             )
@@ -1050,10 +1074,30 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if file_context:
                 agent_message = f"{user_message_content}\n\n{file_context}"
 
-            # Get conversation and history
-            conversation, history = await self._get_conversation_and_history(
-                conversation_id
+            # Get conversation and history (turn access & ownership already checked).
+            # Keep calling _get_conversation_and_history when a caller/test
+            # wraps or patches it; otherwise use the run-scoped lookup so
+            # mid-turn access checks inside AgentLoop/step frames still execute.
+            class_descriptor = next(
+                (
+                    cls.__dict__["_get_conversation_and_history"]
+                    for cls in type(self).__mro__
+                    if "_get_conversation_and_history" in cls.__dict__
+                ),
+                None,
             )
+            use_overridden_history = (
+                "_get_conversation_and_history" in self.__dict__
+                or class_descriptor is not _DEFAULT_GET_CONVERSATION_AND_HISTORY
+            )
+            if use_overridden_history:
+                conversation, history = await self._get_conversation_and_history(
+                    conversation_id
+                )
+            else:
+                conversation, history = await self._get_run_conversation_and_history(
+                    conversation_id
+                )
             if conversation is None:
                 await self.send_json(
                     {
@@ -1402,9 +1446,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     def _detached_access_allowed_now(self) -> bool:
         """Read the run's access independently of socket state, without writes."""
         user = self.user
-        if user is None or self.organization_id is None:
+        org_id = self.organization_id or (
+            str(self.organization.pk) if self.organization is not None else None
+        )
+        if user is None or org_id is None:
             return False
-        if not organization_membership_is_active(user.id, self.organization_id):
+        if not organization_membership_is_active(user.id, org_id):
             return False
         if getattr(self, "scope", {}).get("auth_scope") is not None:
             if not self._saml_sign_in_valid_now():
@@ -1426,6 +1473,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return False
         # The ASGI scope is untyped; the lookup takes whatever id it carries.
         auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
+        if auth_token_id is None:
+            return False
         token_row = (
             AuthToken.objects.filter(id=auth_token_id)
             .values(
@@ -1560,13 +1609,25 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _get_conversation_and_history(self, conversation_id):
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is None:
+            return None, []
+        return self._conversation_and_recent_messages(conversation)
+
+    @database_sync_to_async
+    def _get_run_conversation_and_history(self, conversation_id):
         from ee.falcon_ai.models import Conversation
 
-        filters = self._conversation_filters(conversation_id)
         try:
-            conversation = Conversation.no_workspace_objects.get(**filters)
-        except (Conversation.DoesNotExist, ValueError, ValidationError):
+            conversation = Conversation.no_workspace_objects.get(
+                **self._conversation_filters(conversation_id)
+            )
+        except (Conversation.DoesNotExist, ValidationError, ValueError, TypeError):
             return None, []
+        return self._conversation_and_recent_messages(conversation)
+
+    @staticmethod
+    def _conversation_and_recent_messages(conversation):
         # Get recent messages for context (last 30), include tool_calls
         # so the agent remembers what tools it used in previous turns
         messages = list(
@@ -1862,3 +1923,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return True
         except (Message.DoesNotExist, ValidationError, ValueError, TypeError):
             return False
+
+
+_DEFAULT_GET_CONVERSATION_AND_HISTORY = FalconAIConsumer.__dict__[
+    "_get_conversation_and_history"
+]

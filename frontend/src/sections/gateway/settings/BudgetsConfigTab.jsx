@@ -22,6 +22,7 @@ import Section from "src/components/section";
 import { Icon } from "@iconify/react";
 import { CARD_QUERY } from "../components/useCardLayout";
 import { useAvailableModels } from "../hooks/useAvailableModels";
+import { useApiKeys } from "../keys/hooks/useApiKeys";
 import { ORG_DIALOG_KEYS, budgetRows } from "../budgets/budgetLevels";
 import {
   ALERT_PERCENT_ERROR,
@@ -32,6 +33,27 @@ import {
 import { normalizeBudgets } from "../budgets/admission/admissionAliases";
 import { formatCostUpperBound } from "../utils/formatters";
 import { GATEWAY_MONO } from "../utils/fonts";
+
+export const matchBudgetKeyEntry = (identifier, apiKeys = []) => {
+  const token = String(identifier || "").trim();
+  if (!token || !Array.isArray(apiKeys)) return null;
+  return (
+    apiKeys.find((k) => {
+      if (!k) return false;
+      const candidates = [
+        k.id,
+        k.gateway_key_id,
+        k.gatewayKeyId,
+        k.name,
+        k.key_prefix,
+        k.keyPrefix,
+      ]
+        .filter(Boolean)
+        .map((c) => String(c).trim());
+      return candidates.includes(token);
+    }) || null
+  );
+};
 
 const PERIODS = [
   { value: "daily", label: "Daily" },
@@ -161,9 +183,11 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
 const BudgetLevelSection = ({
   title,
   icon,
+  levelKey,
   entries,
   onUpdate,
   placeholder,
+  apiKeys,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const [expanded, setExpanded] = useState(false);
@@ -274,6 +298,29 @@ const BudgetLevelSection = ({
                     color="secondary"
                     variant="outlined"
                   />
+                  {levelKey === "keys" &&
+                    Array.isArray(apiKeys) &&
+                    (() => {
+                      const matched = matchBudgetKeyEntry(name, apiKeys);
+                      return matched ? (
+                        <Typography
+                          variant="caption"
+                          color="success.main"
+                          data-testid={`budget-key-match-${name}`}
+                        >
+                          matches key{" "}
+                          {matched.name || matched.keyPrefix || matched.id}
+                        </Typography>
+                      ) : (
+                        <Typography
+                          variant="caption"
+                          color="warning.main"
+                          data-testid={`budget-key-nomatch-${name}`}
+                        >
+                          No key matches
+                        </Typography>
+                      );
+                    })()}
                   <TextField
                     size="small"
                     type="number"
@@ -438,9 +485,13 @@ const BudgetsConfigTab = ({
   alertEntry: controlledAlertEntry,
   onAlertEntryChange,
   admissionActive: loadedAdmissionActive = false,
+  apiKeys: apiKeysProp,
+  gatewayId,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
+  const { data: fetchedApiKeys = [] } = useApiKeys(gatewayId);
+  const apiKeys = apiKeysProp ?? fetchedApiKeys;
   const budgetConfig = budgets || {};
   // Active admission caps keep budgets on. Org Config also says whether the
   // config loaded now has them, for a draft taken before it arrived.
@@ -678,6 +729,7 @@ const BudgetsConfigTab = ({
             entries={budgetConfig.keys}
             onUpdate={(v) => updateBudget("keys", v)}
             placeholder="API key name (e.g. ci-key)"
+            apiKeys={apiKeys}
           />
           <BudgetLevelSection
             title="Tag budgets"

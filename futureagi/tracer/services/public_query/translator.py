@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from rest_framework import serializers
 
@@ -110,7 +110,7 @@ def _values(comparison: Comparison) -> list[Any]:
 
 
 def _string_value(comparison: Comparison, value: Any) -> str:
-    if not isinstance(value, str) or isinstance(value, bool):
+    if not isinstance(value, str):
         raise _bad(f"Field {comparison.field!r} needs a string value.")
     return value
 
@@ -118,7 +118,7 @@ def _string_value(comparison: Comparison, value: Any) -> str:
 def _number_value(comparison: Comparison, value: Any) -> int | float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _bad(f"Field {comparison.field!r} needs a numeric value.")
-    return value
+    return float(value) if isinstance(value, float) else int(value)
 
 
 def _text_leaf(comparison: Comparison, spec: FilterField) -> dict[str, Any]:
@@ -151,13 +151,13 @@ def _translate_known(comparison: Comparison, spec: FilterField) -> dict[str, Any
         value = _number_value(comparison, comparison.value)
         return _leaf(spec.column_id, "number", OPERATOR_MAP[comparison.op], value)
     if spec.kind == "datetime":
-        value = parse_datetime_value(comparison.value, field=comparison.field)
+        dt_value = parse_datetime_value(comparison.value, field=comparison.field)
         # start_time leaves are window bounds (parsed by parse_time_range);
         # end_time is compared in ClickHouse, which binds the UTC literal.
         text = (
-            _iso(value)
+            _iso(dt_value)
             if spec.column_id == "start_time"
-            else value.strftime("%Y-%m-%d %H:%M:%S.%f")
+            else dt_value.strftime("%Y-%m-%d %H:%M:%S.%f")
         )
         return _leaf(spec.column_id, "datetime", OPERATOR_MAP[comparison.op], text)
     if spec.kind == "error":
@@ -249,9 +249,9 @@ def _validate_items(resource: str, items: list[dict[str, Any]]) -> list[dict]:
         else BoundedFilterListField()
     )
     try:
-        return field.run_validation(items)
+        return cast(list[dict[Any, Any]], field.run_validation(items))
     except serializers.ValidationError as exc:
-        detail = exc.detail
+        detail: Any = exc.detail
         while isinstance(detail, (list, dict)) and detail:
             detail = (
                 next(iter(detail.values())) if isinstance(detail, dict) else detail[0]

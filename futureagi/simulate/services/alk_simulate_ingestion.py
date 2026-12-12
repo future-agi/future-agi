@@ -944,11 +944,11 @@ def _grouped_persona_rows(scenario: Scenarios) -> dict[str, set[str]]:
     from model_hub.models.develop_dataset import Cell
 
     rows_by_name: dict[str, set[str]] = defaultdict(set)
-    if scenario.dataset_id is None:
-        # Every row belongs to a dataset, so without one there is no persona cell.
+    dataset_id = scenario.dataset_id
+    if dataset_id is None:
         return rows_by_name
     cells = Cell.objects.filter(
-        row__dataset_id=scenario.dataset_id,
+        row__dataset_id=dataset_id,
         row__deleted=False,
         column__name="persona",
         column__deleted=False,
@@ -1001,15 +1001,17 @@ def _grouped_selector_metadata(
     from model_hub.models.develop_dataset import Row
 
     scenario_id = str(scenario.id)
-    rows: dict[str, Any] = {}
-    if scenario.dataset_id is not None:
-        # Every row belongs to a dataset, so without one the suite has no rows.
-        rows = {
+    dataset_id = scenario.dataset_id
+    rows = (
+        {
             str(row.id): (row.metadata or {}).get("scenario_name")
             for row in Row.objects.filter(
-                dataset_id=scenario.dataset_id, dataset__deleted=False, deleted=False
+                dataset_id=dataset_id, dataset__deleted=False, deleted=False
             ).order_by("order", "id")
         }
+        if dataset_id is not None
+        else {}
+    )
     keys = [str(selector.get("scenario_key") or "").strip() for selector in selectors]
     saved = (
         run_test.executions.filter(
@@ -2148,11 +2150,8 @@ def _reconcile_template_row_attribution(
     merged = dict(call_execution.call_metadata or {})
     existing_row = merged.get("row_data")
     row_data = dict(existing_row) if isinstance(existing_row, dict) else {}
-    incoming_meta = (
-        payload.get("call_metadata")
-        if isinstance(payload.get("call_metadata"), dict)
-        else {}
-    )
+    raw_meta = payload.get("call_metadata")
+    incoming_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
 
     submitted_persona = (
         payload.get("persona")

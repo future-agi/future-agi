@@ -46,3 +46,11 @@ if find_spec("model_hub.views.e2e_j4_evidence_clock") is not None:
     urlpatterns.append(
         path("model-hub/e2e/j4/evidence-clock/", E2EJ4EvidenceClockView.as_view())
     )
+
+# The isolated E2E stack runs without an Enterprise license, so enable the
+# SAML protocol gate in this test image only (matches saml2_auth/tests/conftest.py)
+# so SAML-E2E-001 exercises real SAML tenant isolation without modifying product code.
+if find_spec("saml2_auth.views") is not None:
+    from saml2_auth import views as _saml_views
+
+    _saml_views._saml_sso_entitled = lambda: True

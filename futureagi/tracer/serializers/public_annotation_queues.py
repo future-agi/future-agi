@@ -1,6 +1,7 @@
 """Contracts of the public annotation queue routes (``/tracer/public/v1/``)."""
 
 import uuid
+from typing import Any, cast
 
 from django.conf import settings
 from rest_framework import serializers
@@ -80,16 +81,18 @@ class _PageFields(serializers.Serializer):
 
 
 class PublicAnnotationQueueListResponseSerializer(_PageFields):
-    data = PublicAnnotationQueueSerializer(many=True)
+    data = PublicAnnotationQueueSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class PublicQueueItemListResponseSerializer(_PageFields):
-    data = PublicQueueItemSerializer(many=True)
+    data = PublicQueueItemSerializer(many=True)  # type: ignore[assignment]  # shadows Serializer.data
 
 
 def add_items_cap() -> int:
     """Most objects one add takes: the app's sync cap, never over 500."""
-    return min(MAX_ADD_ITEMS, int(settings.ANNOTATION_QUEUE_ADD_ITEMS_SYNC_MAX))
+    return min(
+        MAX_ADD_ITEMS, int(cast(Any, settings).ANNOTATION_QUEUE_ADD_ITEMS_SYNC_MAX)
+    )
 
 
 class PublicQueueItemRefSerializer(StrictInputSerializer):
@@ -112,8 +115,8 @@ class PublicQueueItemRefSerializer(StrictInputSerializer):
 
 
 class PublicQueueItemsAddRequestSerializer(StrictInputSerializer):
-    items = PublicQueueItemRefSerializer(
-        many=True,
+    items = serializers.ListField(
+        child=PublicQueueItemRefSerializer(),
         min_length=1,
         max_length=MAX_ADD_ITEMS,
         help_text=(

@@ -634,8 +634,8 @@ def _scenario(read: _Read) -> Evidence:
             return _missing(Kind.SCENARIO, Cause.NO_RECORD)
         run_test = read.call.test_execution.run_test
         dataset_id = scenario.dataset_id
-        if dataset_id is None:
-            # Every row belongs to a dataset, so without one no cell names it.
+        workspace_id = run_test.workspace_id
+        if dataset_id is None or workspace_id is None:
             return _missing(Kind.SCENARIO, Cause.NO_RECORD)
         cells = Cell.all_objects.filter(
             deleted=False,
@@ -648,12 +648,8 @@ def _scenario(read: _Read) -> Evidence:
             dataset_id=dataset_id,
             dataset__deleted=False,
             dataset__organization_id=run_test.organization_id,
+            dataset__workspace_id=workspace_id,
         )
-        # A run test with no workspace reads only datasets with none.
-        if run_test.workspace_id is None:
-            cells = cells.filter(dataset__workspace__isnull=True)
-        else:
-            cells = cells.filter(dataset__workspace_id=run_test.workspace_id)
         # More than one live cell does not name the call's one situation.
         values = list(cells.values_list("value", flat=True)[:2])
         situation = values[0] if len(values) == 1 else None

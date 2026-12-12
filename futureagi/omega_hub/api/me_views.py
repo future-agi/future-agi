@@ -6,6 +6,8 @@ workspace Viewer could not like, report or publish (SPEC §1.2, §9.1).
 
 from __future__ import annotations
 
+from typing import Any
+
 from django.conf import settings
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -42,13 +44,16 @@ from omega_hub.throttles import (
     HubVerifyEmailThrottle,
 )
 
+readiness: Any
 try:
-    from omega_rollout import readiness
+    from omega_rollout import readiness as _readiness
     from omega_rollout.hub_gate import require_hub_part
+
+    readiness = _readiness
 except ImportError:
     readiness = None
 
-    def require_hub_part(part, request):
+    def require_hub_part(part: str, request=None) -> None:
         if getattr(settings, "OMEGA_HUB_ALLOW_WITHOUT_ROLLOUT", False):
             return None
         raise HubError("OMEGA_HUB_NOT_FOUND", 404)

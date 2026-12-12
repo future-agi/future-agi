@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import axios from "src/utils/axios";
@@ -30,10 +31,13 @@ export function folderErrorSentence(error) {
 }
 
 export async function moveDatasetsToFolder(datasets, folderId) {
-  const response = await axios.post(`${FOLDERS_URL}move-datasets/`, {
-    dataset_ids: datasets.map((row) => row.id),
-    folder_id: folderId,
-  });
+  const response = await axios.post(
+    uncontractedApiPath("/model-hub/dataset-folders/move-datasets/"),
+    {
+      dataset_ids: datasets.map((row) => row.id),
+      folder_id: folderId,
+    },
+  );
   return response.data.result;
 }
 
@@ -50,7 +54,10 @@ export function useRealFolderInventory(enabled) {
     ],
     enabled: Boolean(enabled && currentOrganizationId && currentWorkspaceId),
     queryFn: async ({ signal }) => {
-      const response = await axios.get(FOLDERS_URL, { signal });
+      const response = await axios.get(
+        uncontractedApiPath("/model-hub/dataset-folders/"),
+        { signal },
+      );
       return response.data.result;
     },
     staleTime: 0,
@@ -64,7 +71,9 @@ export function useRefreshFolders() {
 }
 
 export async function moveDatasetsToPath(datasets, path) {
-  const response = await axios.get(FOLDERS_URL);
+  const response = await axios.get(
+    uncontractedApiPath("/model-hub/dataset-folders/"),
+  );
   const folder = response.data.result.folders.find((f) => f.path === path);
   if (path && !folder)
     throw new Error("That folder no longer exists. Refresh and try again.");

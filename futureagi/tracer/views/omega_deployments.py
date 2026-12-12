@@ -10,6 +10,7 @@ monitors, the answer is still 200 with the project: ``alerts`` is empty and
 """
 
 import hmac
+import math
 import os
 import re
 import uuid
@@ -21,6 +22,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+import tracer.serializers.monitor as _monitor_serializers
 from accounts.utils import resolve_org_role
 from omega_rollout import products as rollout_products
 from omega_rollout.enforce import require_product
@@ -33,7 +35,6 @@ from tracer.models.omega_deployment_link import (
     ObserveLinkKind,
     OmegaDeploymentObserveLink,
 )
-from tracer.serializers.monitor import threshold_words
 from tracer.services.deployment_ownership import (
     DeploymentOwnershipError,
     verify_deployment_workspace_ownership,
@@ -156,6 +157,19 @@ def _deferred(deferred: AlertsDeferred | None) -> dict | None:
     }
 
 
+def _threshold_words(value) -> str | None:
+    fn = getattr(_monitor_serializers, "threshold_words", None)
+    if fn is not None:
+        result = fn(value)
+        return str(result) if result is not None else None
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "-Infinity" if value < 0 else "Infinity"
+    return None
+
+
 def _thresholds(monitor) -> dict:
     """The alert's critical and warning levels. Strict JSON has no token for
     Infinity or NaN, so such a level is sent as null with its words in
@@ -165,7 +179,7 @@ def _thresholds(monitor) -> dict:
         ("criticalThreshold", monitor.critical_threshold_value),
         ("warningThreshold", monitor.warning_threshold_value),
     ):
-        words = threshold_words(value)
+        words = _threshold_words(value)
         answer[key] = value if words is None else None
         if words is not None:
             answer[f"{key}Label"] = words
@@ -193,12 +207,12 @@ def _result(target: ObserveTarget) -> dict:
     }
 
 
-class DeploymentsRolloutWall:
+class DeploymentsRolloutWall(APIView):
     """Signed in first; then the Deployments rollout wall (404 for an org not admitted).
 
-    Mixed in ahead of ``APIView`` by every route of the Deployments tab, so they share one check."""
+    Base class for every route of the Deployments tab, so they share one check."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = (IsAuthenticated,)
 
     def check_permissions(self, request):
         super().check_permissions(request)
@@ -225,7 +239,7 @@ def _is_ee_service_request(request) -> bool:
     return bool((request.headers.get(EXPECTED_ORGANIZATION_HEADER) or "").strip())
 
 
-class OmegaDeploymentObserveView(DeploymentsRolloutWall, APIView):
+class OmegaDeploymentObserveView(DeploymentsRolloutWall):
     """Get or create the Observe project and default monitors for one workspace deployment."""
 
     _gm = GeneralMethods()
@@ -349,7 +363,7 @@ def _notice_ids(request) -> list[str] | None:
     return ids
 
 
-class OmegaRunEventOutcomesView(DeploymentsRolloutWall, APIView):
+class OmegaRunEventOutcomesView(DeploymentsRolloutWall):
     """Webhook delivery outcome of each run notice of one linked deployment."""
 
     throttle_classes = [OmegaRunEventOutcomesThrottle]

@@ -2,7 +2,8 @@ import hashlib
 import json
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.http import HttpResponseRedirect
 
 from ee.falcon_ai.models import (
     Conversation,
@@ -171,6 +172,7 @@ class MCPConnectorAdminForm(forms.ModelForm):
 
 @admin.register(MCPConnector)
 class MCPConnectorAdmin(admin.ModelAdmin):
+    form = MCPConnectorAdminForm
     exclude = (
         "auth_header_value",
         "oauth_client_secret",
@@ -197,8 +199,6 @@ class MCPConnectorAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
         "credential_generation",
-        "server_url",
-        "transport",
         "auth_type",
         "auth_header_name",
         "auth_header_value",
@@ -211,6 +211,9 @@ class MCPConnectorAdmin(admin.ModelAdmin):
         "oauth_code_verifier",
         "oauth_state",
         "is_verified",
+        "discovered_tools",
+        "enabled_tool_names",
+        "last_discovery_at",
     )
     # Readonly credential columns are NOT rendered either (including ciphertext).
     fields = (
@@ -218,6 +221,7 @@ class MCPConnectorAdmin(admin.ModelAdmin):
         "name",
         "is_active",
         "server_url",
+        "transport",
         "is_verified",
         "created_at",
         "updated_at",
@@ -233,15 +237,37 @@ class MCPConnectorAdmin(admin.ModelAdmin):
 
         if not change:
             raise PermissionDenied("Connector creation requires the connector API")
-        save_connector(
-            obj,
-            {
-                name: getattr(obj, name)
-                for name in ("name", "is_active")
-                if name in form.changed_data
-            },
-            fresh_metadata=True,
+        cleaned = getattr(form, "cleaned_data", None)
+        page_version = (
+            cleaned.get(PAGE_VERSION_FIELD) if isinstance(cleaned, dict) else None
         )
+        changed = {
+            name: getattr(obj, name)
+            for name in ("name", "is_active", "server_url", "transport")
+            if name in (form.changed_data or ())
+        }
+        if not changed:
+            return
+        saved = save_connector(
+            obj,
+            changed,
+            fresh_metadata=True,
+            expected_page_version=page_version,
+            page_version_fn=connector_page_version,
+        )
+        if not saved:
+            obj._page_stale = True
+            self.message_user(request, CONNECTOR_PAGE_STALE, level=messages.ERROR)
+
+    def log_change(self, request, obj, message):
+        if getattr(obj, "_page_stale", False):
+            return None
+        return super().log_change(request, obj, message)
+
+    def response_change(self, request, obj):
+        if getattr(obj, "_page_stale", False):
+            return HttpResponseRedirect(request.path)
+        return super().response_change(request, obj)
 
     def delete_queryset(self, request, queryset):
         from ee.falcon_ai.disconnect import disconnect_mcp

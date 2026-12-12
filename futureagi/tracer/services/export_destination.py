@@ -15,7 +15,7 @@ from abc import ABC, abstractmethod
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO, cast
 from urllib.parse import urlsplit
 
 import structlog
@@ -150,7 +150,7 @@ class ExportDestination(ABC):
         """Store content under path, raising on upload failure."""
 
     @abstractmethod
-    def url(self, path: str) -> str:
+    def url(self, path: str) -> str | None:
         """Return a download URL for a successfully written object."""
 
 
@@ -169,7 +169,7 @@ class StorageExportDestination(ExportDestination):
     """
 
     # Buckets whose signed-read-only policy this process set or verified.
-    _policy_enforced_buckets = set()
+    _policy_enforced_buckets: set[str] = set()
     _trust_enforced_buckets = False
 
     @staticmethod
@@ -265,7 +265,7 @@ class StorageExportDestination(ExportDestination):
             length=-1,
             part_size=10 * 1024 * 1024,
             content_type=self._content_type(path),
-            **({"metadata": metadata} if metadata else {}),
+            metadata=metadata or None,
         )
 
     def _content_type(self, path: str) -> str:
@@ -308,7 +308,7 @@ class StorageExportDestination(ExportDestination):
             bucket,
             path,
             expires=timedelta(seconds=ttl_seconds),
-            **({"response_headers": response_headers} if response_headers else {}),
+            response_headers=response_headers or None,
         )
 
 
@@ -391,10 +391,12 @@ class S3ExportDestination(ExportDestination):
         )
 
     def url(self, path: str) -> str:
-        return self.client.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": self.bucket, "Key": self._key(path)},
-            ExpiresIn=900,
+        return str(
+            self.client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": self._key(path)},
+                ExpiresIn=900,
+            )
         )
 
 
@@ -525,7 +527,7 @@ class _WarehouseBudget:
     checks it. The connection test swaps in a short budget for its own calls.
     """
 
-    deadline = None
+    deadline: float | None = None
     attempts = HTTP_ATTEMPTS
     timeout = HTTP_TIMEOUT
     poll_seconds = LOAD_POLL_SECONDS
@@ -837,7 +839,7 @@ class SnowflakeExportDestination(_WarehouseBudget, ExportDestination):
                 "iat": now,
                 "exp": now + 3600,
             },
-            key,
+            cast(Any, key),
             algorithm="RS256",
         )
 
@@ -914,7 +916,8 @@ class SnowflakeExportDestination(_WarehouseBudget, ExportDestination):
 
     def _batches(self, source):
         """Row batches capped by rows and by bytes of bound values."""
-        rows, size = [], 0
+        rows: list[Any] = []
+        size = 0
         for batch in source.iter_batches(batch_size=SNOWFLAKE_BATCH_ROWS):
             for row in zip(
                 *(column.to_pylist() for column in batch.columns), strict=True
