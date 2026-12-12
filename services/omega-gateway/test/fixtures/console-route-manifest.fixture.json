@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "console-route-manifest/v1",
+  "about": "Synthetic test fixture. Every route here is made up for the gateway's tests; none of them is an Omega EE route. The fake EE in the tests serves this file through the signed manifest endpoint.",
+  "params": {"id": "[a-z0-9][a-z0-9-]{0,62}", "workspaceId": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"},
+  "scopeParams": {"workspaceId": "workspaceId"},
+  "classes": {"role": ["member", "admin", "owner"], "body": ["none", "json", "bundle"], "timeout": ["read", "write", "model", "stream"], "rate": ["read", "write", "model-start", "channel", "trigger-ingress"]},
+  "hidden": {"x-fixture-hidden": {"until": "a made-up feature the fixture Console does not show", "paths": ["/workspace/x-fixture/hidden"]}},
+  "routes": [
+    {"method": "GET", "path": "/workspace/x-fixture/alpha", "role": "member", "body": "none", "timeout": "read", "rate": "read"},
+    {"method": "POST", "path": "/workspace/x-fixture/alpha", "role": "member", "body": "json", "timeout": "write", "rate": "write"},
+    {"method": "GET", "path": "/workspace/x-fixture/beta/{id}", "role": "member", "body": "none", "timeout": "read", "rate": "read"},
+    {"method": "PUT", "path": "/workspace/x-fixture/beta/{id}", "role": "admin", "body": "json", "timeout": "write", "rate": "write"},
+    {"method": "DELETE", "path": "/workspace/x-fixture/beta/{id}", "role": "owner", "body": "none", "timeout": "write", "rate": "write"},
+    {"method": "POST", "path": "/workspace/x-fixture/beta/{id}/cancel", "role": "member", "body": "none", "timeout": "write", "rate": "write"},
+    {"method": "GET", "path": "/workspace/x-fixture/beta/settings", "role": "member", "body": "none", "timeout": "read", "rate": "read"},
+    {"method": "POST", "path": "/workspace/x-fixture/bundles", "role": "member", "body": "bundle", "timeout": "write", "rate": "write"},
+    {"method": "PUT", "path": "/workspace/x-fixture/bundles/{id}", "role": "member", "body": "bundle", "timeout": "write", "rate": "write"},
+    {"method": "GET", "path": "/workspace/x-fixture/stream", "role": "member", "body": "none", "timeout": "stream", "rate": "read"},
+    {"method": "POST", "path": "/workspace/x-fixture/drafts", "role": "member", "body": "json", "timeout": "model", "rate": "model-start"},
+    {"method": "GET", "path": "/workspace/x-fixture/scoped/{workspaceId}", "role": "member", "body": "none", "timeout": "read", "rate": "read"},
+    {"method": "POST", "path": "/workspace/x-fixture/rooms/{id}/door/channel", "role": "member", "body": "none", "timeout": "write", "rate": "write", "credential": "channel-mint"},
+    {"method": "GET", "path": "/workspace/x-fixture/rooms/{id}/door/live", "role": "member", "body": "none", "timeout": "stream", "rate": "channel", "credential": "channel"},
+    {"method": "POST", "path": "/workspace/x-fixture/rooms/{id}/door/input", "role": "member", "body": "json", "timeout": "write", "rate": "channel", "credential": "channel"},
+    {"method": "POST", "path": "/workspace/x-fixture/halt/workspace", "role": "admin", "body": "json", "timeout": "write", "rate": "write", "emergency": "workspace"},
+    {"method": "POST", "path": "/workspace/x-fixture/halt/organization", "role": "admin", "body": "json", "timeout": "write", "rate": "write", "emergency": "organization"},
+    {"method": "POST", "path": "/workspace/x-fixture/person-only/{id}", "role": "member", "body": "json", "timeout": "write", "rate": "write"},
+    {"method": "PUT", "path": "/workspace/x-fixture/person-only/settings", "role": "member", "body": "json", "timeout": "write", "rate": "write"},
+    {"method": "GET", "path": "/workspace/x-fixture/sandboxes", "role": "member", "body": "none", "timeout": "read", "rate": "read"},
+    {"method": "POST", "path": "/workspace/x-fixture/sandboxes", "role": "member", "body": "json", "timeout": "write", "rate": "write"},
+    {"method": "POST", "path": "/workspace/x-fixture/hooks/{id}/events", "role": "member", "body": "json", "timeout": "write", "rate": "trigger-ingress", "credential": "trigger-signature", "budgets": {"sourceIpPerMinute": 60, "triggerPerMinute": 20, "workspacePerMinute": 120, "verifiedConcurrencyPerTrigger": 4, "verificationConcurrencyPerProcess": 32, "runBudgetScope": "process"}},
+    {"method": "GET", "path": "/workspace/x-fixture/hidden/items", "role": "member", "body": "none", "timeout": "read", "rate": "read"},
+    {"method": "GET", "path": "/workspace/x-fixture/shared", "role": "member", "body": "none", "timeout": "read", "rate": "read"},
+    {"method": "GET", "path": "/workspace/x-fixture/platform", "role": "member", "body": "none", "timeout": "read", "rate": "read"}
+  ],
+  "eeOnly": [
+    {"method": "GET", "path": "/x-fixture-ee/gamma", "role": "member", "body": "none", "timeout": "read", "rate": "read"},
+    {"method": "POST", "path": "/x-fixture-ee/gamma", "role": "member", "body": "json", "timeout": "write", "rate": "write"}
+  ]
+}

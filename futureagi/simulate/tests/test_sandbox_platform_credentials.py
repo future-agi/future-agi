@@ -83,6 +83,10 @@ SENTINELS = {
     # Never in any sandbox, on any deployment.
     "FI_API_KEY": "sentinel-fi-api-key",
     "FI_SECRET_KEY": "sentinel-fi-secret-key",
+    "HARNESS_OBSERVABILITY_API_KEY": "sentinel-harness-obs-api-key",
+    "HARNESS_OBSERVABILITY_SECRET_KEY": "sentinel-harness-obs-secret-key",
+    "HARNESS_PLATFORM_API_KEY": "sentinel-harness-platform-api-key",
+    "HARNESS_PLATFORM_SECRET_KEY": "sentinel-harness-platform-secret-key",
     "INTERNAL_API_SECRET": "sentinel-internal-api-secret",
     # Never in a sandbox on a hosted deployment; see NEVER_HOSTED.
     "AGENTCC_INTERNAL_API_KEY": "sentinel-agentcc-internal-api-key",
@@ -98,7 +102,15 @@ SENTINELS = {
     "AGENTCC_HARNESS_API_KEY": "sentinel-agentcc-harness-api-key",
 }
 # Never in any sandbox, on any deployment.
-NEVER = ("FI_API_KEY", "FI_SECRET_KEY", "INTERNAL_API_SECRET")
+NEVER = (
+    "FI_API_KEY",
+    "FI_SECRET_KEY",
+    "HARNESS_OBSERVABILITY_API_KEY",
+    "HARNESS_OBSERVABILITY_SECRET_KEY",
+    "HARNESS_PLATFORM_API_KEY",
+    "HARNESS_PLATFORM_SECRET_KEY",
+    "INTERNAL_API_SECRET",
+)
 # Never in a sandbox on a hosted deployment (CLOUD_DEPLOYMENT set). With it unset a
 # sandbox may still fall back to the internal key; see
 # test_a_self_hosted_sandbox_still_falls_back_to_the_internal_key.

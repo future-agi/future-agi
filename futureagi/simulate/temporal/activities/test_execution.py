@@ -14,9 +14,14 @@ import json
 import os
 from typing import Any
 
-from django.db import close_old_connections
+from asgiref.sync import sync_to_async
+from django.db import close_old_connections, transaction
 from temporalio import activity
 
+from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.call_rerun import has_active_eval_only_claim
+from simulate.temporal.activities.rerun import _current_activity_context
+from simulate.temporal.constants import RERUN_COORDINATOR_WORKFLOW_ID_PREFIX
 from simulate.temporal.types.activities import (
     CancelPendingCallsInput,
     CancelPendingCallsOutput,
@@ -614,67 +619,135 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
         from django.utils import timezone
 
         from simulate.models.test_execution import TestExecution
+        from tfc.logging.temporal import get_logger
 
-        test_execution = await TestExecution.objects.aget(id=input.test_execution_id)
+        rerun_logger = get_logger(__name__)
+        current_wf_id, _ = _current_activity_context()
 
-        # Update final status and counts
-        test_execution.status = input.status
-        test_execution.completed_calls = input.completed_calls
-        test_execution.failed_calls = input.failed_calls
-        test_execution.completed_at = timezone.now()
-        test_execution.picked_up_by_executor = False
+        if current_wf_id and current_wf_id.startswith(
+            RERUN_COORDINATOR_WORKFLOW_ID_PREFIX
+        ):
 
-        # Trigger eval summary if completed
-        # Handle both string and enum values for status comparison
-        status_value = (
-            input.status.value if hasattr(input.status, "value") else input.status
-        )
-        if status_value in [
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.COMPLETED.value,
-            "COMPLETED",
-            "completed",
-        ]:
-            from simulate.services.scoring_status import (
-                SETTLE_FROM_STATUSES,
-                summary_status_once_graded,
-            )
+            def _finalize_rerun_owned() -> tuple[bool, Any, bool]:
+                with transaction.atomic():
+                    locked = (
+                        TestExecution.objects.select_for_update()
+                        .filter(id=input.test_execution_id)
+                        .first()
+                    )
+                    if locked is None:
+                        raise TestExecution.DoesNotExist(
+                            f"TestExecution {input.test_execution_id} not found"
+                        )
+                    now = timezone.now()
+                    raw_meta = locked.execution_metadata
+                    metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
+                    active_wf = metadata.get("active_rerun_workflow_id")
+                    claim_active = has_active_eval_only_claim(metadata, now=now)
+                    owned = not claim_active and (
+                        active_wf == current_wf_id
+                        or (
+                            active_wf is None
+                            and locked.status == TestExecution.ExecutionStatus.CANCELLED
+                        )
+                    )
+                    if not owned:
+                        return False, active_wf, claim_active
 
-            # The scoring sweeper's settle may have completed this run in the
-            # seconds before this activity, and a stop or a failure may have
-            # ended it. Only a run still open is completed here, so a finished
-            # run is not stamped again. A summary a person is waiting for keeps
-            # running; any other is marked pending (not current).
-            moved = await TestExecution.objects.filter(
-                id=test_execution.id, status__in=SETTLE_FROM_STATUSES
-            ).aupdate(
-                status=test_execution.status,
-                completed_calls=test_execution.completed_calls,
-                failed_calls=test_execution.failed_calls,
-                completed_at=test_execution.completed_at,
-                picked_up_by_executor=False,
-                eval_explanation_summary_status=summary_status_once_graded(),
-            )
-            if not moved:
-                # Whoever ended the run owns its status, counts and summary;
-                # the workflow still gives up its claim on the run.
-                await TestExecution.objects.filter(id=test_execution.id).aupdate(
-                    picked_up_by_executor=False
+                    update_fields = [
+                        "status",
+                        "completed_calls",
+                        "failed_calls",
+                        "completed_at",
+                        "picked_up_by_executor",
+                    ]
+                    locked.status = input.status
+                    locked.completed_calls = input.completed_calls
+                    locked.failed_calls = input.failed_calls
+                    locked.completed_at = now
+                    locked.picked_up_by_executor = False
+                    if active_wf == current_wf_id:
+                        metadata.pop("active_rerun_workflow_id", None)
+                        locked.execution_metadata = metadata
+                        update_fields.append("execution_metadata")
+                    locked.save(update_fields=update_fields)
+                    return True, active_wf, claim_active
+
+            owned, active_wf, claim_active = await sync_to_async(
+                _finalize_rerun_owned
+            )()
+            if not owned:
+                rerun_logger.info(
+                    "finalize_test_execution_skipped_stale_rerun_owner",
+                    test_execution_id=input.test_execution_id,
+                    workflow_id=current_wf_id,
+                    active_workflow_id=active_wf,
+                    claim_active=claim_active,
                 )
+                return
         else:
-            await test_execution.asave(
-                update_fields=[
-                    "status",
-                    "completed_calls",
-                    "failed_calls",
-                    "completed_at",
-                    "picked_up_by_executor",
-                ]
+            # Handle both string and enum values for status comparison
+            status_value = (
+                input.status.value if hasattr(input.status, "value") else input.status
             )
+            is_completed = status_value in [
+                TestExecution.ExecutionStatus.COMPLETED,
+                TestExecution.ExecutionStatus.COMPLETED.value,
+                "COMPLETED",
+                "completed",
+            ]
+
+            test_execution = await TestExecution.objects.aget(
+                id=input.test_execution_id
+            )
+
+            # Update final status and counts
+            test_execution.status = input.status
+            test_execution.completed_calls = input.completed_calls
+            test_execution.failed_calls = input.failed_calls
+            test_execution.completed_at = timezone.now()
+            test_execution.picked_up_by_executor = False
+
+            # Trigger eval summary if completed
+            if is_completed:
+                from simulate.services.scoring_status import (
+                    SETTLE_FROM_STATUSES,
+                    summary_status_once_graded,
+                )
+
+                # The scoring sweeper's settle may have completed this run in the
+                # seconds before this activity, and a stop or a failure may have
+                # ended it. Only a run still open is completed here, so a finished
+                # run is not stamped again. A summary a person is waiting for keeps
+                # running; any other is marked pending (not current).
+                moved = await TestExecution.objects.filter(
+                    id=test_execution.id, status__in=SETTLE_FROM_STATUSES
+                ).aupdate(
+                    status=test_execution.status,
+                    completed_calls=test_execution.completed_calls,
+                    failed_calls=test_execution.failed_calls,
+                    completed_at=test_execution.completed_at,
+                    picked_up_by_executor=False,
+                    eval_explanation_summary_status=summary_status_once_graded(),
+                )
+                if not moved:
+                    # Whoever ended the run owns its status, counts and summary;
+                    # the workflow still gives up its claim on the run.
+                    await TestExecution.objects.filter(id=test_execution.id).aupdate(
+                        picked_up_by_executor=False
+                    )
+            else:
+                await test_execution.asave(
+                    update_fields=[
+                        "status",
+                        "completed_calls",
+                        "failed_calls",
+                        "completed_at",
+                        "picked_up_by_executor",
+                    ]
+                )
 
         try:
-            from asgiref.sync import sync_to_async
-
             from simulate.services.harness_usage import finalize_native_run_cost
 
             await sync_to_async(finalize_native_run_cost)(input.test_execution_id)

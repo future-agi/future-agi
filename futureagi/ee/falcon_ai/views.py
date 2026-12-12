@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ee.falcon_ai._permissions import FalconAILicenseRequired
 from ee.falcon_ai.models import Conversation, FalconFile, Message
 from ee.falcon_ai.serializers import (
     ConversationDetailSerializer,
@@ -76,7 +77,7 @@ def _storage_unavailable(error):
     )
 
 
-class StreamStatusView(APIView):
+class StreamStatusView(FalconAILicenseRequired, APIView):
     """Check if there is an active or recent agent stream for a conversation."""
 
     permission_classes = [IsAuthenticated]
@@ -124,7 +125,7 @@ class StreamStatusView(APIView):
         )
 
 
-class ConversationListView(APIView):
+class ConversationListView(FalconAILicenseRequired, APIView):
     """List and create conversations."""
 
     permission_classes = [IsAuthenticated]
@@ -233,7 +234,7 @@ class ConversationListView(APIView):
         )
 
 
-class ConversationDetailView(APIView):
+class ConversationDetailView(FalconAILicenseRequired, APIView):
     """Get, update, or delete a conversation."""
 
     permission_classes = [IsAuthenticated]
@@ -313,7 +314,7 @@ class ConversationDetailView(APIView):
         return Response({"status": True}, status=status.HTTP_204_NO_CONTENT)
 
 
-class MessageFeedbackView(APIView):
+class MessageFeedbackView(FalconAILicenseRequired, APIView):
     """Update feedback on a message."""
 
     permission_classes = [IsAuthenticated]
@@ -354,7 +355,7 @@ class MessageFeedbackView(APIView):
         return Response({"status": True, "result": {"feedback": message.feedback}})
 
 
-class FileUploadView(APIView):
+class FileUploadView(FalconAILicenseRequired, APIView):
     """Upload a file for use in Falcon AI conversations."""
 
     permission_classes = [IsAuthenticated]
