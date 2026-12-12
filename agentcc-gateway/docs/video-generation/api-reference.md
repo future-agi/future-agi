@@ -140,7 +140,7 @@ provider's job ID has been durably recorded.
 | 410 | `deleted_job` | Same key replayed after local delete; body `{"id": "...", "deleted": true}` |
 | 413 | `request_too_large` | Body over the server limit |
 | 413 | `media_too_large` | An input exceeds the record's byte or pixel ceiling |
-| 429 | `budget_exceeded` | Existing budget plugin shape; also `org_budget_exceeded` at the organization level. Nothing was written. |
+| 429 | `budget_exceeded` | Existing budget plugin shape (`error.type` `insufficient_quota`, message "Budget exceeded for <scope>. ...", no `Retry-After`); also `org_budget_exceeded` at the organization level. Not retryable by backoff. Nothing was written. |
 | 429 | `rate_limited` | Organization submit rate or active-job cap; `Retry-After` set. Note: the existing rate-limit plugin emits `rate_limit_exceeded`; the final code is pinned at implementation. |
 | 501 | `not_configured` | `video.enabled: false`. Current scaffold behaviour, kept by the implementation plan. The architecture also names 503 `video_disabled` for the disabled state; treat either as "video is off". |
 | 503 | `video_submissions_disabled` | Kill switch on. Existing jobs keep progressing. |

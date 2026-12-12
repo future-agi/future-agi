@@ -569,6 +569,12 @@ which Standalone's app image leaves out; see
     setups = ["S", "D", "H"]
     text = "Advanced: clock skew tolerated when checking a license's validity window."
 
+    [[part.section.row]]
+    keys = ["AUTO_START_BILLING_CONSUMER"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "Starts the singleton Temporal billing consumer workflow when the default worker boots so Redis usage events are processed automatically. Set to `false` to disable automatic startup; on OSS or deployments without EE usage billing it is a no-op."
+
   [[part.section]]
   heading = "Agent simulations in hosted sandboxes"
   body = '''
