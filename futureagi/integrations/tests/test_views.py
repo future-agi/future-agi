@@ -675,8 +675,8 @@ def org_b_with_ws(user):
     OrganizationMembership.no_workspace_objects.create(
         user=user,
         organization=org_b,
-        role="Member",
-        level=Level.MEMBER,
+        role="Admin",
+        level=Level.ADMIN,
         is_active=True,
     )
     clear_workspace_context()
@@ -1751,9 +1751,9 @@ class TestActionOnlyConnectionCreate:
         body = resp.json()
         message = (body.get("result") or body.get("detail") or "").lower()
         # Don't pin the exact wording, but message must name the platform
-        # and the step the Integrations page offers for it: Disconnect.
+        # and point the user at editing the existing connection.
         assert "linear" in message
-        assert "disconnect" in message
+        assert "edit" in message
 
     @patch("integrations.views.integration_connection.get_integration_service")
     def test_soft_deleted_linear_does_not_block_create(

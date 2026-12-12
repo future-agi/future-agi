@@ -119,7 +119,7 @@ class SyncLogViewSet(BaseModelViewSetMixin, ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        organization = active_request_organization(self.request)
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return SyncLog.objects.none()
         queryset = (

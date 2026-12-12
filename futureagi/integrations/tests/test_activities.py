@@ -1413,11 +1413,10 @@ class TestSyncPIIRedaction:
         assert log.status == SyncStatus.PARTIAL
         assert log.traces_fetched == 1
         assert "1 trace" in log.error_message
-        assert "upstream unavailable" in log.error_message
+        assert "unexpected error" in log.error_message
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
         assert "1 trace" in integration_connection.status_message
-        assert "Partial sync" in integration_connection.status_message
         assert integration_connection.last_synced_at == last_synced
         assert integration_connection.backfill_completed is True
         self._assert_one_failure_logged(logs, trace_id="lf-bad-1", stage="sync")

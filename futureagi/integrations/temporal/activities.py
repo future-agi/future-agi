@@ -231,10 +231,14 @@ def poll_active_integrations():
         | Q(last_synced_at__lte=now - timedelta(seconds=60))
     )
 
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
     def dispatch(conn, **kwargs):
         try:
-            sync_integration_connection.delay(str(conn.id), **kwargs)
+            dispatch_connection_sync(str(conn.id), **kwargs)
             return 1
+        except WorkflowAlreadyStartedError:
+            return 0
         except Exception as e:  # noqa: BLE001 - scheduler dispatch boundary logs and continues remaining connections
             logger.warning(
                 "Failed to dispatch sync for connection",
@@ -252,13 +256,25 @@ def poll_active_integrations():
                 continue
         dispatched += dispatch(conn)
 
+    stale_cutoff = now - timedelta(seconds=STALE_SYNC_CLAIM_SECONDS)
+    stale_claims = scheduled.filter(
+        status__in=(ConnectionStatus.SYNCING, ConnectionStatus.BACKFILLING),
+        updated_at__lte=stale_cutoff,
+    )
+    redispatched = 0
+    for conn in stale_claims:
+        redispatched += dispatch(conn)
+
     retried = 0
     for conn in scheduled.filter(status=ConnectionStatus.ERROR):
         if retry_due(conn, now):
             retried += dispatch(conn, retry=True)
 
     logger.info(
-        "poll_active_integrations_complete", dispatched=dispatched, retried=retried
+        "poll_active_integrations_complete",
+        dispatched=dispatched,
+        redispatched=redispatched,
+        retried=retried,
     )
 
 
@@ -495,6 +511,14 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                     )
 
                     # Transform and upsert
+                    from tracer.models.observation_span import ObservationSpan
+
+                    _had_spans_before = ObservationSpan.no_workspace_objects.using(
+                        "default"
+                    ).filter(
+                        project=connection.project,
+                        trace__external_id=trace_summary["id"],
+                    ).exists()
                     upserted = upsert_langfuse_trace(
                         assembled_trace=full_trace,
                         transformer=transformer,
@@ -512,7 +536,9 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
                         new_spans,
                         new_scores,
                         refused_count,
-                    ) = _unpack_upsert_result(upserted)
+                    ) = _unpack_upsert_result(
+                        upserted, is_backfill=not _had_spans_before
+                    )
 
                     total_traces_fetched += 1
                     if created is None:

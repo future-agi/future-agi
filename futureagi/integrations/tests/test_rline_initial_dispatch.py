@@ -86,27 +86,27 @@ def test_dispatch_recovery_message_survives_detail_and_list_projection(auth_clie
 @pytest.mark.django_db(transaction=True)
 def test_failed_initial_dispatch_is_retried_by_poll_after_interval(auth_client):
     connection, _ = _create(auth_client)
-    with patch(f"{ACTIVITIES}.sync_integration_connection") as sync:
+    with patch(f"{ACTIVITIES}.dispatch_connection_sync") as sync:
         poll_active_integrations()
-        sync.delay.assert_not_called()
+        sync.assert_not_called()
         IntegrationConnection.no_workspace_objects.filter(pk=connection.pk).update(
             updated_at=datetime.now(UTC) - timedelta(seconds=301)
         )
         poll_active_integrations()
-    sync.delay.assert_called_once_with(str(connection.id), retry=True)
+    sync.assert_called_once_with(str(connection.id), retry=True)
 
 
 @pytest.mark.django_db
 def test_sync_now_accepts_a_connection_with_no_dispatched_task(auth_client):
     connection, _ = _create(auth_client)
-    with patch(f"{ACTIVITIES}.sync_integration_connection") as sync:
+    with patch(f"{ACTIVITIES}.dispatch_connection_sync") as sync:
         response = auth_client.post(
             f"{URL}{connection.id}/sync_now/",
             data="{}",
             content_type="application/json",
         )
     assert response.status_code == 200, response.json()
-    sync.delay.assert_called_once_with(str(connection.id), retry=True)
+    sync.assert_called_once_with(str(connection.id), retry=True)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -148,11 +148,18 @@ def test_retry_finishes_the_preserved_initial_backfill(auth_client, organization
 def test_successfully_dispatched_backfill_still_blocks_duplicate_sync_now(auth_client):
     connection, body = _create(auth_client, fail=False)
     assert body["status"] == ConnectionStatus.BACKFILLING
-    with patch(f"{ACTIVITIES}.sync_integration_connection") as sync:
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+
+    with patch(
+        f"{ACTIVITIES}.dispatch_connection_sync",
+        side_effect=WorkflowAlreadyStartedError(
+            f"integration-sync-{connection.id}", "TaskRunnerWorkflow"
+        ),
+    ) as sync:
         response = auth_client.post(
             f"{URL}{connection.id}/sync_now/",
             data="{}",
             content_type="application/json",
         )
     assert response.status_code == 409
-    sync.delay.assert_not_called()
+    sync.assert_called_once_with(str(connection.id))

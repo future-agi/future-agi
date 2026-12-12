@@ -27,7 +27,7 @@ from integrations.temporal.activities import (
     sync_integration_connection,
 )
 
-SYNC = "integrations.temporal.activities.sync_integration_connection"
+SYNC = "integrations.temporal.activities.dispatch_connection_sync"
 
 
 def _export(organization, workspace, user, **fields):
@@ -72,7 +72,7 @@ class TestTheSchedulerRetriesAConnectionInError:
 
         poll_active_integrations()
 
-        sync.delay.assert_called_once_with(str(connection.id), retry=True)
+        sync.assert_called_once_with(str(connection.id), retry=True)
 
     @patch(SYNC)
     def test_not_before_its_sync_interval(self, sync, organization, workspace, user):
@@ -81,7 +81,7 @@ class TestTheSchedulerRetriesAConnectionInError:
 
         poll_active_integrations()
 
-        sync.delay.assert_not_called()
+        sync.assert_not_called()
 
     @pytest.mark.parametrize(
         ("last_failure_minutes_ago", "retried"), [(19, False), (21, True)]
@@ -96,7 +96,7 @@ class TestTheSchedulerRetriesAConnectionInError:
 
         poll_active_integrations()
 
-        assert sync.delay.called is retried
+        assert sync.called is retried
 
     @patch(SYNC)
     def test_the_wait_is_at_most_an_hour(self, sync, organization, workspace, user):
@@ -105,7 +105,7 @@ class TestTheSchedulerRetriesAConnectionInError:
 
         poll_active_integrations()
 
-        sync.delay.assert_called_once_with(str(connection.id), retry=True)
+        sync.assert_called_once_with(str(connection.id), retry=True)
 
     @patch(SYNC)
     def test_a_success_ends_the_run_of_failures(
@@ -126,7 +126,7 @@ class TestTheSchedulerRetriesAConnectionInError:
 
         poll_active_integrations()
 
-        sync.delay.assert_called_once_with(str(connection.id), retry=True)
+        sync.assert_called_once_with(str(connection.id), retry=True)
 
     @pytest.mark.parametrize(
         "platform", [IntegrationPlatform.LINEAR, IntegrationPlatform.SLACK]
@@ -148,7 +148,7 @@ class TestTheSchedulerRetriesAConnectionInError:
 
         poll_active_integrations()
 
-        sync.delay.assert_not_called()
+        sync.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -175,7 +175,7 @@ class TestARetryThatSucceeds:
         response = MagicMock(status_code=200)
         response.raise_for_status.return_value = None
         with patch(
-            "integrations.services.posthog_service.requests.post",
+            "integrations.services.posthog_service.outbound.request",
             return_value=response,
         ) as post:
             sync_integration_connection(str(connection.id), retry=True)

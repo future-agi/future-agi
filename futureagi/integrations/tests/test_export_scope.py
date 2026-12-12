@@ -69,12 +69,13 @@ def _exported_request_ids(connection):
     response = MagicMock(status_code=200)
     response.raise_for_status.return_value = None
     with patch(
-        "integrations.services.posthog_service.requests.post", return_value=response
+        "integrations.services.posthog_service.outbound.request", return_value=response
     ) as post:
         sync_integration_connection(str(connection.id))
     sent = []
     for call in post.call_args_list:
-        assert call.args[0] == "http://posthog.sink.test/batch/"
+        assert call.args[0] == "POST"
+        assert call.args[1] == "http://posthog.sink.test/batch/"
         sent += [e["properties"]["request_id"] for e in call.kwargs["json"]["batch"]]
     return sorted(sent)
 

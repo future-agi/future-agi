@@ -52,7 +52,7 @@ def can_manage_integrations(user, organization, workspace=None) -> bool:
     seat_admits = getattr(_ws_mod, "seat_admits_workspace_admin", None)
     if callable(seat_admits):
         return bool(seat_admits(membership))
-    return getattr(membership, "level", 0) >= Level.ADMIN
+    return (getattr(membership, "level", None) or 0) >= Level.WORKSPACE_ADMIN
 
 
 class CanManageIntegrations(BasePermission):
@@ -69,8 +69,19 @@ class CanManageIntegrations(BasePermission):
                 return True
         elif request.method in SAFE_METHODS:
             return True
-        return can_manage_integrations(
-            request.user,
-            get_request_organization(request),
-            getattr(request, "workspace", None),
-        )
+        organization = getattr(request, "organization", None)
+        workspace = getattr(request, "workspace", None)
+        if organization is None:
+            # Let views that validate missing request organization return 400
+            # when the request has no explicit organization context.
+            if getattr(view, "action", None) == "create":
+                return True
+            organization = get_request_organization(request)
+        elif (
+            getattr(view, "action", None) == "create"
+            and workspace is not None
+            and workspace.organization_id != organization.id
+        ):
+            # Let create() reject a workspace outside request.organization with 400.
+            return True
+        return can_manage_integrations(request.user, organization, workspace)

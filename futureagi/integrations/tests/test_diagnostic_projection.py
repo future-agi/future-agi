@@ -147,7 +147,7 @@ def test_validation_request_log_omits_private_path_but_transport_keeps_it(
             side_effect=AssertionError("Unmocked transport is forbidden"),
         ),
         patch(
-            "integrations.services.posthog_service.requests.post",
+            "integrations.services.posthog_service.outbound.request",
             return_value=Mock(status_code=vendor_status),
         ) as post,
         structlog.testing.capture_logs() as logs,
@@ -163,6 +163,7 @@ def test_validation_request_log_omits_private_path_but_transport_keeps_it(
         )
     assert response.status_code == api_status
     post.assert_called_once_with(
+        "POST",
         f"{host}/decide/?v=3",
         json={"api_key": "dummy", "distinct_id": "agentcc_connection_test"},
         timeout=15,

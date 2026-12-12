@@ -215,7 +215,7 @@ class TestExportCountsWhatItSent:
         response = MagicMock(status_code=200)
         response.raise_for_status.return_value = None
         with patch(
-            "integrations.services.posthog_service.requests.post",
+            "integrations.services.posthog_service.outbound.request",
             return_value=response,
         ):
             sync_integration_connection(str(connection.id))

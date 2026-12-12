@@ -276,9 +276,10 @@ class TestOnlyIntegrationAdminsConnectSlack:
             )
 
     def test_a_workspace_admin_starts_a_slack_install(self, workspace_admin_client):
-        response = workspace_admin_client.post(
-            "/integrations/slack/install/", {}, format="json"
-        )
+        with patch("accounts.authentication.is_browser_session", return_value=True):
+            response = workspace_admin_client.post(
+                "/integrations/slack/install/", {}, format="json"
+            )
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["authorization_url"].startswith(
             slack_oauth.AUTHORIZE_URL

@@ -466,6 +466,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             ensure_services_loaded()
 
             platform = data["platform"]
+            service = get_integration_service(platform)
             credentials = _build_credentials(data)
             ca_cert = data.get("ca_certificate") or None
             # The connection stores where it delivers: the address the user
@@ -475,7 +476,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             if destination is not None:
                 host_url = destination
             else:
-                host_url = data.get("host_url") or ""
+                host_url = _resolve_host_url(service, data.get("host_url"))
                 if platform in HOST_URL_PLATFORMS and not host_url:
                     return _error_response(
                         f"host_url: Enter the address of your "
@@ -513,8 +514,6 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 )
 
             # 1. Validate credentials against the platform
-            service = get_integration_service(platform)
-
             validation = service.validate_credentials(
                 host_url=host_url,
                 credentials=credentials,
@@ -535,7 +534,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             ):
                 return _error_response(
                     f"{data['platform'].title()} is already connected for this workspace. "
-                    "Disconnect it in Settings > Integrations to connect another key."
+                    "Edit the existing connection in Settings > Integrations to rotate keys."
                 )
 
             # Resolve external project name from request or validation
@@ -631,11 +630,19 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     )
                     # No task is running. Keep the backfill settings, but make
                     # the saved connection retryable by polling and Sync Now.
-                    connection.status = ConnectionStatus.ERROR
-                    connection.status_message = INITIAL_DISPATCH_FAILED
-                    connection.save(
-                        update_fields=["status", "status_message", "updated_at"]
+                    updated = IntegrationConnection.no_workspace_objects.filter(
+                        pk=connection.pk,
+                        status=ConnectionStatus.BACKFILLING,
+                    ).update(
+                        status=ConnectionStatus.ERROR,
+                        status_message=INITIAL_DISPATCH_FAILED,
+                        updated_at=datetime.now(UTC),
                     )
+                    if updated:
+                        connection.status = ConnectionStatus.ERROR
+                        connection.status_message = INITIAL_DISPATCH_FAILED
+                    else:
+                        connection.refresh_from_db()
                     # Keep the connection (credentials and project mapping are
                     # saved) but don't leave it BACKFILLING with nothing
                     # running. ERROR shows the message on the detail page,
@@ -665,7 +672,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             if platform in ACTION_ONLY_PLATFORMS:
                 return _error_response(
                     f"{platform.title()} is already connected for this workspace. "
-                    "Disconnect it in Settings > Integrations to connect another key."
+                    "Edit the existing connection in Settings > Integrations to rotate keys."
                 )
             return _error_response(
                 "A connection with these settings already exists in this workspace."

@@ -123,7 +123,8 @@ def public_status_message(connection) -> str | None:
     latest = getattr(connection, "latest_sync_log", None)
     log = latest[0] if latest else None
     if latest is None:
-        log = connection.sync_logs.filter(deleted=False).first()
+        sync_logs = getattr(connection, "sync_logs", None)
+        log = sync_logs.filter(deleted=False).first() if sync_logs is not None else None
     if log and log.error_message:
         if (
             log.status == "failed"
