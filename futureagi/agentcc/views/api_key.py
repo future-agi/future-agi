@@ -42,8 +42,15 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "sync",
         ):
             permission_classes.append(IsNotViewer)
-        if self.action == "create":
-            # A session support started for the user may not mint a gateway key.
+        if self.action in (
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "revoke",
+        ):
+            # A session support started for the user may not mint, change,
+            # revoke or delete a gateway key. Sync only re-sends stored keys.
             permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 

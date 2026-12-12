@@ -1036,6 +1036,67 @@ class TestAgentccAPIKeyAPI:
         assert own.status_code == status.HTTP_201_CREATED, own.content
         mock_bridge.provision_key.assert_called_once()
 
+    @pytest.mark.parametrize(
+        "method,suffix,bridge_call",
+        [
+            ("patch", "", "update_key"),
+            ("put", "", "update_key"),
+            ("post", "revoke/", "revoke_key"),
+            ("delete", "", None),
+        ],
+    )
+    @patch("agentcc.views.api_key.auth_bridge")
+    def test_a_support_session_cannot_change_an_api_key(
+        self, mock_bridge, method, suffix, bridge_call, user, organization, workspace
+    ):
+        from accounts.services.sos_service import start_sos_session
+        from tfc.tests.sign_in import SignedInClient, password_sign_in
+
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id=f"gw-support-{method}",
+            key_prefix="pk-support",
+            name="kept-name",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_bridge.update_key.side_effect = lambda api_key, **kwargs: api_key
+        mock_bridge.revoke_key.side_effect = lambda api_key: (api_key, False)
+        url = f"/agentcc/api-keys/{key.id}/{suffix}"
+        body = {"name": "renamed"} if bridge_call == "update_key" else None
+
+        access = start_sos_session(user, source="test")["access"]
+        support = SignedInClient()
+        support.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {access}",
+            HTTP_X_ORGANIZATION_ID=str(organization.id),
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        refused = getattr(support, method)(url, body, format="json")
+
+        assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+        assert refused.json()["code"] == "support_session"
+        mock_bridge.update_key.assert_not_called()
+        mock_bridge.revoke_key.assert_not_called()
+        key.refresh_from_db()
+        assert key.name == "kept-name"
+        assert key.deleted is False
+
+        own = getattr(password_sign_in(user, workspace), method)(
+            url, body, format="json"
+        )
+
+        assert own.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_204_NO_CONTENT,
+        ), own.content
+        if bridge_call is None:
+            assert not AgentccAPIKey.objects.filter(
+                pk=key.pk, deleted=False
+            ).exists()
+        else:
+            getattr(mock_bridge, bridge_call).assert_called_once()
+
     def test_create_api_key_missing_gateway(self, auth_client):
         response = auth_client.post(
             "/agentcc/api-keys/",
