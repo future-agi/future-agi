@@ -1016,7 +1016,7 @@ class ClusterAnalysisAgent:
                     if not self._step_allowed(tool_name, tool_args, turn + 1):
                         terminated_reason = "stopped"
                         break
-                    self._last_executed_call_key = None
+                    self._reset_last_executed_call_key()
                     before_recorded = self._recorded_result_count
                     result = self._execute_tool(tool_name, tool_args)
                     if tool_name not in (TERMINAL_TOOL_NAME, "submit_finding"):
@@ -1025,12 +1025,11 @@ class ClusterAnalysisAgent:
                         self._tool_call_targets[str(tool_call.id)] = (
                             describe_tool_call_target(tool_name, tool_args)
                         )
-                        if self._last_executed_call_key is not None:
+                        call_key = self._last_executed_call_key
+                        if call_key is not None:
                             if self._tool_call_keys is None:
                                 self._tool_call_keys = {}
-                            self._tool_call_keys[str(tool_call.id)] = (
-                                self._last_executed_call_key
-                            )
+                            self._tool_call_keys[str(tool_call.id)] = call_key
                         if self._recorded_result_count == before_recorded:
                             self._record_tool_evidence(tool_name, tool_args, result)
                     elif tool_name == "submit_finding" and isinstance(tool_args, dict):
@@ -3226,6 +3225,9 @@ class ClusterAnalysisAgent:
                         "note": note,
                     }
                 )
+
+    def _reset_last_executed_call_key(self) -> None:
+        self._last_executed_call_key = None
 
     def _get_evidence_corpus(self) -> EvidenceCorpus:
         """Lazily initialize the tool-result grounding corpus (__new__-safe)."""
