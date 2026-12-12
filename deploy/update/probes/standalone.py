@@ -138,6 +138,8 @@ def active_apps(mapping, backend_root=None, library_root=None):
         "ee.cloud": 'has_ee("ee.cloud") and is_cloud_env()',
         "ee.cloud.control_plane": 'has_ee("ee.cloud.control_plane") and is_cloud_env()',
     }
+    # Cloud-only apps have no mapping row: only these exact entries are known.
+    cloud_values = ("ee.cloud", "ee.cloud.control_plane.apps.CloudControlPlaneConfig")
     for node in tree.body:
         if not isinstance(node, ast.If) or node.orelse or len(node.body) != 1:
             continue
@@ -150,7 +152,7 @@ def active_apps(mapping, backend_root=None, library_root=None):
             continue
         require(len(call.args) == 1 and not call.keywords, "migration_inventory_unsupported")
         value = _literal(call.args[0])
-        module = value if value in ("ee.cloud", "ee.cloud.control_plane.apps.CloudControlPlaneConfig") else _app_module(value, by_module)
+        module = value if value in cloud_values else _app_module(value, by_module)
         if module.endswith(".apps.CloudControlPlaneConfig"):
             module = "ee.cloud.control_plane"
         expected = conditional_modules.get(module)
@@ -162,7 +164,7 @@ def active_apps(mapping, backend_root=None, library_root=None):
             if (backend / by_module[module]["source_root"]).exists():
                 active.append(module)
         else:
-            # Both are inactive only in the positively checked OSS environment.
+            # Each of these is inactive only in the positively checked OSS environment.
             require(not os.environ.get("EE_LICENSE_KEY") and not os.environ.get("CLOUD_DEPLOYMENT"),
                     "migration_inventory_unsupported")
     # Any other use of the registry (extend, +=, alias, computed app, hidden

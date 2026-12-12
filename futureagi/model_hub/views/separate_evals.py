@@ -173,6 +173,7 @@ from model_hub.utils.function_eval_params import (
 )
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.utils.evals import (
+    EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
     run_eval_func,
     run_eval_func_task,
@@ -8316,9 +8317,7 @@ class EvalPlayGroundAPIView(APIView):
                     error_type=type(exc).__name__,
                     exception_traceback=sanitized_exception_traceback(exc),
                 )
-                return self._gm.bad_request(
-                    "Evaluation could not be completed. Please check your provider key and model configuration."
-                )
+                return self._gm.bad_request(EVALUATION_FAILED_REASON)
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
