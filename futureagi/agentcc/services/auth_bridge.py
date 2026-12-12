@@ -55,14 +55,16 @@ def gateway_key_payload(key):
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
     raw key never leaves Django.
     """
-    # A stored org_id or reserved name never reaches the gateway: org_id is
-    # always the key's own organization. The platform's speech marker is the
-    # one reserved entry sent, and only when the stored value is the
-    # platform's own for this key.
+    # A stored org_id, user_id or reserved name never reaches the gateway:
+    # org_id is always the key's own organization and user_id the key's own
+    # user, so a sync rebuilds the key with the person it was created for.
+    # The platform's speech marker is the one reserved entry sent, and only
+    # when the stored value is the platform's own for this key.
     metadata = _stringify_metadata(
         platform_key_metadata(
             key.metadata or {},
             key.organization_id,
+            user_id=key.user_id,
             speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
         )
     )
@@ -117,13 +119,20 @@ def provision_key(
         get_or_create_org_config(org)
     gw_metadata = platform_key_metadata(metadata, org.id if org else None)
 
+    # The gateway binds a key to the person it acts for when the key is
+    # created, from user_id in its metadata. That is the user this key is
+    # provisioned for, set here by the server; a user_id in the caller's
+    # metadata is dropped with the other reserved names. The row keeps the
+    # person in its user field, not in its metadata.
     client = get_gateway_client()
     result = client.create_key(
         name=name,
         owner=owner,
         models=models,
         providers=providers,
-        metadata=gw_metadata,
+        metadata=platform_key_metadata(
+            metadata, org.id if org else None, user_id=user.pk if user else None
+        ),
         metadata_enforcement=metadata_enforcement,
     )
 
@@ -185,7 +194,9 @@ def update_key(api_key, **kwargs):
     """
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
-        # the key's own org_id and never a reserved name. A platform speech
+        # the key's own org_id and never a reserved name: the person a key
+        # acts for is set once, at create, and an update never sends user_id,
+        # so the gateway keeps the one it holds. A platform speech
         # marker already on the key stays; the caller cannot add or drop it.
         # The gateway is sent "true"; the row keeps the platform's own value.
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
@@ -267,6 +278,26 @@ def revoke_key(api_key):
     return api_key, gateway_failed
 
 
+def retire_key(api_key):
+    """
+    Revoke an API key on the Go gateway, then delete it locally.
+
+    The gateway answers first, so a deleted key stops authenticating at once.
+    A gateway that does not hold the key (404) counts as revoked; any other
+    gateway error raises ``GatewayClientError`` and leaves the key as it was.
+    """
+    if api_key.gateway_key_id:
+        try:
+            get_gateway_client().revoke_key(api_key.gateway_key_id)
+        except GatewayClientError as e:
+            if e.status_code != 404:
+                raise
+    api_key.status = AgentccAPIKey.REVOKED
+    api_key.save(update_fields=["status", "updated_at"])
+    api_key.delete()
+    return api_key
+
+
 def sync_keys(org=None):
     """
     Bidirectional sync between Go gateway and Django DB.
@@ -304,6 +335,13 @@ def sync_keys(org=None):
         k.gateway_key_id: k
         for k in AgentccAPIKey.no_workspace_objects.filter(
             gateway_key_id__in=all_gw_ids,
+        )
+    }
+    # Keys deleted in Django stay deleted: Sync never stores them again.
+    deleted_keys = {
+        k.gateway_key_id: k
+        for k in AgentccAPIKey._base_manager.filter(
+            gateway_key_id__in=all_gw_ids, deleted=True
         )
     }
 
@@ -345,6 +383,12 @@ def sync_keys(org=None):
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
+        elif gateway_key_id in deleted_keys and _is_same_key(
+            deleted_keys[gateway_key_id], key_prefix=gk.get("key_prefix", "")
+        ):
+            # Deleted in Django: revoke it on the gateway if still active.
+            if gk.get("status", "active") != "revoked":
+                client.revoke_key(gateway_key_id)
         else:
             gw_org = org
             gk_org_id = (gk.get("metadata") or {}).get("org_id", "")

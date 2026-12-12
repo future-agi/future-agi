@@ -669,13 +669,14 @@ func AuthorityMetadataKeys() []string {
 // platformSetMetadataKeys are the reserved names a key takes from the admin
 // API (POST /-/keys) and from the key sync: the platform binds org_id to every
 // key it creates or syncs, and sets allow_policy_override on its own
-// guardrail playground key. On the keys it mints for Omega EE it also sets
-// the key's scope and spend budget (scopes, budget_limit_usd, budget_period;
-// see internal/keyscope), and on a key it pays for itself its billing
-// (billing: platform_funded; see models.PlatformFunded), derived from records no tenant can write
-// (futureagi/agentcc/services/ee_agent_key_policy.py) and sent on the create
-// and on every sync. They only narrow a key, and the sync rebuilds each key
-// from its payload, so dropping them would leave an EE agent key unrestricted.
+// guardrail playground key. A platform-minted key may also carry its scope
+// and spend budget (scopes, budget_limit_usd, budget_period; see
+// internal/keyscope) and, on a key the platform pays for itself, its billing
+// (billing: platform_funded; see models.PlatformFunded). No platform mint in
+// this build sets them, so Django sends none of them; a mint that does must
+// take them from records no tenant can write and send them on the create and
+// on every sync, since they only narrow a key and the sync rebuilds each key
+// from its payload.
 // The other reserved names never come from the platform (Django drops them
 // before it calls the gateway): access_groups, role and team are authority a
 // config-file key may hold, type, key_type, id, name and owner would stand in

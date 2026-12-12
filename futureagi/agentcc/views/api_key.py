@@ -1,7 +1,9 @@
 import structlog
 from django.http import Http404
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.permissions import RefusesSupportSession
@@ -42,8 +44,16 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "sync",
         ):
             permission_classes.append(IsNotViewer)
-        if self.action == "create":
-            # A session support started for the user may not mint a gateway key.
+        if self.action in (
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "revoke",
+        ):
+            # A session support started for the user may not mint, change,
+            # revoke or delete a gateway key. Sync takes no input: it may
+            # retire, move, create or load keys, only to match stored state.
             permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
@@ -189,6 +199,17 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except Exception as e:
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
+
+    def destroy(self, request, *args, **kwargs):
+        # The gateway revokes the key first; if it cannot, the key is kept.
+        try:
+            auth_bridge.retire_key(self.get_object())
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except GatewayClientError as e:
+            logger.exception("api_key_destroy_gateway_error", error=str(e))
+            return self._gm.bad_request(f"Gateway error: {e}")
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):
