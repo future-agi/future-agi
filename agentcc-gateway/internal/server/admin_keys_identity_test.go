@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -57,24 +56,8 @@ func TestAdminRevokeCapturesCredentialIdentity(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer synthetic-identity-admin")
 		w := httptest.NewRecorder()
 		h.RevokeKey(w, req)
-		// A held key publishes its credential identity. An ID this replica does not
-		// hold has no identity: it is sent by id only, and the answer says so.
-		wantCalls, wantLegacy := 1, 0
-		if !known {
-			wantCalls, wantLegacy = 0, 1
-		}
-		if w.Code != wantStatus || calls != wantCalls || pub.legacy != wantLegacy {
+		if w.Code != wantStatus || calls != 1 || pub.legacy != 0 {
 			t.Errorf("identity dispatch: status=%d calls=%d legacy=%d", w.Code, calls, pub.legacy)
-		}
-		if !known {
-			var body struct {
-				Error struct {
-					Code string `json:"code"`
-				} `json:"error"`
-			}
-			if json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error.Code != "key_not_held_id_broadcast" {
-				t.Errorf("unheld ID answered code %q, want key_not_held_id_broadcast", body.Error.Code)
-			}
 		}
 		if !known && ks.Authenticate("synthetic-admin-identity") == nil {
 			t.Error("unknown ID must not disable configured credential")

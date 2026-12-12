@@ -35,6 +35,12 @@ type keyRevocationCredentialPublisher interface {
 	PublishCredentialWithError(ctx context.Context, keyID, keyHash string) error
 }
 
+// keyRevocationUnheldPublisher records, durably and by ID, the revocation of a
+// key this replica does not hold (redisstate TombstoneUnheldKeyID).
+type keyRevocationUnheldPublisher interface {
+	TombstoneUnheldKeyID(ctx context.Context, keyID string) error
+}
+
 // KeyHandlers provides admin CRUD for API keys.
 type KeyHandlers struct {
 	keyStore            *auth.KeyStore
@@ -315,22 +321,18 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	revoked, keyHash := h.keyStore.RevokeWithIdentity(keyID)
 
 	// A replica that does not hold the key has no credential identity to persist.
-	// With the credential broadcaster it sends the revocation by id, so a replica
-	// that holds the key revokes it, and says whether that broadcast went out.
-	// Both answers stay 503: neither is durable success, and a caller that does not
-	// know these codes keeps treating them as a failure. A replica that holds the
-	// key (revoked here, even on a retry) takes the path below.
+	// It writes the key ID to the durable ID tombstone set every replica reads at
+	// admission (only for IDs of the minted random form), then sends it by ID. Only
+	// when that write succeeded does it answer key_not_held_tombstoned; otherwise
+	// it answers as for any revocation not broadcast, below. The answer stays 503,
+	// so a caller that does not know the code keeps treating it as a failure. A
+	// replica that holds the key (revoked here, even on a retry) takes the path below.
 	if !revoked {
-		if _, ok := h.revocationPublisher.(keyRevocationCredentialPublisher); ok {
-			if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
-				code, message := "key_not_held_id_broadcast", "key not held here; revocation sent by id"
-				if pub.PublishWithError(r.Context(), keyID) != nil {
-					code, message = "key_not_held_not_broadcast", "key not held here; revocation not broadcast"
-				}
-				models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
-					Code: code, Message: message})
-				return
-			}
+		if pub, ok := h.revocationPublisher.(keyRevocationUnheldPublisher); ok &&
+			pub.TombstoneUnheldKeyID(r.Context(), keyID) == nil {
+			models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
+				Code: "key_not_held_tombstoned", Message: "key not held here; revocation recorded for every replica"})
+			return
 		}
 	}
 
