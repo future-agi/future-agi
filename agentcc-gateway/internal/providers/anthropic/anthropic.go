@@ -15,20 +15,21 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 const defaultAnthropicVersion = "2023-06-01"
 
 // Provider implements the Provider interface for the Anthropic Messages API.
 type Provider struct {
-	id           string
-	baseURL      string
-	apiKey       string
-	httpClient   *http.Client
-	nativeClient *http.Client
-	semaphore    chan struct{}
-	headers      map[string]string
+	id         string
+	baseURL    string
+	apiKey     string
+	httpClient *http.Client
+	slots      *admission.Limiter
+	headers    map[string]string
 }
 
 // New creates a new Anthropic provider.
@@ -38,14 +39,12 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		timeout = 120 * time.Second
 	}
 
-	maxConcurrent := cfg.MaxConcurrent
-	if maxConcurrent == 0 {
-		maxConcurrent = 100
-	}
-
+	// max_concurrent, conn_pool_size and queue_timeout come resolved from the
+	// registry (local or remote defaults); admission and these defaults cover
+	// an instance built from a config that left them unset.
 	poolSize := cfg.ConnPoolSize
-	if poolSize == 0 {
-		poolSize = 100
+	if poolSize <= 0 {
+		poolSize = admission.DefaultConnPoolSize
 	}
 
 	transport := &http.Transport{
@@ -61,16 +60,21 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
 		apiKey:  cfg.APIKey,
 		httpClient: &http.Client{
-			Transport: transport,
-			Timeout:   timeout,
+			Transport:     transport,
+			Timeout:       timeout,
+			CheckRedirect: common.ProviderCheckRedirect(cfg.Headers),
 		},
-		nativeClient: common.NewNativeRelayClient(transport, timeout),
-		semaphore:    make(chan struct{}, maxConcurrent),
-		headers:      cfg.Headers,
+		slots:   admission.New(id, cfg.MaxConcurrent, cfg.QueueTimeout),
+		headers: cfg.Headers,
 	}, nil
 }
 
 func (p *Provider) ID() string { return p.id }
+
+// UpstreamModelName is the id the Messages API translation sends the host
+// for model (providers.UpstreamModelNamer). The native pass-through sends
+// the body's model as it is.
+func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
 
 // ClientTimeout reports the timeout on this provider's HTTP client. It bounds
 // the whole exchange, a streamed body included, so it is a hard ceiling on any
@@ -86,29 +90,31 @@ func (p *Provider) endpoint(path string) string {
 	return config.JoinEndpoint(p.baseURL, config.DefaultAPIPathPrefix, path)
 }
 
+// acquireSemaphore takes one of the entry's upstream slots. Its error, a
+// provider_busy 503 once the queue wait ends or a gateway timeout when ctx
+// ends first, is the call's answer: nothing was sent upstream.
 func (p *Provider) acquireSemaphore(ctx context.Context) error {
-	select {
-	case p.semaphore <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return p.slots.Acquire(ctx)
 }
 
 func (p *Provider) releaseSemaphore() {
-	<-p.semaphore
+	p.slots.Release()
 }
+
+// Admission is the instance's upstream slots (providers.SlotHolder).
+func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
 // ChatCompletion sends a non-streaming chat completion request to Anthropic.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, models.ErrGatewayTimeout("anthropic: concurrency limit reached")
+		return nil, err
 	}
 	defer p.releaseSemaphore()
 
 	ar, err := translateRequest(req)
 	if err != nil {
-		if apiErr, ok := err.(*models.APIError); ok {
+		var apiErr *models.APIError
+		if errors.As(err, &apiErr) {
 			return nil, apiErr
 		}
 		return nil, models.ErrInternal(fmt.Sprintf("anthropic: translating request: %v", err))
@@ -142,7 +148,13 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseAnthropicError(resp.StatusCode, respBody)
+		apiErr := parseAnthropicError(resp.StatusCode, respBody)
+		if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+				apiErr.RetryAfter = ra
+			}
+		}
+		return nil, apiErr
 	}
 
 	var ar2 anthropicResponse
@@ -155,6 +167,10 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 
 // StreamChatCompletion sends a streaming chat completion request to Anthropic.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+	// Capture routing fields before returning, not after the goroutine waits
+	// for admission. Nested payloads remain read-only for the call's lifetime.
+	snapshot := *req
+	req = &snapshot
 	chunks := make(chan models.StreamChunk, 64)
 	errs := make(chan error, 1)
 
@@ -163,14 +179,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		defer close(errs)
 
 		if err := p.acquireSemaphore(ctx); err != nil {
-			errs <- models.ErrGatewayTimeout("anthropic: concurrency limit reached")
+			errs <- err
 			return
 		}
 		defer p.releaseSemaphore()
 
 		ar, err := translateRequest(req)
 		if err != nil {
-			if apiErr, ok := err.(*models.APIError); ok {
+			var apiErr *models.APIError
+			if errors.As(err, &apiErr) {
 				errs <- apiErr
 				return
 			}
@@ -212,10 +229,17 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("anthropic: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseAnthropicError(resp.StatusCode, respBody)
+			apiErr := parseAnthropicError(resp.StatusCode, respBody)
+			if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
+				if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+					apiErr.RetryAfter = ra
+				}
+			}
+			errs <- apiErr
 			return
 		}
 
+		models.MarkStreamAccepted(ctx)
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
@@ -283,7 +307,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 // CreateAnthropicMessage sends a raw Anthropic Messages API request (native pass-through).
 func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) ([]byte, int, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, models.ErrGatewayTimeout("provider concurrency limit reached")
+		return nil, 0, err
 	}
 	defer p.releaseSemaphore()
 
@@ -294,20 +318,30 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	p.setNativeHeaders(httpReq, headers)
 
-	resp, err := p.nativeClient.Do(httpReq)
+	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("anthropic request timed out")
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic request failed: %v", err))
 	}
-	return common.ReadNativeRelayResponse(resp, "reading anthropic response")
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	if err != nil {
+		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading anthropic response")
+	}
+	if resp.StatusCode >= 400 {
+		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
+	}
+
+	return respBody, resp.StatusCode, nil
 }
 
 // CountAnthropicTokens sends a raw Anthropic count_tokens request.
 func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) ([]byte, int, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, models.ErrGatewayTimeout("provider concurrency limit reached")
+		return nil, 0, err
 	}
 	defer p.releaseSemaphore()
 
@@ -318,20 +352,30 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 
 	p.setNativeHeaders(httpReq, headers)
 
-	resp, err := p.nativeClient.Do(httpReq)
+	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("anthropic count_tokens request timed out")
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("anthropic count_tokens request failed: %v", err))
 	}
-	return common.ReadNativeRelayResponse(resp, "reading anthropic count_tokens response")
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	if err != nil {
+		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "reading anthropic count_tokens response")
+	}
+	if resp.StatusCode >= 400 {
+		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
+	}
+
+	return respBody, resp.StatusCode, nil
 }
 
 // StreamAnthropicMessage sends a streaming native Anthropic Messages API request.
 func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (io.ReadCloser, int, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, models.ErrGatewayTimeout("provider concurrency limit reached")
+		return nil, 0, err
 	}
 	// Semaphore released when caller closes the stream.
 
@@ -343,7 +387,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 
 	p.setNativeHeaders(httpReq, headers)
 
-	resp, err := p.nativeClient.Do(httpReq)
+	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -353,9 +397,10 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 
 	if resp.StatusCode >= 400 {
-		resp.Body.Close()
+		defer resp.Body.Close()
 		p.releaseSemaphore()
-		return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode, models.UpstreamRejectionMessage(resp.StatusCode))
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
@@ -402,6 +447,7 @@ func (s *semaphoreReadCloser) Close() error {
 
 // Close releases resources.
 func (p *Provider) Close() error {
+	p.slots.Close()
 	p.httpClient.CloseIdleConnections()
 	return nil
 }

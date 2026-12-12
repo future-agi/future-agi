@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.lithic.com/reference/overview",
+    "sha256": "669ede68e91b120a71fc725e366a7962d52a2aaaad6d83b8cd940b0c666f8273"
+  },
+  "tools": [
+    {
+      "name": "list_lithic_cards",
+      "title": "List Lithic lithic cards",
+      "description": "Retrieve a paginated list of lithic cards from Lithic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/PAUSED/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lithic cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lithic_card",
+      "title": "Get Lithic lithic card",
+      "description": "Fetch full details for one Lithic lithic card by lithic_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards/{lithic_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/PAUSED/CLOSED"
+          },
+          "lithic_card_id": {
+            "type": "string",
+            "description": "Lithic lithic card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "lithic_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lithic_card",
+      "title": "Create Lithic lithic card",
+      "description": "Create a new lithic card record in Lithic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/PAUSED/CLOSED"
+          },
+          "type": {
+            "type": "string",
+            "description": "VIRTUAL/SINGLE_USE/MERCHANT_LOCKED/PHYSICAL"
+          },
+          "spend_limit": {
+            "type": "integer",
+            "description": "Limit in cents"
+          },
+          "spend_limit_duration": {
+            "type": "string",
+            "description": "MONTHLY/TRANSACTION/FOREVER"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lithic_card",
+      "title": "Update Lithic lithic card",
+      "description": "Update fields on an existing Lithic lithic card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cards/{lithic_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "OPEN/PAUSED/CLOSED"
+          },
+          "lithic_card_id": {
+            "type": "string",
+            "description": "Lithic lithic card identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "VIRTUAL/SINGLE_USE/MERCHANT_LOCKED/PHYSICAL"
+          },
+          "spend_limit": {
+            "type": "integer",
+            "description": "Limit in cents"
+          },
+          "spend_limit_duration": {
+            "type": "string",
+            "description": "MONTHLY/TRANSACTION/FOREVER"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "lithic_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lithic_auth_rules",
+      "title": "List Lithic lithic auth rules",
+      "description": "Retrieve a paginated list of lithic auth rules from Lithic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/auth_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lithic auth rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lithic_auth_rule",
+      "title": "Get Lithic lithic auth rule",
+      "description": "Fetch full details for one Lithic lithic auth rule by lithic_auth_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/auth_rules/{lithic_auth_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE"
+          },
+          "lithic_auth_rule_id": {
+            "type": "string",
+            "description": "Lithic lithic auth rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "lithic_auth_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lithic_auth_rule",
+      "title": "Create Lithic lithic auth rule",
+      "description": "Create a new lithic auth rule record in Lithic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/auth_rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE"
+          },
+          "name": {
+            "type": "string",
+            "description": "Authorization rule name"
+          },
+          "allowed_mcc": {
+            "type": "array",
+            "description": "Permitted MCC codes",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blocked_mcc": {
+            "type": "array",
+            "description": "Blocked MCC codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lithic_auth_rule",
+      "title": "Delete Lithic lithic auth rule",
+      "description": "Permanently delete a lithic auth rule from Lithic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/auth_rules/{lithic_auth_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE"
+          },
+          "lithic_auth_rule_id": {
+            "type": "string",
+            "description": "Lithic lithic auth rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "lithic_auth_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lithic_fin_accounts",
+      "title": "List Lithic lithic fin accounts",
+      "description": "Retrieve a paginated list of lithic fin accounts from Lithic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/financial_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED/SUSPENDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lithic fin accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lithic_fin_account",
+      "title": "Get Lithic lithic fin account",
+      "description": "Fetch full details for one Lithic lithic fin account by lithic_fin_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/financial_accounts/{lithic_fin_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED/SUSPENDED"
+          },
+          "lithic_fin_account_id": {
+            "type": "string",
+            "description": "Lithic lithic fin account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "lithic_fin_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lithic_fin_accounts",
+      "title": "Search Lithic lithic fin accounts",
+      "description": "Search and filter Lithic lithic fin accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/financial_accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED/SUSPENDED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lithic fin accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lithic_card_txns",
+      "title": "List Lithic lithic card txns",
+      "description": "Retrieve a paginated list of lithic card txns from Lithic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "APPROVED/DECLINED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lithic card txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lithic_card_txn",
+      "title": "Get Lithic lithic card txn",
+      "description": "Fetch full details for one Lithic lithic card txn by lithic_card_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{lithic_card_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "APPROVED/DECLINED"
+          },
+          "lithic_card_txn_id": {
+            "type": "string",
+            "description": "Lithic lithic card txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "lithic_card_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lithic_card_txns",
+      "title": "Search Lithic lithic card txns",
+      "description": "Search and filter Lithic lithic card txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "APPROVED/DECLINED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lithic card txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_lithic_card",
+      "title": "Close Lithic Issued Card",
+      "description": "Permanently close a virtual or physical Lithic card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cards/{card_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_token": {
+            "type": "string",
+            "description": "Lithic card token"
+          },
+          "state": {
+            "type": "string",
+            "description": "CLOSED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "card_token",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lithic_embed_url",
+      "title": "Generate Lithic Card Embed URL",
+      "description": "Mint signed PCI iframe URL to reveal PAN and CVV safely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/embed/card"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_token": {
+            "type": "string",
+            "description": "Lithic card token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "card_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "file_lithic_dispute",
+      "title": "File Lithic Card Dispute",
+      "description": "Submit a cardholder chargeback dispute on a settled transaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/disputes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transaction_token": {
+            "type": "string",
+            "description": "Settled transaction UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "FRAUD_CARD_NOT_PRESENT or SERVICES_NOT_PROVIDED"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Disputed cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lithic.com",
+        "required": [
+          "transaction_token",
+          "reason",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

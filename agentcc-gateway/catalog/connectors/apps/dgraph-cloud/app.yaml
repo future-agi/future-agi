@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dgraph-cloud"
+version: "1.0.0"
+name: "Dgraph Cloud"
+description: "Operate Dgraph Cloud native GraphQL graph deployments, schemas, exports, and ACL access tokens."
+vendor:
+  name: "Hypermode"
+  domains:
+    - "dgraph.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "graph-db"
+  - "graphql"
+  - "databases"
+tags:
+  - "dgraph"
+  - "dql"
+  - "graphql"
+  - "knowledge-graph"
+docsUrl: "https://dgraph.io/docs/cloud/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dgraph.io/docs/cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

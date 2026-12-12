@@ -4,7 +4,9 @@ import {
   designProgress,
   stages,
 } from "src/pages/dashboard/harness/harnessShared";
-import { BUILD_STOPPED_COPY } from "./workspace.constants";
+import { CAPTURE_FAILURE_COPY } from "../buildEnvironment/buildPipeline.constants";
+import { AWAITING_USER_INPUT_STAGE } from "../myEnvironments.constants";
+import { FAILURE_ATTRIBUTION_COPY } from "./workspace.constants";
 import { isConnectOnly, worldTableCount } from "./world/world.constants";
 
 export const BUILD_STEP_TOTAL = 12;
@@ -163,14 +165,28 @@ const BEFORE_FIRST_STEP = new Set([
   "acquiring_source",
 ]);
 
-const STAGE_ALIAS = { finalizing: "uploading_artifacts" };
+const STAGE_ALIAS = {
+  finalizing: "uploading_artifacts",
+  capturing_site: "understanding_agent",
+  classifying_site: "understanding_agent",
+  compiling_replay: "generating_environment",
+};
+
+const CAPTURE_STAGE_LABELS = {
+  capturing_site: "Capturing website",
+  classifying_site: "Classifying capture",
+  compiling_replay: "Compiling offline replay",
+};
 
 export function stepOfStage(stage, { readsAgent = true } = {}) {
   const named = STAGE_ALIAS[stage] || stage;
-  const step = BEFORE_FIRST_STEP.has(named)
+  const base = BEFORE_FIRST_STEP.has(named)
     ? BUILD_STEPS[0]
     : BUILD_STEPS.find((one) => one.stage === named) || null;
-  return step && !readsAgent && step.no < 2 ? BUILD_STEPS[1] : step;
+  const step = base && !readsAgent && base.no < 2 ? BUILD_STEPS[1] : base;
+  if (!step) return null;
+  const captureLabel = CAPTURE_STAGE_LABELS[stage];
+  return captureLabel ? { ...step, stage, label: captureLabel } : step;
 }
 
 export const phaseOfStep = (step) =>
@@ -188,12 +204,44 @@ function producedStep(outputs) {
   return null;
 }
 
+const RESUME_STAGE_DEFAULT_STEP = {
+  start: "understanding_agent",
+  world: "generating_environment",
+  scenarios: "generating_scenarios",
+  validation: "validating_environment",
+  checks: "connecting_agent",
+};
+
+export function atLeastResumePoint(step, status) {
+  const resumeStep = stepOfStage(
+    RESUME_STAGE_DEFAULT_STEP[status?.checkpoint?.resume_stage],
+  );
+  return step && resumeStep && resumeStep.no > step.no ? resumeStep : step;
+}
+
 export function stoppedStep(status, { events, outputs, designApproved } = {}) {
   let step = null;
-  if (status?.stage === "failed") step = stepOfStage(status.failure?.stage);
-  else if (status?.stage === "canceled") {
+  if (status?.stage === AWAITING_USER_INPUT_STAGE) {
+    const failedStage =
+      status?.input_request?.failed_stage ||
+      status?.checkpoint?.failed_stage ||
+      RESUME_STAGE_DEFAULT_STEP[
+        status?.input_request?.resume_stage ||
+          status?.checkpoint?.resume_stage ||
+          status?.retry_from
+      ];
+    step = stepOfStage(failedStage);
+  } else if (status?.stage === "failed") {
+    step =
+      stepOfStage(status.failure?.stage) ||
+      stepOfStage(status?.checkpoint?.failed_stage) ||
+      stepOfStage(RESUME_STAGE_DEFAULT_STEP[status?.checkpoint?.resume_stage]);
+  } else if (status?.stage === "canceled") {
     const { stoppedAt } = canceledProgress(events || []);
-    step = stoppedAt >= 0 ? stepOfStage(stages[stoppedAt]) : null;
+    step =
+      (stoppedAt >= 0 ? stepOfStage(stages[stoppedAt]) : null) ||
+      stepOfStage(status?.checkpoint?.failed_stage) ||
+      stepOfStage(RESUME_STAGE_DEFAULT_STEP[status?.checkpoint?.resume_stage]);
   } else return null;
   step = step || producedStep(outputs) || BUILD_STEPS[0];
   return stepOfStage(step.stage, { readsAgent: !designApproved });
@@ -243,12 +291,21 @@ const rangeOf = (steps) =>
     ? `Steps ${steps[0].no}–${steps[steps.length - 1].no}`
     : `Step ${steps[0].no}`;
 
+const KEPT_PHASES_BY_RESUME = {
+  world: new Set(["agent"]),
+  scenarios: new Set(["agent", "world"]),
+  validation: new Set(["agent", "world"]),
+  checks: new Set(["agent", "world", "scenarios"]),
+};
+
 export function phaseRows(
   step,
   {
     stopped = false,
+    pausedForInput = false,
     stopping = false,
     kept = false,
+    retryFrom = null,
     readsAgent = false,
     counts = {},
   } = {},
@@ -257,12 +314,18 @@ export function phaseRows(
     ? DESIGN_PHASES
     : buildPhases(readsAgent || step.phase === "agent");
   const at = phases.findIndex((phase) => phase.id === step.phase);
+  const keptPhaseSet = retryFrom
+    ? KEPT_PHASES_BY_RESUME[retryFrom] || null
+    : null;
   return phases.map((phase, index) => {
     const steps = stepsOf(step).filter((one) => one.phase === phase.id);
     const base = { id: phase.id, label: phase.label, range: rangeOf(steps) };
     if (index < at) {
       const made = madeNote(phase.id, counts);
-      const word = stopped && kept ? "Kept" : "Done";
+      const isPhaseKept =
+        stopped &&
+        (kept || Boolean(keptPhaseSet && keptPhaseSet.has(phase.id)));
+      const word = isPhaseKept ? "Kept" : "Done";
       return {
         ...base,
         state: "done",
@@ -276,10 +339,15 @@ export function phaseRows(
       const progress = before
         ? ` · ${before} of ${steps.length} steps done`
         : "";
+      const prefix = pausedForInput
+        ? "Waiting for input at"
+        : stopped
+          ? "Stopped at"
+          : "Now:";
       return {
         ...base,
         state: stopped ? "stopped" : "now",
-        note: `${stopped ? "Stopped at" : "Now:"} ${step.label}${progress}`,
+        note: `${prefix} ${step.label}${progress}`,
       };
     }
     return {
@@ -295,8 +363,18 @@ export function keptLine(
   counts = {},
   { designApproved = false, retryFrom = null } = {},
 ) {
-  if (retryFrom !== "checks")
+  if (!retryFrom || retryFrom === "start")
     return designApproved ? "Your design is kept." : "";
+  if (retryFrom === "world")
+    return "Your agent contract is kept; resuming starts at world generation.";
+  if (retryFrom === "scenarios")
+    return counts.tables
+      ? `The contract and world (${plural(counts.tables, "table")}) are kept; resuming starts at scenario generation.`
+      : "The contract and world are kept; resuming starts at scenario generation.";
+  if (retryFrom === "validation")
+    return counts.scenarios
+      ? `The world and its ${plural(counts.scenarios, "scenario")} are kept; resuming starts at validation.`
+      : "Reading, world, and scenarios are kept; resuming starts at validation.";
   const done = (phaseId) =>
     BUILD_STEPS.filter((one) => one.phase === phaseId).every(
       (one) => one.no < step.no,
@@ -379,15 +457,23 @@ export function tabWaits(
 }
 
 export function stopCase(status, step) {
+  if (status?.stage === AWAITING_USER_INPUT_STAGE) {
+    return "needsInput";
+  }
   if (status?.stage === "canceled") return "canceled";
+  const publicAttribution = status?.public_failure?.attribution;
+  if (publicAttribution) return publicAttribution;
+  const summaryOwner = status?.failure_summary?.owner;
+  if (summaryOwner === "agent_code") return "agentCode";
+  if (summaryOwner === "agent_config") return "agentConfig";
   const failure = status?.failure || {};
   if (failure.domain === "infrastructure") return "ours";
-  if (step.phase === "agent") return "agent";
-  if (step.phase === "checks")
+  if (step?.phase === "agent") return "agent";
+  if (step?.phase === "checks")
     return step.stage === "connecting_agent" || failure.domain === "agent"
       ? "checks"
       : "checksOther";
-  if (step.phase === "scenarios") return "scenarios";
+  if (step?.phase === "scenarios") return "scenarios";
   return "world";
 }
 
@@ -397,9 +483,41 @@ const rejectedTool = (failure) =>
   REJECTED_TOOL.exec(failure?.message || "")?.[1] || null;
 
 export function stopSentence(status, step) {
+  if (status?.stage === "canceled") {
+    return FAILURE_ATTRIBUTION_COPY.fallbacks.canceled;
+  }
+  const publicFailure = status?.public_failure;
+  if (publicFailure) {
+    return (
+      publicFailure.message ||
+      publicFailure.title ||
+      FAILURE_ATTRIBUTION_COPY.fallbacks[publicFailure.attribution] ||
+      FAILURE_ATTRIBUTION_COPY.fallbacks.platform_internal
+    );
+  }
   const kind = stopCase(status, step);
-  const words = BUILD_STOPPED_COPY.sentence;
+  const words = FAILURE_ATTRIBUTION_COPY.sentence;
+  if (kind === "needsInput") {
+    return status?.input_request?.summary || words.needsInput;
+  }
+  if (kind === "agentCode") {
+    return (
+      status?.failure_summary?.message ||
+      status?.failure_summary?.title ||
+      words.agentCode
+    );
+  }
+  if (kind === "agentConfig") {
+    return (
+      status?.failure_summary?.message ||
+      status?.failure_summary?.title ||
+      words.agentConfig
+    );
+  }
   const failure = status?.failure;
+  if (failure?.code && CAPTURE_FAILURE_COPY[failure.code]) {
+    return CAPTURE_FAILURE_COPY[failure.code].detail;
+  }
   if (
     failure?.stage === "understanding_agent" &&
     failure.person_message &&
@@ -417,18 +535,20 @@ export function stopSentence(status, step) {
     return failure.person_message;
   }
   if (kind === "checks") return status?.failure?.person_message || words.checks;
-  if (kind === "agent")
-    return (
-      status?.failure?.person_message || status?.failure?.message || words.agent
-    );
+  if (kind === "agent") return status?.failure?.person_message || words.agent;
   if (
     (kind === "world" || kind === "scenarios") &&
-    step.stage === "validating_environment"
+    step?.stage === "validating_environment"
   ) {
     const tool = rejectedTool(status?.failure);
     if (tool) return words.toolUntruthful(tool);
     if (status?.failure?.person_message) return status.failure.person_message;
+    if (status?.failure?.cause === "tool_not_bound") return words.toolNotBound;
     return words.worldCheck;
   }
-  return words[kind];
+  return (
+    words[kind] ||
+    FAILURE_ATTRIBUTION_COPY.fallbacks[kind] ||
+    FAILURE_ATTRIBUTION_COPY.fallbacks.platform_internal
+  );
 }

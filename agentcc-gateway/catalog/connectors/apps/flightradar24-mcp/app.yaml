@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flightradar24-mcp"
+version: "1.0.0"
+name: "Flightradar24 MCP"
+description: "Query live global ADS-B aircraft positions, flight history, and fleet telemetry via FR24 MCP."
+vendor:
+  name: "Flightradar24"
+  domains:
+    - "flightradar24.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "aviation"
+  - "flight-tracking"
+  - "mcp"
+tags:
+  - "fr24"
+  - "ads-b"
+  - "aircraft"
+  - "mcp"
+docsUrl: "https://fr24api.flightradar24.com/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://fr24api.flightradar24.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

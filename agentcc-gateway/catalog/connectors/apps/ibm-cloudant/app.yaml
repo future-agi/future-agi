@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ibm-cloudant"
+version: "1.0.0"
+name: "IBM Cloudant"
+description: "Query and manage IBM Cloudant distributed JSON document databases, Mango indexes, and replications."
+vendor:
+  name: "IBM"
+  domains:
+    - "ibm.com"
+    - "cloudant.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "document-db"
+  - "nosql"
+  - "couchdb"
+tags:
+  - "ibm"
+  - "cloudant"
+  - "couchdb"
+  - "json"
+docsUrl: "https://cloud.ibm.com/apidocs/cloudant"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.ibm.com/apidocs/cloudant"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

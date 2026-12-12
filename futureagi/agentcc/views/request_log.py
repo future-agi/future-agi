@@ -173,6 +173,12 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         for key, values in tag_values.items():
             queryset = queryset.filter(_metadata_matches_any(key, values))
 
+        account_pool_ids = _parse_csv(params.get("account_pool_id"))
+        if account_pool_ids:
+            queryset = queryset.filter(
+                _metadata_matches_any("account_pool_id", account_pool_ids)
+            )
+
         if self._status_codes is not None:
             queryset = queryset.filter(status_code__in=self._status_codes)
 
@@ -188,6 +194,19 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         is_error = params.get("is_error")
         if is_error not in (None, ""):
             queryset = queryset.filter(is_error=_parse_bool(is_error))
+
+        metadata_error = params.get("metadata_error")
+        if metadata_error not in (None, ""):
+            has_error = (
+                Q(metadata__has_key="metadata_error")
+                & ~Q(metadata__metadata_error="")
+                & ~Q(metadata__metadata_error=None)
+            )
+            queryset = (
+                queryset.filter(has_error)
+                if _parse_bool(metadata_error)
+                else queryset.exclude(has_error)
+            )
 
         cache_hit = params.get("cache_hit")
         if cache_hit not in (None, ""):
@@ -206,6 +225,18 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         is_stream = params.get("is_stream")
         if is_stream not in (None, ""):
             queryset = queryset.filter(is_stream=_parse_bool(is_stream))
+
+        account_pool_raw = params.get("account_pool_id")
+        if account_pool_raw:
+            account_pool_ids = [
+                part.strip()
+                for part in str(account_pool_raw).split(",")
+                if part.strip()
+            ]
+            if account_pool_ids:
+                queryset = queryset.filter(
+                    metadata__account_pool_id__in=account_pool_ids
+                )
 
         # Date range filters
         started_after = params.get("started_after")

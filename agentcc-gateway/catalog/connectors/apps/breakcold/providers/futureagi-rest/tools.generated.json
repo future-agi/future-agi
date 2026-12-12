@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.breakcold.com/",
+    "sha256": "7d20d213b3d46d1d8869870d7a3fc0fe794396ac3bf5af8cffa44df91d416133"
+  },
+  "tools": [
+    {
+      "name": "list_social_leads",
+      "title": "List Breakcold social leads",
+      "description": "Retrieve a paginated list of social leads from Breakcold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum social leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_social_lead",
+      "title": "Get Breakcold social lead",
+      "description": "Fetch full details for one Breakcold social lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Breakcold social lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_social_lead",
+      "title": "Create Breakcold social lead",
+      "description": "Create a new social lead record in Breakcold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "linkedin_url": {
+            "type": "string",
+            "description": "LinkedIn profile URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "first_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_social_lead",
+      "title": "Update Breakcold social lead",
+      "description": "Update fields on an existing Breakcold social lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Breakcold social lead identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "linkedin_url": {
+            "type": "string",
+            "description": "LinkedIn profile URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_social_lead",
+      "title": "Delete Breakcold social lead",
+      "description": "Permanently delete a social lead from Breakcold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Breakcold social lead identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prospect_lists",
+      "title": "List Breakcold prospect lists",
+      "description": "Retrieve a paginated list of prospect lists from Breakcold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prospect lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prospect_list",
+      "title": "Get Breakcold prospect list",
+      "description": "Fetch full details for one Breakcold prospect list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Breakcold prospect list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prospect_list",
+      "title": "Create Breakcold prospect list",
+      "description": "Create a new prospect list record in Breakcold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Prospect list name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prospect_list",
+      "title": "Update Breakcold prospect list",
+      "description": "Update fields on an existing Breakcold prospect list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Breakcold prospect list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Prospect list name"
+          },
+          "color": {
+            "type": "string",
+            "description": "Hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_social_tags",
+      "title": "List Breakcold social tags",
+      "description": "Retrieve a paginated list of social tags from Breakcold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum social tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_social_tag",
+      "title": "Get Breakcold social tag",
+      "description": "Fetch full details for one Breakcold social tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Breakcold social tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_social_tag",
+      "title": "Create Breakcold social tag",
+      "description": "Create a new social tag record in Breakcold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_social_tag",
+      "title": "Delete Breakcold social tag",
+      "description": "Permanently delete a social tag from Breakcold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Breakcold social tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lead_reminders",
+      "title": "List Breakcold lead reminders",
+      "description": "Retrieve a paginated list of lead reminders from Breakcold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reminders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lead reminders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lead_reminder",
+      "title": "Get Breakcold lead reminder",
+      "description": "Fetch full details for one Breakcold lead reminder by reminder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/reminders/{reminder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reminder_id": {
+            "type": "string",
+            "description": "Breakcold lead reminder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "reminder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lead_reminder",
+      "title": "Create Breakcold lead reminder",
+      "description": "Create a new lead reminder record in Breakcold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/reminders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Lead ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Reminder text"
+          },
+          "due_at": {
+            "type": "string",
+            "description": "Due ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "lead_id",
+          "title",
+          "due_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lead_reminder",
+      "title": "Update Breakcold lead reminder",
+      "description": "Update fields on an existing Breakcold lead reminder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/reminders/{reminder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reminder_id": {
+            "type": "string",
+            "description": "Breakcold lead reminder identifier"
+          },
+          "lead_id": {
+            "type": "string",
+            "description": "Lead ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Reminder text"
+          },
+          "due_at": {
+            "type": "string",
+            "description": "Due ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "reminder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_breakcold_lead",
+      "title": "Track lead social feed",
+      "description": "Add a Breakcold lead to the active social selling engagement feed.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/leads/{lead_id}/track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Lead ID"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Tracking state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com",
+        "required": [
+          "lead_id",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_breakcold_attributes",
+      "title": "List Breakcold custom attributes",
+      "description": "Fetch workspace-defined custom lead attributes in Breakcold.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/attributes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Max attributes",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.breakcold.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

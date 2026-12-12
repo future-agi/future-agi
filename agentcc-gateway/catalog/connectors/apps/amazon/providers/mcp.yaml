@@ -1,0 +1,42 @@
+# Amazon's hosted Selling Partner Connector (beta) with MCP OAuth: the
+# protected-resource metadata names the server itself as the authorization
+# server, whose metadata sends the user to Seller Central's consent page and
+# supports client ID metadata documents (CIMD) but lists no registration
+# endpoint. It advertises no scopes: access follows the seller's Seller
+# Central roles. OSS is left out: omega mcp login cannot use CIMD.
+schema: "connector-manifest/v1#provider"
+app: amazon
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://sellingpartner-ai.amazon.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+  help: "Sign in with a Seller Central account; tools are limited to that user's Seller Central roles."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://github.com/amzn/selling-partner-agentic-toolkit
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://github.com/amzn/selling-partner-agentic-toolkit
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://sellingpartner-ai.amazon.com/.well-known/oauth-authorization-server/mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://sellingpartner-ai.amazon.com/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude }

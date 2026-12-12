@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "zip-procurement"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zip-procurement/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Zip Procurement API key"
+      help: "API credential from your Zip Procurement developer settings."
+      helpUrl: "https://developers.ziphq.com/reference/introduction"
+  verify:
+    tool: "list_zip_requests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.ziphq.com/reference/introduction"
+    format: "openapi-3"
+    sha256: "57827442c86d3f679383dfc83f1cbe3b842f8ee234afd0b9a077adb3b9831e0a"
+    licence: "Vendor API specification at ziphq.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.ziphq.com/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "turso-mcp"
+version: "1.0.0"
+name: "Turso LibSQL MCP"
+description: "Remote MCP server for Turso edge SQLite database groups, branches, tokens, and SQL execution."
+vendor:
+  name: "Turso"
+  domains:
+    - "turso.tech"
+eeCategory: "data"
+group: "other"
+categories:
+  - "sqlite"
+  - "edge-db"
+  - "mcp"
+tags:
+  - "turso"
+  - "libsql"
+  - "sqlite"
+  - "mcp"
+docsUrl: "https://docs.turso.tech/api-reference/introduction"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.turso.tech/api-reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

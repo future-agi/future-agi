@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "emnify"
+version: "1.0.0"
+name: "emnify"
+description: "Provision cloud-native cellular IoT endpoints, service profiles, IPsec tunnels, and SIMs on emnify."
+vendor:
+  name: "emnify"
+  domains:
+    - "emnify.com"
+    - "emnify.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cellular-iot"
+  - "iot"
+  - "networking"
+tags:
+  - "emnify"
+  - "cloud-sim"
+  - "vpns"
+  - "endpoints"
+docsUrl: "https://docs.emnify.com/rest-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.emnify.com/rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

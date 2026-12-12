@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "openphone"
+version: "1.0.0"
+name: "OpenPhone"
+description: "Modern collaborative business phone system with shared SMS inboxes, calls, and AI summaries."
+vendor:
+  name: "OpenPhone Technologies"
+  domains:
+    - "openphone.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "business-phone"
+  - "sms"
+  - "voice"
+tags:
+  - "shared-numbers"
+  - "sms"
+  - "calls"
+  - "transcripts"
+docsUrl: "https://www.openphone.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.openphone.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

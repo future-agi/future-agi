@@ -1,0 +1,672 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dlocal.com/reference/introduction",
+    "sha256": "a7bae1e1338a652b4f4decdf16a2217815d27d51606e0c08487425a823d6dcc8"
+  },
+  "tools": [
+    {
+      "name": "list_dlocal_payins",
+      "title": "List dLocal dlocal payins",
+      "description": "Retrieve a paginated list of dlocal payins from dLocal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dlocal payins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dlocal_payin",
+      "title": "Get dLocal dlocal payin",
+      "description": "Fetch full details for one dLocal dlocal payin by dlocal_payin_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{dlocal_payin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dlocal_payin_id": {
+            "type": "string",
+            "description": "dLocal dlocal payin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "dlocal_payin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dlocal_payin",
+      "title": "Create dLocal dlocal payin",
+      "description": "Create a new dlocal payin record in dLocal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Local ISO currency"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "amount",
+          "currency",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dlocal_payin",
+      "title": "Update dLocal dlocal payin",
+      "description": "Update fields on an existing dLocal dlocal payin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{dlocal_payin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dlocal_payin_id": {
+            "type": "string",
+            "description": "dLocal dlocal payin identifier"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payment amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Local ISO currency"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "dlocal_payin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dlocal_payouts",
+      "title": "List dLocal dlocal payouts",
+      "description": "Retrieve a paginated list of dlocal payouts from dLocal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PAID/PENDING/REJECTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dlocal payouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dlocal_payout",
+      "title": "Get dLocal dlocal payout",
+      "description": "Fetch full details for one dLocal dlocal payout by dlocal_payout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payouts/{dlocal_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PAID/PENDING/REJECTED"
+          },
+          "dlocal_payout_id": {
+            "type": "string",
+            "description": "dLocal dlocal payout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "dlocal_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dlocal_payout",
+      "title": "Create dLocal dlocal payout",
+      "description": "Create a new dlocal payout record in dLocal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PAID/PENDING/REJECTED"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payout amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Payout currency"
+          },
+          "beneficiary_bank": {
+            "type": "object",
+            "description": "Local bank details"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "amount",
+          "currency",
+          "beneficiary_bank"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dlocal_payout",
+      "title": "Update dLocal dlocal payout",
+      "description": "Update fields on an existing dLocal dlocal payout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payouts/{dlocal_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PAID/PENDING/REJECTED"
+          },
+          "dlocal_payout_id": {
+            "type": "string",
+            "description": "dLocal dlocal payout identifier"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Payout amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Payout currency"
+          },
+          "beneficiary_bank": {
+            "type": "object",
+            "description": "Local bank details"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "dlocal_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dlocal_orders",
+      "title": "List dLocal dlocal orders",
+      "description": "Retrieve a paginated list of dlocal orders from dLocal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by order status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dlocal orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dlocal_order",
+      "title": "Get dLocal dlocal order",
+      "description": "Fetch full details for one dLocal dlocal order by dlocal_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{dlocal_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by order status"
+          },
+          "dlocal_order_id": {
+            "type": "string",
+            "description": "dLocal dlocal order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "dlocal_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dlocal_order",
+      "title": "Create dLocal dlocal order",
+      "description": "Create a new dlocal order record in dLocal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by order status"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "country": {
+            "type": "string",
+            "description": "Market code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "order_id",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dlocal_order",
+      "title": "Update dLocal dlocal order",
+      "description": "Update fields on an existing dLocal dlocal order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orders/{dlocal_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by order status"
+          },
+          "dlocal_order_id": {
+            "type": "string",
+            "description": "dLocal dlocal order identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Merchant order ID"
+          },
+          "country": {
+            "type": "string",
+            "description": "Market code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "dlocal_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dlocal_card_tokens",
+      "title": "List dLocal dlocal card tokens",
+      "description": "Retrieve a paginated list of dlocal card tokens from dLocal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/secure_cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Card issuer country"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dlocal card tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dlocal_card_token",
+      "title": "Get dLocal dlocal card token",
+      "description": "Fetch full details for one dLocal dlocal card token by dlocal_card_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/secure_cards/{dlocal_card_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Card issuer country"
+          },
+          "dlocal_card_token_id": {
+            "type": "string",
+            "description": "dLocal dlocal card token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "dlocal_card_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dlocal_card_token",
+      "title": "Delete dLocal dlocal card token",
+      "description": "Permanently delete a dlocal card token from dLocal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/secure_cards/{dlocal_card_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Card issuer country"
+          },
+          "dlocal_card_token_id": {
+            "type": "string",
+            "description": "dLocal dlocal card token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "dlocal_card_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_dlocal_payout",
+      "title": "Cancel dLocal Payout",
+      "description": "Cancel a queued dLocal emerging-market disbursement before settlement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payouts/{payout_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payout_id": {
+            "type": "string",
+            "description": "dLocal payout ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_dlocal_fx",
+      "title": "Quote dLocal Currency Exchange",
+      "description": "Fetch guaranteed local-to-USD settlement rate for a country.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/currency-exchanges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Source currency"
+          },
+          "to": {
+            "type": "string",
+            "description": "Target currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dlocal.com",
+        "required": [
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

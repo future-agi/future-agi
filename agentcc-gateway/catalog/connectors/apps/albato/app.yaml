@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "albato"
+version: "1.0.0"
+name: "Albato"
+description: "No-code iPaaS and embedded SaaS integrations managing bundles and webhooks."
+vendor:
+  name: "Albato"
+  domains:
+    - "albato.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ipaas"
+  - "embedded-ipaas"
+  - "no-code"
+tags:
+  - "albato"
+  - "automations"
+  - "embedded"
+  - "connectors"
+docsUrl: "https://albato.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://albato.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

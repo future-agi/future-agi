@@ -996,3 +996,76 @@ def test_a_reading_that_reports_a_stage_twice_is_refused(monkeypatch, settings):
 
     assert refused.value.code == "reading_usage_invalid"
     assert events == []
+
+
+@pytest.mark.django_db
+def test_sandbox_runtime_metadata_keys_do_not_break_consumption_or_invent_start(
+    hosted_attempt, monkeypatch
+):
+    attempt = hosted_attempt.attempt
+    job = attempt.job
+    attempt.sandbox_runtime = {
+        "diagnostics_content_sha256": "abc123",
+        "entrypoint_command_id": "cmd-1",
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    assert harness_usage.harness_consumption(job) is None
+
+    harness_usage.record_sandbox_runtime(attempt)
+    attempt.refresh_from_db()
+    assert "started_at" not in (attempt.sandbox_runtime or {})
+    assert attempt.sandbox_runtime["diagnostics_content_sha256"] == "abc123"
+    assert attempt.sandbox_runtime["entrypoint_command_id"] == "cmd-1"
+
+    payload = dict(job.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    metadata["sandbox_runtime"] = {str(attempt.id): {"seconds": 42.5}}
+    payload["metadata"] = metadata
+    job.payload = payload
+    job.save(update_fields=["payload", "updated_at"])
+
+    assert harness_usage.harness_consumption(job)["sandbox_seconds"] == 42.5
+
+    started = datetime.now(UTC)
+    monkeypatch.setattr(harness_usage.timezone, "now", lambda: started)
+    harness_usage.record_sandbox_runtime(attempt, started=True)
+    attempt.refresh_from_db()
+    assert attempt.sandbox_runtime["started_at"] == started.isoformat()
+    assert attempt.sandbox_runtime["diagnostics_content_sha256"] == "abc123"
+    assert attempt.sandbox_runtime["entrypoint_command_id"] == "cmd-1"
+
+
+@pytest.mark.django_db
+def test_record_harness_usage_skips_redundant_save_and_syncs_attempt_in_memory(
+    hosted_attempt,
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    attempt = hosted_attempt.attempt
+    report = {
+        "schema_version": "1",
+        "records": [
+            {
+                "id": "rec-1",
+                "action": "text_call",
+                "amount": 100,
+                "unit": "tokens",
+            }
+        ],
+    }
+
+    first = harness_usage.record_harness_usage(attempt, report, emit=False)
+    assert first == {"accepted": True}
+    assert attempt.usage_report is not None
+    assert len(attempt.usage_report["records"]) == 1
+
+    with CaptureQueriesContext(connection) as queries:
+        second = harness_usage.record_harness_usage(attempt, report, emit=False)
+
+    assert second == {"accepted": True}
+    updates = [
+        q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+    assert updates == []

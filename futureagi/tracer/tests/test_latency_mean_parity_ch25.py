@@ -71,6 +71,9 @@ pytestmark = pytest.mark.integration
 
 PROJECT_ID = "7c1e5a2b-3d4f-4a6b-8c9d-0e1f2a3b4c5d"
 ORGANIZATION_ID = "8d2f6b3c-4e5a-4b7c-9d0e-1f2a3b4c5d6e"
+# The session graph reads and schedules for a request with both ids, as the
+# view passes them.
+WORKSPACE_ID = "9e3a7c4d-5f6b-4c8d-8e1f-2a3b4c5d6e7f"
 MODEL = "mean-parity-model"
 TIER = "gold"
 HOUR_A = datetime(2026, 6, 10, 0, tzinfo=UTC)
@@ -610,6 +613,7 @@ def _read_every_path(analytics, patcher):
                     interval="hour",
                     req_data_config={"type": "SYSTEM_METRIC", "id": "latency"},
                     organization_id=ORGANIZATION_ID,
+                    workspace_id=WORKSPACE_ID,
                 ),
             )
             inline_enqueued[f"session/inline/{case}"] = len(enqueued) > before
@@ -625,6 +629,7 @@ def _read_every_path(analytics, patcher):
                     interval="hour",
                     req_data_config={"type": "SYSTEM_METRIC", "id": "latency"},
                     organization_id=ORGANIZATION_ID,
+                    workspace_id=WORKSPACE_ID,
                 ),
                 before,
             )

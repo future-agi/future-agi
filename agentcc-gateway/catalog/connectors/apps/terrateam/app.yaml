@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "terrateam"
+version: "1.0.0"
+name: "Terrateam"
+description: "Query Terrateam GitOps Terraform work manifests, directory locks, drift runs, and repo configs."
+vendor:
+  name: "Terrateam"
+  domains:
+    - "terrateam.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iac"
+  - "terraform"
+  - "gitops"
+tags:
+  - "terrateam"
+  - "gitops"
+  - "dirspaces"
+  - "drift"
+docsUrl: "https://docs.terrateam.io/reference/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.terrateam.io/reference/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

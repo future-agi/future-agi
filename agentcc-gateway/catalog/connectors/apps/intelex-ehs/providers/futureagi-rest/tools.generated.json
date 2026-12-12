@@ -1,0 +1,714 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.intelex.com/platform",
+    "sha256": "8d4aab3ca340b2b288993b1976b5995bf3dc175472ff263bd2004e818e2494c9"
+  },
+  "tools": [
+    {
+      "name": "list_ehsq_incidents",
+      "title": "List Intelex EHS ehsq incidents",
+      "description": "Retrieve a paginated list of ehsq incidents from Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/SafetyIncident"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ehsq incidents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ehsq_incident",
+      "title": "Get Intelex EHS ehsq incident",
+      "description": "Fetch full details for one Intelex EHS ehsq incident by incident_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/SafetyIncident/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Intelex EHS ehsq incident identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ehsq_incidents",
+      "title": "Search Intelex EHS ehsq incidents",
+      "description": "Search and filter Intelex EHS ehsq incidents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/SafetyIncident/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ehsq incidents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ehsq_incident",
+      "title": "Create Intelex EHS ehsq incident",
+      "description": "Create a new ehsq incident record in Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/object/SafetyIncident"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Workplace safety incident summary"
+          },
+          "severity_code": {
+            "type": "string",
+            "description": "FirstAid, Recordable, or LostTime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "title",
+          "severity_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ehsq_incident",
+      "title": "Update Intelex EHS ehsq incident",
+      "description": "Update fields on an existing Intelex EHS ehsq incident.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/object/SafetyIncident/{incident_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Intelex EHS ehsq incident identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Workplace safety incident summary"
+          },
+          "severity_code": {
+            "type": "string",
+            "description": "FirstAid, Recordable, or LostTime"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ehsq_audits",
+      "title": "List Intelex EHS ehsq audits",
+      "description": "Retrieve a paginated list of ehsq audits from Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/Audit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ehsq audits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ehsq_audit",
+      "title": "Get Intelex EHS ehsq audit",
+      "description": "Fetch full details for one Intelex EHS ehsq audit by audit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/Audit/{audit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "Intelex EHS ehsq audit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ehsq_audit",
+      "title": "Create Intelex EHS ehsq audit",
+      "description": "Create a new ehsq audit record in Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/object/Audit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_title": {
+            "type": "string",
+            "description": "ISO 45001 or EPA facility audit title"
+          },
+          "site_code": {
+            "type": "string",
+            "description": "Plant code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "audit_title",
+          "site_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ehsq_audit",
+      "title": "Update Intelex EHS ehsq audit",
+      "description": "Update fields on an existing Intelex EHS ehsq audit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/object/Audit/{audit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "Intelex EHS ehsq audit identifier"
+          },
+          "audit_title": {
+            "type": "string",
+            "description": "ISO 45001 or EPA facility audit title"
+          },
+          "site_code": {
+            "type": "string",
+            "description": "Plant code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ehsq_audit",
+      "title": "Delete Intelex EHS ehsq audit",
+      "description": "Permanently delete a ehsq audit from Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/object/Audit/{audit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "Intelex EHS ehsq audit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_work_permits_ehs",
+      "title": "List Intelex EHS work permits ehs",
+      "description": "Retrieve a paginated list of work permits ehs from Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/PermitToWork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum work permits ehs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_work_permit_ehs",
+      "title": "Get Intelex EHS work permit ehs",
+      "description": "Fetch full details for one Intelex EHS work permit ehs by permit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/PermitToWork/{permit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permit_id": {
+            "type": "string",
+            "description": "Intelex EHS work permit ehs identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "permit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_work_permit_ehs",
+      "title": "Create Intelex EHS work permit ehs",
+      "description": "Create a new work permit ehs record in Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/object/PermitToWork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permit_type": {
+            "type": "string",
+            "description": "HotWork, ConfinedSpace, or LOTO"
+          },
+          "site_code": {
+            "type": "string",
+            "description": "Facility code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "permit_type",
+          "site_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_work_permit_ehs",
+      "title": "Update Intelex EHS work permit ehs",
+      "description": "Update fields on an existing Intelex EHS work permit ehs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/object/PermitToWork/{permit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "permit_id": {
+            "type": "string",
+            "description": "Intelex EHS work permit ehs identifier"
+          },
+          "permit_type": {
+            "type": "string",
+            "description": "HotWork, ConfinedSpace, or LOTO"
+          },
+          "site_code": {
+            "type": "string",
+            "description": "Facility code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "permit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_esg_readings",
+      "title": "List Intelex EHS esg readings",
+      "description": "Retrieve a paginated list of esg readings from Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/SustainabilityMetric"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum esg readings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_esg_reading",
+      "title": "Get Intelex EHS esg reading",
+      "description": "Fetch full details for one Intelex EHS esg reading by metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/object/SustainabilityMetric/{metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric_id": {
+            "type": "string",
+            "description": "Intelex EHS esg reading identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_esg_reading",
+      "title": "Create Intelex EHS esg reading",
+      "description": "Create a new esg reading record in Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/object/SustainabilityMetric"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope_category": {
+            "type": "string",
+            "description": "Scope1, Scope2, or Waste"
+          },
+          "value": {
+            "type": "number",
+            "description": "Measured emissions value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "scope_category",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_esg_reading",
+      "title": "Delete Intelex EHS esg reading",
+      "description": "Permanently delete a esg reading from Intelex EHS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/object/SustainabilityMetric/{metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric_id": {
+            "type": "string",
+            "description": "Intelex EHS esg reading identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_ehsq_finding",
+      "title": "Close Intelex audit finding",
+      "description": "Verify root-cause remediation evidence and close an open audit nonconformance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/object/AuditFinding/{finding_id}/close"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "description": "Audit finding UUID"
+          },
+          "verification_note": {
+            "type": "string",
+            "description": "Auditor sign-off notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "finding_id",
+          "verification_note"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_trir_dashboard",
+      "title": "Compute Intelex TRIR safety rate",
+      "description": "Calculate OSHA Total Recordable Incident Rate across manufacturing sites.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/analytics/trir"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "year": {
+            "type": "integer",
+            "description": "Reporting year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.intelex.com",
+        "required": [
+          "year"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

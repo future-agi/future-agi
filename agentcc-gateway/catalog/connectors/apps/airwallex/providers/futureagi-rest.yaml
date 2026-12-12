@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "airwallex"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/airwallex/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Airwallex API credential"
+      help: "Credential from your Airwallex developer dashboard."
+      helpUrl: "https://www.airwallex.com/docs/api"
+  verify:
+    tool: "get_current_balances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.airwallex.com/docs/api"
+    format: "openapi-3"
+    sha256: "cd3e0568e9ead064aa85efb9a25029b9399c1a00792f3261692ec401f1515b72"
+    licence: "Vendor API specification at airwallex.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.airwallex.com/docs/api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

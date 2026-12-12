@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ncbi-entrez"
+version: "1.0.0"
+name: "NCBI Entrez"
+description: "Search PubMed literature, GenBank sequences, ClinVar variants, and Gene records via NCBI."
+vendor:
+  name: "National Library of Medicine"
+  domains:
+    - "ncbi.nlm.nih.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "biomedical"
+  - "literature"
+  - "genomics"
+tags:
+  - "pubmed"
+  - "genbank"
+  - "clinvar"
+  - "ncbi"
+docsUrl: "https://www.ncbi.nlm.nih.gov/books/NBK25501/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.ncbi.nlm.nih.gov/books/NBK25501/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

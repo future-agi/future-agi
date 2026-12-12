@@ -103,7 +103,7 @@ services:
       - "agentcc-gateway:127.0.0.1"
     healthcheck:
       interval: 2s
-      start_interval: 2s
+      start_interval: 1s
     # A crash should fail the run loudly instead of restarting quietly.
     restart: "no"
   # Not started by bin/e2e (--profile ml); if it is, it reads the checkout's
@@ -118,9 +118,9 @@ services:
     command: >
       postgres
       -c max_connections=200
-      -c shared_buffers=128MB
+      -c shared_buffers=256MB
       -c effective_cache_size=256MB
-      -c work_mem=4MB
+      -c work_mem=16MB
       -c maintenance_work_mem=128MB
       -c wal_buffers=4MB
       -c max_wal_size=2GB
@@ -131,10 +131,18 @@ services:
       -c synchronous_commit=off
       -c full_page_writes=off
       -c checkpoint_timeout=1h
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
     ports:
       - "127.0.0.1:${PG_PORT:-25432}:5432"
     restart: "no"
   clickhouse:
+    healthcheck:
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
     ports:
       - "127.0.0.1:${CH_HTTP_PORT:-28123}:8123"
       - "127.0.0.1:${CH_PORT:-29000}:9000"

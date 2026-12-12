@@ -1,0 +1,710 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.adobe.com/lightroom/lightroom-api-docs/",
+    "sha256": "48b6060c4ea50efff8d99f945ca08bf1e9c75021b6a3e52c5e32d41fc04523c5"
+  },
+  "tools": [
+    {
+      "name": "list_lr_catalogs",
+      "title": "List Adobe Lightroom lr catalogs",
+      "description": "Retrieve a paginated list of lr catalogs from Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalog"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lr catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lr_catalog",
+      "title": "Get Adobe Lightroom lr catalog",
+      "description": "Fetch full details for one Adobe Lightroom lr catalog by catalog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalog/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Adobe Lightroom lr catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lr_catalog",
+      "title": "Update Adobe Lightroom lr catalog",
+      "description": "Update fields on an existing Adobe Lightroom lr catalog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/catalog/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Adobe Lightroom lr catalog identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lightroom catalog name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_photo_albums",
+      "title": "List Adobe Lightroom photo albums",
+      "description": "Retrieve a paginated list of photo albums from Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalogs/{catalog_id}/albums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum photo albums per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_photo_album",
+      "title": "Get Adobe Lightroom photo album",
+      "description": "Fetch full details for one Adobe Lightroom photo album by album_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalogs/{catalog_id}/albums/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "album_id": {
+            "type": "string",
+            "description": "Adobe Lightroom photo album identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_photo_album",
+      "title": "Create Adobe Lightroom photo album",
+      "description": "Create a new photo album record in Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/catalogs/{catalog_id}/albums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Album display name"
+          },
+          "subtype": {
+            "type": "string",
+            "description": "Album or collection set subtype"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_photo_album",
+      "title": "Update Adobe Lightroom photo album",
+      "description": "Update fields on an existing Adobe Lightroom photo album.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/catalogs/{catalog_id}/albums/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "album_id": {
+            "type": "string",
+            "description": "Adobe Lightroom photo album identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Album display name"
+          },
+          "subtype": {
+            "type": "string",
+            "description": "Album or collection set subtype"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_photo_album",
+      "title": "Delete Adobe Lightroom photo album",
+      "description": "Permanently delete a photo album from Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/catalogs/{catalog_id}/albums/{album_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "album_id": {
+            "type": "string",
+            "description": "Adobe Lightroom photo album identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_raw_originals",
+      "title": "List Adobe Lightroom raw originals",
+      "description": "Retrieve a paginated list of raw originals from Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalogs/{catalog_id}/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum raw originals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_raw_original",
+      "title": "Get Adobe Lightroom raw original",
+      "description": "Fetch full details for one Adobe Lightroom raw original by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalogs/{catalog_id}/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Adobe Lightroom raw original identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_raw_original",
+      "title": "Create Adobe Lightroom raw original",
+      "description": "Create a new raw original record in Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/catalogs/{catalog_id}/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Original photo filename"
+          },
+          "capture_date": {
+            "type": "string",
+            "description": "ISO capture timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_raw_original",
+      "title": "Delete Adobe Lightroom raw original",
+      "description": "Permanently delete a raw original from Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/catalogs/{catalog_id}/assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Adobe Lightroom raw original identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_develop_presets",
+      "title": "List Adobe Lightroom develop presets",
+      "description": "Retrieve a paginated list of develop presets from Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalogs/{catalog_id}/presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum develop presets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_develop_preset",
+      "title": "Get Adobe Lightroom develop preset",
+      "description": "Fetch full details for one Adobe Lightroom develop preset by preset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalogs/{catalog_id}/presets/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "preset_id": {
+            "type": "string",
+            "description": "Adobe Lightroom develop preset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_develop_preset",
+      "title": "Create Adobe Lightroom develop preset",
+      "description": "Create a new develop preset record in Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/catalogs/{catalog_id}/presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "preset_name": {
+            "type": "string",
+            "description": "Develop preset label"
+          },
+          "xmp_payload": {
+            "type": "string",
+            "description": "Serialized XMP settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "preset_name",
+          "xmp_payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_develop_preset",
+      "title": "Delete Adobe Lightroom develop preset",
+      "description": "Permanently delete a develop preset from Adobe Lightroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/catalogs/{catalog_id}/presets/{preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "preset_id": {
+            "type": "string",
+            "description": "Adobe Lightroom develop preset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_lr_rendition",
+      "title": "Generate Lightroom photo rendition",
+      "description": "Trigger full-size or 2048px JPEG rendition export for a RAW photo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/catalogs/{catalog_id}/assets/{asset_id}/renditions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Photo asset ID"
+          },
+          "size": {
+            "type": "string",
+            "description": "Rendition size tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "asset_id",
+          "size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_album_reviews",
+      "title": "List Lightroom album comments",
+      "description": "Retrieve client picks, flags, and review comments on a shared album.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/catalogs/{catalog_id}/albums/{album_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Lightroom catalog ID"
+          },
+          "album_id": {
+            "type": "string",
+            "description": "Shared album ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://lr.adobe.io",
+        "required": [
+          "catalog_id",
+          "album_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -3927,6 +3927,7 @@ def test_an_org_config_save_with_a_refused_provider_logs_no_key(
         assert key not in str(logger.mock_calls)
 
 
+@pytest.mark.usefixtures("empty_metadata_properties")
 def test_a_rejected_org_config_carries_no_chained_contract_error():
     # The contract's error repeats the value it refused; chained, it would be
     # printed in any traceback a caller logs.

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "netlify-mcp"
+version: "1.0.0"
+name: "Netlify MCP Server"
+description: "Official Netlify remote MCP server to build, deploy, and manage edge sites and env vars."
+vendor:
+  name: "Netlify"
+  domains:
+    - "netlify.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "edge-compute"
+  - "mcp"
+tags:
+  - "netlify"
+  - "deploys"
+  - "sites"
+  - "mcp"
+docsUrl: "https://docs.netlify.com/welcome/build-with-ai/netlify-mcp-server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.netlify.com/welcome/build-with-ai/netlify-mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
