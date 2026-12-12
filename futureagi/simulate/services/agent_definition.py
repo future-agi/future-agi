@@ -1,10 +1,12 @@
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from simulate.models import AgentDefinition, AgentVersion
@@ -15,6 +17,10 @@ MASKED_VALUE = "********"
 SERVER_URL_CHANGE_NEEDS_SECRETS = (
     "Enter the API key and secret again to change the server URL."
 )
+ENDPOINT_KEY_NEEDS_REENTRY = (
+    "Enter the API key again to change where the endpoint URL connects."
+)
+STORED_KEY_NEEDS_HTTPS = "This endpoint must use https to receive a stored key."
 
 
 def is_masked(value: str) -> bool:
@@ -73,6 +79,15 @@ def _destination(url: str) -> tuple[str, str | None, int | str | None]:
     except ValueError:
         port = parts.netloc.rsplit(":", 1)[-1]
     return parts.scheme, parts.hostname, port
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
+
+
+def _endpoint(url: str) -> tuple[str, str | None, int | str | None]:
+    """Scheme, host and port of a URL, with the scheme's default port filled in."""
+    scheme, host, port = _destination(url)
+    return scheme, host, _DEFAULT_PORTS.get(scheme) if port is None else port
 
 
 def _restore_url(url: str | None, stored: str | None, moved: bool) -> str | None:
@@ -154,6 +169,45 @@ def refuse_moved_secrets(
     if _typed(api_key) and _typed(api_secret):
         return
     raise CredentialsNeedReentry(SERVER_URL_CHANGE_NEEDS_SECRETS)
+
+
+def _endpoint_key_stored(agent: AgentDefinition) -> bool:
+    """Whether the agent holds a key, on itself or on any of its credential rows."""
+    if str(agent.api_key or "").strip():
+        return True
+    return (
+        ProviderCredentials.no_workspace_objects.filter(
+            Q(agent_definition_id=agent.pk)
+            | Q(agent_version__agent_definition_id=agent.pk)
+        )
+        .exclude(api_key="")
+        .exists()
+    )
+
+
+def refuse_moved_endpoint_key(
+    agent: AgentDefinition, incoming: Mapping[str, Any]
+) -> None:
+    """A stored key goes only to the endpoint URL it was saved with.
+
+    Setting the endpoint URL to another scheme, host or port (a path change does
+    not count), or setting one where none was saved, needs the key typed again in
+    the same save. This holds whether or not VOICE_CREDENTIAL_REENTRY_ENFORCED is
+    on. Call it with the agent as stored, before the save changes it.
+    """
+    if "websocket_url" not in incoming:
+        return
+    new_url = str(incoming.get("websocket_url") or "").strip()
+    if not new_url:
+        return
+    stored_url = str(agent.websocket_url or "").strip()
+    if stored_url and _endpoint(new_url) == _endpoint(stored_url):
+        return
+    typed_key = str(incoming.get("api_key") or "").strip()
+    if _typed(typed_key) and not typed_key.startswith("enc::"):
+        return
+    if _endpoint_key_stored(agent):
+        raise CredentialsNeedReentry(ENDPOINT_KEY_NEEDS_REENTRY)
 
 
 def sync_provider_credentials(version, data: ProviderCredentialsInput):

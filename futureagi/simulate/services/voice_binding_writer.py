@@ -18,6 +18,7 @@ from simulate.services.agent_definition import (
     SERVER_URL_CHANGE_NEEDS_SECRETS,
     CredentialsNeedReentry,
     is_masked,
+    refuse_moved_endpoint_key,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
@@ -211,9 +212,15 @@ def _is_source(agent):
     return agent_is_source(agent)
 
 
-def _unbound_plan(plan, source, data, authored, *, key, label, copy):
+def _unbound_plan(
+    plan, source, data, authored, *, key, label, copy, leaving_voice=False
+):
     """Today's write for a provider with no voice binding: an unstamped row, which
-    no voice reader accepts, so it never authorizes a voice destination."""
+    no voice reader accepts, so it never authorizes a voice destination.
+
+    A switch away from a voice provider never carries that provider's stored key,
+    on the row or on the definition: only a key typed in the same save is kept.
+    """
     if not (data.provider_was_provided or authored):
         return plan
     row = source.row
@@ -225,6 +232,8 @@ def _unbound_plan(plan, source, data, authored, *, key, label, copy):
         raw_key = key
     elif key and not is_masked(key):
         refuse(Reason.UNREADABLE)
+    elif leaving_voice:
+        raw_key = ""
     else:
         raw_key = base.api_key if base else ""
     typed = _value(data.assistant_id)
@@ -242,6 +251,8 @@ def _unbound_plan(plan, source, data, authored, *, key, label, copy):
     }
     plan.reuse = base if not copy else None
     plan.stamp = False
+    if leaving_voice:
+        plan.clear_fallback = True
     if data.provider_was_provided or "assistant_id" in authored:
         kept = source.assistant if logical(label) == source.provider else ""
         plan.assistant = typed if "assistant_id" in authored else kept
@@ -398,13 +409,18 @@ def plan_write(
         supplied_key = (
             key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
         )
-        leaving_voice = moved_provider and old_provider in STORAGE
+        # The agent's own label counts too: a version whose snapshot names no
+        # provider still holds the key its voice provider was saved with.
+        leaving_voice = moved_provider and (
+            old_provider in STORAGE or logical(source.agent.provider) in STORAGE
+        )
         if bound_move or (
             reentry_enforced() and leaving_voice and (has_secrets or supplied_key)
         ):
             refuse(Reason.MOVED)
         # Until a key is typed, the save is today's: a resent mask keeps the
-        # stored row, and nothing written here is read as a voice binding.
+        # stored row, and nothing written here is read as a voice binding. A
+        # voice provider's key is never carried to the new provider.
         if not (reentry_enforced() and _fresh(supplied_key)):
             return _unbound_plan(
                 plan,
@@ -414,6 +430,7 @@ def plan_write(
                 key=key,
                 label=provider_label,
                 copy=copying,
+                leaving_voice=leaving_voice,
             )
         # The definition's own key may be re-submitted as is (creation writes it
         # before the version row is synced); a different key would replace a
@@ -693,6 +710,9 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     source = writer_source(agent, selection, workspace=workspace, lock_siblings=True)
     if selection is not CURRENT and source.version != locked_version(agent):
         refuse(Reason.MOVED)
+    # Both edit surfaces pass through here, so a stored key never follows the
+    # endpoint URL to a new destination without being typed again.
+    refuse_moved_endpoint_key(agent, values)
     identity = source.provenance(repair=True)
     fallback = identity[0] if isinstance(identity, tuple) else source.provider
     if not source.version:
