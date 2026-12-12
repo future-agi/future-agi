@@ -33,32 +33,35 @@ func syncOnStartup(ctx context.Context, baseURL, adminToken string, store *Store
 	start := time.Now()
 	var lastWarn time.Time
 	wait := startupSyncFirstRetry
-	orgsSynced := false
-	keysSynced := keyStore == nil
+	if keyStore == nil {
+		loaded.keys.Store(true)
+		loaded.notify()
+	}
 
 	for attempt := 1; ; attempt++ {
 		var errs []error
-		if !orgsSynced {
+		if !loaded.orgs.Load() {
 			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)
 			if err := SyncFromControlPlane(reqCtx, baseURL, adminToken, store); err != nil {
 				errs = append(errs, err)
 			} else {
-				orgsSynced = true
 				loaded.orgs.Store(true)
+				loaded.notify()
 			}
 			cancel()
 		}
-		if !keysSynced {
+		if !loaded.keys.Load() {
 			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)
 			if err := auth.SyncKeysFromControlPlane(reqCtx, baseURL, adminToken, keyStore); err != nil {
 				errs = append(errs, err)
 			} else {
-				keysSynced = true
 				loaded.keys.Store(true)
+				loaded.notify()
 			}
 			cancel()
 		}
 
+		orgsSynced, keysSynced := loaded.orgs.Load(), loaded.keys.Load()
 		if orgsSynced && keysSynced {
 			keyCount := 0
 			if keyStore != nil {
@@ -92,6 +95,8 @@ func syncOnStartup(ctx context.Context, baseURL, adminToken string, store *Store
 		case <-ctx.Done():
 			timer.Stop()
 			return false
+		case <-loaded.done:
+			timer.Stop()
 		case <-timer.C:
 		}
 		wait = min(wait*2, startupSyncMaxRetry)
@@ -125,13 +130,15 @@ func jittered(d time.Duration) time.Duration {
 // re-sync starts right away, so what has loaded is re-synced even while the
 // rest keeps failing. Next to a startup sync it logs a half's failures at INFO
 // until that half first loads, in either sync: until then the startup sync is
-// the one that warns about a long outage. Blocks; run it in a goroutine.
-func RunControlPlaneSync(ctx context.Context, startup bool, interval time.Duration, baseURL, adminToken string, store *Store, keyStore *auth.KeyStore) {
+// the one that warns about a long outage. onStartupComplete, when set, runs
+// once after both stores load, regardless of which sync populated each one.
+// Blocks; run it in a goroutine.
+func RunControlPlaneSync(ctx context.Context, startup bool, interval time.Duration, baseURL, adminToken string, store *Store, keyStore *auth.KeyStore, onStartupComplete func()) {
 	if !startup {
 		StartPeriodicSync(ctx, interval, baseURL, adminToken, store, keyStore)
 		return
 	}
-	loaded := &syncLoaded{}
+	loaded := &syncLoaded{onComplete: onStartupComplete, done: make(chan struct{})}
 	periodic := make(chan struct{})
 	go func() {
 		defer close(periodic)

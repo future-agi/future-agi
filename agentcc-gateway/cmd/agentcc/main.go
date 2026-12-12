@@ -186,8 +186,8 @@ func main() {
 	// checks the global levels only when they are.
 	var budgetPlugin *budgetplugin.Plugin
 	var startupRestore *budgetplugin.StartupRestore
+	tracker := budgetpkg.NewTracker(cfg.Budgets)
 	{
-		tracker := budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
 		budgetPlugin = budgetplugin.New(tracker, pricing, cfg.Budgets.Enabled, tenantStore)
 		sharedGlobal := false
@@ -206,48 +206,9 @@ func main() {
 			slog.Info("budgets enabled", "default_period", cfg.Budgets.DefaultPeriod, "redis", redisBudgetStore != nil, "shared_global_levels", sharedGlobal)
 		}
 
-		// Seed budget counters from historical spend in Postgres (with retry).
-		// Org budgets need it even when global budgets are off.
+		// Tenant budgets need the startup snapshot even when global budgets are off.
 		if cfg.ControlPlane.URL != "" {
 			startupRestore = budgetPlugin.NewStartupRestore()
-			go func() {
-				period := budgetpkg.CanonicalPeriod(cfg.Budgets.DefaultPeriod)
-				load := func(period string) *tenant.SpendSummary {
-					return loadSpendSummary(cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
-				}
-				// loadSpendSummary retries with backoff and returns nil once
-				// retries are exhausted; Restore(nil) then releases the waiting
-				// orgs with counters at zero. Restore runs once, before any
-				// second load, so tenant restores are not delayed by it.
-				summary := load(period)
-				// Tenant counters (including Redis) wait for config in startupRestore.
-				startupRestore.Restore(summary)
-				// The global levels are seeded only when they are enabled, so
-				// no second summary is loaded for them otherwise.
-				if !cfg.Budgets.Enabled {
-					return
-				}
-				// The global org level is one counter for all orgs: seed it with
-				// their summed spend over its own period. seedGlobalOrgSpend skips
-				// a nil summary and one that is not for the current window.
-				if org := cfg.Budgets.Org; org != nil {
-					globalPeriod, globalSummary := period, summary
-					if org.Period != "" && budgetpkg.CanonicalPeriod(org.Period) != period {
-						globalPeriod = budgetpkg.CanonicalPeriod(org.Period)
-						globalSummary = load(globalPeriod)
-					}
-					// The tracker keys the org level by its configured period
-					// name, with the same fallbacks as NewTracker.
-					levelPeriod := org.Period
-					if levelPeriod == "" {
-						levelPeriod = cfg.Budgets.DefaultPeriod
-					}
-					if levelPeriod == "" {
-						levelPeriod = "monthly"
-					}
-					seedGlobalOrgSpend(tracker, globalPeriod, levelPeriod, globalSummary)
-				}
-			}()
 		}
 	}
 
@@ -656,9 +617,25 @@ func main() {
 	// Control plane sync: the startup sync retries until the backend answers
 	// (it can take minutes on a first boot), next to the periodic re-sync if
 	// an interval is set. Do NOT add another ticker.
-	if cfg.ControlPlane.URL != "" {
-		go tenant.RunControlPlaneSync(syncCtxBg, cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval,
-			cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, tenantStore, keyStore)
+	var syncDone <-chan struct{}
+	if cp := cfg.ControlPlane; cp.URL != "" {
+		configsLoaded := make(chan struct{})
+		if !cp.SyncOnStartup {
+			close(configsLoaded)
+		}
+		syncConfigs := func() {
+			tenant.RunControlPlaneSync(syncCtxBg, cp.SyncOnStartup, cp.SyncInterval, cp.URL, cp.AdminToken, tenantStore, keyStore, func() {
+				srv.StartupSyncComplete()
+				close(configsLoaded)
+			})
+		}
+		loadSnapshots := func() bool {
+			fetch := func(ctx context.Context, period string) (*tenant.SpendSummary, error) {
+				return tenant.SyncSpendFromControlPlane(ctx, cp.URL, cp.AdminToken, period)
+			}
+			return runSpendSeed(syncCtxBg, cfg.Budgets, tracker, startupRestore.Restore, fetch)
+		}
+		syncDone = startSyncWorkers(syncCtxBg, startupRestore, configsLoaded, syncConfigs, loadSnapshots, srv.SpendSeedComplete)
 	}
 
 	// Handle shutdown signals.
@@ -691,7 +668,7 @@ func main() {
 			otelPlugin.Close()
 		}
 		if redisClient != nil {
-			redisClient.Close()
+			closeRedisAfterSync(shutdownCtx, syncDone, redisClient.Close)
 		}
 		if shutdownErr != nil {
 			os.Exit(1)

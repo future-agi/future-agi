@@ -78,6 +78,7 @@ type Server struct {
 	router              *Router
 	internalInspections []RouteInspection
 	ready               atomic.Bool
+	startup             startupReadiness // protected by lifecycle
 
 	// httpsServer serves the same handler over TLS when server.tls is on;
 	// certs feeds it the certificate and reloads it when its files change.
@@ -170,6 +171,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	s := &Server{
 		cfg:              cfg,
+		startup:          newStartupReadiness(cfg),
 		configPath:       configPath,
 		registry:         registry,
 		engine:           engine,
@@ -1144,6 +1146,7 @@ func (s *Server) listen() ([]gatewayListener, error) {
 
 // Start begins listening for HTTP requests. Blocks until the server stops.
 func (s *Server) Start() (err error) {
+	started := time.Now()
 	// New may already have connected MCP children. On a failed Start the
 	// caller can exit immediately, without ever entering Shutdown.
 	defer func() {
@@ -1178,7 +1181,7 @@ func (s *Server) Start() (err error) {
 		s.stopCertReload = cancel
 		go s.certs.Run(ctx)
 	}
-	s.ready.Store(true)
+	s.startReadinessLocked(started)
 	s.lifecycle.Unlock()
 
 	// Start cluster heartbeat if enabled.
@@ -1247,6 +1250,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 	s.lifecycle.Lock()
 	s.shuttingDown = true
+	if s.startup.timer != nil {
+		s.startup.timer.Stop()
+	}
 	stopCertReload := s.stopCertReload
 	s.lifecycle.Unlock()
 	if stopCertReload != nil {
@@ -1366,7 +1372,7 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	if s.ready.Load() {
+	if s.isReady() {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status":"ready"}`))
 	} else {

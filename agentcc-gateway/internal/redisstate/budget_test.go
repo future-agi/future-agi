@@ -178,6 +178,23 @@ func TestBudgetStore_Redis_SeedSpend(t *testing.T) {
 	}
 }
 
+func TestBudgetStore_Redis_FloorCanCompleteRecoveryProbe(t *testing.T) {
+	client := skipIfNoRedis(t)
+	defer client.Close()
+	store := NewBudgetStore(client, "test:budget:probe:"+time.Now().Format("20060102150405.000000000")+":")
+	store.at = time.Now().UTC()
+	defer client.Redis().Del(t.Context(), store.budgetKey("org", "org", "", "monthly"))
+	cb := client.breaker
+	cb.failures.Store(cb.threshold)
+	cb.openedAt.Store(time.Now().Add(-cb.cooldown).UnixNano())
+	if !store.SeedSpendFloor("org", "org", "", "monthly", 50, nil) {
+		t.Fatal("expected the floor write to complete the recovery probe")
+	}
+	if total, _, ok := store.GetSpend("org", "org", "", "monthly"); !ok || total != 50 {
+		t.Fatalf("spend after recovery = %v, ok=%v; want 50", total, ok)
+	}
+}
+
 func TestBudgetStore_Redis_NamedKeySnapshotFloor(t *testing.T) {
 	client := skipIfNoRedis(t)
 	defer client.Close()
