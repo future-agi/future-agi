@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudtalk"
+version: "1.0.0"
+name: "CloudTalk"
+description: "Cloud VoIP phone system for global teams with 160+ country numbers, call flows, and recordings."
+vendor:
+  name: "CloudTalk"
+  domains:
+    - "cloudtalk.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cloud-phone"
+  - "voip"
+  - "call-center"
+tags:
+  - "voip"
+  - "international-numbers"
+  - "calls"
+  - "agents"
+docsUrl: "https://developers.cloudtalk.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudtalk.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

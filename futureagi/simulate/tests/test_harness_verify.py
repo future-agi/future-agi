@@ -12,12 +12,14 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import OrgApiKey
+from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
     HostedHarnessJob,
+    SimulateEvalConfig,
 )
 from simulate.models import TestExecution as Execution
 from simulate.models.harness_versioning import (
@@ -29,6 +31,7 @@ from simulate.selectors.held_back import (
     CAUSE_WORDS,
     START_TIMEOUT_LINE,
     coding_agent_failure_message,
+    coding_agent_run,
     failure_cause,
     has_plain_words,
     held_back,
@@ -824,6 +827,50 @@ class TestVerifyApi:
         assert outcome.call_count == 1
         assert (result["passed"], result["failed"]) == (0, 1)
 
+    @pytest.mark.parametrize(
+        ("required_rule", "held_sub_goal", "expected"),
+        [
+            (True, True, (0, 0, 1)),
+            (True, False, (0, 1, 1)),
+            (False, True, (1, 0, 1)),
+        ],
+    )
+    def test_skipped_required_eval_does_not_count_held_back_trial_as_passed(
+        self, settings, environment, required_rule, held_sub_goal, expected
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        run = _verify(environment, _second_agent(environment), trials=1)
+        template = EvalTemplate.objects.create(
+            name="Coherence",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        required = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test_id=run.run_test_id,
+            config={"required": True},
+        )
+        execution = _executions(run).first()
+        call = execution.call_execution
+        _receipt(
+            call, execution.source_scenario.scenario_key, {"refunded": held_sub_goal}
+        )
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_outcome_status": "passed" if held_sub_goal else "failed",
+        }
+        call.eval_outputs = {
+            str(required.id): {"status": "skipped", "skipped": True, "output": None}
+        }
+        call.save(update_fields=["status", "call_metadata", "eval_outputs"])
+
+        result = verify_result(run)
+
+        assert (result["passed"], result["failed"], result["total"]) == expected
+
     def test_repeat_post_returns_the_same_verify(self, api_client, environment, keys):
         candidate = _second_agent(environment)
         path = f"{BASE}/{environment.id}/verify/"
@@ -1483,8 +1530,11 @@ class TestWhatACodingAgentReads:
         }
         assert person.json()["status"]["failure"] == {
             **failure,
+            "details": {},
             "person_message": RUNTIME_VALIDATION_FAILED,
         }
+        assert coder[job_path].json()["status"]["failure_summary"] is None
+        assert person.json()["status"]["failure_summary"] is None
         assert (
             coder[job_path].json()["status"]["state"] == HostedHarnessJob.State.FAILED
         )
@@ -1545,6 +1595,7 @@ class TestWhatACodingAgentReads:
             "cause": read,
             "message": message,
         }
+        assert job.json()["status"]["failure_summary"] is None
         assert message in json.dumps(call_read.json(), ensure_ascii=False)
         for response in (job, call_read):
             assert hidden not in json.dumps(response.json())
@@ -1663,6 +1714,49 @@ class TestWhatACodingAgentReads:
         assert reasons == {job.json()["status"]["failure"]["person_message"]}
         run.refresh_from_db()
         assert run.failure["message"] == raw
+
+    def test_a_run_that_fails_to_install_its_agent_fails_every_call_with_a_reason(
+        self, api_client, environment, keys
+    ):
+        created = _as(
+            api_client,
+            keys.user,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": _suite_keys(environment)[:2], "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="person-run-install-egress",
+        )
+        assert created.status_code == 202, created.content
+        raw = (
+            "this run installs its agent's packages, which needs 21 egress domains; "
+            "the sandbox provider allows 20"
+        )
+        run = HostedHarnessJob.no_workspace_objects.get(id=created.json()["job_id"])
+        run.state = HostedHarnessJob.State.FAILED
+        run.failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "agent_install_egress",
+            "message": raw,
+        }
+        run.save(update_fields=["state", "failure", "updated_at"])
+
+        project_terminal_job_onto_run(run, timezone.now())
+
+        execution = Execution.no_workspace_objects.get(
+            id=created.json()["test_execution_id"]
+        )
+        calls = list(CallExecution.objects.filter(test_execution_id=execution.id))
+        assert calls
+        assert {call.status for call in calls} == {CallExecution.CallStatus.FAILED}
+        reasons = {call.ended_reason for call in calls}
+        assert reasons == {raw}
+        job = _as(api_client, keys.user, "get", f"/simulate/api/harness-jobs/{run.id}/")
+        assert job.status_code == 200, job.content
+        assert reasons == {job.json()["status"]["failure"]["person_message"]}
+        # The run's own error reads the same words.
+        assert execution.status == Execution.ExecutionStatus.FAILED
+        assert execution.error_reason == raw
 
     def test_its_result_rows_name_each_failure_s_domain_and_code(
         self, api_client, environment, keys
@@ -1832,6 +1926,31 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
         )
         == f"{chat_ingress_message} unsupported_chat_ingress: interactive console REPL detected"
     )
+    tool_not_bound_message = coding_agent_failure_message(
+        {**failure, "cause": FailureCause.TOOL_NOT_BOUND}
+    )
+    assert tool_not_bound_message == (
+        f"{CAUSE_WORDS[FailureCause.TOOL_NOT_BOUND]} "
+        f"(cause: {FailureCause.TOOL_NOT_BOUND})"
+    )
+    assert "start the agent on your own machine" not in tool_not_bound_message.lower()
+    person_tool_msg = person_failure_message(
+        {
+            **failure,
+            "cause": FailureCause.TOOL_NOT_BOUND,
+            "message": (
+                f"{RUNTIME_VALIDATION_FAILED}: Every tool call stopped before the world ran it. "
+                "verify_requester: factory-created (createTools in src/tools.ts:12)"
+            ),
+        },
+        audience="staff",
+    )
+    assert CAUSE_WORDS[FailureCause.TOOL_NOT_BOUND] in person_tool_msg
+    assert (
+        "verify_requester: factory-created (createTools in src/tools.ts:12)"
+        in person_tool_msg
+    )
+    assert "start the agent on your own machine" not in person_tool_msg.lower()
     # Exit 78 with no recorded cause: words only, with a next step and no code.
     assert coding_agent_failure_message({**failure, "cause": "unknown"}) == (
         "We couldn't run this agent version in its environment. "
@@ -1888,6 +2007,88 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
     assert failure_cause({"code": "authoring_runtime_validation_failed"}) is None
     # Every value the cause can take, unknown included, has words.
     assert set(CAUSE_WORDS) == {*FAILURE_CAUSES, "unknown"}
+
+
+def test_coding_agent_run_clears_failure_summary():
+    """Defense in depth: even if a serialized read carried a failure_summary with
+    guest output or an unclosed cause, coding_agent_run zeroes it."""
+    hidden = "book-ride-airport"
+    trimmed = coding_agent_run(
+        {
+            "job": {"job_id": "j1", "run_id": "r1", "metadata": {}},
+            "status": {
+                "state": "failed",
+                "failure": {
+                    "domain": "environment",
+                    "stage": "validating_environment",
+                    "code": "authoring_runtime_validation_failed",
+                    "cause": f"RuntimeError: {hidden} said hi",
+                    "message": f"{RUNTIME_VALIDATION_FAILED}: {hidden}",
+                    "details": {"guest_log_tail": hidden},
+                },
+                "failure_summary": {
+                    "owner": "environment",
+                    "title": "Environment build could not complete",
+                    "message": f"RuntimeError: {hidden} said hi",
+                    "action_hint": "Review details.",
+                    "evidence_excerpt": f"trace for {hidden}",
+                    "cause": f"RuntimeError: {hidden} said hi",
+                    "code": "authoring_runtime_validation_failed",
+                },
+            },
+            "receipts": [],
+            "consumption": {},
+            "platform": {},
+        }
+    )
+
+    assert trimmed["status"]["failure_summary"] is None
+    assert trimmed["status"]["failure"]["cause"] == "unknown"
+    assert hidden not in json.dumps(trimmed)
+
+
+def test_serialize_job_scopes_failure_summary_to_public_build_failures(environment):
+    from simulate.services.harness_provider import serialize_job
+
+    run, _ = create_selected_harness_run(
+        environment,
+        scenario_keys=_suite_keys(environment),
+        trials=1,
+        idempotency_key="summary-scope-run",
+    )
+    run.state = HostedHarnessJob.State.FAILED
+    run.failure = {
+        "domain": "environment",
+        "stage": "validating_environment",
+        "code": "authoring_runtime_validation_failed",
+        "cause": "agent_exited_before_ready",
+        "message": "RuntimeError: book-ride-airport said hi",
+    }
+    run.save(update_fields=["state", "failure", "updated_at"])
+
+    assert serialize_job(run)["status"]["failure_summary"] is None
+
+    environment.state = HostedHarnessJob.State.FAILED
+    environment.failure = {
+        "domain": "environment",
+        "stage": "validating_environment",
+        "code": "authoring_runtime_validation_failed",
+        "cause": "agent_exited_before_ready",
+        "message": "Agent exited",
+        "details": {
+            "process_logs": "ModuleNotFoundError: No module named 'hidden_private_pkg'",
+            "guest_log_tail": "SyntaxError: hidden_guest_tail_token",
+        },
+    }
+    environment.save(update_fields=["state", "failure", "updated_at"])
+
+    serialized = serialize_job(environment)
+    summary = serialized["status"]["failure_summary"]
+    assert summary is not None
+    assert summary["owner"] == "agent_code"
+    dumped = json.dumps(serialized)
+    assert "hidden_private_pkg" not in dumped
+    assert "hidden_guest_tail_token" not in dumped
 
 
 class TestActorRoutesRefuseACodingAgent:

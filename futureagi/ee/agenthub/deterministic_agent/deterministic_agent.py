@@ -1,27 +1,32 @@
 """Model-agnostic deterministic evaluation agent."""
 
+import base64
 import difflib
 import json
 import mimetypes
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import structlog
+from lxml import etree
+
+from agentic_eval.core.llm.audio_utils import download_audio_url_to_base64
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
+from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.functions import detect_input_type
+from agentic_eval.core.utils.json_utils import extract_dict_from_string
+from agentic_eval.core.utils.llm_payloads import standardize_to_data_uri
+from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from agentic_eval.core_evals.fi_utils.json import JsonHelper
 from ee.agenthub.deterministic_agent.prompts import (
     ANALYSIS_PROMPT,
     PLANNING_PROMPT,
     VALIDATION_PROMPT,
 )
 from ee.turing.client import TuringClient
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
-from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.functions import detect_input_type
-from agentic_eval.core.utils.json_utils import extract_dict_from_string
-from agentic_eval.core.utils.llm_payloads import standardize_to_data_uri
-from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core_evals.fi_utils.json import JsonHelper
-from lxml import etree
-from tfc.utils.storage import get_file_from_s3
+from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage import download_image_from_url, get_file_from_s3
 
 logger = structlog.get_logger(__name__)
 
@@ -72,13 +77,13 @@ class DeterministicAgent:
         raise ValueError(self.EMPTY_EVAL_RESPONSE_ERROR_MESSAGE)
 
     @staticmethod
-    def _provider_for_logs(model_config: Optional[Any]) -> str:
+    def _provider_for_logs(model_config: Any | None) -> str:
         return model_config.provider if model_config else "unknown"
 
     @staticmethod
     def _wrap_variable(
-        idx: int, inner_blocks: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
+        idx: int, inner_blocks: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
         # Keep variable tags stable because evaluator prompts depend on this format.
         return [
             {"type": "text", "text": f"<variable_{idx + 1}>"},
@@ -100,29 +105,37 @@ class DeterministicAgent:
         return normalized
 
     @staticmethod
+    def _is_blocked_storage_uri(value: Any) -> bool:
+        """Return True for raw cloud storage URIs (gs://, s3://) that must never reach a judge provider."""
+        if not isinstance(value, str):
+            return False
+        text = value.strip().lower()
+        return text.startswith("gs://") or text.startswith("s3://")
+
+    @staticmethod
     def _is_url_like(value: Any) -> bool:
-        # Accept remote object references and already-encoded data URIs.
+        # Accept remote http(s) references and already-encoded data URIs.
+        # Raw cloud storage URIs (gs://, s3://) are explicitly rejected before
+        # reaching any judge provider.
         if not isinstance(value, str):
             return False
         text = value.strip().lower()
         return (
             text.startswith("http://")
             or text.startswith("https://")
-            or text.startswith("s3://")
-            or text.startswith("gs://")
             or text.startswith("data:")
         )
 
     def __init__(
         self,
-        model_name: Optional[str] = None,
-        model_type: Optional[str] = None,
-        llm: Optional[LLM] = None,
-        criteria: Optional[str] = None,
+        model_name: str | None = None,
+        model_type: str | None = None,
+        llm: LLM | None = None,
+        criteria: str | None = None,
         check_internet: bool = False,
-        fewshots: Optional[List] = None,
-        knowledge_base_id: Optional[str] = None,
-        turing_api_url: Optional[str] = None,
+        fewshots: list | None = None,
+        knowledge_base_id: str | None = None,
+        turing_api_url: str | None = None,
         **kwargs,
     ) -> None:
         """
@@ -190,11 +203,11 @@ class DeterministicAgent:
         self.knowledge_base_id = knowledge_base_id
         self.criteria = criteria or ""
 
-        self.turing_client: Optional[TuringClient] = None
-        self.llm: Optional[LLM] = None
+        self.turing_client: TuringClient | None = None
+        self.llm: LLM | None = None
 
         if self.is_turing_model:
-            self.turing_client = TuringClient()
+            self.turing_client = TuringClient(is_judge=True)
         else:
             # Route non-turing requests through the direct litellm wrapper.
             if self.model_config is not None:
@@ -208,7 +221,7 @@ class DeterministicAgent:
             else:
                 self.llm = LLM(model_name=model_name, is_judge=True)
 
-    def _is_turing_model(self, model_name: Optional[str]) -> bool:
+    def _is_turing_model(self, model_name: str | None) -> bool:
         # Keep legacy turing_* model aliases working via prefix fallback.
         lower_name = (model_name or "").lower()
         return any(
@@ -217,9 +230,9 @@ class DeterministicAgent:
 
     def _call_llm(
         self,
-        messages: List[Dict[str, Any]],
-        response_format: Optional[Dict[str, Any]] = None,
-        model: Optional[str] = None,
+        messages: list[dict[str, Any]],
+        response_format: dict[str, Any] | None = None,
+        model: str | None = None,
         stage: str = "runtime",
         retry_empty: bool = False,
     ) -> str:
@@ -268,6 +281,12 @@ class DeterministicAgent:
                     model=self.routing_model,
                     error=str(e),
                 )
+            if is_blank(result):
+                # A blank reply carries no verdict, as on the litellm path:
+                # only validation retries it, and nothing parses or repairs it.
+                if not retry_empty:
+                    raise EmptyCompletionError()
+                return ""
             logger.debug(
                 "deterministic_agent_stage_response",
                 stage=stage,
@@ -290,10 +309,11 @@ class DeterministicAgent:
                 response_format=response_format,
                 model=model,
             )
-        except EmptyCompletionError:
-            if not retry_empty:
+        except EmptyCompletionError as empty:
+            # Only validation retries an empty reply, and only one from the
+            # selected judge: an empty fallback reply must not rerun it.
+            if not retry_empty or empty.from_fallback:
                 raise
-            # Only validation retries an empty reply with the same judge.
             return ""
         except Exception as e:
             self._raise_user_facing_error(
@@ -325,8 +345,8 @@ class DeterministicAgent:
     def _retry_validation_response(
         self,
         *,
-        validation_messages: List[Dict[str, Any]],
-        model: Optional[str],
+        validation_messages: list[dict[str, Any]],
+        model: str | None,
         stage: str,
     ) -> str:
         """Retry validation call when final output is empty."""
@@ -350,11 +370,11 @@ class DeterministicAgent:
     def _retry_parse_validation_output(
         self,
         *,
-        validation_messages: List[Dict[str, Any]],
-        model: Optional[str],
-        choices: List[str],
+        validation_messages: list[dict[str, Any]],
+        model: str | None,
+        choices: list[str],
         stage: str,
-    ) -> Optional[Dict[str, Any]]:
+    ) -> dict[str, Any] | None:
         """Retry validation once and return parsed output when valid."""
         retry_response = self._retry_validation_response(
             validation_messages=validation_messages,
@@ -378,8 +398,8 @@ class DeterministicAgent:
                 selected_choices = [selected_choices]
 
             def get_closest_match(
-                choice: str, available_choices: List[str]
-            ) -> Optional[str]:
+                choice: str, available_choices: list[str]
+            ) -> str | None:
                 matches = difflib.get_close_matches(
                     choice, available_choices, n=1, cutoff=0.9
                 )
@@ -406,14 +426,14 @@ class DeterministicAgent:
     def _get_kb_blocks(
         self,
         kb_identifier: str,
-        seen_file_ids: Optional[set[str]] = None,
-    ) -> List[Dict[str, Any]]:
+        seen_file_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
         # Resolve knowledge-base document ids into provider file blocks.
         urls = get_file_from_s3(str(kb_identifier))
         if not urls:
             return []
 
-        blocks: List[Dict[str, Any]] = []
+        blocks: list[dict[str, Any]] = []
         for url in urls:
             if seen_file_ids is not None:
                 if url in seen_file_ids:
@@ -436,8 +456,8 @@ class DeterministicAgent:
         input_val: Any,
         input_type: str,
         idx: int,
-        seen_kb_file_ids: Optional[set[str]] = None,
-    ) -> List[Dict[str, Any]]:
+        seen_kb_file_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
         # Normalize each supported modality into deterministic prompt blocks.
         if input_type in ("image", "images"):
             if input_val is None or (
@@ -448,7 +468,7 @@ class DeterministicAgent:
                     variable_index=idx + 1,
                 )
             # Accept a single image or a JSON/list payload of images.
-            image_inputs: List[Any]
+            image_inputs: list[Any]
             if isinstance(input_val, str):
                 try:
                     parsed = json.loads(input_val)
@@ -466,13 +486,31 @@ class DeterministicAgent:
                     variable_index=idx + 1,
                 )
 
-            image_blocks: List[Dict[str, Any]] = []
+            image_blocks: list[dict[str, Any]] = []
             for image_number, img in enumerate(image_inputs, start=1):
-                url = (
-                    img
-                    if self._is_url_like(img)
-                    else standardize_to_data_uri(img, "image/jpeg")
-                )
+                if self._is_blocked_storage_uri(img):
+                    raise ValueError(
+                        "Unsupported cloud storage media URI (gs:// or s3://); "
+                        "provide a validated HTTPS URL or data URI instead."
+                    )
+                img_str = img.strip() if isinstance(img, str) else ""
+                if img_str.startswith(("http://", "https://")):
+                    # Pre-download through the SSRF guard so LiteLLM provider
+                    # transforms never fetch untrusted HTTP(S) URLs directly.
+                    try:
+                        img_bytes = download_image_from_url(img_str)
+                    except Exception as exc:
+                        raise MediaNotAccessibleError(
+                            key=f"image_{image_number}"
+                        ) from exc
+                    mime = mimetypes.guess_type(img_str)[0] or "image/jpeg"
+                    url = f"data:{mime};base64,{base64.b64encode(img_bytes).decode('utf-8')}"
+                else:
+                    url = (
+                        img
+                        if self._is_url_like(img)
+                        else standardize_to_data_uri(img, "image/jpeg")
+                    )
                 image_block = {"type": "image_url", "image_url": {"url": url}}
                 image_blocks.extend(
                     [
@@ -493,11 +531,24 @@ class DeterministicAgent:
                     variable_index=idx + 1,
                 )
 
-            url = (
-                input_val
-                if self._is_url_like(input_val)
-                else standardize_to_data_uri(input_val, "audio/mp3")
-            )
+            if self._is_blocked_storage_uri(input_val):
+                raise ValueError(
+                    "Unsupported cloud storage media URI (gs:// or s3://); "
+                    "provide a validated HTTPS URL or data URI instead."
+                )
+            val_str = input_val.strip() if isinstance(input_val, str) else ""
+            if val_str.startswith(("http://", "https://")):
+                try:
+                    b64_data, audio_fmt = download_audio_url_to_base64(val_str)
+                except Exception as exc:
+                    raise MediaNotAccessibleError(key="audio") from exc
+                url = f"data:audio/{audio_fmt};base64,{b64_data}"
+            else:
+                url = (
+                    input_val
+                    if self._is_url_like(input_val)
+                    else standardize_to_data_uri(input_val, "audio/mp3")
+                )
             audio_block = {"type": "image_url", "image_url": {"url": url}}
             return self._wrap_variable(
                 idx,
@@ -518,7 +569,31 @@ class DeterministicAgent:
                     variable_index=idx + 1,
                 )
 
-            if self._is_url_like(input_val):
+            if self._is_blocked_storage_uri(input_val):
+                raise ValueError(
+                    "Unsupported cloud storage media URI (gs:// or s3://); "
+                    "provide a validated HTTPS URL or data URI instead."
+                )
+            val_str = input_val.strip() if isinstance(input_val, str) else ""
+            if val_str.startswith(("http://", "https://")):
+                try:
+                    resp = safe_fetch(
+                        val_str,
+                        method="GET",
+                        timeout=30,
+                        total_timeout=30,
+                        max_bytes=50 * 1024 * 1024,
+                    )
+                    if not (200 <= resp.status_code < 300):
+                        raise ValueError(f"HTTP {resp.status_code}")
+                except Exception as exc:
+                    raise MediaNotAccessibleError(key="pdf") from exc
+                data_uri = f"data:application/pdf;base64,{base64.b64encode(resp.content).decode('utf-8')}"
+                pdf_block = {
+                    "type": "file",
+                    "file": {"file_data": data_uri, "format": "application/pdf"},
+                }
+            elif self._is_url_like(input_val) and not val_str.startswith("data:"):
                 pdf_block = {
                     "type": "file",
                     "file": {"file_id": input_val, "format": "application/pdf"},
@@ -544,7 +619,7 @@ class DeterministicAgent:
                 str(input_val),
                 seen_file_ids=seen_kb_file_ids,
             )
-            tagged_kb_blocks: List[Dict[str, Any]] = []
+            tagged_kb_blocks: list[dict[str, Any]] = []
             for kb_index, block in enumerate(kb_blocks, start=1):
                 tagged_kb_blocks.extend(
                     [
@@ -585,7 +660,7 @@ class DeterministicAgent:
         text_block = {"type": "text", "text": text_value}
         return self._wrap_variable(idx, [text_block])
 
-    def _get_prompt(self, payload: Dict[str, Any]) -> tuple:
+    def _get_prompt(self, payload: dict[str, Any]) -> tuple:
         """
         Process inputs and create prompt.
 
@@ -607,8 +682,8 @@ class DeterministicAgent:
                 "deterministic_agent_all_inputs_none",
             )
 
-        content: List[Dict[str, Any]] = []
-        variable_mapping: Dict[str, str] = {}
+        content: list[dict[str, Any]] = []
+        variable_mapping: dict[str, str] = {}
         seen_kb_file_ids: set[str] = set()
 
         for idx, (input_val, input_t) in enumerate(
@@ -659,8 +734,8 @@ class DeterministicAgent:
         return content, rule_prompt
 
     def _fix_json_response(
-        self, invalid_response: str, choices: List[str], multi_choice: bool
-    ) -> Dict[str, Any]:
+        self, invalid_response: str, choices: list[str], multi_choice: bool
+    ) -> dict[str, Any]:
         # Run a last-resort repair pass when the model returns malformed JSON.
         repair_prompt = {
             "role": "user",
@@ -700,7 +775,7 @@ Return ONLY the fixed JSON, nothing else.""",
         )
         return JsonHelper.extract_json_from_text(fixed_response)
 
-    def evaluate(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def evaluate(self, payload: dict[str, Any]) -> dict[str, Any]:
         # Run deterministic scoring for all supported providers.
         logger.info(
             "deterministic_agent_evaluate_start",
@@ -898,8 +973,8 @@ Return ONLY the fixed JSON, nothing else.""",
                 selected_choices = [selected_choices]
 
             def get_closest_match(
-                choice: str, available_choices: List[str]
-            ) -> Optional[str]:
+                choice: str, available_choices: list[str]
+            ) -> str | None:
                 matches = difflib.get_close_matches(
                     choice, available_choices, n=1, cutoff=0.9
                 )
@@ -939,6 +1014,9 @@ Return ONLY the fixed JSON, nothing else.""",
             )
             return parsed_response
 
+        except EmptyCompletionError:
+            # An empty fallback reply in a parse retry is not a parse failure.
+            raise
         except Exception as e:
             # Attempt one JSON-repair pass if parsing fails.
             logger.exception(
@@ -948,7 +1026,7 @@ Return ONLY the fixed JSON, nothing else.""",
                 **eval_context,
             )
             logger.warning("deterministic_agent_response_repair_attempted")
-            fixed_response: Dict[str, Any]
+            fixed_response: dict[str, Any]
             try:
                 fixed_response = self._fix_json_response(
                     response, choices, multi_choice
@@ -1022,7 +1100,7 @@ Return ONLY the fixed JSON, nothing else.""",
             return fixed_response
 
     @property
-    def token_usage(self) -> Dict[str, int]:
+    def token_usage(self) -> dict[str, int]:
         if self.is_turing_model:
             return (
                 self.turing_client.token_usage
@@ -1034,7 +1112,7 @@ Return ONLY the fixed JSON, nothing else.""",
         return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
     @property
-    def cost(self) -> Dict[str, float]:
+    def cost(self) -> dict[str, float]:
         if self.is_turing_model:
             return (
                 self.turing_client.cost

@@ -27,7 +27,7 @@ Final results: gofmt and vet: no output, exit 0. All six test-bearing video/prov
 The first `git add` failed with:
 
 ```text
-fatal: Unable to create '/Users/nikhilpareek/rick-workspace/tickets/TH-8088/future-agi/.git/worktrees/impl/index.lock': Operation not permitted
+fatal: Unable to create '<repo>/.git/worktrees/impl/index.lock': Operation not permitted
 ```
 
 No retries or workarounds were attempted. No commits were made. Run these exact commands from `agentcc-gateway/` in a writable checkout, preserving one commit per step:

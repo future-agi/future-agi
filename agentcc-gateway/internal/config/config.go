@@ -1,19 +1,23 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
-	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,12 +26,23 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/video/capability"
 	"github.com/futureagi/agentcc-gateway/internal/video/tariff"
 	"gopkg.in/yaml.v3"
-
-	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 )
 
 // Config is the top-level gateway configuration.
 type Config struct {
+	deploymentProfile      string
+	internalBackendKey     string
+	hostedOneKeyActivation bool
+	mcpEnabledSet          bool
+	// Hosted qualification inputs (qualification.go); operator env only.
+	hostedMCPQualification, hostedToolsQualification, deploymentEnvironment string
+	// internalAPIKey is AGENTCC_INTERNAL_API_KEY as the environment gives it,
+	// for validateInternalAPIKey (internalBackendKey is read under hosted only).
+	// internalAPIKeySet says whether the variable is in the environment at
+	// all: set to "" is refused, unset is not.
+	internalAPIKey    string
+	internalAPIKeySet bool
+
 	Video         VideoConfig               `yaml:"video" json:"video"`
 	Server        ServerConfig              `yaml:"server" json:"server"`
 	Providers     map[string]ProviderConfig `yaml:"providers" json:"providers"`
@@ -61,7 +76,369 @@ type Config struct {
 	MCP           MCPConfig                 `yaml:"mcp" json:"mcp"`
 	A2A           A2AConfig                 `yaml:"a2a" json:"a2a"`
 	Redis         RedisStateConfig          `yaml:"redis" json:"redis"`
+	Managed       ManagedConfig             `yaml:"managed" json:"managed"`
+	Catalog       CatalogConfig             `yaml:"catalog" json:"catalog"`
+	Generations   GenerationsConfig         `yaml:"generations" json:"generations"`
+	Idempotency   IdempotencyConfig         `yaml:"idempotency" json:"idempotency"`
+	Capabilities  CapabilitiesConfig        `yaml:"capabilities" json:"capabilities"`
+	RuntimeTokens RuntimeTokensConfig       `yaml:"runtime_tokens" json:"runtime_tokens"`
+	Tools         ToolsConfig               `yaml:"tools" json:"tools"`
+	Connectors    ConnectorsConfig          `yaml:"connectors" json:"connectors"`
+	Runs          RunsConfig                `yaml:"runs" json:"runs"`
+	Identity      IdentityConfig            `yaml:"identity" json:"identity"`
+	Security      SecurityConfig            `yaml:"security" json:"security"`
+	Responses     ResponsesConfig           `yaml:"responses" json:"responses"`
+	Telemetry     TelemetryConfig           `yaml:"telemetry" json:"telemetry"`
+	Async         AsyncConfig               `yaml:"async" json:"async"`
+
+	PublicPriceFeed PublicPriceFeedConfig `yaml:"public_price_feed" json:"public_price_feed"`
+
+	// ProviderDefaults applies to every provider entry that leaves the
+	// setting unset, an org's own instances included.
+	ProviderDefaults ProviderDefaultsConfig `yaml:"provider_defaults" json:"provider_defaults"`
 }
+
+// PublicPriceFeedConfig is an operator-only, startup publication setting.
+// The zero value is disabled with no allowed sources. It neither enables
+// providers nor changes account entitlements. Source reuse approval (including
+// OpenRouter IDs/endpoint fields) must precede any public enablement.
+// Reloading routing does not change this publication allowlist: restart to apply.
+// The authenticated GET /-/config reports the startup values in effect.
+type PublicPriceFeedConfig struct {
+	Enabled bool                `yaml:"enabled" json:"enabled"`
+	Sources []PublicPriceSource `yaml:"sources" json:"sources"`
+}
+
+// PublicPriceSource allows one exact global provider/source pair, not a glob,
+// tenant provider, org price override or credential-bearing provider config.
+type PublicPriceSource struct {
+	ProviderID    string `yaml:"provider_id" json:"provider_id"`
+	CatalogSource string `yaml:"catalog_source" json:"catalog_source"`
+}
+
+// ProviderDefaultsConfig holds the gateway-wide defaults of provider entries.
+type ProviderDefaultsConfig struct {
+	// QueueTimeout is the queue wait of every provider entry whose own
+	// queue_timeout is unset: the longest a call waits for a free upstream
+	// slot before it is refused with 503 provider_busy. Unset (0): 5s.
+	QueueTimeout time.Duration `yaml:"queue_timeout" json:"queue_timeout"`
+}
+
+// AsyncConfig bounds async inference (x-agentcc-async: true). Every org's
+// jobs share one pool of workers; these limits keep one org from holding
+// it. A zero field takes its default.
+type AsyncConfig struct {
+	// MaxWorkers is how many jobs run at once, across all orgs. Default 10.
+	MaxWorkers int `yaml:"max_workers" json:"max_workers"`
+	// MaxWorkersPerOrg is how many of them one org's jobs may hold at once.
+	// Default half of max_workers (at least 1). A single-tenant gateway can
+	// set it to max_workers to let its one org use every worker.
+	MaxWorkersPerOrg int `yaml:"max_workers_per_org" json:"max_workers_per_org"`
+	// MaxJobTimeout is the longest one job may run. A request's timeout
+	// header and its org's config can shorten a job, never lengthen it past
+	// this. Default: the longest timeout this config gives a request or a
+	// provider (server.default_request_timeout, routing.model_timeouts,
+	// providers.*.default_timeout), read at startup.
+	MaxJobTimeout time.Duration `yaml:"max_job_timeout" json:"max_job_timeout"`
+}
+
+// ManagedConfig governs the providers FutureAGI supplies the credentials for
+// (providers with managed: true). An org opts in through its org config; the
+// requests those providers serve are billed to the org at upstream cost plus
+// MarkupPercent.
+type ManagedConfig struct {
+	// CatalogueFamilies is a restart-only operator opt-in. Empty keeps CAT-2
+	// off; [cat2] enables its exact catalogue families, never mixed token chains.
+	CatalogueFamilies []string `yaml:"catalogue_families" json:"catalogue_families"`
+	// MarkupPercent is added to the upstream cost of every managed request:
+	// 0, the default, passes provider list prices through unchanged; 5 bills
+	// $1.05 for $1.00 of upstream spend. Hosted deployments refuse values
+	// above 0. BYOK requests carry none.
+	MarkupPercent float64 `yaml:"markup_percent" json:"markup_percent"`
+	// ToolMarkupPercent is the markup on FutureAGI-supplied managed tool
+	// calls: 0, the default, bills the card's vendor list price (owner default
+	// D1); -1 inherits MarkupPercent. Read it through ToolMarkupBps.
+	ToolMarkupPercent float64 `yaml:"tool_markup_percent" json:"tool_markup_percent"`
+	// ToolSettlementEmit gates managed tool settlement records reaching the
+	// outbox. Unset reads as true (read it through ToolSettlementEmitEnabled).
+	ToolSettlementEmit *bool `yaml:"tool_settlement_emit" json:"tool_settlement_emit"`
+
+	// RequireCredits refuses a managed request with 402 unless the org has a
+	// positive managed-credit balance, so nobody spends FutureAGI's upstream
+	// credit without having paid for it first.
+	RequireCredits bool `yaml:"require_credits" json:"require_credits"`
+	// GrantOnlyCredits defaults false so hosted deployments retain Settings >
+	// Billing guidance when this setting is omitted. Bundled Standalone configs
+	// explicitly set true: without cloud checkout, an operator grants credit.
+	GrantOnlyCredits bool `yaml:"grant_only_credits" json:"grant_only_credits"`
+
+	// MixedBillingChains lets one request's attempts change billing mode: a
+	// model fallback, auto runner-up, models[] or Messages fallbacks[] entry,
+	// failover or retry that moves a request from Future AGI credits
+	// (managed) to the org's own key (byok), or back. Off by default: such a
+	// hop is skipped before it is priced, held or sent (counted in the
+	// request's skipped-hop record with its billing mode, apart from its
+	// attempts, so it never displaces the attempt that serves) and the chain
+	// goes on with its next candidate in the first attempt's mode. The
+	// traffic mirror follows the same rule and never targets a managed
+	// provider, whatever this says. Managed-to-managed and byok-to-byok
+	// chains are unaffected. Read at startup. Hosted one-key activation
+	// (AGENTCC_HOSTED_ONEKEY_ACTIVATION, validateHosted) refuses true.
+	MixedBillingChains bool `yaml:"mixed_billing_chains" json:"mixed_billing_chains"`
+
+	// CatalogRefresh is how often each managed provider's live model catalog
+	// is re-fetched. 0 keeps the snapshot bundled with the gateway.
+	CatalogRefresh time.Duration `yaml:"catalog_refresh" json:"catalog_refresh"`
+
+	// RequireRedis makes managed billing fail closed: managed traffic gets
+	// 503 managed_billing_unavailable whenever Redis is unavailable.
+	// Only tests turn it off, for the in-memory ledger.
+	RequireRedis bool `yaml:"require_redis" json:"require_redis"`
+	// HoldTTL is how long a credit hold lives before RESERVE sweeps it.
+	HoldTTL time.Duration `yaml:"hold_ttl" json:"hold_ttl"`
+	// ReserveDefaultOutputTokens is the output a hold assumes when the
+	// request sets no max_tokens.
+	ReserveDefaultOutputTokens int `yaml:"reserve_default_output_tokens" json:"reserve_default_output_tokens"`
+	// UnpricedReserveUSD is held for a managed model with no price.
+	UnpricedReserveUSD float64 `yaml:"unpriced_reserve_usd" json:"unpriced_reserve_usd"`
+	// MaxOverdraftUSD is how far below zero settlement may take a balance.
+	MaxOverdraftUSD float64 `yaml:"max_overdraft_usd" json:"max_overdraft_usd"`
+	// SpendGuard is the gateway-wide spend guard; an org's own
+	// managed_models.spend_guard can only tighten it (the stricter non-zero
+	// value of each cap wins). DefaultConfig caps it, so one stolen card
+	// cannot run up unbounded managed spend.
+	SpendGuard SpendGuardConfig `yaml:"spend_guard" json:"spend_guard"`
+
+	// UpstreamKeyMode chooses the upstream credential for managed traffic:
+	// "shared" (the provider's own key), "per_org" (the org's pushed key; a
+	// missing one is 503 managed_upstream_key_missing) or
+	// "per_org_with_shared_fallback".
+	UpstreamKeyMode string `yaml:"upstream_key_mode" json:"upstream_key_mode"`
+	// UpstreamUserHashKey keys the HMAC of the org id sent upstream as
+	// `user` on managed attempts (env AGENTCC_MANAGED_USER_HASH_KEY).
+	UpstreamUserHashKey string `yaml:"upstream_user_hash_key" json:"-"`
+	// AccountMissingRetryAfter is the Retry-After of the 503 an opted-in org
+	// gets while its credit account has not been pushed yet.
+	AccountMissingRetryAfter time.Duration `yaml:"account_missing_retry_after" json:"account_missing_retry_after"`
+	// ProcessingFeeBps estimates card processing as a share of billed
+	// revenue, for landed cost: 2.9% + $0.30 on a $105 top-up
+	// is about 3.19%.
+	ProcessingFeeBps int `yaml:"processing_fee_bps" json:"processing_fee_bps"`
+}
+
+// Managed upstream key modes (ManagedConfig.UpstreamKeyMode).
+const (
+	UpstreamKeyModeShared                   = "shared"
+	UpstreamKeyModePerOrg                   = "per_org"
+	UpstreamKeyModePerOrgWithSharedFallback = "per_org_with_shared_fallback"
+)
+
+// SpendGuardConfig caps managed spend velocity. A zero cap is unset; the
+// defaults are DefaultSpendGuard.
+type SpendGuardConfig struct {
+	MaxUSDPerMinute   float64 `yaml:"max_usd_per_minute" json:"max_usd_per_minute"`
+	MaxUSDPerHour     float64 `yaml:"max_usd_per_hour" json:"max_usd_per_hour"`
+	AlertUSDPerHour   float64 `yaml:"alert_usd_per_hour" json:"alert_usd_per_hour"`
+	NewOrgDailyCapUSD float64 `yaml:"new_org_daily_cap_usd" json:"new_org_daily_cap_usd"`
+	AutoPause         bool    `yaml:"auto_pause" json:"auto_pause"`
+}
+
+// DefaultSpendGuard is the gateway-wide spend guard a config gets unless it
+// sets its own: $5 a minute and $100 an hour of managed spend per org, $25 a
+// day for an org in its first seven days (the minimum top-up), and an alert
+// over $25 an hour, without auto-pause. They bound what one stolen card can
+// spend; they apply to managed requests only, never to BYOK.
+func DefaultSpendGuard() SpendGuardConfig {
+	return SpendGuardConfig{MaxUSDPerMinute: 5, MaxUSDPerHour: 100, AlertUSDPerHour: 25, NewOrgDailyCapUSD: 25}
+}
+
+// CatalogConfig governs the managed catalog: its snapshots, history,
+// blocked models and the per-model endpoint refresh.
+type CatalogConfig struct {
+	// SnapshotDir keeps catalog snapshots across restarts; empty keeps them
+	// in memory only.
+	SnapshotDir   string   `yaml:"snapshot_dir" json:"snapshot_dir"`
+	HistorySize   int      `yaml:"history_size" json:"history_size"`
+	KeepSnapshots int      `yaml:"keep_snapshots" json:"keep_snapshots"`
+	BlockedModels []string `yaml:"blocked_models" json:"blocked_models"`
+	// EndpointsRefresh is how often per-model endpoints are re-fetched, at
+	// most EndpointsRPS requests a second.
+	EndpointsRefresh time.Duration `yaml:"endpoints_refresh" json:"endpoints_refresh"`
+	EndpointsRPS     float64       `yaml:"endpoints_rps" json:"endpoints_rps"`
+	// ThoughtSignatureModels are the model globs whose tool history needs a
+	// thought signature (tool_history_incompatible). Unset (the default)
+	// leaves the engine's rule, every Gemini model of generation 3 or later
+	// (eligibility.ThoughtSignatureFromGeneration); a list replaces it.
+	ThoughtSignatureModels []string `yaml:"thought_signature_models" json:"thought_signature_models"`
+}
+
+// GenerationsConfig governs the records GET /v1/generation reads.
+type GenerationsConfig struct {
+	TTL time.Duration `yaml:"ttl" json:"ttl"`
+}
+
+// IdempotencyConfig bounds Idempotency-Key records.
+type IdempotencyConfig struct {
+	TTL          time.Duration `yaml:"ttl" json:"ttl"`
+	MaxBodyBytes int           `yaml:"max_body_bytes" json:"max_body_bytes"`
+}
+
+// CapabilitiesConfig points at the imported live qualification run that
+// /-/capabilities marks endpoints qualified from, and holds the per-capability
+// settings of the REST capabilities (capabilities.<cap>, beside
+// qualification_file).
+type CapabilitiesConfig struct {
+	QualificationFile string `yaml:"qualification_file" json:"qualification_file"`
+	// PerCapability is every other key of the capabilities block, by
+	// capability name (search, fetch, documents.parse...).
+	PerCapability map[string]CapabilityConfig `yaml:",inline" json:"per_capability,omitempty"`
+}
+
+// CapabilityConfig is one capability's operator settings.
+type CapabilityConfig struct {
+	// TimeoutMS bounds one call of the capability; 0 takes
+	// DefaultCapabilityTimeout.
+	TimeoutMS int `yaml:"timeout_ms" json:"timeout_ms"`
+	// Defaults are the capability's request defaults; the org's pinned
+	// options and the request override them.
+	Defaults map[string]interface{} `yaml:"defaults" json:"defaults,omitempty"`
+}
+
+// DefaultCapabilityTimeout bounds a capability call whose timeout_ms is
+// unset.
+const DefaultCapabilityTimeout = 30 * time.Second
+
+// Timeout is the call timeout of capability: its timeout_ms, else
+// DefaultCapabilityTimeout.
+func (c CapabilitiesConfig) Timeout(capability string) time.Duration {
+	if ms := c.PerCapability[capability].TimeoutMS; ms > 0 {
+		return time.Duration(ms) * time.Millisecond
+	}
+	return DefaultCapabilityTimeout
+}
+
+// ToolsConfig governs the REST capabilities and their tool price cards.
+type ToolsConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// CatalogDir is the directory of tool price cards
+	// (<capability>/<vendor>.json) the tool catalog loads; empty means the
+	// catalog's own default.
+	CatalogDir string `yaml:"catalog_dir" json:"catalog_dir"`
+	// ReserveDefaultUSD is held for a managed capability call with no price.
+	ReserveDefaultUSD float64 `yaml:"reserve_default_usd" json:"reserve_default_usd"`
+	// CacheTTLSeconds is how long a cacheable capability result may be
+	// reused; 0, the default, reuses none. A card's cacheable terms flag
+	// still applies.
+	CacheTTLSeconds int `yaml:"cache_ttl_seconds" json:"cache_ttl_seconds"`
+}
+
+// ConnectorsConfig governs the connector catalog the gateway reads.
+type ConnectorsConfig struct {
+	// CatalogDir is a connector catalog directory, in the layout of
+	// agentcc-gateway/catalog/connectors (apps/<app-id>/app.yaml and
+	// apps/<app-id>/providers/<provider-id>.yaml), that replaces the catalog
+	// the gateway embeds; empty means the embedded one. Its records pass the
+	// catalog's own checks at startup (connector-manifest/v1, L0, L1), or the
+	// gateway does not start. A server added from the catalog (its
+	// catalog_ref) is placed by the credential parts its provider declares
+	// there.
+	CatalogDir string `yaml:"catalog_dir" json:"catalog_dir"`
+}
+
+// RunsConfig bounds agent runs.
+type RunsConfig struct {
+	Envelopes RunEnvelopesConfig `yaml:"envelopes" json:"envelopes"`
+}
+
+// RunEnvelopesConfig is the run-shape guard: tree depth, tool-call loops and
+// fan-out.
+type RunEnvelopesConfig struct {
+	MaxTreeDepth  int `yaml:"max_tree_depth" json:"max_tree_depth"`
+	LoopWindow    int `yaml:"loop_window" json:"loop_window"`
+	LoopThreshold int `yaml:"loop_threshold" json:"loop_threshold"`
+	FanoutWindowS int `yaml:"fanout_window_s" json:"fanout_window_s"`
+}
+
+// IdentityConfig bounds delegated identity chains.
+type IdentityConfig struct {
+	ChainMaxHops  int           `yaml:"chain_max_hops" json:"chain_max_hops"`
+	GrantCacheTTL time.Duration `yaml:"grant_cache_ttl" json:"grant_cache_ttl"`
+}
+
+// SecurityConfig holds the gateway's request and response hardening.
+type SecurityConfig struct {
+	// InternalListenAddr enables the dedicated trusted-service listener. Empty
+	// disables service credentials; it is operator-only and requires restart.
+	InternalListenAddr string `yaml:"internal_listen_addr" json:"internal_listen_addr"`
+
+	// AdminListenAddr moves the admin routes to their own host:port; empty
+	// keeps them on the main listener.
+	AdminListenAddr      string     `yaml:"admin_listen_addr" json:"admin_listen_addr"`
+	TrustedHosts         []string   `yaml:"trusted_hosts" json:"trusted_hosts"`
+	ScrubResponseHeaders bool       `yaml:"scrub_response_headers" json:"scrub_response_headers"`
+	RequestShield        bool       `yaml:"request_shield" json:"request_shield"`
+	PCAE                 PCAEConfig `yaml:"pcae" json:"pcae"`
+}
+
+// PCAEConfig configures Proof-Carrying Agent Execution (PCAE v1) fail-closed
+// verification on irreversible connector-proxy calls.
+type PCAEConfig struct {
+	Enabled             bool            `yaml:"enabled" json:"enabled"`
+	FailClosedOnUnknown *bool           `yaml:"fail_closed_on_unknown" json:"fail_closed_on_unknown"`
+	RequireStateRoot    bool            `yaml:"require_state_root" json:"require_state_root"`
+	RequiredInvariants  []string        `yaml:"required_invariants" json:"required_invariants"`
+	MaxTTL              time.Duration   `yaml:"max_ttl" json:"max_ttl"`
+	MaxClockSkew        time.Duration   `yaml:"max_clock_skew" json:"max_clock_skew"`
+	Keys                []PCAEKeyConfig `yaml:"keys" json:"keys"`
+}
+
+// PCAEKeyConfig configures a single PCAE signing verification key pinned to its algorithm.
+type PCAEKeyConfig struct {
+	KeyID         string `yaml:"key_id" json:"key_id"`
+	Algorithm     string `yaml:"algorithm" json:"algorithm"` // "hmac-sha256" or "ed25519"
+	HMACSecret    string `yaml:"hmac_secret" json:"hmac_secret"`
+	Ed25519Public string `yaml:"ed25519_public" json:"ed25519_public"` // hex or base64 32-byte pubkey
+}
+
+// ResponsesConfig governs model responses.
+type ResponsesConfig struct {
+	Hollow HollowConfig `yaml:"hollow" json:"hollow"`
+}
+
+// HollowConfig governs hollow responses. Mode stays shadow
+// until the owner decides.
+type HollowConfig struct {
+	Mode                  string  `yaml:"mode" json:"mode"` // off, shadow, retry or fail
+	MaxHollowRetries      int     `yaml:"max_hollow_retries" json:"max_hollow_retries"`
+	BYOK                  string  `yaml:"byok" json:"byok"` // flag or retry
+	AbsorbCapUSDPerOrgDay float64 `yaml:"absorb_cap_usd_per_org_day" json:"absorb_cap_usd_per_org_day"`
+}
+
+// TelemetryConfig governs telemetry the gateway returns to callers.
+type TelemetryConfig struct {
+	// OverheadHeader returns the gateway's own overhead on each response.
+	OverheadHeader bool `yaml:"overhead_header" json:"overhead_header"`
+}
+
+// RuntimeTokensConfig lets the gateway accept signed short-lived tokens from
+// the Future AGI managed runtime in place of a virtual key.
+type RuntimeTokensConfig struct {
+	Enabled    bool              `yaml:"enabled" json:"enabled"`
+	Issuer     string            `yaml:"issuer" json:"issuer"`
+	Audience   string            `yaml:"audience" json:"audience"`
+	PublicKeys []RuntimeTokenKey `yaml:"public_keys" json:"public_keys"`
+	MaxTTL     time.Duration     `yaml:"max_ttl" json:"max_ttl"`
+	ClockSkew  time.Duration     `yaml:"clock_skew" json:"clock_skew"`
+}
+
+// RuntimeTokenKey is one verification key, by its JWT kid.
+type RuntimeTokenKey struct {
+	Kid       string `yaml:"kid" json:"kid"`
+	PublicKey string `yaml:"public_key" json:"public_key"`
+}
+
+// MaxRuntimeTokenTTL is the longest a runtime token may live.
+const MaxRuntimeTokenTTL = 15 * time.Minute
 
 // RedisStateConfig configures Redis for shared state across replicas.
 // When enabled, rate limiting, budget counters, credit balances, and cluster
@@ -130,6 +507,246 @@ type MCPConfig struct {
 	Servers         map[string]MCPServerConfig   `yaml:"servers" json:"servers"`
 	Guardrails      MCPGuardrailConfig           `yaml:"guardrails" json:"guardrails"`
 	ToolVersions    map[string]ToolVersionConfig `yaml:"tool_versions" json:"tool_versions"`
+
+	// MaxBodyBytes caps an MCP request body.
+	MaxBodyBytes int64 `yaml:"max_body_bytes" json:"max_body_bytes"`
+	// MaxResultBytes is the transport ceiling on an upstream result: a
+	// larger one fails the call with upstream_error. Every shaping limit
+	// stays at or below it.
+	MaxResultBytes int64 `yaml:"max_result_bytes" json:"max_result_bytes"`
+	// AllowedOrigins are the browser Origin values the MCP endpoint accepts.
+	AllowedOrigins []string          `yaml:"allowed_origins" json:"allowed_origins"`
+	Protocol       MCPProtocolConfig `yaml:"protocol" json:"protocol"`
+	// SessionStore keeps legacy sessions: "memory" or "redis". Load resolves
+	// an empty value to redis when Redis is configured, else memory.
+	SessionStore string `yaml:"session_store" json:"session_store"`
+	// StateKeys seal session ids, cursors, request state, cached tokens,
+	// approvals and connect bindings: current first, then the previous ones
+	// still accepted during a rotation, each at least MinMCPStateKeyBytes.
+	// EnvMCPStateKeys replaces them.
+	StateKeys []string `yaml:"state_keys" json:"-"`
+	// DevInsecureState lets MCP start with no state key, sealing with a
+	// random per-process key. Tests only.
+	DevInsecureState bool `yaml:"dev_insecure_state" json:"dev_insecure_state"`
+
+	Stdio   MCPStdioConfig   `yaml:"stdio" json:"stdio"`
+	Egress  MCPEgressConfig  `yaml:"egress" json:"egress"`
+	FairUse MCPFairUseConfig `yaml:"fair_use" json:"fair_use"`
+	// ManagedServers are the FutureAGI-supplied tool servers, served to orgs
+	// as fagi.<id>.
+	ManagedServers map[string]ManagedMCPServerConfig `yaml:"managed_servers" json:"managed_servers"`
+
+	// Deployment-only sub-feature gates, never accepted in org config.
+	// OAuth and the REST connector runtime default OFF; catalogue and named virtual servers default ON.
+	UpstreamOAuthEnabled  bool `yaml:"upstream_oauth_enabled" json:"upstream_oauth_enabled"`
+	ClientOAuthEnabled    bool `yaml:"client_oauth_enabled" json:"client_oauth_enabled"`
+	K2AppsEnabled         bool `yaml:"k2_apps_enabled" json:"k2_apps_enabled"`
+	CatalogEnabled        bool `yaml:"catalog_enabled" json:"catalog_enabled"`
+	VirtualServersEnabled bool `yaml:"virtual_servers_enabled" json:"virtual_servers_enabled"`
+
+	OAuth         MCPOAuthConfig         `yaml:"oauth" json:"oauth"`
+	OAuthAdapters MCPOAuthAdaptersConfig `yaml:"oauth_adapters" json:"oauth_adapters"`
+	Django        MCPDjangoConfig        `yaml:"django" json:"django"`
+	Approvals     MCPApprovalsConfig     `yaml:"approvals" json:"approvals"`
+	Metrics       MCPMetricsConfig       `yaml:"metrics" json:"metrics"`
+	// AllowAnonymousDev serves MCP without a principal. Tests only.
+	AllowAnonymousDev bool               `yaml:"allow_anonymous_dev" json:"allow_anonymous_dev"`
+	Static            MCPStaticConfig    `yaml:"static" json:"static"`
+	RateLimit         MCPRateLimitConfig `yaml:"ratelimit" json:"ratelimit"`
+	// InstanceID names this gateway process, for state bound to one instance.
+	InstanceID string `yaml:"instance_id" json:"instance_id"`
+	// PublicURL is the gateway's address as upstream model providers reach it.
+	PublicURL string `yaml:"public_url" json:"public_url"`
+	// CallbackMaxCalls caps the tool calls one callback token allows.
+	CallbackMaxCalls     int                           `yaml:"callback_max_calls" json:"callback_max_calls"`
+	ResponsesPassthrough MCPResponsesPassthroughConfig `yaml:"responses_passthrough" json:"responses_passthrough"`
+	Shaping              MCPShapingConfig              `yaml:"shaping" json:"shaping"`
+	Vendors              MCPVendorsConfig              `yaml:"vendors" json:"vendors"`
+}
+
+// MCPVendorsConfig wires the per-user vendor adapters. Off by
+// default: with K2RuntimeURL empty the vendors step installs nothing.
+type MCPVendorsConfig struct {
+	// K2RuntimeURL is the base URL at which this gateway reaches the
+	// deployment's agentcc-connectors runtime. When set, an org's server added
+	// from FutureAGI's own Gmail, Google Calendar, Outlook or Teams provider
+	// gets a person's token only at <K2RuntimeURL>/<app>/mcp, through the
+	// vendor admission checks; every other server keeps its credential path.
+	K2RuntimeURL string `yaml:"k2_runtime_url" json:"k2_runtime_url"`
+}
+
+// Env vars and limits the MCP keys read.
+const (
+	// EnvMCPStateKeys holds mcp.state_keys, comma-separated, current first.
+	EnvMCPStateKeys = "AGENTCC_MCP_STATE_KEYS"
+	// EnvMCPDjangoSecret holds mcp.django.internal_token_secret.
+	EnvMCPDjangoSecret = "AGENTCC_MCP_DJANGO_SECRET"
+	// EnvMCPDjangoBaseURL fills mcp.django.base_url when the config file
+	// leaves it empty, never replacing a value the file sets. The Standalone
+	// install sets it to its own in-container API
+	// (deploy/standalone/supervisord.conf), since its gateway reads a config
+	// file the operator mounts.
+	EnvMCPDjangoBaseURL = "AGENTCC_MCP_DJANGO_BASE_URL"
+	// EnvMCPEgressPrivateAllow adds entries to mcp.egress.private_allow,
+	// comma-separated, after the config file's. The Standalone install sets
+	// it for its own loopback backend (deploy/standalone/supervisord.conf):
+	// its gateway reads a config file the operator mounts.
+	EnvMCPEgressPrivateAllow = "AGENTCC_MCP_EGRESS_PRIVATE_ALLOW"
+	// EnvConnectorsRuntimeAddr sets mcp.egress.connectors_runtime.
+	EnvConnectorsRuntimeAddr = "AGENTCC_CONNECTORS_RUNTIME_ADDR"
+	// MinMCPStateKeyBytes is the shortest state key accepted.
+	MinMCPStateKeyBytes = 32
+)
+
+// MCP session stores (MCPConfig.SessionStore).
+const (
+	MCPSessionStoreMemory = "memory"
+	MCPSessionStoreRedis  = "redis"
+)
+
+// MCPProtocolVersions are the MCP revisions the gateway serves, newest first.
+func MCPProtocolVersions() []string {
+	return []string{"2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
+}
+
+// MCPProtocolConfig selects the MCP revisions and transports served.
+type MCPProtocolConfig struct {
+	Versions       []string `yaml:"versions" json:"versions"`
+	LegacySessions bool     `yaml:"legacy_sessions" json:"legacy_sessions"`
+	HTTPSSE        bool     `yaml:"http_sse" json:"http_sse"`
+}
+
+// MCPStdioConfig governs the stdio upstreams operator YAML defines.
+type MCPStdioConfig struct {
+	Enabled  bool   `yaml:"enabled" json:"enabled"`
+	Launcher string `yaml:"launcher" json:"launcher"` // local or sandbox
+	// BaseEnv names the gateway variables every child receives; anything
+	// else comes only from the server's env and env_from_host.
+	BaseEnv            []string      `yaml:"base_env" json:"base_env"`
+	Grace              time.Duration `yaml:"grace" json:"grace"`
+	MaxMessageBytes    int64         `yaml:"max_message_bytes" json:"max_message_bytes"`
+	StderrMaxLineBytes int           `yaml:"stderr_max_line_bytes" json:"stderr_max_line_bytes"`
+}
+
+// MCPEgressConfig is the operator's exception list for the SSRF guard.
+type MCPEgressConfig struct {
+	// PrivateAllow lists CIDRs or host[:port] that upstream fetches may reach
+	// although they are private. Cloud-metadata ranges and hostnames are
+	// refused at load even if listed.
+	PrivateAllow []string `yaml:"private_allow" json:"private_allow"`
+	// ConnectorsRuntime is the host:port of the connectors runtime
+	// (agentcc-connectors). A plain-http dial to it is allowed only for a
+	// server added from the catalog's futureagi-rest provider, at exactly
+	// <runtime>/<app>/mcp; no other server URL, redirect or path reaches it.
+	// It is not a private_allow entry and opens nothing else. Off unless set
+	// (env EnvConnectorsRuntimeAddr overrides the file).
+	ConnectorsRuntime string `yaml:"connectors_runtime" json:"connectors_runtime"`
+}
+
+// MCPFairUseConfig caps a free gateway so it is not an open proxy. Orgs may
+// lower these limits in their own rules but never raise them.
+type MCPFairUseConfig struct {
+	OrgRPM        int `yaml:"org_rpm" json:"org_rpm"`
+	KeyRPM        int `yaml:"key_rpm" json:"key_rpm"`
+	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
+}
+
+// Managed tool server kinds and billing (ManagedMCPServerConfig).
+const (
+	ManagedServerKindRemote       = "remote"
+	ManagedServerKindBuiltin      = "builtin"
+	ManagedServerBillingReserve   = "reserve"
+	ManagedServerBillingDelegated = "delegated"
+)
+
+// ManagedMCPServerConfig is one FutureAGI-supplied tool server. A remote
+// server is dialled at URL with the credential in CredentialEnv; a builtin
+// one runs in the gateway and has neither. A reserve server is held and
+// settled per call at its price card; a delegated one is billed by the
+// capability it calls.
+type ManagedMCPServerConfig struct {
+	Kind          string           `yaml:"kind" json:"kind"`       // remote (default) or builtin
+	Billing       string           `yaml:"billing" json:"billing"` // reserve (default) or delegated
+	URL           string           `yaml:"url" json:"url"`
+	Transport     string           `yaml:"transport" json:"transport"` // http or sse
+	Era           string           `yaml:"era" json:"era"`
+	CredentialEnv string           `yaml:"credential_env" json:"credential_env"` // the variable's name, not its value
+	Header        string           `yaml:"header" json:"header"`
+	PriceCard     ToolPriceCardRef `yaml:"price_card" json:"price_card"`
+	Title         string           `yaml:"title" json:"title"`
+	Description   string           `yaml:"description" json:"description"`
+}
+
+// ToolPriceCardRef names one SKU of a tool-price-card-v1 card.
+type ToolPriceCardRef struct {
+	Capability string `yaml:"capability" json:"capability"`
+	Vendor     string `yaml:"vendor" json:"vendor"`
+	SKU        string `yaml:"sku" json:"sku"`
+}
+
+// IsZero reports whether the reference names nothing.
+func (r ToolPriceCardRef) IsZero() bool {
+	return r.Capability == "" && r.Vendor == "" && r.SKU == ""
+}
+
+// MCPOAuthConfig makes the gateway an OAuth resource server.
+type MCPOAuthConfig struct {
+	Enabled            bool   `yaml:"enabled" json:"enabled"`
+	Issuer             string `yaml:"issuer" json:"issuer"`
+	CallbackIssuer     string `yaml:"callback_issuer" json:"callback_issuer"`
+	CallbackSigningKey string `yaml:"callback_signing_key" json:"-"`
+}
+
+// MCPOAuthAdaptersConfig governs per-user upstream OAuth tokens.
+type MCPOAuthAdaptersConfig struct {
+	RefreshSkew    time.Duration `yaml:"refresh_skew" json:"refresh_skew"`
+	RetryOnceOn401 bool          `yaml:"retry_once_on_401" json:"retry_once_on_401"`
+}
+
+// MCPDjangoConfig is the gateway's channel to Django for per-user upstream
+// tokens. Its secret is not the admin token.
+type MCPDjangoConfig struct {
+	BaseURL             string `yaml:"base_url" json:"base_url"`
+	InternalTokenSecret string `yaml:"internal_token_secret" json:"-"`
+}
+
+// MCPApprovalsConfig governs tool-call approvals.
+type MCPApprovalsConfig struct {
+	DefaultTTL time.Duration `yaml:"default_ttl" json:"default_ttl"`
+}
+
+// MCPMetricsConfig governs MCP Prometheus labels.
+type MCPMetricsConfig struct {
+	// ToolLabels adds a tool label, which is unbounded; off by default.
+	ToolLabels bool `yaml:"tool_labels" json:"tool_labels"`
+}
+
+// MCPStaticConfig binds the YAML servers to one org.
+type MCPStaticConfig struct {
+	// OrgID is the org the YAML servers serve; empty serves none.
+	OrgID string `yaml:"org_id" json:"org_id"`
+}
+
+// MCPRateLimitConfig governs tool rate limits without Redis.
+type MCPRateLimitConfig struct {
+	// Replicas divides each limit when it is kept per process.
+	Replicas int `yaml:"replicas" json:"replicas"`
+}
+
+// MCPResponsesPassthroughConfig says whether a /v1/responses request may
+// name an MCP server the gateway does not govern: "allow" or "deny", per
+// billing mode.
+type MCPResponsesPassthroughConfig struct {
+	Managed string `yaml:"managed" json:"managed"`
+	BYOK    string `yaml:"byok" json:"byok"`
+}
+
+// MCPShapingConfig shapes tool results below MCPConfig.MaxResultBytes.
+type MCPShapingConfig struct {
+	DefaultBudgetBytes int64         `yaml:"default_budget_bytes" json:"default_budget_bytes"`
+	PreviewBytes       int64         `yaml:"preview_bytes" json:"preview_bytes"`
+	SpillTTL           time.Duration `yaml:"spill_ttl" json:"spill_ttl"`
+	SpillMaxBytes      int64         `yaml:"spill_max_bytes" json:"spill_max_bytes"`
 }
 
 // ToolVersionConfig holds version and deprecation info for an MCP tool.
@@ -159,14 +776,30 @@ type MCPServerConfig struct {
 	Transport     string        `yaml:"transport" json:"transport"` // "http" or "stdio"
 	Auth          MCPAuthConfig `yaml:"auth" json:"auth"`
 	ToolsCacheTTL time.Duration `yaml:"tools_cache_ttl" json:"tools_cache_ttl"`
+
+	// Env is a stdio child's declared environment. Values may be secrets, so
+	// the map is never JSON-encoded; EnvFromHost names the gateway variables
+	// copied in.
+	Env         map[string]string `yaml:"env" json:"-"`
+	EnvFromHost []string          `yaml:"env_from_host" json:"env_from_host"`
+	// Era pins the upstream's MCP revision; empty or "auto" detects it.
+	Era string `yaml:"era" json:"era"`
+	// TimeoutMS bounds one call; 0 takes mcp.tool_call_timeout.
+	TimeoutMS          int  `yaml:"timeout_ms" json:"timeout_ms"`
+	TrustedAnnotations bool `yaml:"trusted_annotations" json:"trusted_annotations"`
+	// ForwardHeaders are inbound request headers copied to the upstream;
+	// ForwardHeaderRefused names the ones that never are.
+	ForwardHeaders []string `yaml:"forward_headers" json:"forward_headers"`
+	// PropagateDepth sends the agent depth header to this upstream.
+	PropagateDepth bool `yaml:"propagate_depth" json:"propagate_depth"`
 }
 
 // MCPAuthConfig holds auth settings for an upstream MCP server.
 type MCPAuthConfig struct {
 	Type   string `yaml:"type" json:"type"`     // "bearer", "api_key", "none"
-	Token  string `yaml:"token" json:"token"`   // for bearer
+	Token  string `yaml:"token" json:"-"`       // for bearer
 	Header string `yaml:"header" json:"header"` // for api_key
-	Key    string `yaml:"key" json:"key"`       // for api_key
+	Key    string `yaml:"key" json:"-"`         // for api_key
 }
 
 // PrivacyConfig controls message redaction in logs.
@@ -174,6 +807,14 @@ type PrivacyConfig struct {
 	Enabled  bool                  `yaml:"enabled" json:"enabled"`
 	Mode     string                `yaml:"mode" json:"mode"` // "full", "patterns", "none"
 	Patterns []RedactPatternConfig `yaml:"redact_patterns" json:"redact_patterns"`
+	// DefaultContentMode is how much request content is logged when neither
+	// the org, the key nor the request says: "full", "metadata" or "none".
+	// It is the least restrictive source.
+	DefaultContentMode string `yaml:"default_content_mode" json:"default_content_mode"`
+	// GatewayLogStorageMode sets the default gateway log storage mode
+	// ("off", "raw_050", "observe_100"). When "off", bodies/headers/errors are
+	// never persisted or emitted.
+	GatewayLogStorageMode string `yaml:"gateway_log_storage_mode" json:"gateway_log_storage_mode,omitempty"`
 }
 
 // RedactPatternConfig defines a named regex pattern for redaction.
@@ -220,14 +861,10 @@ type AzureSecretsConfig struct {
 
 // ModelDatabaseConfig controls the provider model database.
 type ModelDatabaseConfig struct {
-	ValidationEnabled *bool                          `yaml:"validation_enabled" json:"validation_enabled"` // nil = default true
-	Overrides         map[string]ModelOverrideConfig `yaml:"overrides" json:"overrides"`
-
-	// CatalogueURL is fetched at startup and every CatalogueSyncInterval for a
-	// newer pricing catalogue (LiteLLM format). Empty turns the sync off, for
-	// air-gapped deployments. Read at startup only; a reload does not change it.
-	CatalogueURL          string        `yaml:"catalogue_url" json:"catalogue_url"`
-	CatalogueSyncInterval time.Duration `yaml:"catalogue_sync_interval" json:"catalogue_sync_interval"` // default 24h, minimum 1h
+	ValidationEnabled     *bool                          `yaml:"validation_enabled" json:"validation_enabled"` // nil = default true
+	Overrides             map[string]ModelOverrideConfig `yaml:"overrides" json:"overrides"`
+	CatalogueURL          string                         `yaml:"catalogue_url" json:"catalogue_url"`
+	CatalogueSyncInterval time.Duration                  `yaml:"catalogue_sync_interval" json:"catalogue_sync_interval"`
 }
 
 // IsValidationEnabled returns whether model validation is enabled (default true).
@@ -306,21 +943,25 @@ type LicenseAuthPublicKey struct {
 
 // AuthKeyConfig is a single API key definition in config.
 type AuthKeyConfig struct {
-	Name          string                    `yaml:"name" json:"name"`
-	Key           string                    `yaml:"key" json:"-"`
-	Owner         string                    `yaml:"owner" json:"owner"`
-	KeyType       string                    `yaml:"key_type" json:"key_type"`             // "byok" (default) or "managed"
-	CreditBalance float64                   `yaml:"credit_balance" json:"credit_balance"` // initial USD balance for managed keys
-	Models        []string                  `yaml:"models" json:"models"`
-	Providers     []string                  `yaml:"providers" json:"providers"`
-	RateLimitRPM  int                       `yaml:"rate_limit_rpm" json:"rate_limit_rpm"`
-	RateLimitTPM  int                       `yaml:"rate_limit_tpm" json:"rate_limit_tpm"`
-	Metadata      map[string]string         `yaml:"metadata" json:"metadata"`
-	ExpiresAt     string                    `yaml:"expires_at" json:"expires_at"`
-	AllowedIPs    []string                  `yaml:"allowed_ips" json:"allowed_ips,omitempty"`
-	AllowedTools  []string                  `yaml:"allowed_tools" json:"allowed_tools,omitempty"`
-	DeniedTools   []string                  `yaml:"denied_tools" json:"denied_tools,omitempty"`
-	Guardrails    *KeyGuardrailPolicyConfig `yaml:"guardrails" json:"guardrails,omitempty"`
+	MetadataEnforcement string                    `yaml:"metadata_enforcement" json:"metadata_enforcement"`
+	Name                string                    `yaml:"name" json:"name"`
+	Key                 string                    `yaml:"key" json:"-"`
+	Owner               string                    `yaml:"owner" json:"owner"`
+	KeyType             string                    `yaml:"key_type" json:"key_type"`             // "byok" (default) or "managed"
+	CreditBalance       float64                   `yaml:"credit_balance" json:"credit_balance"` // initial USD balance for managed keys
+	Models              []string                  `yaml:"models" json:"models"`
+	Providers           []string                  `yaml:"providers" json:"providers"`
+	RateLimitRPM        int                       `yaml:"rate_limit_rpm" json:"rate_limit_rpm"`
+	RateLimitTPM        int                       `yaml:"rate_limit_tpm" json:"rate_limit_tpm"`
+	Metadata            map[string]string         `yaml:"metadata" json:"metadata"`
+	ExpiresAt           string                    `yaml:"expires_at" json:"expires_at"`
+	AllowedIPs          []string                  `yaml:"allowed_ips" json:"allowed_ips,omitempty"`
+	AllowedTools        []string                  `yaml:"allowed_tools" json:"allowed_tools,omitempty"`
+	DeniedTools         []string                  `yaml:"denied_tools" json:"denied_tools,omitempty"`
+	Guardrails          *KeyGuardrailPolicyConfig `yaml:"guardrails" json:"guardrails,omitempty"`
+	// MCPAllowedTools and MCPDeniedTools filter the MCP tools the key sees.
+	MCPAllowedTools []string `yaml:"mcp_allowed_tools" json:"mcp_allowed_tools,omitempty"`
+	MCPDeniedTools  []string `yaml:"mcp_denied_tools" json:"mcp_denied_tools,omitempty"`
 }
 
 // KeyGuardrailPolicyConfig defines per-key guardrail policy overrides.
@@ -346,6 +987,7 @@ type ServerConfig struct {
 	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
@@ -353,98 +995,46 @@ type ServerConfig struct {
 	// becomes WriteTimeout, which is the bound a request used to get anyway.
 	// It may be set above WriteTimeout: the middleware holds the response
 	// write deadline at this ceiling, so WriteTimeout no longer decides when
-	// a request the gateway resolved a deadline for can still answer.
+	// a request the gateway resolved a deadline for can still answer. An
+	// async job writes no response, so Async.MaxJobTimeout bounds it instead.
 	MaxRequestTimeout time.Duration `yaml:"max_request_timeout" json:"max_request_timeout"`
 
-	// HTTPEnabled serves plain HTTP on Port. Nil means true, so a config
-	// file that predates TLS keeps its listener. Turn it off once every
-	// caller has moved to the TLS listener.
+	// TrustedProxies are the addresses or CIDRs of the proxies in front of
+	// the gateway (load balancer, ingress). Only a request whose TCP peer is
+	// one of them has its X-Forwarded-For read, right to left past every
+	// trusted entry. Empty, with TrustedHops 0: every IP rule uses the TCP
+	// peer address and ignores X-Forwarded-For and X-Real-IP. Read at start-up.
+	TrustedProxies []string `yaml:"trusted_proxies" json:"trusted_proxies"`
+	// TrustedHops, instead of TrustedProxies, for proxies whose addresses are
+	// not known: the client is the TrustedHops-th X-Forwarded-For entry from
+	// the right, i.e. the number of entries the proxies append, the client's
+	// included. Only safe when every path to the gateway passes through those
+	// proxies. Read at start-up.
+	TrustedHops int `yaml:"trusted_hops" json:"trusted_hops"`
+
+	// HTTPEnabled serves plain HTTP on Port. Nil means true.
 	HTTPEnabled *bool `yaml:"http_enabled" json:"http_enabled,omitempty"`
 
-	// TLS serves HTTPS on its own port, from a certificate and key file
-	// that are reloaded when they change.
+	// TLS serves HTTPS on its own port, reloading certificates on change.
 	TLS ServerTLSConfig `yaml:"tls" json:"tls"`
 
-	// SecurityHeaders are the baseline response headers on every response.
+	// SecurityHeaders sets baseline response security headers.
 	SecurityHeaders SecurityHeadersConfig `yaml:"security_headers" json:"security_headers"`
 
-	// envErrors are listener switches in the environment that are not true
-	// or false; Validate refuses them.
 	envErrors []string
-}
 
-// SecurityHeadersConfig sets the baseline response headers: nosniff, frame
-// DENY, no-referrer and a CSP that loads nothing on every response, and
-// Strict-Transport-Security on requests that arrived over HTTPS.
-type SecurityHeadersConfig struct {
-	// Enabled is nil for on, so a config file that predates it gets them.
-	Enabled *bool `yaml:"enabled" json:"enabled,omitempty"`
-	// HSTSMaxAge is the Strict-Transport-Security max-age, a duration such
-	// as 8760h; one year by default, 0s to send no Strict-Transport-Security.
-	// In the config file a bare 0 also means 0s; any other bare number is
-	// refused, since a duration needs its unit.
-	HSTSMaxAge time.Duration `yaml:"hsts_max_age" json:"hsts_max_age"`
-	// HSTSIncludeSubdomains adds includeSubDomains. Turn it on only once
-	// every subdomain of the gateway's host serves HTTPS.
-	HSTSIncludeSubdomains bool `yaml:"hsts_include_subdomains" json:"hsts_include_subdomains"`
-	// HSTSPreload adds preload; it needs includeSubDomains and a max-age of
-	// at least a year.
-	HSTSPreload bool `yaml:"hsts_preload" json:"hsts_preload"`
-}
-
-// Security header defaults and limits.
-const (
-	DefaultHSTSMaxAge = 365 * 24 * time.Hour
-	// MinHSTSPreloadMaxAge is the shortest max-age a preload list accepts.
-	MinHSTSPreloadMaxAge = 365 * 24 * time.Hour
-)
-
-// On reports whether the security headers are sent.
-func (s SecurityHeadersConfig) On() bool { return s.Enabled == nil || *s.Enabled }
-
-// ServerTLSConfig is the gateway's own HTTPS listener.
-type ServerTLSConfig struct {
-	Enabled bool `yaml:"enabled" json:"enabled"`
-	// Port is the HTTPS port; 8443 by default.
-	Port int `yaml:"port" json:"port"`
-	// CertFile is PEM: the leaf first, then any intermediates, all served.
-	CertFile string `yaml:"cert_file" json:"cert_file"`
-	KeyFile  string `yaml:"key_file" json:"key_file"`
-	// MinVersion is "1.2" (the default) or "1.3".
-	MinVersion string `yaml:"min_version" json:"min_version"`
-	// ReloadInterval is how often the files are re-read; a changed pair is
-	// served from the next handshake on. Between 0 and 1m, 30s by default.
-	ReloadInterval time.Duration `yaml:"reload_interval" json:"reload_interval"`
-}
-
-// Server TLS defaults and limits.
-const (
-	DefaultTLSPort           = 8443
-	DefaultTLSMinVersion     = "1.2"
-	DefaultTLSReloadInterval = 30 * time.Second
-	// MaxTLSReloadInterval keeps a rotated certificate served within a minute.
-	MaxTLSReloadInterval = time.Minute
-)
-
-// HTTPOn reports whether the plain HTTP listener is on.
-func (s ServerConfig) HTTPOn() bool { return s.HTTPEnabled == nil || *s.HTTPEnabled }
-
-// ServingAddr is the address the gateway answers on: the HTTP listener, or
-// the HTTPS one when HTTP is off.
-func (c *Config) ServingAddr() string {
-	if c.Server.HTTPOn() {
-		return c.Addr()
-	}
-	return c.TLSAddr()
-}
-
-// TLSAddr returns the HTTPS listen address.
-func (c *Config) TLSAddr() string {
-	return net.JoinHostPort(c.Server.Host, strconv.Itoa(c.Server.TLS.Port))
+	// ConnectorTriggerPublicURL is the gateway's externally visible base URL
+	// as a webhook vendor calls it (scheme, host, port if not the default,
+	// and any path prefix a proxy adds), with no trailing slash, query,
+	// fragment or credentials. Vendors that sign the request URL, such as
+	// Twilio (twilio-sha1), are verified against it plus the path and query
+	// exactly as received; it must match the URL registered with the vendor
+	// character for character. Unset, those trigger endpoints answer 503 and
+	// other vendors are unaffected. Read at start-up.
+	ConnectorTriggerPublicURL string `yaml:"connector_trigger_public_url" json:"connector_trigger_public_url"`
 }
 
 type ProviderConfig struct {
-	// AllowAmbientGoogleAuth is set only for the operator registry, never for tenant overrides.
 	AllowAmbientGoogleAuth bool   `yaml:"-" json:"-"`
 	BaseURL                string `yaml:"base_url" json:"base_url"`
 	APIKey                 string `yaml:"api_key" json:"-"`
@@ -457,14 +1047,47 @@ type ProviderConfig struct {
 	//
 	// nil takes the preset's value, or "/v1". A pointer because "" is a
 	// meaningful setting distinct from unset. openai-format providers only.
-	APIPathPrefix  *string           `yaml:"api_path_prefix" json:"api_path_prefix"`
-	DefaultTimeout time.Duration     `yaml:"default_timeout" json:"default_timeout"`
-	MaxConcurrent  int               `yaml:"max_concurrent" json:"max_concurrent"`
-	ConnPoolSize   int               `yaml:"conn_pool_size" json:"conn_pool_size"`
-	Headers        map[string]string `yaml:"headers" json:"headers"`
-	Models         []string          `yaml:"models" json:"models"`
-	Priority       int               `yaml:"priority" json:"priority"`
-	Weight         int               `yaml:"weight" json:"weight"`
+	APIPathPrefix  *string       `yaml:"api_path_prefix" json:"api_path_prefix"`
+	DefaultTimeout time.Duration `yaml:"default_timeout" json:"default_timeout"`
+	// MaxConcurrent is how many upstream calls one instance of this provider
+	// has in flight at once; a streamed call holds its slot until the stream
+	// ends. Unset (0): 1024 for a remote provider, 10 for a local or
+	// self-hosted one (IsLocalProvider). A value set here always wins.
+	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
+	// ConnPoolSize is how many idle upstream connections the instance keeps
+	// per host. Unset (0): 1024 remote, 10 local. A value set here wins.
+	ConnPoolSize int `yaml:"conn_pool_size" json:"conn_pool_size"`
+	// QueueTimeout is the longest a call waits for one of the MaxConcurrent
+	// slots. Past it the call is refused before it is sent upstream: 503
+	// provider_busy with Retry-After, charged nothing. Unset (0):
+	// provider_defaults.queue_timeout, else 5s.
+	QueueTimeout time.Duration     `yaml:"queue_timeout" json:"queue_timeout"`
+	Headers      map[string]string `yaml:"headers" json:"headers"`
+	Models       []string          `yaml:"models" json:"models"`
+	Priority     int               `yaml:"priority" json:"priority"`
+	Weight       int               `yaml:"weight" json:"weight"`
+
+	// Managed marks a provider whose credentials FutureAGI supplies. Orgs that
+	// opt in to managed models may use it; it is billed with the managed
+	// markup. Any other global provider stays reserved for internal keys.
+	Managed bool `yaml:"managed" json:"managed"`
+
+	// UpstreamFeeBps is what the upstream adds on top of model prices, for
+	// landed cost. Unset means 550 for an openrouter catalog
+	// source and 0 otherwise; read it through EffectiveUpstreamFeeBps.
+	UpstreamFeeBps *int `yaml:"upstream_fee_bps" json:"upstream_fee_bps"`
+	// UpstreamSlug is the provider's name in OpenRouter's upstream naming,
+	// which provider.only, ignore and order match on.
+	UpstreamSlug string `yaml:"upstream_slug" json:"upstream_slug"`
+	// CatalogSource is where the managed catalog for this provider comes
+	// from: "openrouter", "vercel", "openai_compatible" or "price_card".
+	CatalogSource string `yaml:"catalog_source" json:"catalog_source"`
+	// PriceCardFile prices a price_card source's models.
+	PriceCardFile string `yaml:"price_card_file" json:"price_card_file"`
+	// ResaleTermsRef names the resale agreement that clears this managed
+	// provider for launch. Empty means not cleared; traffic is never blocked
+	// by it.
+	ResaleTermsRef string `yaml:"resale_terms_ref" json:"resale_terms_ref"`
 
 	// Key rotation.
 	Rotation RotationConfig `yaml:"rotation" json:"rotation"`
@@ -510,110 +1133,6 @@ type ProviderConfig struct {
 	DecisionProxy       func(*http.Request) (*url.URL, error)                             `yaml:"-" json:"-"`
 }
 
-// ProviderCredentials lists the credential values of every configured
-// provider: API keys, AWS secret keys and session tokens, the private key of
-// a Google service account, and the values of headers whose name marks a
-// credential (with the token alone as well, for a "Bearer <token>" value).
-// The gateway removes them from the error text it records, since an upstream
-// can quote its key back.
-func (c *Config) ProviderCredentials() []string {
-	if c == nil {
-		return nil
-	}
-	var out []string
-	for _, p := range c.Providers {
-		for _, s := range []string{p.APIKey, p.AWSSecretAccessKey, p.AWSSessionToken, ServiceAccountPrivateKey(p.ServiceAccountJSON)} {
-			if s != "" {
-				out = append(out, s)
-			}
-		}
-		for name, value := range p.Headers {
-			value = strings.TrimSpace(value)
-			if value == "" || !credentialHeaderName(name) {
-				continue
-			}
-			out = append(out, value)
-			if _, token, ok := strings.Cut(value, " "); ok {
-				out = append(out, strings.TrimSpace(token))
-			}
-		}
-	}
-	return out
-}
-
-// ServiceAccountPrivateKey is the private_key of a Google service account
-// key file's JSON, or "" when there is none to read.
-func ServiceAccountPrivateKey(serviceAccountJSON string) string {
-	if strings.TrimSpace(serviceAccountJSON) == "" {
-		return ""
-	}
-	var account struct {
-		PrivateKey string `json:"private_key"`
-	}
-	if err := json.Unmarshal([]byte(serviceAccountJSON), &account); err != nil {
-		return ""
-	}
-	return account.PrivateKey
-}
-
-// VideoCredentials lists the credentials the video service calls out with:
-// each video provider's API key and the S3 artifact store's secret key. The
-// gateway removes them from the error text it records, as it does
-// ProviderCredentials. Call it once secret references are resolved.
-func (c *Config) VideoCredentials() []string {
-	if c == nil {
-		return nil
-	}
-	var out []string
-	for _, p := range c.Video.Providers {
-		if p.APIKey != "" {
-			out = append(out, p.APIKey)
-		}
-	}
-	if s := c.Video.Artifacts.S3.SecretKey; s != "" {
-		out = append(out, s)
-	}
-	return out
-}
-
-// AgentCredentials lists the credentials the gateway sends to the external
-// A2A agents and upstream MCP servers it is configured with: bearer tokens and
-// API key values. The gateway removes them from the error text it records, as
-// it does ProviderCredentials, since an upstream can quote them back.
-func (c *Config) AgentCredentials() []string {
-	if c == nil {
-		return nil
-	}
-	var out []string
-	for _, a := range c.A2A.Agents {
-		for _, s := range []string{a.Auth.Token, a.Auth.Key} {
-			if s != "" {
-				out = append(out, s)
-			}
-		}
-	}
-	for _, m := range c.MCP.Servers {
-		for _, s := range []string{m.Auth.Token, m.Auth.Key} {
-			if s != "" {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
-}
-
-// credentialHeaderName reports whether a configured header carries a
-// credential, such as Authorization, x-api-key or api-key.
-func credentialHeaderName(name string) bool {
-	lower := strings.ToLower(name)
-	for _, needle := range []string{"auth", "key", "token", "secret", "password", "credential", "signature", "cookie"} {
-		if strings.Contains(lower, needle) {
-			return true
-		}
-	}
-	return false
-}
-
 type LoggingConfig struct {
 	Level          string               `yaml:"level" json:"level"`
 	Format         string               `yaml:"format" json:"format"` // json, text
@@ -622,11 +1141,12 @@ type LoggingConfig struct {
 
 // RequestLoggingConfig controls per-request trace logging.
 type RequestLoggingConfig struct {
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	IncludeBodies bool     `yaml:"include_bodies" json:"include_bodies"`
-	BufferSize    int      `yaml:"buffer_size" json:"buffer_size"`
-	Workers       int      `yaml:"workers" json:"workers"`
-	ExcludePaths  []string `yaml:"exclude_paths" json:"exclude_paths"`
+	Enabled       bool          `yaml:"enabled" json:"enabled"`
+	IncludeBodies bool          `yaml:"include_bodies" json:"include_bodies"`
+	BufferSize    int           `yaml:"buffer_size" json:"buffer_size"`
+	Workers       int           `yaml:"workers" json:"workers"`
+	ExcludePaths  []string      `yaml:"exclude_paths" json:"exclude_paths"`
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
 }
 
 // CostTrackingConfig controls per-request cost calculation.
@@ -646,6 +1166,15 @@ type CustomPricing struct {
 type RateLimitConfig struct {
 	Enabled   bool `yaml:"enabled" json:"enabled"`
 	GlobalRPM int  `yaml:"global_rpm" json:"global_rpm"`
+
+	// FairShareRPM is this gateway's requests per minute, all organizations
+	// together, shared among the organizations sending requests so that one
+	// organization's burst cannot starve another: an organization under its
+	// fair share (FairShareRPM over the organizations that sent requests in
+	// the minute) is admitted however much the others have used, and one at
+	// or past it only while the gateway has some of FairShareRPM left. It is
+	// counted on each gateway replica, never shared through Redis. 0 is off.
+	FairShareRPM int `yaml:"fair_share_rpm" json:"fair_share_rpm"`
 }
 
 // CacheConfig controls response caching.
@@ -761,6 +1290,10 @@ type CacheEdgeConfig struct {
 }
 
 // GuardrailsConfig controls the guardrail pipeline.
+//
+// FailOpen decides what happens when a guardrail check errors or times out:
+// false (the default) blocks the request, fail closed; true lets it through.
+// An organization's own saved fail_open wins over it for that org's checks.
 type GuardrailsConfig struct {
 	Enabled        bool                     `yaml:"enabled" json:"enabled"`
 	FailOpen       bool                     `yaml:"fail_open" json:"fail_open"`
@@ -778,15 +1311,13 @@ type StreamingGuardrailConfig struct {
 
 // GuardrailRuleConfig defines a single guardrail rule.
 type GuardrailRuleConfig struct {
-	Name      string        `yaml:"name" json:"name"`
-	Stage     string        `yaml:"stage" json:"stage"`   // "pre" or "post"
-	Mode      string        `yaml:"mode" json:"mode"`     // "sync" or "async"
-	Action    string        `yaml:"action" json:"action"` // "block", "warn", "log"
-	Threshold float64       `yaml:"threshold" json:"threshold"`
-	Timeout   time.Duration `yaml:"timeout" json:"timeout"`
-	// Config contains provider-specific options (for example, max_new_tokens
-	// for the ibm_ai external guardrail adapter).
-	Config map[string]interface{} `yaml:"config" json:"config"`
+	Name      string                 `yaml:"name" json:"name"`
+	Stage     string                 `yaml:"stage" json:"stage"`   // "pre" or "post"
+	Mode      string                 `yaml:"mode" json:"mode"`     // "sync" or "async"
+	Action    string                 `yaml:"action" json:"action"` // "block", "warn", "log"
+	Threshold float64                `yaml:"threshold" json:"threshold"`
+	Timeout   time.Duration          `yaml:"timeout" json:"timeout"`
+	Config    map[string]interface{} `yaml:"config" json:"config"`
 }
 
 // RoutingConfig controls load balancing and multi-provider routing.
@@ -875,7 +1406,11 @@ type AccessGroupConfig struct {
 	Aliases     map[string]string `yaml:"aliases" json:"aliases"`
 }
 
-// MirrorConfig controls traffic mirroring for shadow testing.
+// MirrorConfig controls traffic mirroring for shadow testing. A copy is
+// sent unbilled on the target provider's own credentials, the operator's,
+// so the gateway mirrors only the operator's own traffic (internal keys and
+// license-authorized requests), never a customer key's request, and never
+// to a managed provider (validateMirror; the server's mirror guard).
 type MirrorConfig struct {
 	Enabled          bool `yaml:"enabled" json:"enabled"`
 	CaptureResults   bool `yaml:"capture_results" json:"capture_results"`
@@ -948,8 +1483,8 @@ type CircuitBreakerConfig struct {
 	FailureThreshold  int           `yaml:"failure_threshold" json:"failure_threshold"`
 	SuccessThreshold  int           `yaml:"success_threshold" json:"success_threshold"`
 	Cooldown          time.Duration `yaml:"cooldown" json:"cooldown"`
+	HalfOpenMaxProbes int           `yaml:"half_open_max_probes" json:"half_open_max_probes"`
 	OnStatusCodes     []int         `yaml:"on_status_codes" json:"on_status_codes"`
-	HalfOpenMaxProbes int           `yaml:"half_open_max_probes" json:"half_open_max_probes"` // 0 = unlimited
 	GateDirectCalls   bool          `yaml:"gate_direct_calls" json:"gate_direct_calls"`
 }
 
@@ -996,6 +1531,23 @@ type BudgetsConfig struct {
 	Users         map[string]BudgetLevelConfig `yaml:"users" json:"users,omitempty"`
 	Keys          map[string]BudgetLevelConfig `yaml:"keys" json:"keys,omitempty"`
 	Tags          map[string]BudgetLevelConfig `yaml:"tags" json:"tags,omitempty"`
+	Hold          BudgetHoldConfig             `yaml:"hold" json:"hold"`
+}
+
+// Budget hold policies for an unpriced call (BudgetHoldConfig.Unpriced).
+const (
+	BudgetUnpricedReserveDefault = "reserve_default"
+	BudgetUnpricedRefuse         = "refuse"
+)
+
+// BudgetHoldConfig makes customer budgets hold before a call. A budget is a
+// limit, not a charge.
+type BudgetHoldConfig struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Unpriced is what an unpriced call does: hold UnpricedReserveUSD
+	// (reserve_default) or refuse.
+	Unpriced           string  `yaml:"unpriced" json:"unpriced"`
+	UnpricedReserveUSD float64 `yaml:"unpriced_reserve_usd" json:"unpriced_reserve_usd"`
 }
 
 // BudgetLevelConfig defines a single budget at any level.
@@ -1040,6 +1592,10 @@ type OTelConfig struct {
 	// empty means "http/protobuf".
 	Protocol string `yaml:"protocol" json:"protocol"`
 
+	// FlushInterval overrides how often buffered spans flush to the collector.
+	// Zero keeps the exporter's default (5s).
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+
 	// Headers are sent on every OTLP request. Hosted collectors authenticate
 	// this way, so write credentials as ${VAR} and keep them in the
 	// environment rather than in this file.
@@ -1056,11 +1612,12 @@ type OTelConfig struct {
 	// to the same destination as this gateway.
 	TracePropagation bool `yaml:"trace_propagation" json:"trace_propagation"`
 
-	// IncludeBodies attaches the prompt and completion to each span. Off by
-	// default: it sends user content to the collector, and it is a separate
-	// decision from logging.request_logging.include_bodies because the two
-	// go to different places and are signed off separately. Content is
-	// redacted with the org's privacy config exactly as the request log is.
+	// IncludeBodies is off by default, separate from request-log body capture.
+	// For MCP, full-content capture exports tool inputs and outputs to the
+	// organization's collector and masks known credential formats. Other sensitive
+	// content may still be exported. An org admin must also opt in through
+	// privacy.trace_content; content mode and retention can further restrict it.
+	// Model prompts/completions use the organization's configured privacy redactor.
 	IncludeBodies bool `yaml:"include_bodies" json:"include_bodies"`
 
 	// MetadataAttributes additionally emits every caller-supplied metadata key
@@ -1080,6 +1637,10 @@ type OTelConfig struct {
 	// wider than a log does. A blocklist is a list you can only be wrong about
 	// once. Credential headers stay denied even when a wildcard matches them.
 	CaptureHeaders []string `yaml:"capture_headers" json:"capture_headers"`
+
+	// PropagateForAgents carries the W3C trace context through agent calls.
+	// On by default.
+	PropagateForAgents bool `yaml:"propagate_for_agents" json:"propagate_for_agents"`
 
 	// BodyAttributes emits the request body's unknown top-level fields as
 	// `agentcc.body.<key>` — an SDK's extra_body, and every OpenAI parameter
@@ -1127,7 +1688,17 @@ type AlertChannelConfig struct {
 }
 
 type AdminConfig struct {
-	Token string `yaml:"token" json:"-"`
+	Token                       string `yaml:"token" json:"-"`
+	PreviousToken               string `yaml:"previous_token" json:"-"`
+	TriggerAdminTokenSHA256     string `yaml:"trigger_admin_token_sha256" json:"-"`
+	TriggerAdminTokenSHA256Next string `yaml:"trigger_admin_token_sha256_next" json:"-"`
+	// AllowInsecureToken lets the gateway start with an empty, short, default
+	// or placeholder admin token. Set only from AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN,
+	// never from a config file. Local development only.
+	AllowInsecureToken bool `yaml:"-" json:"-"`
+	// tokenSet records that admin auth was configured even if the token is
+	// empty: the file has an admin.token key, or AGENTCC_ADMIN_TOKEN is present.
+	tokenSet bool
 }
 
 // RotationConfig controls key rotation for a provider.
@@ -1168,7 +1739,52 @@ type ControlPlaneConfig struct {
 	AdminToken    string        `yaml:"admin_token" json:"-"`                   // shared secret for gateway ↔ Django auth
 	WebhookSecret string        `yaml:"webhook_secret" json:"-"`                // shared secret sent as X-Webhook-Secret header
 	SyncOnStartup bool          `yaml:"sync_on_startup" json:"sync_on_startup"` // pull all org configs on boot
-	SyncInterval  time.Duration `yaml:"sync_interval" json:"sync_interval"`     // periodic re-sync (0 = disabled)
+	SyncInterval  time.Duration `yaml:"sync_interval" json:"sync_interval"`     // periodic re-sync; with a URL, clamped to (0, 60s]
+
+	// KeySyncGrace is how long after a key is created through the admin API
+	// (POST /-/keys) a key sync whose list lacks it still keeps it. The app
+	// creates a key on the gateway first and stores its own row when its
+	// request ends, about a second later, so a sync whose list was fetched in
+	// between misses the new key. The window only has to cover that store
+	// latency; it does not depend on SyncInterval. Raise it only if the app's
+	// key-create request can take longer than this after the gateway answers.
+	// A longer window also keeps a key the app deleted before any sync listed
+	// it for longer. 0 means DefaultKeySyncGrace.
+	KeySyncGrace time.Duration `yaml:"key_sync_grace" json:"key_sync_grace"`
+}
+
+// SyncsKeys reports whether the gateway has a control plane. In that mode
+// periodic key sync cannot be disabled: it carries membership revocations.
+func (c ControlPlaneConfig) SyncsKeys() bool {
+	return c.URL != ""
+}
+
+// KeySyncContractMaxMS is the contract number GATEWAY_KEY_SYNC_INTERVAL_MAX_MS_R21C:
+// from the control plane's revoke answer to every replica refusing the key, at
+// most this many milliseconds. It is one sync interval (BoundKeySyncInterval,
+// 60 s) plus one key fetch and its timeout, with room for one retry.
+const KeySyncContractMaxMS = 90000
+
+// BoundKeySyncInterval enforces the maximum revocation propagation interval.
+func (c *ControlPlaneConfig) BoundKeySyncInterval() {
+	if c.URL != "" && (c.SyncInterval <= 0 || c.SyncInterval > time.Minute) {
+		slog.Warn("control plane sync_interval clamped to 60s", "configured", c.SyncInterval.String())
+		c.SyncInterval = time.Minute
+	}
+}
+
+// DefaultKeySyncGrace is the key sync grace window when none is configured:
+// many times the app's usual store latency, short enough that a key deleted in
+// the app right after it was created does not outlive it by much.
+const DefaultKeySyncGrace = 30 * time.Second
+
+// EffectiveKeySyncGrace returns KeySyncGrace when set, else
+// DefaultKeySyncGrace.
+func (c ControlPlaneConfig) EffectiveKeySyncGrace() time.Duration {
+	if c.KeySyncGrace > 0 {
+		return c.KeySyncGrace
+	}
+	return DefaultKeySyncGrace
 }
 
 // EnvAllowPrivateProviderURLs names the env var behind
@@ -1180,31 +1796,12 @@ const EnvAllowPrivateProviderURLs = "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS"
 // plane (not the ones in this file's providers section, which are trusted).
 type OrgProvidersConfig struct {
 	// AllowPrivateURLs lets an org provider's base_url point at private and
-	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, fec0::/10, and host names such
+	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, and host names such
 	// as Docker service names that resolve to them): a local Ollama or vLLM.
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and
 	// unspecified addresses stay refused regardless.
-	//
-	// The same setting governs every other outbound address an org or API
-	// caller chooses: org guardrail endpoints (futureagi base_url, webhook
-	// url, external provider endpoints), org alert channel URLs, and the
-	// webhook_url of a scheduled completion. With it off, an org config
-	// pointing at an in-cluster service is refused; an org presidio config
-	// without an endpoint (default http://localhost:5001) is refused either
-	// way.
 	AllowPrivateURLs bool `yaml:"allow_private_urls" json:"allow_private_urls"`
-
-	// PlatformEvalOrigins are the origins (scheme://host[:port]) of this
-	// platform's own evaluation API. The control plane fills an organization's
-	// Future AGI check with its own base URL (often http://localhost:8000 on a
-	// self-hosted install), so a check whose base_url is exactly one of these
-	// origins connects like the operator's checks do, with the organization's
-	// own keys only. The control plane URL and https://api.futureagi.com are
-	// always included, and so is BASE_URL when set: the API's own address,
-	// which a Docker install's gateway reads from the same .env. Set with
-	// AGENTCC_PLATFORM_EVAL_ORIGINS (comma-separated).
-	PlatformEvalOrigins []string `yaml:"platform_eval_origins" json:"platform_eval_origins"`
 }
 
 // EdgeRegionConfig defines a backend region for edge routing.
@@ -1243,11 +1840,12 @@ func (c CORSConfig) AllowsAnyOrigin() bool {
 // IPACLConfig controls IP-based access control lists.
 type IPACLConfig struct {
 	Enabled        bool     `yaml:"enabled" json:"enabled"`
-	TrustedProxies int      `yaml:"trusted_proxies" json:"trusted_proxies"` // number of trusted proxy hops for X-Forwarded-For
+	TrustedProxies int      `yaml:"trusted_proxies" json:"trusted_proxies"` // read only on the video routes, and only while neither server.trusted_proxies nor server.trusted_hops is set (start-up warning)
 	Allow          []string `yaml:"allow" json:"allow"`                     // allowed IPs/CIDRs (empty = all allowed)
 	Deny           []string `yaml:"deny" json:"deny"`                       // denied IPs/CIDRs (takes precedence over allow)
 }
 
+// DefaultConfig returns sensible defaults.
 // DefaultConfig starts a new configuration. Persist these settings when authoring
 // one; a file without them must keep its original admission policy on reload.
 func DefaultConfig() *Config {
@@ -1260,10 +1858,6 @@ func DefaultConfig() *Config {
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
-		ModelDatabase: ModelDatabaseConfig{
-			CatalogueURL:          modeldb.DefaultCatalogueURL,
-			CatalogueSyncInterval: modeldb.DefaultSyncInterval,
-		},
 		Video: defaultVideoConfig(),
 		Server: ServerConfig{
 			Port:                  8080,
@@ -1287,6 +1881,10 @@ func loadDefaults() *Config {
 				HSTSMaxAge: DefaultHSTSMaxAge,
 			},
 		},
+		ModelDatabase: ModelDatabaseConfig{
+			CatalogueURL:          "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+			CatalogueSyncInterval: 24 * time.Hour,
+		},
 		Providers: make(map[string]ProviderConfig),
 		ModelMap:  make(map[string]string),
 		LicenseAuth: LicenseAuthConfig{
@@ -1297,6 +1895,40 @@ func loadDefaults() *Config {
 			RuntimeStateRequired: true,
 		},
 		CostTracking: CostTrackingConfig{Enabled: true},
+		Managed: ManagedConfig{
+			MarkupPercent:              0,
+			ToolMarkupPercent:          0,
+			RequireCredits:             true,
+			GrantOnlyCredits:           false,
+			CatalogRefresh:             6 * time.Hour,
+			RequireRedis:               true,
+			HoldTTL:                    15 * time.Minute,
+			ReserveDefaultOutputTokens: 4096,
+			UnpricedReserveUSD:         0.10,
+			UpstreamKeyMode:            UpstreamKeyModeShared,
+			AccountMissingRetryAfter:   30 * time.Second,
+			ProcessingFeeBps:           320,
+			SpendGuard:                 DefaultSpendGuard(),
+		},
+		Catalog: CatalogConfig{
+			HistorySize:      50,
+			KeepSnapshots:    10,
+			BlockedModels:    []string{},
+			EndpointsRefresh: 6 * time.Hour,
+			EndpointsRPS:     5,
+			// ThoughtSignatureModels is unset (nil) by default, which leaves
+			// the eligibility engine's own rule: every Gemini model of
+			// generation 3 or later.
+		},
+		Generations: GenerationsConfig{TTL: 72 * time.Hour},
+		Idempotency: IdempotencyConfig{TTL: 24 * time.Hour, MaxBodyBytes: 1 << 20},
+		RuntimeTokens: RuntimeTokensConfig{
+			Audience:  "futureagi-agentcc-gateway",
+			MaxTTL:    MaxRuntimeTokenTTL,
+			ClockSkew: 60 * time.Second,
+		},
+		Privacy:      PrivacyConfig{DefaultContentMode: "full"},
+		OTel:         OTelConfig{PropagateForAgents: true},
 		RateLimiting: RateLimitConfig{Enabled: true},
 		Cache: CacheConfig{
 			Enabled:    false,
@@ -1305,7 +1937,7 @@ func loadDefaults() *Config {
 		},
 		Guardrails: GuardrailsConfig{
 			Enabled:        false,
-			FailOpen:       true,
+			FailOpen:       false,
 			DefaultTimeout: 5 * time.Second,
 		},
 		Logging: LoggingConfig{
@@ -1321,13 +1953,55 @@ func loadDefaults() *Config {
 			Enabled: true,
 		},
 		MCP: MCPConfig{
-			Enabled:         false,
-			Endpoint:        "/mcp",
-			MaxAgentDepth:   10,
-			ToolCallTimeout: 30 * time.Second,
-			SessionTTL:      30 * time.Minute,
-			Separator:       "_",
+			CatalogEnabled:        true,
+			VirtualServersEnabled: true,
+			Enabled:               false,
+			Endpoint:              "/mcp",
+			MaxAgentDepth:         10,
+			ToolCallTimeout:       30 * time.Second,
+			SessionTTL:            30 * time.Minute,
+			Separator:             "_",
+			MaxBodyBytes:          4 << 20,
+			MaxResultBytes:        8 << 20,
+			Protocol: MCPProtocolConfig{
+				Versions:       MCPProtocolVersions(),
+				LegacySessions: true,
+				HTTPSSE:        true,
+			},
+			Stdio: MCPStdioConfig{
+				Enabled:            true,
+				Launcher:           "local",
+				BaseEnv:            []string{"PATH", "HOME", "LANG", "TMPDIR"},
+				Grace:              5 * time.Second,
+				MaxMessageBytes:    16 << 20,
+				StderrMaxLineBytes: 1024,
+			},
+			FairUse:              MCPFairUseConfig{OrgRPM: 600, KeyRPM: 300, MaxConcurrent: 32},
+			OAuthAdapters:        MCPOAuthAdaptersConfig{RefreshSkew: 120 * time.Second, RetryOnceOn401: true},
+			Approvals:            MCPApprovalsConfig{DefaultTTL: 15 * time.Minute},
+			RateLimit:            MCPRateLimitConfig{Replicas: 1},
+			CallbackMaxCalls:     20,
+			ResponsesPassthrough: MCPResponsesPassthroughConfig{Managed: "deny", BYOK: "allow"},
+			Shaping: MCPShapingConfig{
+				DefaultBudgetBytes: 65536,
+				PreviewBytes:       2048,
+				SpillTTL:           24 * time.Hour,
+				SpillMaxBytes:      8 << 20,
+			},
 		},
+		Budgets: BudgetsConfig{
+			Hold: BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+		},
+		Tools: ToolsConfig{ReserveDefaultUSD: 0.10},
+		Runs: RunsConfig{
+			Envelopes: RunEnvelopesConfig{MaxTreeDepth: 8, LoopWindow: 50, LoopThreshold: 5, FanoutWindowS: 60},
+		},
+		Identity: IdentityConfig{ChainMaxHops: 8, GrantCacheTTL: 60 * time.Second},
+		Security: SecurityConfig{TrustedHosts: []string{}, ScrubResponseHeaders: true, RequestShield: true},
+		Responses: ResponsesConfig{
+			Hollow: HollowConfig{Mode: "shadow", MaxHollowRetries: 1, BYOK: "flag", AbsorbCapUSDPerOrgDay: 1.00},
+		},
+		Telemetry: TelemetryConfig{OverheadHeader: true},
 		A2A: A2AConfig{
 			Enabled: false,
 			Card: A2ACardConfig{
@@ -1342,14 +2016,37 @@ func loadDefaults() *Config {
 // Load reads config from a YAML/JSON file and overrides with env vars.
 func Load(path string) (*Config, error) {
 	cfg := loadDefaults()
+	if err := cfg.loadDeploymentProfile(); err != nil {
+		return nil, err
+	}
 
 	if path != "" {
 		if err := loadFromFile(cfg, path); err != nil {
+			if cfg.IsHosted() {
+				return nil, fmt.Errorf("hosted configuration file is invalid or unavailable")
+			}
 			return nil, fmt.Errorf("loading config file: %w", err)
 		}
 	}
 
 	loadFromEnv(cfg)
+	// Choose the implicit self-hosted default only after effective keys resolve.
+	if !cfg.IsHosted() {
+		keys := cfg.MCP.StateKeys[:0]
+		for _, key := range cfg.MCP.StateKeys {
+			if strings.TrimSpace(key) != "" {
+				keys = append(keys, key)
+			}
+		}
+		cfg.MCP.StateKeys = keys
+		if !cfg.mcpEnabledSet {
+			cfg.MCP.Enabled = len(keys) > 0
+			if !cfg.MCP.Enabled {
+				slog.Warn("MCP disabled: set AGENTCC_MCP_STATE_KEYS to enable MCP by default")
+			}
+		}
+	}
+	cfg.ControlPlane.BoundKeySyncInterval()
 
 	// Presets must supply required fields before validation, not just at registry creation.
 	for name, provider := range cfg.Providers {
@@ -1366,10 +2063,15 @@ func Load(path string) (*Config, error) {
 		cfg.ControlPlane.AdminToken = cfg.Admin.Token
 	}
 
+	cfg.resolveDependentDefaults()
+
 	// Unset, the ceiling is write_timeout, the bound a request got anyway. A
 	// ceiling above it is kept: middleware.Timeout holds the response write
 	// deadline at the ceiling, so write_timeout is a default for a client that
 	// reads slowly, not a limit on how long a request may take.
+	if cfg.IsHosted() && cfg.Server.MaxRequestTimeout < 0 {
+		return nil, fmt.Errorf("hosted profile refuses negative server.max_request_timeout")
+	}
 	if cfg.Server.MaxRequestTimeout <= 0 {
 		cfg.Server.MaxRequestTimeout = cfg.Server.WriteTimeout
 	}
@@ -1381,67 +2083,181 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+func expandEnvWithDefaults(s string) string {
+	return os.Expand(s, func(expr string) string {
+		if idx := strings.Index(expr, ":-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+2:]
+			if val := os.Getenv(name); val != "" {
+				return val
+			}
+			return fallback
+		}
+		if idx := strings.Index(expr, "-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+1:]
+			if val, ok := os.LookupEnv(name); ok {
+				return val
+			}
+			return fallback
+		}
+		return os.Getenv(expr)
+	})
+}
+
 func loadFromFile(cfg *Config, path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
+	if bytes.HasPrefix(data, []byte{0xFF, 0xFE, 0x00, 0x00}) || bytes.HasPrefix(data, []byte{0x00, 0x00, 0xFE, 0xFF}) {
+		return fmt.Errorf("config file %s is UTF-32; save it as UTF-8", path)
+	}
+	if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
+		return fmt.Errorf("config file %s is UTF-16; save it as UTF-8", path)
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return fmt.Errorf("config file %s holds a NUL byte", path)
+	}
 	warnUnreadKeys(data)
-	// Expand ${VAR} and $VAR references from environment variables.
-	expanded := os.ExpandEnv(string(data))
+	// Expand ${VAR}, $VAR, ${VAR:-default}, and ${VAR-default} references from
+	// environment variables, leaving conditional-routing operators as written.
+	expanded := expandEnv(string(data))
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
 		return err
 	}
-	if doc.Kind == 0 {
-		// An empty or comment-only file sets nothing.
-		return nil
+	if doc.Kind != 0 {
+		if err := bareZeroHSTSMaxAge(&doc); err != nil {
+			return err
+		}
+		if err := doc.Decode(cfg); err != nil {
+			return err
+		}
 	}
-	if err := bareZeroHSTSMaxAge(&doc); err != nil {
+	// A pointer distinguishes an explicit false from an omitted setting.
+	var presence struct {
+		MCP struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"mcp"`
+	}
+	if err := yaml.Unmarshal([]byte(expanded), &presence); err != nil {
 		return err
 	}
-	return doc.Decode(cfg)
+	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
+	return nil
 }
 
-// bareZeroHSTSMaxAge reads server.security_headers.hsts_max_age: 0 as "0s".
-// The decoder takes a duration only as a string such as 8760h, but 0 is the
-// documented way to send no Strict-Transport-Security, and refusing it would
-// stop the gateway at startup. Any other bare number is refused with the
-// fix, since it is unclear whether it meant seconds or something else.
-func bareZeroHSTSMaxAge(doc *yaml.Node) error {
-	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
-		return nil
+// ConditionOperators are the operators a conditional route's condition may
+// use (routing evaluates exactly these), and ConditionLogicalKeys the keys
+// that combine conditions. In a config file they are written with a leading
+// "$", which is also how environment variables are written.
+var (
+	ConditionOperators   = []string{"$eq", "$ne", "$in", "$nin", "$regex", "$gt", "$lt", "$gte", "$lte", "$exists"}
+	ConditionLogicalKeys = []string{"$and", "$or", "$not"}
+)
+
+// bareConditionName matches a bare "$name" that is a condition operator or
+// logical key and is not the start of a longer name ("$equal" is a variable).
+var bareConditionName = func() *regexp.Regexp {
+	names := make([]string, 0, len(ConditionOperators)+len(ConditionLogicalKeys))
+	for _, n := range append(append([]string{}, ConditionOperators...), ConditionLogicalKeys...) {
+		names = append(names, regexp.QuoteMeta(strings.TrimPrefix(n, "$")))
 	}
-	n := doc.Content[0]
-	for _, key := range []string{"server", "security_headers", "hsts_max_age"} {
-		n = mappingValue(n, key)
-		if n == nil {
+	return regexp.MustCompile(`\$(` + strings.Join(names, "|") + `)([^A-Za-z0-9_]|$)`)
+}()
+
+// conditionNameMark stands in for a condition name's "$" while the file is
+// expanded; loadFromFile refuses a file holding a NUL byte, so no text of the
+// file can be read as the mark.
+const conditionNameMark = "\x00agentcc-condition-name\x00"
+
+// expandEnv is os.ExpandEnv for a config file, except that a bare "$name"
+// that is a condition operator or logical key ($eq, $and, ...) stays as
+// written: it is a YAML key or value, not an environment variable. ${name}
+// still expands, as does every other $VAR and ${VAR}.
+func expandEnv(s string) string {
+	// A match takes the character after the name, so a name written straight
+	// after another ("$eq$eq") is found only by a second pass.
+	protected := s
+	for i := 0; i < 2; i++ {
+		protected = bareConditionName.ReplaceAllString(protected, conditionNameMark+"${1}${2}")
+	}
+	return strings.ReplaceAll(expandEnvWithDefaults(protected), conditionNameMark, "$")
+}
+
+// validateConditionalRoutes refuses, at load, a condition whose op is empty
+// or not a routing operator, and a condition node that holds field or op
+// beside $and, $or or $not, or more than one of those. Each refusal names the
+// route's position and the node's path. The router checks the rest of a
+// condition when it compiles the routes.
+func validateConditionalRoutes(routes []ConditionalRouteConfig) error {
+	var check func(at, path string, c ConditionConfig) error
+	check = func(at, path string, c ConditionConfig) error {
+		var combinators []string
+		if len(c.And) > 0 {
+			combinators = append(combinators, "$and")
+		}
+		if len(c.Or) > 0 {
+			combinators = append(combinators, "$or")
+		}
+		if c.Not != nil {
+			combinators = append(combinators, "$not")
+		}
+		if len(combinators) > 1 || (len(combinators) == 1 && (c.Field != "" || c.Op != "")) {
+			return fmt.Errorf("%s: %s holds %s; a condition holds field and op or one of $and, $or, $not",
+				at, path, strings.Join(append(leafKeys(c), combinators...), " and "))
+		}
+		for i, child := range c.And {
+			if err := check(at, fmt.Sprintf("%s.$and[%d]", path, i), child); err != nil {
+				return err
+			}
+		}
+		for i, child := range c.Or {
+			if err := check(at, fmt.Sprintf("%s.$or[%d]", path, i), child); err != nil {
+				return err
+			}
+		}
+		if c.Not != nil {
+			if err := check(at, path+".$not", *c.Not); err != nil {
+				return err
+			}
+		}
+		if len(combinators) > 0 {
 			return nil
 		}
-	}
-	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" {
+		if !slices.Contains(ConditionOperators, c.Op) {
+			return fmt.Errorf("%s: %s op %s (after environment expansion) is not one of %s",
+				at, path, expandedOpForMessage(c.Op), strings.Join(ConditionOperators, ", "))
+		}
 		return nil
 	}
-	var v int64
-	if err := n.Decode(&v); err != nil || v != 0 {
-		return fmt.Errorf("line %d: server.security_headers.hsts_max_age %s is a bare number; use a duration like 31536000s or 8760h, or 0s to send no Strict-Transport-Security", n.Line, n.Value)
-	}
-	n.Value, n.Tag = "0s", "!!str"
-	return nil
-}
-
-// mappingValue returns the value under key in a YAML mapping, or nil when n
-// is not a mapping or has no such key.
-func mappingValue(n *yaml.Node, key string) *yaml.Node {
-	if n == nil || n.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == key {
-			return n.Content[i+1]
+	for i, r := range routes {
+		if err := check(fmt.Sprintf("routing.conditional_routes[%d] %q", i, r.Name), "condition", r.Condition); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// expandedOpForMessage is an op as a refusal names it: quoted only when it
+// is empty, else only its length, since environment expansion may have put a
+// value there, and a value can itself begin with "$".
+func expandedOpForMessage(op string) string {
+	if op == "" {
+		return `""`
+	}
+	return fmt.Sprintf("of %d characters", len(op))
+}
+
+// leafKeys names the leaf keys a condition node sets.
+func leafKeys(c ConditionConfig) []string {
+	var keys []string
+	if c.Field != "" {
+		keys = append(keys, "field")
+	}
+	if c.Op != "" {
+		keys = append(keys, "op")
+	}
+	return keys
 }
 
 // warnUnreadKeys logs the keys in a config file that no field reads, which
@@ -1457,7 +2273,7 @@ func warnUnreadKeys(data []byte) {
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	dec.KnownFields(true)
 	var typeErr *yaml.TypeError
-	if !errors.As(dec.Decode(loadDefaults()), &typeErr) {
+	if !errors.As(dec.Decode(DefaultConfig()), &typeErr) {
 		return
 	}
 	var unread []string
@@ -1535,23 +2351,6 @@ func envDuration(name string, dst *time.Duration) {
 	*dst = d
 }
 
-// envListenerSwitch applies a listener switch (true or false) from the
-// environment. Unlike envDuration, a value that is not true or false is kept
-// for Validate to refuse, never ignored: ignoring it could leave a listener on
-// that the operator meant to turn off.
-func (s *ServerConfig) envListenerSwitch(name string, dst *bool) {
-	v := os.Getenv(name)
-	if v == "" {
-		return
-	}
-	b, err := strconv.ParseBool(strings.TrimSpace(v))
-	if err != nil {
-		s.envErrors = append(s.envErrors, fmt.Sprintf("%s must be true or false, got %q", name, v))
-		return
-	}
-	*dst = b
-}
-
 // envInt is envDuration for a plain integer.
 func envInt(name string, dst *int) {
 	v := os.Getenv(name)
@@ -1568,12 +2367,29 @@ func envInt(name string, dst *int) {
 }
 
 func loadFromEnv(cfg *Config) {
+	// A present empty/invalid value is OFF, never a fallback to YAML true.
+	for name, dst := range map[string]*bool{
+		"AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED":  &cfg.MCP.UpstreamOAuthEnabled,
+		"AGENTCC_MCP_CLIENT_OAUTH_ENABLED":    &cfg.MCP.ClientOAuthEnabled,
+		"AGENTCC_MCP_K2_APPS_ENABLED":         &cfg.MCP.K2AppsEnabled,
+		"AGENTCC_MCP_CATALOG_ENABLED":         &cfg.MCP.CatalogEnabled,
+		"AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED": &cfg.MCP.VirtualServersEnabled,
+	} {
+		if value, present := os.LookupEnv(name); present {
+			value = strings.ToLower(strings.TrimSpace(value))
+			*dst = value == "true" || value == "1"
+		}
+	}
 	for name, target := range map[string]*bool{"AGENTCC_VIDEO_ENABLED": &cfg.Video.Enabled, "AGENTCC_VIDEO_KILL_SWITCH": &cfg.Video.KillSwitch} {
 		if value, ok := os.LookupEnv(name); ok {
 			if b, err := strconv.ParseBool(value); err == nil {
 				*target = b
 			}
 		}
+	}
+	// The K2 runtime's base URL; validated like the YAML key in Validate.
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_MCP_K2_RUNTIME_URL")); v != "" {
+		cfg.MCP.Vendors.K2RuntimeURL = v
 	}
 	envInt("AGENTCC_PORT", &cfg.Server.Port)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
@@ -1582,43 +2398,31 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_LOG_LEVEL"); v != "" {
 		cfg.Logging.Level = v
 	}
-	if v := os.Getenv("AGENTCC_ADMIN_TOKEN"); v != "" {
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN"); ok {
+		cfg.Admin.tokenSet = true
 		cfg.Admin.Token = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
+		cfg.Admin.PreviousToken = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_TRIGGER_ADMIN_TOKEN_SHA256"); ok {
+		cfg.Admin.TriggerAdminTokenSHA256 = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_TRIGGER_ADMIN_TOKEN_SHA256_NEXT"); ok {
+		cfg.Admin.TriggerAdminTokenSHA256Next = v
+	}
+	if v := os.Getenv(EnvAllowInsecureAdminToken); v != "" {
+		if allow, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(v))); err == nil {
+			cfg.Admin.AllowInsecureToken = allow
+		} else {
+			slog.Warn("ignoring unrecognised value; expected true or false",
+				"env", EnvAllowInsecureAdminToken, "value", v)
+		}
 	}
 	envDuration("AGENTCC_DEFAULT_REQUEST_TIMEOUT", &cfg.Server.DefaultRequestTimeout)
 	envDuration("AGENTCC_MAX_REQUEST_TIMEOUT", &cfg.Server.MaxRequestTimeout)
 	envDuration("AGENTCC_SHUTDOWN_TIMEOUT", &cfg.Server.ShutdownTimeout)
-
-	// Listeners: plain HTTP on AGENTCC_PORT, HTTPS on AGENTCC_TLS_PORT.
-	// A typo in either switch fails startup rather than being ignored: an
-	// ignored AGENTCC_TLS_ENABLED=yes would serve plain HTTP only.
-	if os.Getenv("AGENTCC_HTTP_ENABLED") != "" {
-		httpOn := cfg.Server.HTTPOn()
-		cfg.Server.envListenerSwitch("AGENTCC_HTTP_ENABLED", &httpOn)
-		cfg.Server.HTTPEnabled = &httpOn
-	}
-	cfg.Server.envListenerSwitch("AGENTCC_TLS_ENABLED", &cfg.Server.TLS.Enabled)
-	envInt("AGENTCC_TLS_PORT", &cfg.Server.TLS.Port)
-	if v := os.Getenv("AGENTCC_TLS_CERT_FILE"); v != "" {
-		cfg.Server.TLS.CertFile = v
-	}
-	if v := os.Getenv("AGENTCC_TLS_KEY_FILE"); v != "" {
-		cfg.Server.TLS.KeyFile = v
-	}
-	if v := os.Getenv("AGENTCC_TLS_MIN_VERSION"); v != "" {
-		cfg.Server.TLS.MinVersion = v
-	}
-	envDuration("AGENTCC_TLS_RELOAD_INTERVAL", &cfg.Server.TLS.ReloadInterval)
-
-	// Security response headers. A switch that is not true or false fails
-	// startup, as the listener switches do.
-	if os.Getenv("AGENTCC_SECURITY_HEADERS_ENABLED") != "" {
-		headersOn := cfg.Server.SecurityHeaders.On()
-		cfg.Server.envListenerSwitch("AGENTCC_SECURITY_HEADERS_ENABLED", &headersOn)
-		cfg.Server.SecurityHeaders.Enabled = &headersOn
-	}
-	envDuration("AGENTCC_HSTS_MAX_AGE", &cfg.Server.SecurityHeaders.HSTSMaxAge)
-	cfg.Server.envListenerSwitch("AGENTCC_HSTS_INCLUDE_SUBDOMAINS", &cfg.Server.SecurityHeaders.HSTSIncludeSubdomains)
+	applyListenerAndSecurityHeaderEnv(cfg)
 
 	// Control plane env overrides.
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_URL"); v != "" {
@@ -1631,20 +2435,15 @@ func loadFromEnv(cfg *Config) {
 		cfg.ControlPlane.SyncOnStartup = v == "true" || v == "1"
 	}
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
-	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
-		cfg.ControlPlane.WebhookSecret = v
-	}
-	if v := os.Getenv("AGENTCC_PLATFORM_EVAL_ORIGINS"); v != "" {
-		for _, origin := range strings.Split(v, ",") {
-			if origin = strings.TrimSpace(origin); origin != "" {
-				cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, origin)
-			}
+	envDuration("AGENTCC_LOG_FLUSH_INTERVAL", &cfg.Logging.RequestLogging.FlushInterval)
+	envDuration("AGENTCC_OTLP_FLUSH_INTERVAL", &cfg.OTel.FlushInterval)
+	if v := os.Getenv("AGENTCC_KEY_SYNC_GRACE"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			cfg.ControlPlane.KeySyncGrace = d
 		}
 	}
-	// The API's BASE_URL, which it names in each organization's Future AGI
-	// check. Docker installs set it in .env, which their gateway reads too.
-	if v := strings.TrimSpace(os.Getenv("BASE_URL")); v != "" {
-		cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, v)
+	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
+		cfg.ControlPlane.WebhookSecret = v
 	}
 	if v := os.Getenv(EnvAllowPrivateProviderURLs); v != "" {
 		// Read as the backend reads it, so " true" or "TRUE" opts in both.
@@ -1668,7 +2467,8 @@ func loadFromEnv(cfg *Config) {
 				"env", "AGENTCC_AUTH_ENABLED", "value", v)
 		}
 	}
-	if v := os.Getenv("AGENTCC_INTERNAL_API_KEY"); v != "" {
+	cfg.internalAPIKey, cfg.internalAPIKeySet = os.LookupEnv(EnvInternalAPIKey)
+	if v := cfg.internalAPIKey; v != "" {
 		cfg.Auth.Enabled = true
 		// Seed as an "internal" key: byok (the keystore's default type) is barred
 		// from the global, FutureAGI-credentialed providers, so a mistyped seed
@@ -1697,10 +2497,107 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+
+	loadCatalogueFamiliesEnv(cfg)
+	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
+		cfg.Managed.UpstreamUserHashKey = v
+	}
+
+	if v := os.Getenv(EnvMCPStateKeys); v != "" {
+		cfg.MCP.StateKeys = splitStateKeys(v)
+	}
+	if v := os.Getenv(EnvMCPDjangoSecret); v != "" {
+		cfg.MCP.Django.InternalTokenSecret = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvMCPDjangoBaseURL)); v != "" && cfg.MCP.Django.BaseURL == "" {
+		cfg.MCP.Django.BaseURL = v
+	}
+	// Added to the file's entries, never replacing them; validateMCPKeys
+	// checks every entry as it checks the file's.
+	if v := os.Getenv(EnvMCPEgressPrivateAllow); v != "" {
+		cfg.MCP.Egress.PrivateAllow = append(cfg.MCP.Egress.PrivateAllow, splitStateKeys(v)...)
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvConnectorsRuntimeAddr)); v != "" {
+		cfg.MCP.Egress.ConnectorsRuntime = v
+	}
 }
 
-// Validate checks that the config is valid.
+// splitStateKeys reads EnvMCPStateKeys: comma-separated keys, current first,
+// surrounding spaces and empty entries dropped. EnvMCPEgressPrivateAllow is
+// read the same way.
+func splitStateKeys(v string) []string {
+	var keys []string
+	for _, k := range strings.Split(v, ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// resolveDependentDefaults fills the defaults that depend on other keys or
+// sit inside map entries, which DefaultConfig cannot set: the MCP session
+// store (redis when Redis is configured) and each managed tool server's kind
+// and billing. Validate also accepts the empty values, for a Config built in
+// code.
+func (c *Config) resolveDependentDefaults() {
+	if c.MCP.SessionStore == "" {
+		c.MCP.SessionStore = MCPSessionStoreMemory
+		if c.redisConfigured() {
+			c.MCP.SessionStore = MCPSessionStoreRedis
+		}
+	}
+	for id, s := range c.MCP.ManagedServers {
+		if s.Kind == "" {
+			s.Kind = ManagedServerKindRemote
+		}
+		if s.Billing == "" {
+			s.Billing = ManagedServerBillingReserve
+		}
+		c.MCP.ManagedServers[id] = s
+	}
+}
+
+func (c *Config) redisConfigured() bool {
+	return c.Redis.Enabled && c.Redis.Address != ""
+}
+
+// managedAPIFormats are the api_formats whose adapters the usage-presence
+// matrices verify for managed (credit-funded) settlement:
+// the OpenAI wire (openai, azure) and the native Anthropic, Gemini ("google"
+// builds the same adapter), Cohere and Bedrock (invoke and converse)
+// adapters. A managed provider on any other adapter would settle org credits
+// on usage accounting nothing verifies. internal/server's
+// TestUsagePresenceAdapterCoverage fails when this set and the matrices drift.
+var managedAPIFormats = map[string]bool{
+	"openai": true, "azure": true, "anthropic": true, "gemini": true, "google": true, "cohere": true, "bedrock": true,
+}
+
+// Validate resolves provider preset defaults and checks that the config is valid.
 func (c *Config) Validate() error {
+	// Resolve presets before any check, so the hosted transport policy and the
+	// required-field checks below both see the endpoint the gateway will dial.
+	c.applyProviderPresets()
+	if err := c.validateHosted(); err != nil {
+		return err
+	}
+	if err := validateConditionalRoutes(c.Routing.ConditionalRoutes); err != nil {
+		return err
+	}
+	// Delegated batch membership/revocation snapshots must refresh within
+	// the release's bound, including a configured "disabled" interval.
+	if c.ControlPlane.URL != "" && (c.ControlPlane.SyncInterval <= 0 || c.ControlPlane.SyncInterval > time.Minute) {
+		slog.Warn("control-plane sync_interval clamped to 60s for revocation freshness")
+		c.ControlPlane.SyncInterval = time.Minute
+	}
+	if err := validateCatalogueFamilies(c.Managed.CatalogueFamilies); err != nil {
+		return err
+	}
+	for _, key := range c.Auth.Keys {
+		if !ValidMetadataEnforcement(key.MetadataEnforcement) {
+			return fmt.Errorf("invalid metadata_enforcement for key %q", key.Name)
+		}
+	}
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
@@ -1722,6 +2619,9 @@ func (c *Config) Validate() error {
 	if c.Server.DefaultRequestTimeout <= 0 {
 		return fmt.Errorf("server.default_request_timeout must be positive")
 	}
+	if c.Async.MaxWorkers < 0 || c.Async.MaxWorkersPerOrg < 0 || c.Async.MaxJobTimeout < 0 {
+		return fmt.Errorf("async.max_workers, async.max_workers_per_org and async.max_job_timeout must not be negative")
+	}
 	// A default above the ceiling is a request the gateway would clamp on every
 	// call, so it is a configuration mistake rather than something to normalize.
 	if c.Server.MaxRequestTimeout > 0 && c.Server.MaxRequestTimeout < c.Server.DefaultRequestTimeout {
@@ -1730,12 +2630,26 @@ func (c *Config) Validate() error {
 	}
 
 	for name, p := range c.Providers {
+		label := fmt.Sprintf("provider %q", name)
+		if p.Type != "" {
+			label += fmt.Sprintf(" (type %q)", p.Type)
+		}
 		if p.BaseURL == "" {
-			return fmt.Errorf("provider %q: base_url is required", name)
+			return fmt.Errorf("%s: base_url is required", label)
 		}
 		if p.APIFormat == "" {
-			return fmt.Errorf("provider %q: api_format is required", name)
+			return fmt.Errorf("%s: api_format is required", label)
 		}
+		if p.Managed && !managedAPIFormats[p.APIFormat] {
+			return fmt.Errorf("provider %q: managed: true needs an api_format whose adapter the usage-presence matrices verify (%s); %q is not one",
+				name, strings.Join(slices.Sorted(maps.Keys(managedAPIFormats)), ", "), p.APIFormat)
+		}
+		if p.MaxConcurrent < 0 || p.ConnPoolSize < 0 || p.QueueTimeout < 0 {
+			return fmt.Errorf("provider %q: max_concurrent, conn_pool_size and queue_timeout must not be negative (0 takes the default)", name)
+		}
+	}
+	if c.ProviderDefaults.QueueTimeout < 0 {
+		return fmt.Errorf("provider_defaults.queue_timeout must not be negative (0 takes the 5s default)")
 	}
 
 	if err := c.validateVideo(); err != nil {
@@ -1744,6 +2658,67 @@ func (c *Config) Validate() error {
 
 	if err := c.validateLicenseAuth(); err != nil {
 		return err
+	}
+	if err := c.validateMirror(); err != nil {
+		return err
+	}
+	if err := c.validateModelFallbacks(); err != nil {
+		return err
+	}
+	if err := c.validateAliasTargets(); err != nil {
+		return err
+	}
+
+	// A NaN passes the range checks (every comparison with it is false), and
+	// the managed and tool prices are computed from these percentages.
+	if math.IsNaN(c.Managed.MarkupPercent) || math.IsInf(c.Managed.MarkupPercent, 0) {
+		return fmt.Errorf("managed.markup_percent must be a finite number, got %v", c.Managed.MarkupPercent)
+	}
+	if math.IsNaN(c.Managed.ToolMarkupPercent) || math.IsInf(c.Managed.ToolMarkupPercent, 0) {
+		return fmt.Errorf("managed.tool_markup_percent must be a finite number, got %v", c.Managed.ToolMarkupPercent)
+	}
+	if c.Managed.MarkupPercent < 0 || c.Managed.MarkupPercent > 100 {
+		return fmt.Errorf("managed.markup_percent must be between 0 and 100, got %v", c.Managed.MarkupPercent)
+	}
+	if c.Managed.CatalogRefresh < 0 {
+		return fmt.Errorf("managed.catalog_refresh must not be negative")
+	}
+	if tm := c.Managed.ToolMarkupPercent; tm != -1 && (tm < 0 || tm > 100) {
+		return fmt.Errorf("managed.tool_markup_percent must be -1 (inherit managed.markup_percent) or between 0 and 100, got %v", tm)
+	}
+	if err := c.validateV2Keys(); err != nil {
+		return err
+	}
+	if err := c.validateMCPKeys(); err != nil {
+		return err
+	}
+	if err := c.validateRunAndToolKeys(); err != nil {
+		return err
+	}
+	if err := c.validateShippedShellRefusals(); err != nil {
+		return err
+	}
+
+	for _, digest := range []string{c.Admin.TriggerAdminTokenSHA256, c.Admin.TriggerAdminTokenSHA256Next} {
+		if digest != "" && (len(digest) != 64 || strings.Trim(digest, "0123456789abcdef") != "") {
+			return fmt.Errorf("admin.trigger_admin_token_sha256 and admin.trigger_admin_token_sha256_next must be empty or lowercase 64-character SHA-256 hex")
+		}
+	}
+	if err := c.validateAdminTokens(); err != nil {
+		return err
+	}
+	if err := c.validateInternalAPIKey(); err != nil {
+		return err
+	}
+
+	if _, err := ParseTrustedProxies(c.Server.TrustedProxies, c.Server.TrustedHops); err != nil {
+		return err
+	}
+	if u := c.Server.ConnectorTriggerPublicURL; u != "" {
+		parsed, err := url.Parse(u)
+		if !isHTTPURL(u) || err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(u, "#") || strings.HasSuffix(u, "/") || strings.TrimSpace(u) != u {
+			return fmt.Errorf("server.connector_trigger_public_url must be an absolute http(s) URL with no credentials, query, fragment or trailing slash")
+		}
 	}
 
 	validLevels := map[string]bool{"debug": true, "info": true, "warn": true, "error": true}
@@ -1760,6 +2735,590 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+// validateMirror refuses a traffic mirror rule whose target is a managed
+// provider (managed: true): the mirror's copy of a request is never held or
+// billed, so it may not spend Future AGI credits. It
+// checks every rule, enabled or not, so turning the mirror on cannot bring
+// one in.
+func (c *Config) validateMirror() error {
+	for i, r := range c.Routing.Mirror.Rules {
+		if p, ok := c.Providers[r.TargetProvider]; ok && p.Managed {
+			return fmt.Errorf("routing.mirror.rules[%d]: target_provider %q is a managed provider; mirrored traffic is never billed, so it may not be sent on Future AGI credits", i, r.TargetProvider)
+		}
+	}
+	return nil
+}
+
+// MaxModelFallbacks is the most models one model fallback chain may name,
+// in routing.model_fallbacks here and in an org's routing.model_fallbacks
+// (tenant.MaxModelFallbacks, the same bound). It is one less than the
+// attempts a request records (models.MaxAttempts, 16), so a request can try
+// its model and every fallback once within its attempt record. Retries and
+// provider failover may send more attempts than that: the record then gives
+// a new attempt the slot of one that carries no charge, and stops the chain
+// only when every slot holds an attempt that served or may be charged, so a
+// request never sends an attempt it cannot bill.
+const MaxModelFallbacks = 15
+
+// validateModelFallbacks refuses a model fallback chain that names more
+// than MaxModelFallbacks models.
+func (c *Config) validateModelFallbacks() error {
+	for _, model := range slices.Sorted(maps.Keys(c.Routing.ModelFallbacks)) {
+		if n := len(c.Routing.ModelFallbacks[model]); n > MaxModelFallbacks {
+			return fmt.Errorf("routing.model_fallbacks[%q] names %d models; a chain may name at most %d", model, n, MaxModelFallbacks)
+		}
+	}
+	return nil
+}
+
+// validateV2Keys checks the keys the gateway program added (the v2 contract
+// h): enum values, signs, and a runtime-token setup that can verify a token.
+func (c *Config) validateV2Keys() error {
+	// An empty enum is the default (a Config built without DefaultConfig).
+	switch c.Managed.UpstreamKeyMode {
+	case "", UpstreamKeyModeShared, UpstreamKeyModePerOrg, UpstreamKeyModePerOrgWithSharedFallback:
+	default:
+		return fmt.Errorf("managed.upstream_key_mode must be shared, per_org or per_org_with_shared_fallback; got %q", c.Managed.UpstreamKeyMode)
+	}
+	switch c.Privacy.DefaultContentMode {
+	case "", "full", "metadata", "none":
+	default:
+		return fmt.Errorf("privacy.default_content_mode must be full, metadata or none; got %q", c.Privacy.DefaultContentMode)
+	}
+	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 ||
+		c.Managed.UnpricedReserveUSD < 0 || c.Managed.MaxOverdraftUSD < 0 || c.Managed.ProcessingFeeBps < 0 {
+		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
+	}
+	if sg := c.Managed.SpendGuard; !(sg.MaxUSDPerMinute >= 0) || !(sg.MaxUSDPerHour >= 0) || !(sg.AlertUSDPerHour >= 0) || !(sg.NewOrgDailyCapUSD >= 0) {
+		return fmt.Errorf("managed.spend_guard: max_usd_per_minute, max_usd_per_hour, alert_usd_per_hour and new_org_daily_cap_usd must be nonnegative and not NaN (0 is no cap)")
+	}
+	for name, p := range c.Providers {
+		if p.UpstreamFeeBps != nil && *p.UpstreamFeeBps < 0 {
+			return fmt.Errorf("provider %q: upstream_fee_bps must not be negative", name)
+		}
+		switch p.CatalogSource {
+		case "", "openrouter", "vercel", "openai_compatible", "price_card":
+		default:
+			return fmt.Errorf("provider %q: catalog_source must be openrouter, vercel, openai_compatible or price_card; got %q", name, p.CatalogSource)
+		}
+	}
+	if c.Catalog.HistorySize < 0 || c.Catalog.KeepSnapshots < 0 || c.Catalog.EndpointsRefresh < 0 || c.Catalog.EndpointsRPS < 0 {
+		return fmt.Errorf("catalog: history_size, keep_snapshots, endpoints_refresh and endpoints_rps must not be negative")
+	}
+	if c.Generations.TTL < 0 || c.Idempotency.TTL < 0 || c.Idempotency.MaxBodyBytes < 0 {
+		return fmt.Errorf("generations.ttl, idempotency.ttl and idempotency.max_body_bytes must not be negative")
+	}
+	rt := c.RuntimeTokens
+	if rt.MaxTTL < 0 || rt.MaxTTL > MaxRuntimeTokenTTL {
+		return fmt.Errorf("runtime_tokens.max_ttl must be at most %s; got %s", MaxRuntimeTokenTTL, rt.MaxTTL)
+	}
+	if rt.ClockSkew < 0 {
+		return fmt.Errorf("runtime_tokens.clock_skew must not be negative")
+	}
+	if rt.Enabled {
+		if rt.Issuer == "" || rt.Audience == "" || rt.MaxTTL == 0 {
+			return fmt.Errorf("runtime_tokens.issuer, audience and max_ttl are required when runtime tokens are enabled")
+		}
+		if len(rt.PublicKeys) == 0 {
+			return fmt.Errorf("runtime_tokens.public_keys needs at least one key when runtime tokens are enabled")
+		}
+		for i, k := range rt.PublicKeys {
+			if k.Kid == "" || k.PublicKey == "" {
+				return fmt.Errorf("runtime_tokens.public_keys[%d] needs a kid and a public_key", i)
+			}
+		}
+	}
+	return nil
+}
+
+// EffectiveUpstreamFeeBps is the provider's upstream fee: upstream_fee_bps
+// when set, else 550 (OpenRouter Standard) for an openrouter catalog source
+// and 0 for any other source.
+func (c *ProviderConfig) EffectiveUpstreamFeeBps() int {
+	if c.UpstreamFeeBps != nil {
+		return *c.UpstreamFeeBps
+	}
+	if c.CatalogSource == "openrouter" {
+		return 550
+	}
+	return 0
+}
+
+// ToolMarkupBps is the markup on managed tool calls in basis points:
+// tool_markup_percent, or markup_percent when it is -1. 5% is
+// 500.
+func (m ManagedConfig) ToolMarkupBps() int {
+	pct := m.ToolMarkupPercent
+	if pct < 0 {
+		pct = m.MarkupPercent
+	}
+	if !(pct > 0) {
+		return 0
+	}
+	return int(math.Round(pct * 100))
+}
+
+// ToolSettlementEmitEnabled is managed.tool_settlement_emit: true unless it is
+// set false, in which case a managed tool call is refused rather than served
+// with no settlement record.
+func (m ManagedConfig) ToolSettlementEmitEnabled() bool {
+	return m.ToolSettlementEmit == nil || *m.ToolSettlementEmit
+}
+
+// mcpServerIDPattern is an MCP server id, as org config writes it.
+var mcpServerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
+
+// validMCPEra reports whether era pins a known MCP revision or is empty or
+// "auto" (detected).
+func validMCPEra(era string) bool {
+	return era == "" || era == "auto" || slices.Contains(MCPProtocolVersions(), era)
+}
+
+func isHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// validateMCPKeys checks the MCP keys: a state key whenever MCP is
+// on, so no session id, cursor or approval can be forged; then enums, limits,
+// server and managed-server shapes, and the egress exceptions. Error messages
+// never print a key or secret.
+// APIRouteRoots are the first path segments of the gateway's own routes.
+// The MCP endpoint is a KeyAuth gated root since the authpath port, so an
+// endpoint of "/" or one under any of these roots would put the API routes
+// under the MCP endpoint's gate and handlers. The
+// server's TestAPIRouteRootsCoverEveryRoute keeps this list equal to the
+// router's routes. "/deepgram" and "/cartesia" are the speech relays' roots
+// (providers/speech.Endpoints).
+var APIRouteRoots = []string{"/v1", "/v1beta", "/-", "/a2a", "/.well-known", "/healthz", "/livez", "/readyz", "/deepgram", "/cartesia", "/public", "/agentcc"}
+
+// mcpEndpointCollision reports why endpoint cannot be the MCP endpoint, ""
+// when it can. An empty endpoint takes the default, /mcp.
+func mcpEndpointCollision(endpoint string) string {
+	if endpoint == "" {
+		return ""
+	}
+	if !strings.HasPrefix(endpoint, "/") {
+		return "it must be an absolute path such as /mcp"
+	}
+	clean := path.Clean(endpoint)
+	if clean == "/" {
+		return "it would cover every route"
+	}
+	root := "/" + strings.SplitN(strings.TrimPrefix(clean, "/"), "/", 2)[0]
+	if slices.Contains(APIRouteRoots, root) {
+		return fmt.Sprintf("it is under the gateway's own %s routes", root)
+	}
+	return ""
+}
+
+func (c *Config) validateMCPKeys() error {
+	m := &c.MCP
+	if why := mcpEndpointCollision(m.Endpoint); why != "" {
+		return fmt.Errorf("mcp.endpoint %q is refused: %s", m.Endpoint, why)
+	}
+	for i, k := range m.StateKeys {
+		if len(k) < MinMCPStateKeyBytes {
+			return fmt.Errorf("mcp.state_keys[%d] is %d bytes; each state key must be at least %d bytes", i, len(k), MinMCPStateKeyBytes)
+		}
+	}
+	if m.Enabled && len(m.StateKeys) == 0 && !m.DevInsecureState {
+		return fmt.Errorf("mcp.enabled needs a state key: set %s (comma-separated, current key first, each at least %d bytes) or mcp.state_keys", EnvMCPStateKeys, MinMCPStateKeyBytes)
+	}
+	if m.MaxBodyBytes <= 0 || m.MaxResultBytes <= 0 || m.Stdio.MaxMessageBytes <= 0 || m.Stdio.StderrMaxLineBytes <= 0 {
+		return fmt.Errorf("mcp.max_body_bytes, mcp.max_result_bytes, mcp.stdio.max_message_bytes and mcp.stdio.stderr_max_line_bytes must be positive")
+	}
+	// Approvals are sealed with the state codec, which refuses a TTL of 0;
+	// refuse it at load rather than on every approval-gated call.
+	if m.Enabled && m.Approvals.DefaultTTL == 0 {
+		return fmt.Errorf("mcp.approvals.default_ttl must be positive when mcp.enabled is true")
+	}
+	if m.Enabled && len(m.Protocol.Versions) == 0 {
+		return fmt.Errorf("mcp.protocol.versions needs at least one version when mcp is enabled")
+	}
+	for _, v := range m.Protocol.Versions {
+		if !slices.Contains(MCPProtocolVersions(), v) {
+			return fmt.Errorf("mcp.protocol.versions: %q is not one of %s", v, strings.Join(MCPProtocolVersions(), ", "))
+		}
+	}
+	switch m.SessionStore {
+	case "", MCPSessionStoreMemory:
+	case MCPSessionStoreRedis:
+		if !c.redisConfigured() {
+			return fmt.Errorf("mcp.session_store is redis, but Redis is not configured (redis.enabled and redis.address)")
+		}
+	default:
+		return fmt.Errorf("mcp.session_store must be memory or redis; got %q", m.SessionStore)
+	}
+	switch m.Stdio.Launcher {
+	case "", "local", "sandbox":
+	default:
+		return fmt.Errorf("mcp.stdio.launcher must be local or sandbox; got %q", m.Stdio.Launcher)
+	}
+	if slices.Contains(m.Stdio.BaseEnv, "") {
+		return fmt.Errorf("mcp.stdio.base_env has an empty name")
+	}
+	if m.Stdio.Grace < 0 || m.Approvals.DefaultTTL < 0 || m.OAuthAdapters.RefreshSkew < 0 || m.CallbackMaxCalls < 0 ||
+		m.FairUse.OrgRPM < 0 || m.FairUse.KeyRPM < 0 || m.FairUse.MaxConcurrent < 0 {
+		return fmt.Errorf("mcp: stdio.grace, approvals.default_ttl, oauth_adapters.refresh_skew, callback_max_calls and fair_use limits must not be negative")
+	}
+	if m.RateLimit.Replicas < 1 {
+		return fmt.Errorf("mcp.ratelimit.replicas must be at least 1; got %d", m.RateLimit.Replicas)
+	}
+	for _, p := range [][2]string{{"managed", m.ResponsesPassthrough.Managed}, {"byok", m.ResponsesPassthrough.BYOK}} {
+		if p[1] != "" && p[1] != "allow" && p[1] != "deny" {
+			return fmt.Errorf("mcp.responses_passthrough.%s must be allow or deny; got %q", p[0], p[1])
+		}
+	}
+	for _, u := range [][2]string{{"mcp.public_url", m.PublicURL}, {"mcp.django.base_url", m.Django.BaseURL}, {"mcp.vendors.k2_runtime_url", m.Vendors.K2RuntimeURL}} {
+		if u[1] != "" && !isHTTPURL(u[1]) {
+			return fmt.Errorf("%s must be an absolute http(s) URL", u[0])
+		}
+	}
+	sh := m.Shaping
+	if sh.DefaultBudgetBytes < 0 || sh.PreviewBytes < 0 || sh.SpillTTL < 0 || sh.SpillMaxBytes < 0 {
+		return fmt.Errorf("mcp.shaping limits must not be negative")
+	}
+	if sh.DefaultBudgetBytes > m.MaxResultBytes || sh.SpillMaxBytes > m.MaxResultBytes {
+		return fmt.Errorf("mcp.shaping.default_budget_bytes (%d) and spill_max_bytes (%d) must not exceed mcp.max_result_bytes (%d), the transport ceiling",
+			sh.DefaultBudgetBytes, sh.SpillMaxBytes, m.MaxResultBytes)
+	}
+	if err := m.validateServers(); err != nil {
+		return err
+	}
+	if err := m.validateManagedServers(); err != nil {
+		return err
+	}
+	for i, entry := range m.Egress.PrivateAllow {
+		if err := checkPrivateAllowEntry(entry); err != nil {
+			return fmt.Errorf("mcp.egress.private_allow[%d] %q (the config file's entries, then %s's): %w",
+				i, entry, EnvMCPEgressPrivateAllow, err)
+		}
+	}
+	if v := m.Egress.ConnectorsRuntime; v != "" {
+		if err := CheckConnectorsRuntime(v); err != nil {
+			return fmt.Errorf("mcp.egress.connectors_runtime %q (or %s): %w", v, EnvConnectorsRuntimeAddr, err)
+		}
+	}
+	return nil
+}
+
+// CheckConnectorsRuntime checks mcp.egress.connectors_runtime: one host:port,
+// the port required, and never a cloud-metadata address or host name.
+func CheckConnectorsRuntime(v string) error {
+	host, port, err := net.SplitHostPort(v)
+	if err != nil {
+		return errors.New("must be host:port")
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 || strconv.Itoa(p) != port {
+		return errors.New("has an invalid port")
+	}
+	if host == "" || strings.ContainsAny(host, "/@, \t") {
+		return errors.New("must be host:port")
+	}
+	return checkPrivateAllowEntry(v)
+}
+
+// validateServers checks the operator's YAML MCP servers.
+func (m *MCPConfig) validateServers() error {
+	for _, id := range slices.Sorted(maps.Keys(m.Servers)) {
+		s := m.Servers[id]
+		if !validMCPEra(s.Era) {
+			return fmt.Errorf("mcp.servers.%s.era must be auto or one of %s; got %q", id, strings.Join(MCPProtocolVersions(), ", "), s.Era)
+		}
+		if s.TimeoutMS < 0 {
+			return fmt.Errorf("mcp.servers.%s.timeout_ms must not be negative", id)
+		}
+		if _, ok := s.Env[""]; ok || slices.Contains(s.EnvFromHost, "") {
+			return fmt.Errorf("mcp.servers.%s: env and env_from_host need non-empty names", id)
+		}
+		for _, h := range s.ForwardHeaders {
+			if strings.TrimSpace(h) == "" {
+				return fmt.Errorf("mcp.servers.%s.forward_headers has an empty name", id)
+			}
+			if ForwardHeaderRefused(h) {
+				return fmt.Errorf("mcp.servers.%s.forward_headers names %q, which is never forwarded upstream (credentials, MCP session and version headers, x-agentcc-* and x-omega-*)", id, h)
+			}
+		}
+	}
+	return nil
+}
+
+// validateManagedServers checks each managed tool server's kind, billing and
+// price-card reference. Ids are one namespace, written with or without the
+// fagi. prefix, so "web" and "fagi.web" are the same server. The card itself
+// is resolved later, by the tool catalog.
+func (m *MCPConfig) validateManagedServers() error {
+	seen := make(map[string]string, len(m.ManagedServers))
+	for _, key := range slices.Sorted(maps.Keys(m.ManagedServers)) {
+		s := m.ManagedServers[key]
+		id := strings.TrimPrefix(key, "fagi.")
+		if !mcpServerIDPattern.MatchString(id) {
+			return fmt.Errorf("mcp.managed_servers.%s: the id must match %s, with or without the fagi. prefix", key, mcpServerIDPattern)
+		}
+		if other, dup := seen[id]; dup {
+			return fmt.Errorf("mcp.managed_servers.%s and mcp.managed_servers.%s are both fagi.%s; managed server ids are one namespace", other, key, id)
+		}
+		seen[id] = key
+		switch s.Kind {
+		case "", ManagedServerKindRemote:
+			if !isHTTPURL(s.URL) {
+				return fmt.Errorf("mcp.managed_servers.%s: a remote server needs an absolute http(s) url", key)
+			}
+		case ManagedServerKindBuiltin:
+			if s.URL != "" || s.CredentialEnv != "" {
+				return fmt.Errorf("mcp.managed_servers.%s: a builtin server has no url and no credential_env", key)
+			}
+		default:
+			return fmt.Errorf("mcp.managed_servers.%s.kind must be remote or builtin; got %q", key, s.Kind)
+		}
+		billing := s.Billing
+		switch billing {
+		case "", ManagedServerBillingReserve:
+			billing = ManagedServerBillingReserve
+		case ManagedServerBillingDelegated:
+		default:
+			return fmt.Errorf("mcp.managed_servers.%s.billing must be reserve or delegated; got %q", key, s.Billing)
+		}
+		if !validMCPEra(s.Era) {
+			return fmt.Errorf("mcp.managed_servers.%s.era must be auto or one of %s; got %q", key, strings.Join(MCPProtocolVersions(), ", "), s.Era)
+		}
+		switch s.Transport {
+		case "", "http", "sse":
+		default:
+			return fmt.Errorf("mcp.managed_servers.%s.transport must be http or sse; got %q", key, s.Transport)
+		}
+		// A reserve server is held at its card's price, so it needs one; a
+		// delegated server may name one, and then all of it.
+		if billing == ManagedServerBillingReserve || !s.PriceCard.IsZero() {
+			for _, f := range [][2]string{{"capability", s.PriceCard.Capability}, {"vendor", s.PriceCard.Vendor}, {"sku", s.PriceCard.SKU}} {
+				if strings.TrimSpace(f[1]) == "" {
+					return fmt.Errorf("mcp.managed_servers.%s.price_card needs capability, vendor and sku; %s is missing", key, f[0])
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// Cloud metadata services, which mcp.egress.private_allow can never open.
+// The dial-time guard (netguard) refuses them as well.
+var (
+	metadataNets = mustParseCIDRs(
+		"169.254.0.0/16",     // link-local: AWS, GCP, Azure, OCI, DigitalOcean metadata at 169.254.169.254
+		"fd00:ec2::254/128",  // AWS IMDS over IPv6
+		"fd20:ce::254/128",   // GCP metadata over IPv6 (IPv6-only instances)
+		"100.100.100.200/32", // Alibaba Cloud
+		"168.63.129.16/32",   // Azure WireServer
+	)
+	linkLocalNet      = metadataNets[0]
+	metadataHostnames = map[string]bool{
+		"metadata.google.internal":   true,
+		"metadata.goog":              true,
+		"metadata":                   true,
+		"instance-data":              true,
+		"instance-data.ec2.internal": true,
+	}
+)
+
+func mustParseCIDRs(cidrs ...string) []*net.IPNet {
+	nets := make([]*net.IPNet, len(cidrs))
+	for i, s := range cidrs {
+		_, n, err := net.ParseCIDR(s)
+		if err != nil {
+			panic(err)
+		}
+		nets[i] = n
+	}
+	return nets
+}
+
+// cidrCovers reports whether n contains ip. Unlike net.IPNet.Contains it
+// compares 16-byte forms for an IPv6 range, so a range that spans the
+// IPv4-mapped block (::/0, ::/1 ...) covers the IPv4 addresses mapped into it.
+func cidrCovers(n *net.IPNet, ip net.IP) bool {
+	if n.Contains(ip) {
+		return true
+	}
+	ip16, base := ip.To16(), n.IP.To16()
+	if len(n.Mask) != net.IPv6len || ip16 == nil || base == nil {
+		return false
+	}
+	for i := range ip16 {
+		if ip16[i]&n.Mask[i] != base[i]&n.Mask[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// checkPrivateAllowEntry checks one mcp.egress.private_allow entry: a CIDR or
+// host[:port]. It refuses an entry inside a metadata range, a metadata
+// hostname, and any range that covers part of the link-local block (so
+// 0.0.0.0/0 too). A wider private range that only contains a single metadata
+// address (100.64.0.0/10 holds 100.100.100.200, fc00::/7 holds fd00:ec2::254
+// and fd20:ce::254)
+// is accepted: the dial-time guard still refuses that address.
+func checkPrivateAllowEntry(entry string) error {
+	e := strings.TrimSpace(entry)
+	if e == "" {
+		return errors.New("is empty")
+	}
+	errMetadata := errors.New("is a cloud-metadata address, which is never reachable")
+	if strings.Contains(e, "/") {
+		_, n, err := net.ParseCIDR(e)
+		if err != nil {
+			return errors.New("is not a valid CIDR")
+		}
+		if cidrCovers(n, linkLocalNet.IP) {
+			return errMetadata
+		}
+		for _, mn := range metadataNets {
+			if mn.Contains(n.IP) {
+				return errMetadata
+			}
+		}
+		return nil
+	}
+	host := e
+	if h, port, err := net.SplitHostPort(e); err == nil {
+		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+			return errors.New("has an invalid port")
+		}
+		host = h
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+	if host == "" {
+		return errors.New("has no host")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		for _, mn := range metadataNets {
+			if mn.Contains(ip) {
+				return errMetadata
+			}
+		}
+		return nil
+	}
+	if metadataHostnames[host] {
+		return errMetadata
+	}
+	return nil
+}
+
+// validateRunAndToolKeys checks the global run, identity, security, response,
+// telemetry and tool keys the splice added.
+func (c *Config) validateRunAndToolKeys() error {
+	h := c.Budgets.Hold
+	switch h.Unpriced {
+	case "", BudgetUnpricedReserveDefault, BudgetUnpricedRefuse:
+	default:
+		return fmt.Errorf("budgets.hold.unpriced must be reserve_default or refuse; got %q", h.Unpriced)
+	}
+	e := c.Runs.Envelopes
+	if h.UnpricedReserveUSD < 0 || e.MaxTreeDepth < 0 || e.LoopWindow < 0 || e.LoopThreshold < 0 || e.FanoutWindowS < 0 ||
+		c.Identity.ChainMaxHops < 0 || c.Identity.GrantCacheTTL < 0 {
+		return fmt.Errorf("budgets.hold.unpriced_reserve_usd, runs.envelopes and identity limits must not be negative")
+	}
+	if a := c.Security.InternalListenAddr; a != "" {
+		host, port, err := net.SplitHostPort(a)
+		n, portErr := strconv.Atoi(port)
+		if err != nil || host == "" || portErr != nil || n < 0 || n > 65535 {
+			return errors.New("security.internal_listen_addr must be host:port with a numeric port")
+		}
+	}
+	if a := c.Security.AdminListenAddr; a != "" {
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			return fmt.Errorf("security.admin_listen_addr must be host:port; got %q", a)
+		}
+	}
+	hl := c.Responses.Hollow
+	switch hl.Mode {
+	case "", "off", "shadow", "retry", "fail":
+	default:
+		return fmt.Errorf("responses.hollow.mode must be off, shadow, retry or fail; got %q", hl.Mode)
+	}
+	switch hl.BYOK {
+	case "", "flag", "retry":
+	default:
+		return fmt.Errorf("responses.hollow.byok must be flag or retry; got %q", hl.BYOK)
+	}
+	if hl.MaxHollowRetries < 0 || hl.AbsorbCapUSDPerOrgDay < 0 || c.Tools.ReserveDefaultUSD < 0 || c.Tools.CacheTTLSeconds < 0 {
+		return fmt.Errorf("responses.hollow limits, tools.reserve_default_usd and tools.cache_ttl_seconds must not be negative")
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Capabilities.PerCapability)) {
+		if c.Capabilities.PerCapability[name].TimeoutMS < 0 {
+			return fmt.Errorf("capabilities.%s.timeout_ms must not be negative", name)
+		}
+	}
+	return nil
+}
+
+// validateShippedShellRefusals refuses two shipped behaviours that are unsafe
+// in this build: scheduled jobs, which carry no org, billing or
+// attribution, and a FutureAGI guardrail rule that cannot run, which the
+// guardrail would otherwise register and let every request through.
+func (c *Config) validateShippedShellRefusals() error {
+	if c.Routing.Scheduled.Enabled {
+		return fmt.Errorf("routing.scheduled.enabled must be false: scheduled jobs are not org-scoped, not billed and not attributed in this build")
+	}
+	for i, rule := range c.Guardrails.Rules {
+		if err := validateFutureAGIAuth(rule.Config); err != nil {
+			return fmt.Errorf("guardrails.rules[%d] %q: %w", i, rule.Name, err)
+		}
+		if field := missingFutureAGIField(rule.Config); field != "" {
+			return fmt.Errorf("guardrails.rules[%d] %q (provider futureagi) is missing %s; a ${VAR} that is not set counts as missing", i, rule.Name, field)
+		}
+	}
+	return nil
+}
+
+// missingFutureAGIField names the field a provider: futureagi rule lacks, or
+// "" when cfg is complete or another provider's. It reads the keys the
+// guardrail reads (guardrails/futureagi, which imports this package): api_key
+// and secret_key after the guardrail's own ${VAR} expansion, and an eval id
+// from eval_ids or else eval_id. The guardrail's FI_API_KEY and FI_SECRET_KEY
+// fallbacks do not count: a pair-mode rule must name its own credentials.
+// gateway_service needs no pair; validateFutureAGIAuth checks its signer and
+// operator destination separately.
+func missingFutureAGIField(cfg map[string]interface{}) string {
+	if provider, _ := cfg["provider"].(string); provider != "futureagi" {
+		return ""
+	}
+	if cfg["auth"] != "gateway_service" {
+		for _, key := range []string{"api_key", "secret_key"} {
+			v, _ := cfg[key].(string)
+			if expandWholeEnvRef(v) == "" {
+				return key
+			}
+		}
+	}
+	switch ids := cfg["eval_ids"].(type) {
+	case []interface{}:
+		for _, id := range ids {
+			if s, ok := id.(string); ok && s != "" {
+				return ""
+			}
+		}
+	case []string:
+		if slices.ContainsFunc(ids, func(s string) bool { return s != "" }) {
+			return ""
+		}
+	}
+	if id, _ := cfg["eval_id"].(string); id != "" {
+		return ""
+	}
+	return "eval_id or eval_ids"
+}
+
+// expandWholeEnvRef expands s when it is exactly ${NAME}, as the FutureAGI
+// guardrail does.
+func expandWholeEnvRef(s string) string {
+	if strings.HasPrefix(s, "${") && strings.HasSuffix(s, "}") {
+		return os.Getenv(s[2 : len(s)-1])
+	}
+	return s
 }
 
 // validateOTel checks the OTLP exporter settings. Misconfiguration here is
@@ -1864,61 +3423,6 @@ func validateLicenseRSAPublicKey(raw string) error {
 		return fmt.Errorf("public key is not RSA")
 	}
 	return nil
-}
-
-// validateListeners refuses a server with no listener, or a TLS listener it
-// could not start. The certificate itself is checked when it is loaded.
-func (s ServerConfig) validateListeners() error {
-	if len(s.envErrors) > 0 {
-		return fmt.Errorf("%s", strings.Join(s.envErrors, "; "))
-	}
-	t := s.TLS
-	if !s.HTTPOn() && !t.Enabled {
-		return fmt.Errorf("server.http_enabled is false and server.tls.enabled is false: turn on at least one listener")
-	}
-	if !t.Enabled {
-		return nil
-	}
-	if t.CertFile == "" || t.KeyFile == "" {
-		return fmt.Errorf("server.tls.enabled needs server.tls.cert_file and server.tls.key_file (AGENTCC_TLS_CERT_FILE, AGENTCC_TLS_KEY_FILE)")
-	}
-	if t.Port < 1 || t.Port > 65535 {
-		return fmt.Errorf("server.tls.port must be between 1 and 65535, got %d", t.Port)
-	}
-	if s.HTTPOn() && t.Port == s.Port {
-		return fmt.Errorf("server.tls.port %d is also server.port: the HTTP and HTTPS listeners need their own ports", t.Port)
-	}
-	if _, err := ParseTLSMinVersion(t.MinVersion); err != nil {
-		return err
-	}
-	if t.ReloadInterval <= 0 || t.ReloadInterval > MaxTLSReloadInterval {
-		return fmt.Errorf("server.tls.reload_interval must be above 0 and at most %s, got %s", MaxTLSReloadInterval, t.ReloadInterval)
-	}
-	return nil
-}
-
-// validate refuses a Strict-Transport-Security setting a browser would not
-// apply as written. It is checked while the headers are off too, so turning
-// them on later cannot surface an old mistake.
-func (s SecurityHeadersConfig) validate() error {
-	if s.HSTSMaxAge < 0 {
-		return fmt.Errorf("server.security_headers.hsts_max_age must be 0 or more, got %s", s.HSTSMaxAge)
-	}
-	if s.HSTSPreload && (!s.HSTSIncludeSubdomains || s.HSTSMaxAge < MinHSTSPreloadMaxAge) {
-		return fmt.Errorf("server.security_headers.hsts_preload needs hsts_include_subdomains and an hsts_max_age of at least %s", MinHSTSPreloadMaxAge)
-	}
-	return nil
-}
-
-// ParseTLSMinVersion returns the crypto/tls version for server.tls.min_version.
-func ParseTLSMinVersion(v string) (uint16, error) {
-	switch strings.TrimSpace(v) {
-	case "", "1.2":
-		return tls.VersionTLS12, nil
-	case "1.3":
-		return tls.VersionTLS13, nil
-	}
-	return 0, fmt.Errorf("server.tls.min_version must be \"1.2\" or \"1.3\", got %q", v)
 }
 
 // Addr returns the listen address.
@@ -2265,4 +3769,9 @@ func videoCredentialValid(s string) bool {
 		return true
 	}
 	return rest != "" && (scheme == "vault" || scheme == "aws-sm" || scheme == "gcp-sm" || scheme == "azure-kv")
+}
+
+// ValidMetadataEnforcement accepts the omitted legacy mode as Off.
+func ValidMetadataEnforcement(mode string) bool {
+	return mode == "" || mode == "off" || mode == "log_only" || mode == "reject"
 }

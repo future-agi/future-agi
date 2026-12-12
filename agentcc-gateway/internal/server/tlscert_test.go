@@ -172,8 +172,8 @@ func servedSerial(t *testing.T, r *certReloader) int64 {
 	return cert.Leaf.SerialNumber.Int64()
 }
 
-// captureLogs sends slog's default logger to a buffer for the test.
-func captureLogs(t *testing.T) *syncBuffer {
+// captureTLSLogs sends slog's default logger to a buffer for the test.
+func captureTLSLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 	buf := &syncBuffer{}
 	prev := slog.Default()
@@ -216,7 +216,7 @@ func checkNoKeyMaterial(t *testing.T, logs string, pems ...[]byte) {
 }
 
 func TestCertReloaderLoadsTheChainAndLogsItsIdentity(t *testing.T) {
-	logs := captureLogs(t)
+	logs := captureTLSLogs(t)
 	pki := newTestPKI(t)
 	certFile, keyFile := writePair(t, t.TempDir(), nil, nil)
 	cert, key := pki.issue(t, 11)
@@ -319,7 +319,7 @@ func TestCertReloaderKeepsTheLastGoodCertificate(t *testing.T) {
 	_ = otherKey
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := captureTLSLogs(t)
 			dir := t.TempDir()
 			cert, key := pki.issue(t, 1)
 			certFile, keyFile := writePair(t, dir, cert, key)
@@ -504,7 +504,7 @@ func TestCertReloaderWarnsAboutABroadKeyFileMode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%04o", tt.mode), func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := captureTLSLogs(t)
 			pki := newTestPKI(t)
 			cert, key := pki.issue(t, 1)
 			certFile, keyFile := writePair(t, t.TempDir(), cert, key)
@@ -538,7 +538,7 @@ func TestCertReloaderWarnsAboutABroadKeyFileMode(t *testing.T) {
 // a rotation to a broad key is served with the warning. A broad key that
 // does not load is not reported as served.
 func TestCertReloaderChecksTheKeyModeBehindASecretSymlink(t *testing.T) {
-	logs := captureLogs(t)
+	logs := captureTLSLogs(t)
 	pki := newTestPKI(t)
 	dir := t.TempDir()
 	modes := []os.FileMode{0o440, 0o644}
@@ -632,7 +632,7 @@ func TestCertReloaderUnreadableOrMissingKey(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+" at startup", func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := captureTLSLogs(t)
 			cert, key := pki.issue(t, 1)
 			certFile, keyFile := writePair(t, t.TempDir(), cert, key)
 			tc.breakKey(t, keyFile)
@@ -649,7 +649,7 @@ func TestCertReloaderUnreadableOrMissingKey(t *testing.T) {
 			}
 		})
 		t.Run(tc.name+" after a rotation", func(t *testing.T) {
-			logs := captureLogs(t)
+			logs := captureTLSLogs(t)
 			dir := t.TempDir()
 			cert, key := pki.issue(t, 1)
 			certFile, keyFile := writePair(t, dir, cert, key)

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "veeva-vault"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/veeva-vault/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Veeva Vault API key"
+      help: "API credential from your Veeva Vault developer settings."
+      helpUrl: "https://developer.veevavault.com/api/"
+  verify:
+    tool: "list_etmf_documents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.veevavault.com/api/"
+    format: "openapi-3"
+    sha256: "58967487ec8db8a1a2d1653e89f59b1df6ea814c55ee31425d1bd09badba9b7c"
+    licence: "Vendor API specification at veeva.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.veevavault.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

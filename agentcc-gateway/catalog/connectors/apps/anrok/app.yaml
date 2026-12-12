@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "anrok"
+version: "1.0.0"
+name: "Anrok"
+description: "Global sales tax and VAT platform built specifically for SaaS and digital software businesses."
+vendor:
+  name: "Anrok"
+  domains:
+    - "anrok.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "tax-compliance"
+  - "saas"
+  - "accounting"
+tags:
+  - "anrok"
+  - "saas-tax"
+  - "economic-nexus"
+  - "vat"
+docsUrl: "https://apidocs.anrok.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.anrok.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

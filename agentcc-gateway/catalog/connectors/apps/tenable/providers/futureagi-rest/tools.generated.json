@@ -1,0 +1,641 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.tenable.com/reference/navigate",
+    "sha256": "d62e101cd33533827429a2da18310c84fc4c142bb84c0c9f7f9e74adc50fd8e4"
+  },
+  "tools": [
+    {
+      "name": "list_tenable_scans",
+      "title": "List Tenable Vulnerability Mgmt tenable scans",
+      "description": "Retrieve a paginated list of tenable scans from Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "integer",
+            "description": "Filter by scan folder"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tenable scans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tenable_scan",
+      "title": "Get Tenable Vulnerability Mgmt tenable scan",
+      "description": "Fetch full details for one Tenable Vulnerability Mgmt tenable scan by tenable_scan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scans/{tenable_scan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "integer",
+            "description": "Filter by scan folder"
+          },
+          "tenable_scan_id": {
+            "type": "string",
+            "description": "Tenable Vulnerability Mgmt tenable scan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "tenable_scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tenable_scan",
+      "title": "Create Tenable Vulnerability Mgmt tenable scan",
+      "description": "Create a new tenable scan record in Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "integer",
+            "description": "Filter by scan folder"
+          },
+          "name": {
+            "type": "string",
+            "description": "Nessus scan title"
+          },
+          "text_targets": {
+            "type": "string",
+            "description": "Target CIDRs or hostnames"
+          },
+          "template_uuid": {
+            "type": "string",
+            "description": "Scan policy UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "name",
+          "text_targets",
+          "template_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tenable_scan",
+      "title": "Delete Tenable Vulnerability Mgmt tenable scan",
+      "description": "Permanently delete a tenable scan from Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/scans/{tenable_scan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "integer",
+            "description": "Filter by scan folder"
+          },
+          "tenable_scan_id": {
+            "type": "string",
+            "description": "Tenable Vulnerability Mgmt tenable scan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "tenable_scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tenable_assets",
+      "title": "List Tenable Vulnerability Mgmt tenable assets",
+      "description": "Retrieve a paginated list of tenable assets from Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_agent": {
+            "type": "boolean",
+            "description": "Filter Nessus agent hosts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tenable assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tenable_asset",
+      "title": "Get Tenable Vulnerability Mgmt tenable asset",
+      "description": "Fetch full details for one Tenable Vulnerability Mgmt tenable asset by tenable_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assets/{tenable_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_agent": {
+            "type": "boolean",
+            "description": "Filter Nessus agent hosts"
+          },
+          "tenable_asset_id": {
+            "type": "string",
+            "description": "Tenable Vulnerability Mgmt tenable asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "tenable_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tenable_assets",
+      "title": "Search Tenable Vulnerability Mgmt tenable assets",
+      "description": "Search and filter Tenable Vulnerability Mgmt tenable assets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_agent": {
+            "type": "boolean",
+            "description": "Filter Nessus agent hosts"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tenable assets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tenable_tag_values",
+      "title": "List Tenable Vulnerability Mgmt tenable tag values",
+      "description": "Retrieve a paginated list of tenable tag values from Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/values"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tenable tag values per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tenable_tag_value",
+      "title": "Get Tenable Vulnerability Mgmt tenable tag value",
+      "description": "Fetch full details for one Tenable Vulnerability Mgmt tenable tag value by tenable_tag_value_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/values/{tenable_tag_value_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenable_tag_value_id": {
+            "type": "string",
+            "description": "Tenable Vulnerability Mgmt tenable tag value identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "tenable_tag_value_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tenable_tag_value",
+      "title": "Create Tenable Vulnerability Mgmt tenable tag value",
+      "description": "Create a new tenable tag value record in Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags/values"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_name": {
+            "type": "string",
+            "description": "Tag category"
+          },
+          "value": {
+            "type": "string",
+            "description": "Tag value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "category_name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tenable_tag_value",
+      "title": "Delete Tenable Vulnerability Mgmt tenable tag value",
+      "description": "Permanently delete a tenable tag value from Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tags/values/{tenable_tag_value_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenable_tag_value_id": {
+            "type": "string",
+            "description": "Tenable Vulnerability Mgmt tenable tag value identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "tenable_tag_value_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tenable_exclusions",
+      "title": "List Tenable Vulnerability Mgmt tenable exclusions",
+      "description": "Retrieve a paginated list of tenable exclusions from Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exclusions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_enabled": {
+            "type": "boolean",
+            "description": "Filter scheduled windows"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tenable exclusions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tenable_exclusion",
+      "title": "Get Tenable Vulnerability Mgmt tenable exclusion",
+      "description": "Fetch full details for one Tenable Vulnerability Mgmt tenable exclusion by tenable_exclusion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/exclusions/{tenable_exclusion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_enabled": {
+            "type": "boolean",
+            "description": "Filter scheduled windows"
+          },
+          "tenable_exclusion_id": {
+            "type": "string",
+            "description": "Tenable Vulnerability Mgmt tenable exclusion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "tenable_exclusion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tenable_exclusion",
+      "title": "Create Tenable Vulnerability Mgmt tenable exclusion",
+      "description": "Create a new tenable exclusion record in Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/exclusions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_enabled": {
+            "type": "boolean",
+            "description": "Filter scheduled windows"
+          },
+          "name": {
+            "type": "string",
+            "description": "Maintenance exclusion name"
+          },
+          "members": {
+            "type": "string",
+            "description": "Excluded IP ranges"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "name",
+          "members"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tenable_exclusion",
+      "title": "Delete Tenable Vulnerability Mgmt tenable exclusion",
+      "description": "Permanently delete a tenable exclusion from Tenable Vulnerability Mgmt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/exclusions/{tenable_exclusion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "schedule_enabled": {
+            "type": "boolean",
+            "description": "Filter scheduled windows"
+          },
+          "tenable_exclusion_id": {
+            "type": "string",
+            "description": "Tenable Vulnerability Mgmt tenable exclusion identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "tenable_exclusion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_tenable_scan",
+      "title": "Launch Tenable Nessus Scan",
+      "description": "Start an immediate vulnerability scan job in Tenable Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scans/{scan_id}/launch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_id": {
+            "type": "string",
+            "description": "Tenable scan ID"
+          },
+          "alt_targets": {
+            "type": "array",
+            "description": "Optional override targets",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com",
+        "required": [
+          "scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_tenable_vulns",
+      "title": "Request Tenable Vuln Export",
+      "description": "Initiate an async export of findings filtered by VPR score.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vulns/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "array",
+            "description": "Target severities",
+            "items": {
+              "type": "string"
+            }
+          },
+          "vpr_min": {
+            "type": "number",
+            "description": "Minimum VPR score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.tenable.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

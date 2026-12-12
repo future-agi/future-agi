@@ -16,6 +16,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManage
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.views import run_prompt
 
 pytestmark = pytest.mark.django_db
 
@@ -142,6 +143,32 @@ def test_supported_model_preserves_generated_rows(
     assert provider.call_count == rows
     for call in provider.call_args_list:
         assert call.kwargs["api_key"] == PROVIDER_KEY
+    assert_no_error_logs(logs)
+
+
+@pytest.mark.parametrize("template_format", [None, "mustache", "f-string", "jinja2"])
+def test_preview_renders_with_default_template_format(
+    auth_client,
+    preview_dataset,
+    provider_key,
+    provider,
+    monkeypatch,
+    template_format,
+) -> None:
+    # Preview renders every prompt with the default Jinja renderer, whatever
+    # template format the request names, so the Jinja character limit applies.
+    monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_CHARS", 8)
+    body = payload(preview_dataset)
+    if template_format is not None:
+        body["config"]["run_prompt_config"] = {"template_format": template_format}
+    body["config"]["messages"][0]["content"][0]["text"] = "abcdefghi"
+
+    with capture_logs() as logs:
+        response = auth_client.post(URL, body, format="json")
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["responses"] == ["Prompt exceeds 8 characters."]
+    provider.assert_not_called()
     assert_no_error_logs(logs)
 
 

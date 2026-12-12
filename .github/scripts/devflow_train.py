@@ -105,8 +105,9 @@ One tick reads GitHub, plans, and (live mode only) acts:
    heads behind it, the open rollups not yet queued, this tick's splits and
    solos, then each batch member in order. A member that conflicts leaves
    its batch and waits until dev or its head moves; a batch left below
-   MIN_BATCH waits a tick. An own rollup UNMERGEABLE in the queue for
-   UNMERGEABLE_SECONDS is rebuilt. "log" only prints what it would do. Any
+   MIN_BATCH waits a tick. An own rollup UNMERGEABLE in the queue with no
+   group commit for UNMERGEABLE_SECONDS is rebuilt. "log" only prints what it
+   would do. Any
    git failure leaves the plan as it was. Nothing is pushed: rollups are
    still built by GitHub's merges API.
 
@@ -3244,20 +3245,23 @@ def tree_parity(candidate: dict, landed: dict) -> bool:
 
 # --- Conflict check (DEVFLOW_TRAIN_CONFLICT_CHECK) ------------------------------
 
-# An own rollup UNMERGEABLE in the queue this long is rebuilt: GitHub skips
-# it and removes it with merge_conflict only later.
+# An own rollup UNMERGEABLE in the queue with no group commit this long is
+# rebuilt: GitHub could not merge it, skips it and removes it with
+# merge_conflict only later. A built entry whose speculative checks failed
+# also reports UNMERGEABLE, with headCommit set; normal queue-red logic
+# handles that once the queue evicts it.
 UNMERGEABLE_SECONDS = 180
 # Rollups that stay open after this tick's actions.
 OPEN_ACTIONS = ("wait", "enqueue", "retry", "requeue", "hold")
 
 
 def track_unmergeable(prev: dict, entries: list, now: float) -> dict:
-    """pr -> when the loop first saw its queue entry UNMERGEABLE, for the
-    entries that still are."""
+    """pr -> when the loop first saw its queue entry UNMERGEABLE with no
+    group commit, for the entries that still are."""
     return {
         e["pullRequest"]["number"]: prev.get(e["pullRequest"]["number"], now)
         for e in entries
-        if e.get("state") == "UNMERGEABLE"
+        if e.get("state") == "UNMERGEABLE" and not (e.get("headCommit") or {}).get("oid")
     }
 
 
@@ -3631,6 +3635,8 @@ def transient_error(err: BaseException) -> bool:
     rate limit or a timeout in it. GraphQL answers a query that timed out
     with a 200 and "Something went wrong while executing your query. This
     may be the result of a timeout" (graphql). The loop never stops on these."""
+    if isinstance(err, urllib.error.HTTPError):
+        return err.code in TRANSIENT_STATUS
     if isinstance(err, (OSError, http.client.HTTPException)):
         return True
     text = str(err).lower()
@@ -3662,6 +3668,9 @@ class GitHub:
         self.required_run_ids: set = set()
         # (pull request, comment count) -> its bot comments older than the last 50.
         self.old_comments: dict = {}
+        # pr -> (head_sha, queue_last) for solo-red pull requests whose
+        # merge-group runs were already missing from the newest QUEUE_RUN_PAGES.
+        self.solo_red_unread: dict = {}
 
     def request(self, method: str, path: str, body=None, raw: bool = False):
         """send(), with a retry of a call that is safe to repeat (idempotent:
@@ -3714,12 +3723,14 @@ class GitHub:
         except urllib.error.HTTPError as err:
             status, text = err.code, err.read().decode(errors="replace")
             self.note_limits(err.headers)
-            if status == 302 and raw:
+            location = err.headers.get("Location") if err.headers else None
+            if status == 302 and raw and location:
                 # Job logs redirect to a signed URL that must not get our token.
-                with urllib.request.urlopen(
-                    err.headers["Location"], timeout=60
-                ) as resp:
-                    return resp.status, resp.read().decode(errors="replace")
+                try:
+                    with urllib.request.urlopen(location, timeout=60) as resp:
+                        return resp.status, resp.read().decode(errors="replace")
+                except urllib.error.HTTPError as redir_err:
+                    return redir_err.code, redir_err.read().decode(errors="replace")
         if raw:
             return status, text
         try:
@@ -5711,9 +5722,19 @@ def tick(
     file_trips: bool = False,
 ) -> dict:
     """breaker: a devflow_tick.Api for the base-health breaker, or None."""
-    before = reader.calls, live.app.calls if live else 0, reader.rest_check_heads
+    before = (
+        reader.calls,
+        live.app.calls if live else 0,
+        reader.rest_check_heads,
+        getattr(breaker, "request_count", 0) if breaker else 0,
+    )
     read_at = time.time()
     data = reader.gather()
+    # Judge queue age against the queue read time (read_at), not minutes later
+    # after breaker/check reads, so a slow tick never fires UNMERGEABLE_SECONDS
+    # on a rollup's first sighting.
+    if not data.get("now"):
+        data["now"] = read_at
     data["adopt_paused"] = live.adoption_paused() if live else None
     data["adopt_conflicts"] = dict(live.adopt_conflicts) if live else {}
     if cfg.adopt_queued and data["adopt_paused"]:
@@ -5803,11 +5824,18 @@ def tick(
     # A head sent alone that the queue removed red: its own merge-group
     # logs say infra (send it again) or a red of its own (train:red).
     data["solo_red"] = {}
+    solo_cache = getattr(reader, "solo_red_unread", None)
+    seen_unread: dict = {}
     for node in data["repository"]["admitted"]["nodes"]:
         if "devflow-train:solo" not in str((node.get("comments") or {}).get("nodes")):
             continue
         m = member_view(node, required, cfg.train_login)
         if (solo_retry(m) or ("",))[0] != "classify":
+            continue
+        solo_key = (m["head_sha"], m.get("queue_last"))
+        if isinstance(solo_cache, dict) and solo_cache.get(m["number"]) == solo_key:
+            data["solo_red"][m["number"]] = {"class": "unread", "runs": []}
+            seen_unread[m["number"]] = solo_key
             continue
         try:
             runs = reader.failed_runs({"number": m["number"], "head_sha": m["head_sha"]}, "queue")
@@ -5817,6 +5845,7 @@ def tick(
                 print(f"::warning title=train solo #{m['number']}::its merge-group runs were not found"
                       f" in the newest {QUEUE_RUN_PAGES * 100}", flush=True)
                 data["solo_red"][m["number"]] = {"class": "unread", "runs": []}
+                seen_unread[m["number"]] = solo_key
                 continue
             jobs = reader.failed_jobs(runs, required)
             runs = [r for r in runs if r.get("conclusion") == "failure" or r["id"] in reader.required_run_ids]
@@ -5827,9 +5856,12 @@ def tick(
         if cls != "test" and (not jobs or any(r.get("conclusion") in ("cancelled", "timed_out") for r in runs)):
             cls = "infra"  # nothing of its own failed: a lost runner, a timeout
         data["solo_red"][m["number"]] = {"class": cls, "runs": runs}
+    if isinstance(solo_cache, dict):
+        solo_cache.clear()
+        solo_cache.update(seen_unread)
     if live and cfg.conflict_check != "off":
         entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
-        live.unmergeable = track_unmergeable(live.unmergeable, entries, read_at)
+        live.unmergeable = track_unmergeable(live.unmergeable, entries, data["now"])
         data["unmergeable_since"] = dict(live.unmergeable)
         dev_sha = ((data["repository"].get("dev") or {}).get("target") or {}).get("oid")
         # A deferral holds only on the dev, the queue and the open rollups
@@ -5862,6 +5894,7 @@ def tick(
     result["api"] = {
         "calls": reader.calls - before[0],
         "app_calls": (live.app.calls - before[1]) if live else 0,
+        "breaker_calls": (getattr(breaker, "request_count", 0) - before[3]) if breaker else 0,
         "cached_heads": len(reader.check_cache),
         # Heads whose required checks this tick read over REST, not GraphQL.
         "rest_check_heads": reader.rest_check_heads - before[2],

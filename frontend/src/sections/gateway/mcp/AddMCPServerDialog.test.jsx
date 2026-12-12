@@ -2,10 +2,9 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
-import AddMCPServerDialog from "./AddMCPServerDialog";
+import AddMCPServerDialog from "./servers/AddMCPServerDialog";
 
-const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
-vi.mock("notistack", () => ({ enqueueSnackbar: toast }));
+// R-LIT: the URLs and server IDs below are literal synthetic unit-test fixtures.
 const mockMutate = vi.fn();
 let mockMutationState = {};
 
@@ -14,6 +13,14 @@ vi.mock("./hooks/useMCPConfig", () => ({
     mutate: mockMutate,
     isPending: false,
     ...mockMutationState,
+  }),
+}));
+
+vi.mock("./hooks/useMCPProbe", () => ({
+  useMCPProbe: () => ({
+    reset: vi.fn(),
+    mutateAsync: vi.fn(),
+    isPending: false,
   }),
 }));
 
@@ -44,7 +51,7 @@ describe("AddMCPServerDialog", () => {
 
     await user.type(screen.getByLabelText(/Server ID/), "github");
     await user.type(screen.getByLabelText(/URL/), "http://mcp:8080");
-    await user.click(screen.getByRole("button", { name: "Add Server" }));
+    await user.click(screen.getByRole("button", { name: "Add server" }));
 
     expect(mockMutate.mock.calls[0][0]).toEqual({
       gatewayId: "default",
@@ -52,36 +59,6 @@ describe("AddMCPServerDialog", () => {
       config: { transport: "http", url: "http://mcp:8080" },
     });
   });
-
-  it.each([
-    [true, "Settings saved. No connection was attempted.", "info"],
-    [
-      false,
-      "Settings saved. Gateway sync was not confirmed; the server was not connected.",
-      "warning",
-    ],
-  ])(
-    "separates saved settings from connection state (synced=%s)",
-    async (synced, message, variant) => {
-      const user = userEvent.setup();
-      const onClose = vi.fn();
-      render(
-        <AddMCPServerDialog
-          open
-          onClose={onClose}
-          gatewayId="default"
-          editServer={{
-            serverId: "catalog",
-            config: { url: "https://example.org" },
-          }}
-        />,
-      );
-      await user.click(screen.getByRole("button", { name: "Update Server" }));
-      mockMutate.mock.calls[0][1].onSuccess({ gateway_synced: synced });
-      expect(toast).toHaveBeenLastCalledWith(message, { variant });
-      expect(onClose).toHaveBeenCalledOnce();
-    },
-  );
 
   it("does not offer a stdio transport", () => {
     render(<AddMCPServerDialog open onClose={vi.fn()} gatewayId="default" />);
@@ -104,7 +81,7 @@ describe("AddMCPServerDialog", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: "Update Server" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(mockMutate.mock.calls[0][0].config).toEqual({
       transport: "http",

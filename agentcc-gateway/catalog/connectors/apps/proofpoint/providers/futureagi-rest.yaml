@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "proofpoint"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/proofpoint/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Proofpoint Email Security API key"
+      help: "API credential from your Proofpoint Email Security developer settings."
+      helpUrl: "https://help.proofpoint.com/Threat_Insight_Dashboard/API_Documentation"
+  verify:
+    tool: "list_pp_siem_clicks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.proofpoint.com/Threat_Insight_Dashboard/API_Documentation"
+    format: "openapi-3"
+    sha256: "02e851e72e6c88ea61ac1d40eb17976e8bfee32d891f24ba707243f717959e6f"
+    licence: "Vendor API specification at proofpoint.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.proofpoint.com/Threat_Insight_Dashboard/API_Documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

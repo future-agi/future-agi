@@ -1,7 +1,7 @@
 """Score a trainer's checkpoint on an environment's test split, blind.
 
-A trainer key starts an evaluation and reads back counts and a range, never a task, transcript,
-judge reason or per-task outcome.
+A trainer key starts an evaluation and reads back counts, a range, and (once terminal) per-task
+counts keyed by an opaque task id; never a task name, transcript, or judge reason.
 
 * ``hosted_agent`` (a Path B checkpoint): the organization's own source-built chat agent runs
   the whole test split as one hosted run, its model calls relayed to the checkpoint, each trial
@@ -17,12 +17,14 @@ every result.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import uuid
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any, cast
 
 import structlog
@@ -113,6 +115,16 @@ def _hosted_target(request, env_name: str | None) -> _Target:
     )
 
 
+def held_out_gates(*, is_ready: bool) -> tuple[bool, bool]:
+    """Return ``(policy_only_enabled, hosted_agent_enabled)`` for UI and API checks."""
+    if is_ready:
+        return True, False
+    return (
+        bool(settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY),
+        bool(settings.RL_TEST_EVALUATION_HOSTED_AGENT),
+    )
+
+
 def _policy_target(request, env_name: str | None) -> _Target:
     playable = rl_sessions.resolve_playable(request, env_name)
     lock = playable.lock
@@ -129,8 +141,12 @@ def _policy_target(request, env_name: str | None) -> _Target:
         workspace = lock.environment.workspace
         target_key = f"lock:{lock.id}"
     else:
+        from simulate.services.rl_training_runs import resolve_key_workspace
+
         organization = request_organization(request)
-        workspace = getattr(getattr(request, "org_api_key", None), "workspace", None)
+        workspace = getattr(request, "workspace", None) or resolve_key_workspace(
+            getattr(request, "org_api_key", None), organization=organization
+        )
         target_key = f"release:{playable.suite_release.id}"
     return _Target(
         env_name=playable.public_name,
@@ -294,7 +310,18 @@ def _require_caps(organization, target_key: str) -> None:
 
 
 def start_evaluation(
-    request, body: Mapping[str, Any], *, idempotency_key: str | None
+    body: Mapping[str, Any],
+    *,
+    organization,
+    workspace,
+    api_key,
+    started_by=None,
+    training_run=None,
+    source_run=None,
+    auto_started: bool = False,
+    idempotency_key: str | None = None,
+    env_name: str | None = None,
+    request=None,
 ) -> tuple[RlEvaluation, bool]:
     """Start a blind test evaluation, or return the one this request repeats. ``body`` is the
     request serializer's validated data. Returns (evaluation, created)."""
@@ -307,7 +334,7 @@ def start_evaluation(
             422,
         )
     policy = body["policy"]
-    base_url, api_key = rl_runs._policy(policy)
+    base_url, policy_api_key, *_ = rl_runs._policy(policy)
     model = str(policy.get("model") or "").strip()
     if mode == POLICY_ONLY and not model:
         raise _refuse(
@@ -324,11 +351,24 @@ def start_evaluation(
             "agent_prompt_not_used",
             "agent_prompt is for policy_only; a hosted agent uses its own prompt.",
         )
-    env_name = body.get("env_name") or request.headers.get("X-Deployment")
+    resolved_env_name = env_name or body.get("env_name")
+    if resolved_env_name is None and request is not None:
+        resolved_env_name = request.headers.get("X-Deployment")
+    target_request = (
+        request
+        if request is not None
+        else SimpleNamespace(
+            organization=organization,
+            workspace=workspace,
+            org_api_key=api_key,
+            user=started_by,
+            headers={},
+        )
+    )
     if mode == HOSTED_AGENT:
-        target = _hosted_target(request, env_name)
+        target = _hosted_target(target_request, resolved_env_name)
     else:
-        target = _policy_target(request, env_name)
+        target = _policy_target(target_request, resolved_env_name)
     if not target.test_keys:
         raise _refuse(
             "evaluation_no_test_tasks",
@@ -354,8 +394,10 @@ def start_evaluation(
 
     from simulate.services.harness_agent_versions import advisory_xact_lock
 
-    digest = _digest(body, target.target_key, getattr(target.workspace, "id", None))
-    key = getattr(request, "org_api_key", None)
+    effective_workspace = (
+        target.workspace if target.workspace is not None else workspace
+    )
+    digest = _digest(body, target.target_key, getattr(effective_workspace, "id", None))
     with transaction.atomic():
         # One lock per organization covers idempotency, dedupe and both caps.
         advisory_xact_lock(f"rl-test-eval-org:{target.organization.id}")
@@ -376,7 +418,7 @@ def start_evaluation(
         # (target_key, checkpoint_id) prevents double-exposing the test split across modes.
         existing = (
             rl_sessions.rl_scope(
-                request,
+                target_request,
                 evaluations.filter(
                     target_key=target.target_key,
                     checkpoint_id=body["checkpoint_id"],
@@ -393,11 +435,11 @@ def start_evaluation(
         secret = HostedHarnessSecret.no_workspace_objects.create(
             organization=target.organization,
             name=f"{rl_runs._POLICY_SECRET_PREFIX}{uuid.uuid4()}",
-            encrypted_value=api_key,
+            encrypted_value=policy_api_key,
         )
         evaluation = RlEvaluation.no_workspace_objects.create(
             organization=target.organization,
-            workspace=target.workspace,
+            workspace=effective_workspace,
             mode=mode,
             checkpoint_id=body["checkpoint_id"],
             env_name=target.env_name,
@@ -405,7 +447,11 @@ def start_evaluation(
             environment_release=target.environment_release,
             suite_release=target.suite_release,
             target_key=target.target_key,
-            api_key=key,
+            api_key=api_key,
+            started_by=started_by,
+            training_run=training_run,
+            source_run=source_run,
+            auto_started=auto_started,
             policy_base_url=base_url,
             policy_model=model,
             policy_secret=secret.name,
@@ -455,6 +501,11 @@ def _launch_hosted(
     )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
+    key_id = (
+        str(evaluation.api_key_id)
+        if evaluation.api_key_id
+        else (rl_runs._key_id(request) if request is not None else None)
+    )
     run = None
     try:
         run, _ = create_selected_harness_run(
@@ -465,6 +516,7 @@ def _launch_hosted(
             trials=evaluation.trials,
             idempotency_key=f"rl-test-eval:{evaluation.id}",
             picks=VersionPicks(
+                agent_version_id=lock.agent_version_id,
                 environment_version_id=lock.environment_version_id,
                 suite_version_id=lock.suite_version_id,
             ),
@@ -473,19 +525,34 @@ def _launch_hosted(
                     "base_url": evaluation.policy_base_url,
                     "secret": evaluation.policy_secret,
                 },
-                "rl_api_key_id": rl_runs._key_id(request),
+                "rl_api_key_id": key_id,
                 "rl_test_eval": str(evaluation.id),
             },
             apply_policy=True,
         )
         retry = run.payload["retry"]
+        from simulate.services.hosted_harness_ingress import (
+            _PUBLIC_BASE_URL_MISSING_MESSAGE,
+            _trusted_self_hosted_https_fallback,
+        )
+
+        public_base = (
+            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+            or _trusted_self_hosted_https_fallback()
+        )
+        if not public_base:
+            if request is None or not hasattr(request, "build_absolute_uri"):
+                fail_unscheduled_run(run)
+                raise _refuse(
+                    "public_base_url_missing",
+                    _PUBLIC_BASE_URL_MISSING_MESSAGE,
+                    400,
+                )
+            public_base = request.build_absolute_uri("/")
         try:
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                (
-                    getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                    or request.build_absolute_uri("/")
-                ).rstrip("/"),
+                public_base.rstrip("/"),
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],
@@ -506,14 +573,226 @@ def _launch_hosted(
     evaluation.save(update_fields=["run", "state", "started_at"])
 
 
+def _record_auto_held_out_error(run: HostedHarnessJob, message: str) -> None:
+    payload = dict(run.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    metadata["auto_held_out_error"] = message
+    payload["metadata"] = metadata
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(payload=payload)
+
+
+def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
+    """Start a blind ``hosted_agent`` evaluation when a hosted-agent train run reaches a
+    terminal state, reusing the run's policy key and recording the run's starting API key."""
+    if not settings.RL_TEST_EVALUATION_HOSTED_AGENT:
+        return None
+    metadata = (run.payload or {}).get("metadata") or {}
+    endpoint = metadata.get("policy_endpoint")
+    if run.state != HostedHarnessJob.State.COMPLETED:
+        return None
+    if run.split != TaskSplit.TRAIN or not isinstance(endpoint, Mapping):
+        return None
+    base_url = str(endpoint.get("base_url") or "").strip()
+    secret_name = str(endpoint.get("secret") or "").strip()
+    if not base_url or not secret_name:
+        return None
+
+    from simulate.services.hosted_harness import (
+        RL_KEY_REVOKED_CANCEL_REASON,
+        RL_UNLOCKED_CANCEL_REASON,
+    )
+
+    if run.cancel_reason in (RL_KEY_REVOKED_CANCEL_REASON, RL_UNLOCKED_CANCEL_REASON):
+        return None
+    lock = run.locked_version
+    if lock is None or lock.unlocked_at is not None:
+        return None
+    environment = lock.environment
+    try:
+        rl_runs._require_eligible(environment)
+    except HostedHarnessError:
+        return None
+    test_keys = sorted(locked_version_splits(lock.id).test_keys)
+    if not test_keys:
+        return None
+
+    from accounts.models.user import OrgApiKey
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+
+    key_id = metadata.get("rl_api_key_id")
+    api_key = None
+    if key_id:
+        api_key = OrgApiKey.no_workspace_objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+            id=key_id,
+            organization=environment.organization,
+            enabled=True,
+            deleted=False,
+        ).first()
+        if api_key is None:
+            _record_auto_held_out_error(
+                run, "The training API key is missing, revoked, or expired."
+            )
+            return None
+
+    source_secret = HostedHarnessSecret.no_workspace_objects.filter(
+        organization=environment.organization, name=secret_name
+    ).first()
+    if source_secret is None:
+        return None
+
+    checkpoint_id = (
+        str(metadata.get("checkpoint") or "").strip() or f"run-{str(run.id)[:8]}"
+    )[:128]
+    trials = max(1, int(metadata.get("trials") or 1))
+    limit = int(settings.HARNESS_MAX_EXECUTIONS_PER_RUN)
+    if len(test_keys) * trials > limit:
+        if len(test_keys) > limit:
+            return None
+        trials = max(1, limit // len(test_keys))
+
+    idempotency_key = f"rl-auto-eval:{run.id}"
+    target_key = f"lock:{lock.id}"
+    training_run_obj = None
+    raw_tr_id = metadata.get("training_run_id")
+    if raw_tr_id:
+        try:
+            tr_uuid = uuid.UUID(str(raw_tr_id))
+        except (TypeError, ValueError):
+            tr_uuid = None
+        if tr_uuid is not None:
+            from simulate.models import RlTrainingRun
+
+            training_run_obj = RlTrainingRun.no_workspace_objects.filter(
+                id=tr_uuid, organization=environment.organization
+            ).first()
+    env_name = environment_name(environment)
+    release = {
+        "environment": {
+            "name": env_name,
+            "digest": lock.environment_version.hash,
+        },
+        "suite": {"name": lock.label, "digest": lock.suite_version.hash},
+    }
+    digest = _digest(
+        {
+            "mode": HOSTED_AGENT,
+            "checkpoint_id": checkpoint_id,
+            "trials": trials,
+            "policy": {"base_url": base_url},
+        },
+        target_key,
+        getattr(environment.workspace, "id", None),
+    )
+
+    with transaction.atomic():
+        advisory_xact_lock(f"rl-test-eval-org:{environment.organization_id}")
+        existing = RlEvaluation.no_workspace_objects.filter(
+            organization=environment.organization, idempotency_key=idempotency_key
+        ).first()
+        if existing is not None:
+            return existing
+        try:
+            _require_caps(environment.organization, target_key)
+        except HostedHarnessError as exc:
+            message = (
+                "held-out not started: daily limit reached"
+                if exc.code == "evaluation_daily_cap"
+                else exc.message
+            )
+            _record_auto_held_out_error(run, message)
+            logger.info(
+                "rl_hosted_auto_eval_skipped_cap",
+                run_id=str(run.id),
+                code=exc.code,
+            )
+            return None
+        evaluation = RlEvaluation.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            mode=HOSTED_AGENT,
+            checkpoint_id=checkpoint_id,
+            env_name=env_name,
+            locked_version=lock,
+            target_key=target_key,
+            api_key=api_key,
+            training_run=training_run_obj,
+            source_run=run,
+            auto_started=True,
+            policy_base_url=base_url,
+            policy_model="",
+            policy_secret=secret_name,
+            agent_prompt="",
+            trials=trials,
+            test_tasks=len(test_keys),
+            total=len(test_keys) * trials,
+            idempotency_key=idempotency_key,
+            request_digest=digest,
+            release=release,
+        )
+
+    def _launch() -> None:
+        try:
+            _launch_hosted(None, evaluation, lock)
+        except Exception:  # noqa: BLE001 - _launch_hosted already marks FAILED on error
+            logger.exception(
+                "rl_hosted_auto_eval_launch_failed",
+                run_id=str(run.id),
+                evaluation_id=str(evaluation.id),
+            )
+
+    transaction.on_commit(_launch)
+    return evaluation
+
+
+@dataclass
+class TaskCounts:
+    passed: int = 0
+    failed: int = 0
+    ungraded: int = 0
+
+    def add(self, reward: float | None) -> None:
+        if reward is None:
+            self.ungraded += 1
+        elif reward >= 1.0:
+            self.passed += 1
+        else:
+            self.failed += 1
+
+    def as_dict(self, task_id: str) -> dict[str, int | str]:
+        return {
+            "task_id": task_id,
+            "trials": self.passed + self.failed + self.ungraded,
+            "passed": self.passed,
+            "failed": self.failed,
+            "ungraded": self.ungraded,
+        }
+
+
+def _opaque_task_id(evaluation: RlEvaluation, task_key: str) -> str:
+    """Stable opaque identifier for a test task within the same evaluation target."""
+    secret = str(settings.SECRET_KEY).encode()
+    msg = f"{evaluation.target_key}:{task_key}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()[:24]
+
+
 @dataclass
 class Counts:
     graded: int = 0
     passed: int = 0
     failed: int = 0
     ungraded_by: Counter = field(default_factory=Counter)
+    per_task: dict[str, TaskCounts] = field(default_factory=dict)
 
-    def add(self, reward: float | None, code: str | None) -> None:
+    def add(
+        self,
+        reward: float | None,
+        code: str | None,
+        *,
+        task_key: str | None = None,
+    ) -> None:
+        if task_key is not None:
+            self.per_task.setdefault(task_key, TaskCounts()).add(reward)
         if reward is None:
             self.ungraded_by[code or "not_graded"] += 1
             return
@@ -535,13 +814,22 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
     counts = Counts()
     run = evaluation.run
     if run is None:
+        if (
+            evaluation.state in _TERMINAL_STATES
+            and evaluation.locked_version_id is not None
+        ):
+            for task_key in sorted(
+                locked_version_splits(evaluation.locked_version_id).test_keys
+            ):
+                counts.per_task[task_key] = TaskCounts(ungraded=evaluation.trials)
         return counts
     live = run.state not in TERMINAL_JOB_STATES
     played: set[str] = set()
     for execution in run.scenario_executions.select_related(
         "source_scenario", "receipt"
     ):
-        played.add(execution.source_scenario.scenario_key)
+        task_key = execution.source_scenario.scenario_key
+        played.add(task_key)
         receipt = getattr(execution, "receipt", None)
         if receipt is None:
             if not live:
@@ -550,6 +838,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
                     "canceled"
                     if run.state == HostedHarnessJob.State.CANCELED
                     else "not_graded",
+                    task_key=task_key,
                 )
             continue
         body = receipt.body or {}
@@ -557,17 +846,25 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
         failure = body.get("failure") or {}
         if failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
             if not live:
-                counts.add(None, "sandbox_failed")
+                counts.add(None, "sandbox_failed", task_key=task_key)
             # While live, the platform lost this attempt and the run will play it again.
             continue
         value, code = rl_runs.reward(
             receipt.status, call.get("policy_calls"), call.get("reward_definition")
         )
-        counts.add(value, code)
+        counts.add(value, code, task_key=task_key)
     if played or not live:
         left_out = max(0, evaluation.test_tasks - len(played)) * evaluation.trials
         if left_out:
             counts.ungraded_by["task_unservable"] += left_out
+    if (
+        not live or evaluation.state in _TERMINAL_STATES
+    ) and evaluation.locked_version_id is not None:
+        test_keys = locked_version_splits(evaluation.locked_version_id).test_keys
+        for unplayed_key in sorted(test_keys - played):
+            counts.per_task.setdefault(
+                unplayed_key, TaskCounts()
+            ).ungraded += evaluation.trials
     return counts
 
 
@@ -726,19 +1023,25 @@ def evaluation_of(request, evaluation_id: str) -> RlEvaluation:
     return cast(RlEvaluation, evaluation)
 
 
-def _counts_of(evaluation: RlEvaluation) -> Counts:
-    if evaluation.state in _TERMINAL_STATES:
-        return Counts(
-            graded=evaluation.graded,
-            passed=evaluation.passed,
-            failed=evaluation.failed,
-            ungraded_by=Counter(evaluation.ungraded_by or {}),
-        )
+def _live_counts(evaluation: RlEvaluation) -> Counts:
     if evaluation.mode == HOSTED_AGENT:
         return _hosted_counts(evaluation)
     from simulate.services.rl_test_trials import counts
 
     return cast(Counts, counts(evaluation))
+
+
+def _counts_of(evaluation: RlEvaluation) -> Counts:
+    if evaluation.state in _TERMINAL_STATES:
+        live = _live_counts(evaluation)
+        return Counts(
+            graded=evaluation.graded,
+            passed=evaluation.passed,
+            failed=evaluation.failed,
+            ungraded_by=Counter(evaluation.ungraded_by or {}),
+            per_task=live.per_task,
+        )
+    return _live_counts(evaluation)
 
 
 def exposures_of(evaluation: RlEvaluation) -> int:
@@ -769,8 +1072,8 @@ def _in_flight_of(evaluation: RlEvaluation) -> tuple[int, int]:
 
 
 def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
-    """What a trainer reads: counts, a rate and a range. Never a task, transcript, judge reason
-    or per-task outcome."""
+    """What a trainer reads: counts, a rate, a range, and (once terminal) opaque per-task pass
+    counts. Never task names, transcripts, or judge reasons."""
     from simulate.services.run_compare import wilson_interval
 
     counts = _counts_of(evaluation)
@@ -818,6 +1121,17 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         # this evaluation's parallelism. Always 0 for hosted_agent.
         "waiting": waiting,
         "ungraded_by": dict(sorted(counts.ungraded_by.items())),
+        "per_task": (
+            [
+                task_counts.as_dict(_opaque_task_id(evaluation, task_key))
+                for task_key, task_counts in sorted(
+                    counts.per_task.items(),
+                    key=lambda item: _opaque_task_id(evaluation, item[0]),
+                )
+            ]
+            if terminal
+            else []
+        ),
         "pass_rate": pass_rate,
         "pass_rate_wilson_95": interval,
         "coverage_too_low": coverage_too_low,
@@ -838,4 +1152,5 @@ __all__ = [
     "evaluation_of",
     "evaluation_view",
     "start_evaluation",
+    "start_hosted_auto_evaluation",
 ]

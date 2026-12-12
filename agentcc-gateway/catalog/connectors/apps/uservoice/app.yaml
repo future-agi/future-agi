@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uservoice"
+version: "1.0.0"
+name: "UserVoice"
+description: "Enterprise product feedback management capturing customer suggestions and revenue impact."
+vendor:
+  name: "UserVoice"
+  domains:
+    - "uservoice.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "customer-feedback"
+  - "product-feedback"
+  - "cx"
+tags:
+  - "suggestions"
+  - "forums"
+  - "enterprise-feedback"
+  - "votes"
+docsUrl: "https://developer.uservoice.com/docs/api/v2/reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.uservoice.com/docs/api/v2/reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "buildkite-mcp"
+version: "1.0.0"
+name: "Buildkite MCP Server"
+description: "Official Buildkite hosted MCP server for pipelines, job logs, artifacts, and Test Engine flakes."
+vendor:
+  name: "Buildkite"
+  domains:
+    - "buildkite.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "test-analytics"
+  - "mcp"
+tags:
+  - "buildkite"
+  - "pipelines"
+  - "test-engine"
+  - "mcp"
+docsUrl: "https://buildkite.com/docs/apis/mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://buildkite.com/docs/apis/mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

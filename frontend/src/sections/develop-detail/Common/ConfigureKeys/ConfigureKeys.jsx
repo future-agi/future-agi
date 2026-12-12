@@ -1,17 +1,17 @@
 import {
   Box,
-  Dialog,
-  IconButton,
   InputAdornment,
   LinearProgress,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
 import KeyCard from "./KeyCard";
 import { useApiKeysStatus } from "src/api/model/api-keys";
+import { providerMatchesSearch } from "src/components/custom-model-dropdown/KeysHelper";
 import { ShowComponent } from "src/components/show";
 import {
   useDeleteApiKey,
@@ -28,9 +28,9 @@ const ConfigureKeys = ({ open, onClose }) => {
 
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Function to filter keys based on displayName
+  // Cards whose name or provider id matches the search
   const filteredData = data?.filter((d) =>
-    d.display_name.toLowerCase().includes(searchQuery.toLowerCase()),
+    providerMatchesSearch(d, searchQuery),
   );
 
   const closeModal = () => {
@@ -47,7 +47,7 @@ const ConfigureKeys = ({ open, onClose }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={closeModal}
         maxWidth={false}
@@ -81,13 +81,6 @@ const ConfigureKeys = ({ open, onClose }) => {
               <Typography fontWeight={600} fontSize="16px">
                 API Key Configuration
               </Typography>
-              <IconButton
-                onClick={closeModal}
-                size="small"
-                sx={{ marginRight: "-15px" }}
-              >
-                <Iconify icon="solar:close-linear" />
-              </IconButton>
             </Box>
 
             {/* Search Bar */}
@@ -158,7 +151,7 @@ const ConfigureKeys = ({ open, onClose }) => {
             </Box>
           </ShowComponent>
         </Box>
-      </Dialog>
+      </ClosableDialog>
       <ConfirmDialog
         content="Are you sure you want to delete this API key?"
         action={

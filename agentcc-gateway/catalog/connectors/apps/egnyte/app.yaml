@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "egnyte"
+version: "1.0.0"
+name: "Egnyte"
+description: "Enterprise content collaboration, governed file folders, and link sharing MCP."
+vendor:
+  name: "Egnyte"
+  domains:
+    - "egnyte.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "file-collaboration"
+  - "content-governance"
+  - "storage"
+tags:
+  - "egnyte"
+  - "files"
+  - "folders"
+  - "governance"
+docsUrl: "https://developers.egnyte.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.egnyte.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

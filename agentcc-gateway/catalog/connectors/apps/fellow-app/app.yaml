@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fellow-app"
+version: "1.0.0"
+name: "Fellow"
+description: "Collaborative meeting agendas, action items, streams, and AI meeting recaps."
+vendor:
+  name: "Fellow Insights"
+  domains:
+    - "fellow.app"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "meeting-notes"
+  - "agendas"
+  - "productivity"
+tags:
+  - "fellow"
+  - "meetings"
+  - "action-items"
+  - "notes"
+docsUrl: "https://developers.fellow.app"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.fellow.app"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

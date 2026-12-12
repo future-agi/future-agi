@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dexcom"
+version: "1.0.0"
+name: "Dexcom"
+description: "Read continuous glucose monitor (CGM) EGV readings, alerts, calibrations, and stats from Dexcom."
+vendor:
+  name: "Dexcom"
+  domains:
+    - "dexcom.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "cgm"
+  - "medical-devices"
+tags:
+  - "dexcom"
+  - "glucose"
+  - "diabetes"
+  - "g7"
+docsUrl: "https://developer.dexcom.com/docs/dexcomv3/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.dexcom.com/docs/dexcomv3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

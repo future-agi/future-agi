@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sourcegraph"
+version: "1.0.0"
+name: "Sourcegraph"
+description: "Automate Sourcegraph cross-repository code search, Batch Changes campaigns, and code monitors."
+vendor:
+  name: "Sourcegraph"
+  domains:
+    - "sourcegraph.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-search"
+  - "code-intelligence"
+  - "devtools"
+tags:
+  - "sourcegraph"
+  - "batch-changes"
+  - "code-search"
+  - "lsif"
+docsUrl: "https://sourcegraph.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sourcegraph.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -253,11 +253,15 @@ def stored_agent_answer(agent_version: AgentVersion) -> StoredAgentAnswer | None
     ).first()
     if setup is None:
         return None
+    rebuilt = _rebuilt_agent(setup, with_raw_setup=False)
+    stored_tool_names = frozenset(tool["name"] for tool in rebuilt["tools"])
     return StoredAgentAnswer(
         agent={
-            **_rebuilt_agent(setup, with_raw_setup=False),
+            **rebuilt,
             "extension": _shown_extension(
-                setup.raw_setup, from_code=setup.agent_kind == "source"
+                setup.raw_setup,
+                from_code=setup.agent_kind == "source",
+                stored_tool_names=stored_tool_names,
             ),
         },
         sdk_version=setup.sdk_version,
@@ -267,9 +271,15 @@ def stored_agent_answer(agent_version: AgentVersion) -> StoredAgentAnswer | None
     )
 
 
-def _shown_extension(raw_setup: Any, *, from_code: bool) -> dict[str, Any]:
+def _shown_extension(
+    raw_setup: Any,
+    *,
+    from_code: bool,
+    stored_tool_names: Collection[str] = (),
+) -> dict[str, Any]:
     """The parts of the extension the page shows. Only an agent read from its
-    code has a setting its model is read from, so no other kind shows one."""
+    code has a setting its model is read from or static tool-binding verdicts,
+    so no other kind shows them."""
     raw = raw_setup if isinstance(raw_setup, dict) else {}
     return {
         **{
@@ -279,7 +289,58 @@ def _shown_extension(raw_setup: Any, *, from_code: bool) -> dict[str, Any]:
         "model_source": (
             _shown_model_source(raw.get("model_source")) if from_code else None
         ),
+        "tool_binding": (
+            _shown_tool_binding(raw.get("tool_binding"), stored_tool_names)
+            if from_code
+            else None
+        ),
     }
+
+
+def _shown_tool_binding(
+    part: Any, stored_tool_names: Collection[str]
+) -> dict[str, Any] | None:
+    """Static tool-binding verdicts from the reading, filtered to stored tool
+    names and closed binding codes; malformed path/line fields are dropped to None."""
+    if not isinstance(part, dict):
+        return None
+    raw_tools = part.get("tools")
+    if not isinstance(raw_tools, list):
+        return None
+    from simulate.services.harness_failure_attribution import (
+        TOOL_BINDING_CODES,
+        _is_valid_line,
+        _is_valid_relative_path,
+    )
+
+    allowed_names = frozenset(stored_tool_names)
+    shown: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in raw_tools:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        if not isinstance(name, str) or name not in allowed_names or name in seen:
+            continue
+        binding = entry.get("binding")
+        if not isinstance(binding, str) or binding not in TOOL_BINDING_CODES:
+            continue
+        path = entry.get("path")
+        line = entry.get("line")
+        valid_path = path if _is_valid_relative_path(path) else None
+        valid_line = line if valid_path is not None and _is_valid_line(line) else None
+        seen.add(name)
+        shown.append(
+            {
+                "name": name,
+                "binding": binding,
+                "path": valid_path,
+                "line": valid_line,
+            }
+        )
+    if not shown:
+        return None
+    return {"tools": shown}
 
 
 def _shown_model_source(part: Any) -> dict[str, Any] | None:

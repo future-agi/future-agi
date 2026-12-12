@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "velocity-ehs"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/velocity-ehs/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "VelocityEHS API key"
+      help: "API credential from your VelocityEHS developer settings."
+      helpUrl: "https://developer.ehs.com/"
+  verify:
+    tool: "list_sds_sheets"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.ehs.com/"
+    format: "openapi-3"
+    sha256: "91c3a4d09ba7d2aff59c261e615958893f5d2bf51510cf09900551b7e55470c8"
+    licence: "Vendor API specification at ehs.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.ehs.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

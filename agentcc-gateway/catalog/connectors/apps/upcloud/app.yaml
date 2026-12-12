@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "upcloud"
+version: "1.0.0"
+name: "UpCloud"
+description: "Provision UpCloud MaxIOPS cloud servers, storage volumes, SDN routers, and managed Kubernetes."
+vendor:
+  name: "UpCloud"
+  domains:
+    - "upcloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "european-cloud"
+  - "infrastructure"
+tags:
+  - "upcloud"
+  - "maxiops"
+  - "servers"
+  - "sdn"
+docsUrl: "https://developers.upcloud.com/1.3/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.upcloud.com/1.3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

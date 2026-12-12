@@ -57,22 +57,27 @@ export function removedItems(review) {
       const [collection, labelKey] = COLLECTIONS[edit.kind];
       const item = (review[collection] || []).find((one) => one.id === edit.id);
       return (
-        item && { editId: edit.edit_id, kind: edit.kind, label: item[labelKey] }
+        item && {
+          editId: edit.edit_id,
+          kind: edit.kind,
+          id: edit.id,
+          label: item[labelKey],
+        }
       );
     })
     .filter(Boolean);
 }
 
-const FAILED_CODES = new Set([
-  "source_processor_unavailable",
-  "source_prepare_dispatch_failed",
-  "source_no_extractable_text",
-  "source_unsupported_type",
-  "source_too_large",
-  "source_parse_failed",
-  "source_content_flagged",
-  "source_parser_dependency_missing",
+// Blocking diagnostics the reviewer can resolve in the UI; any other blocking
+// diagnostic on a needs_repair review is treated as a read failure.
+export const RESOLVABLE_CODES = new Set([
+  "source_schema_ambiguous",
+  "source_schema_needs_repair",
+  "source_privacy_unresolved",
 ]);
+
+const isFailure = (one) =>
+  one.severity === "blocking" && !RESOLVABLE_CODES.has(one.code);
 
 const SOURCE_STATUS = {
   reading: "reading",
@@ -95,9 +100,7 @@ function readFrom(item, source) {
 export function sourceRows(items = [], review, loadFailed = false) {
   const state = review?.state;
   const sources = review?.preview?.sources || [];
-  const failures = (review?.preview?.diagnostics || []).filter(
-    (one) => one.severity === "blocking" && FAILED_CODES.has(one.code),
-  );
+  const failures = (review?.preview?.diagnostics || []).filter(isFailure);
   const general = failures.find((one) => !one.span?.source_id);
   return items.map((item) => {
     const found = sources.filter((source) => readFrom(item, source));
@@ -120,9 +123,7 @@ export const nothingPrepared = (review) =>
 
 const sourcesFailed = (review) =>
   review?.state === "needs_repair" &&
-  (review.preview?.diagnostics || []).some(
-    (one) => one.severity === "blocking" && FAILED_CODES.has(one.code),
-  );
+  (review.preview?.diagnostics || []).some(isFailure);
 
 export function approveBlockedBy({ sourceReview, acceptable, loadFailed }) {
   if (!sourceReview && loadFailed) return "sourcesUnavailable";

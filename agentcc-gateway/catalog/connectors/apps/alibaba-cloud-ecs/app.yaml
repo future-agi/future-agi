@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "alibaba-cloud-ecs"
+version: "1.0.0"
+name: "Alibaba Cloud ECS"
+description: "Orchestrate Alibaba Cloud Elastic Compute Service instances, disks, snapshots, and security groups."
+vendor:
+  name: "Alibaba Cloud"
+  domains:
+    - "alibabacloud.com"
+    - "aliyuncs.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "infrastructure"
+  - "apac-cloud"
+tags:
+  - "alibaba"
+  - "aliyun"
+  - "ecs"
+  - "disks"
+docsUrl: "https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

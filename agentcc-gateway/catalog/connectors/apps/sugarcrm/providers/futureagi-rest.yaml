@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sugarcrm"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sugarcrm/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SugarCRM API key"
+      help: "API credential from your SugarCRM developer settings."
+      helpUrl: "https://support.sugarcrm.com/documentation/sugar_developer/"
+  verify:
+    tool: "list_revenue_line_items"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.sugarcrm.com/documentation/sugar_developer/"
+    format: "openapi-3"
+    sha256: "5b2500ec4523166fc3b32d3b0f71289e81e6544be2d493288867ea23b3923ed8"
+    licence: "Vendor API specification at sugarcrm.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.sugarcrm.com/documentation/sugar_developer/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

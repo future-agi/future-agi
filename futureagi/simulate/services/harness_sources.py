@@ -310,7 +310,10 @@ def capture_kb(request, selection: dict) -> tuple[CapturedKnowledgeBaseSource, .
         )
     except KnowledgeBaseSnapshotError as exc:
         raise HostedHarnessError(
-            exc.code, str(exc), status_code=exc.status_code
+            exc.code,
+            str(exc),
+            status_code=exc.status_code,
+            details={"details": exc.details} if exc.details else None,
         ) from exc
 
 

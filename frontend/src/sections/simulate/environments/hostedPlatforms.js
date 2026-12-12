@@ -71,9 +71,15 @@ export const HOSTED_PLATFORMS_BY_TYPE = {
   ],
   [AGENT_TYPES.CHAT]: [
     {
-      // The only real chat connector today (maps to `retell_chat`); listed first
-      // so it's the default when Chat is selected. The rest are not connectors
-      // yet, so they're surfaced coming-soon (not selectable).
+      id: "chat_endpoint",
+      name: "Chat endpoint (HTTP / OpenAI-compatible)",
+      isChatEndpoint: true,
+      icon: "solar:chat-round-dots-linear",
+      idLabel: "Endpoint URL",
+      idPlaceholder: "https://api.example.com/v1/chat/completions",
+      keyLabel: "API key (optional)",
+    },
+    {
       id: "retell_chat",
       name: "Retell AI",
       icon: "solar:chat-round-line-linear",
@@ -115,6 +121,46 @@ export const HOSTED_PLATFORMS_BY_TYPE = {
       idLabel: "Agent name",
       idPlaceholder: "support-agent",
       keyLabel: "Anthropic API key",
+      comingSoon: true,
+    },
+  ],
+  browser: [
+    {
+      id: "browserbase",
+      name: "Browserbase",
+      icon: "solar:global-linear",
+      idLabel: "Project ID",
+      idPlaceholder: "proj_9f2c…",
+      keyLabel: "Browserbase API key",
+      comingSoon: true,
+    },
+    {
+      id: "browser_use_cloud",
+      name: "Browser Use Cloud",
+      icon: "solar:cursor-linear",
+      idLabel: "Agent ID",
+      idPlaceholder: "bu_9f2c…",
+      keyLabel: "Browser Use API key",
+      comingSoon: true,
+    },
+  ],
+  computer: [
+    {
+      id: "anthropic_cua",
+      name: "Claude Computer Use",
+      icon: "solar:monitor-linear",
+      idLabel: "Agent ID",
+      idPlaceholder: "cua_9f2c…",
+      keyLabel: "Anthropic API key",
+      comingSoon: true,
+    },
+    {
+      id: "openai_cua",
+      name: "OpenAI Computer Use",
+      icon: "solar:laptop-linear",
+      idLabel: "Assistant ID",
+      idPlaceholder: "asst_9f2c…",
+      keyLabel: "OpenAI API key",
       comingSoon: true,
     },
   ],
