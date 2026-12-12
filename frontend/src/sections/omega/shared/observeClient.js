@@ -1,5 +1,5 @@
 import axios from "src/utils/axios";
-import { isContractedApiPath } from "src/api/contracts/api-surface";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 
 import { observeLinkForTarget } from "./observeLinks";
 
@@ -23,17 +23,11 @@ export const observeRouteTemplates = Object.freeze({
   ensure: `${OBSERVE_DEPLOYMENTS_ROOT}/{deployment_id}/observe/`,
 });
 
-const OBSERVE_ENSURE_TEMPLATE = "/tracer/omega/deployments/{deployment_id}/observe/";
 export const observeRoutes = Object.freeze({
-  ensure: (deploymentId) => {
-    if (!isContractedApiPath(OBSERVE_ENSURE_TEMPLATE)) {
-      throw new Error("Deployment observe endpoint is not available on this server version.");
-    }
-    return OBSERVE_ENSURE_TEMPLATE.replace(
-      "{deployment_id}",
-      encodeURIComponent(String(deploymentId)),
-    );
-  },
+  ensure: (deploymentId) =>
+    uncontractedApiPath("/tracer/omega/deployments/{deployment_id}/observe/", {
+      deployment_id: deploymentId,
+    }),
 });
 
 const DEPLOYMENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/;

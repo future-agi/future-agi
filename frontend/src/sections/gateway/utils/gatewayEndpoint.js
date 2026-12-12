@@ -167,5 +167,23 @@ export function gatewayEndpoint(
 export function requestBaseUrl(baseUrl, options = {}) {
   const endpoint = gatewayEndpoint(baseUrl, options);
   if (endpoint.derived) return { kind: "configured", url: endpoint.url };
+  if (
+    endpoint.asReported &&
+    options.hosted === false &&
+    options.deploymentModeConfirmed === true
+  ) {
+    const defaults = browserDefaults();
+    const derived = derivedBaseUrl(endpoint.url, {
+      location:
+        options.location === undefined ? defaults.location : options.location,
+      publishedPort:
+        options.publishedPort === undefined
+          ? defaults.publishedPort
+          : options.publishedPort,
+    });
+    if (derived && derived === endpoint.url) {
+      return { kind: "configured", url: endpoint.url };
+    }
+  }
   return snippetBaseUrl(baseUrl, options);
 }

@@ -49,7 +49,7 @@ export default function ImprovePromptDrawer({
   const scrollTimeoutRef = useRef(null);
   const improvedPromptCloseClicked = useRef(false);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
-  const getPromptStreamUrl = usePromptStreamUrl();
+  const promptStreamUrl = usePromptStreamUrl();
 
   const {
     control,
@@ -65,20 +65,27 @@ export default function ImprovePromptDrawer({
 
   const { mutate: improvePrompt } = useMutation({
     mutationFn: async (data) => {
-      const resetImprovementState = () => {
+      let resolvedUrl;
+      try {
+        resolvedUrl =
+          typeof promptStreamUrl === "function"
+            ? await promptStreamUrl()
+            : promptStreamUrl;
+      } catch (err) {
         setIsImprovingPrompt(false);
         setLoadingStage("");
-      };
-      let url;
-      try {
-        url = await getPromptStreamUrl();
-      } catch (err) {
-        resetImprovementState();
-        if (err?.name !== "AbortError") {
-          enqueueSnackbar("Failed to connect. Please try again.", {
-            variant: "error",
-          });
-        }
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+      if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+        setIsImprovingPrompt(false);
+        setLoadingStage("");
+        const err = new Error("Prompt stream WebSocket URL is unavailable");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
         throw err;
       }
 
@@ -90,6 +97,10 @@ export default function ImprovePromptDrawer({
         const isSettled = () => settled;
         const markSettled = () => {
           settled = true;
+        };
+        const resetImprovementState = () => {
+          setIsImprovingPrompt(false);
+          setLoadingStage("");
         };
         const completeImprovement = (message, promptText) => {
           if (settled || !promptText) return;
@@ -104,7 +115,7 @@ export default function ImprovePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url,
+          url: resolvedUrl,
           payload: {
             existing_prompt: data?.existingPrompt,
             improvement_requirements: data?.prompt,
@@ -131,18 +142,16 @@ export default function ImprovePromptDrawer({
             }
             const status = generatePromptData?.status;
             if (status === "error") {
-              const errorMessage =
-                generatePromptData?.error || "Failed to improve prompt";
-              enqueueSnackbar(errorMessage, {
-                variant: "error",
-              });
-              resetImprovementState();
+              enqueueSnackbar(
+                generatePromptData?.error || "Failed to improve prompt",
+                {
+                  variant: "error",
+                },
+              );
+              setIsImprovingPrompt(false);
+              setLoadingStage("");
               if (promptHistory.length > 0) {
                 setCurrentPrompt(promptHistory.length - 1);
-              }
-              if (!settled) {
-                settled = true;
-                reject(new Error(errorMessage));
               }
               return;
             }

@@ -1,4 +1,3 @@
-import { localProviderLogo } from "src/utils/localProviderLogo";
 /* eslint-disable react/prop-types */
 import {
   Checkbox,
@@ -33,10 +32,6 @@ import React, {
 } from "react";
 import Iconify from "src/components/iconify";
 import KeysDrawer from "src/components/custom-model-dropdown/KeysDrawer";
-import NoUsableModelNotice from "src/components/custom-model-dropdown/NoUsableModelNotice";
-import { useFutureAgiCreditsRoute } from "src/components/custom-model-dropdown/noUsableModel";
-import { getModelEligibility } from "src/sections/develop-detail/Common/modelAccess";
-
 import { useApiKeysStatus } from "src/api/model/api-keys";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
@@ -47,14 +42,10 @@ import {
 } from "src/hooks/useCapabilities";
 import { useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
-import ConnectedModelsPickerSection from "src/sections/gateway/providers/ConnectedModelsPickerSection";
-import ConnectedAccountTestDialog from "src/sections/gateway/providers/ConnectedAccountTestDialog";
 import { getProviderLogoFilterSx } from "./modelLogo";
 import DecisionModelSection from "./DecisionModelSection";
 import { FagiMark, PickerRow, PickerSectionLabel } from "./ModelPickerParts";
 import useDecisionModels from "src/api/evaluations/decision-models";
-import { useDecisionJudgesEnabled } from "src/sections/common/DecisionJudges/DecisionJudgesContext";
-import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
   decisionModelLabel,
   filterDecisionGroups,
@@ -63,30 +54,9 @@ import {
   isJevDecisionModel,
   isNativeJevModel,
   legacyDecisionGroups,
+  NATIVE_JEV_LABELS,
 } from "../utils/decisionModels";
-import {
-  evaluatorModelLabel,
-  FAGI_MODELS,
-  FAGI_MODEL_VALUES,
-} from "./evaluatorModels";
-import { isPrototypeMode } from "src/utils/prototype";
-import { providerDisplayName } from "src/utils/providerDisplayName";
 import { paths } from "src/routes/paths";
-
-// A Your Models row the workspace cannot call yet (models_list
-// is_available false) names the key it needs; clicking it opens the Keys
-// drawer, as the decision-model rows do. A provider is named as its key card
-// names it (src/utils/providerDisplayName.js); Google models are Gemini.
-const PROVIDER_NAMES = {
-  google: "Google Gemini",
-  custom: "custom model",
-};
-const addKeyHint = (provider) => {
-  const id = String(provider ?? "").toLowerCase();
-  if (id === "custom") return "Add the custom model's base URL";
-  const name = PROVIDER_NAMES[id] ?? providerDisplayName(id);
-  return name ? `Add your ${name} key` : "Add a provider key";
-};
 
 // ---------------------------------------------------------------------------
 // Modes — how the evaluator runs
@@ -213,22 +183,33 @@ const SUMMARY_OPTIONS = [
   },
 ];
 
-// Future AGI's Turing models (a featured section at the top) and Jev: the
-// lists and their names live in evaluatorModels.js.
-export {
-  FAGI_MODEL_VALUES,
-  JEV_MODELS,
-  JEV_MODEL_VALUES,
-} from "./evaluatorModels";
+// ---------------------------------------------------------------------------
+// FAGI built-in models — shown in a featured section at the top
+// ---------------------------------------------------------------------------
+const FAGI_MODELS = [
+  {
+    value: "turing_large",
+    label: "Turing Large",
+    description: "Best accuracy for complex evaluations",
+  },
+  {
+    value: "turing_small",
+    label: "Turing Small",
+    description: "Balanced accuracy, lower cost",
+  },
+  {
+    value: "turing_flash",
+    label: "Turing Flash",
+    description: "Fast, low-latency evaluations",
+  },
+];
+
+export const FAGI_MODEL_VALUES = new Set(FAGI_MODELS.map((m) => m.value));
+
+export const JEV_MODEL_VALUES = new Set(Object.keys(NATIVE_JEV_LABELS));
 
 const FAGI_MODEL_LOCKED_TOOLTIP =
   "Turing models aren't enabled for this workspace. Select your own model.";
-
-// A decision group that one of the native Jev models connects to.
-const isNativeJevGroup = (group) =>
-  group.connections?.some((connection) =>
-    isNativeJevModel(connection.model_name),
-  );
 
 // Turing rows: the Future AGI mark, the name and what the model is for.
 const EvaluatorModelRow = ({
@@ -438,7 +419,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
             size="small"
             onClick={handleSave}
             disabled={
-              !editName.trim() || !editCriteria.trim() || saveMutation.isPending
+              !editName.trim() || !editCriteria.trim() || saveMutation.isLoading
             }
             sx={{ color: "primary.main" }}
           >
@@ -713,9 +694,6 @@ const ModelSelector = ({
 
   const [modeAnchor, setModeAnchor] = useState(null);
   const [modelAnchor, setModelAnchor] = useState(null);
-  // A Connected Accounts row opens a real test run in its own dialog; eval
-  // runs keep using the catalog models.
-  const [connectedTest, setConnectedTest] = useState(null);
   const modelPillRef = useRef(null);
 
   useEffect(() => {
@@ -828,12 +806,6 @@ const ModelSelector = ({
   // Jev runs on the org's own TypeSafe key (Settings -> AI Providers).
   const { data: providerStatuses } = useApiKeysStatus();
   const decisionCatalog = useDecisionModels(Boolean(modelAnchor) || isJevModel);
-  // The native Jev models are listed on every screen. The rest of the
-  // decision catalog is listed only where the launch switch shows decision
-  // models and the screen lists them (DecisionJudgesContext).
-  const decisionJudges = useDecisionJudgesEnabled();
-  const decisionCatalogShown =
-    decisionJudges && isSurfaceShown("models.decision");
   const decisionGroups = useMemo(() => {
     // Catalog readiness uses the backend's exact workspace key resolver.
     // The older provider-status list is only a fallback for legacy Jev rows.
@@ -854,104 +826,29 @@ const ModelSelector = ({
     }));
   }, [decisionCatalog.data, providerStatuses]);
   const fagiModelsDenied = fagiModelsLocked && !capabilitiesLoading;
-  const {
-    allowed: falconAllowed,
-    isLoading: falconLoading,
-    isError: falconError,
-  } = useFeatureAllowed(CAPABILITY.FALCON_AI);
-  const connectorsAvailable = falconAllowed && !falconLoading && !falconError;
+  const { allowed: falconAllowed } = useFeatureAllowed(CAPABILITY.FALCON_AI);
 
   const effectiveMode = isJevModel ? "quick" : mode;
   const currentMode = MODES.find((m) => m.value === effectiveMode) || MODES[1];
 
-  // Fetch connected MCP connectors from Gateway Connectors catalog and active
-  // gateway MCP server registrations (), rather than the retired Falcon
-  // Settings connectors endpoint. Skip when Falcon AI is locked so a 402
-  // doesn't fire a snackbar.
+  // Fetch real MCP connectors from Falcon AI API. Falcon AI needs a
+  // license/plan; skip the call when locked so the 402 doesn't fire a
+  // snackbar.
   const { data: connectorsData } = useInfiniteQuery({
-    queryKey: ["gateway-connected-connectors"],
-    queryFn: async () => {
-      const requests = [
-        axios.get(endpoints.gateway.connectorCatalog, {
-          params: { connected: "true", limit: 200 },
-        }),
-      ];
-      if (endpoints.gateway?.orgConfig?.active) {
-        requests.push(axios.get(endpoints.gateway.orgConfig.active));
-      }
-      const [catalogRes, orgConfigRes] = await Promise.allSettled(requests);
-      if (
-        catalogRes.status === "rejected" &&
-        orgConfigRes?.status !== "fulfilled"
-      ) {
-        throw catalogRes.reason;
-      }
-      return {
-        catalog:
-          catalogRes.status === "fulfilled" ? catalogRes.value?.data : null,
-        orgConfig:
-          orgConfigRes?.status === "fulfilled"
-            ? orgConfigRes.value?.data?.result?.config ||
-              orgConfigRes.value?.data?.config ||
-              null
-            : null,
-      };
-    },
+    queryKey: ["falcon-mcp-connectors"],
+    queryFn: () => axios.get(endpoints.falconAI.connectors),
     getNextPageParam: () => null,
     initialPageParam: 1,
     staleTime: 60000,
-    enabled: connectorsAvailable,
+    enabled: falconAllowed,
   });
 
   const connectors = useMemo(() => {
-    const page = connectorsData?.pages?.[0];
-    const catalogRaw =
-      page?.catalog?.results || page?.catalog || page?.data?.results || [];
-    const merged = [];
-    const seenIds = new Set();
-
-    if (Array.isArray(catalogRaw)) {
-      for (const item of catalogRaw) {
-        if (!item) continue;
-        if (Array.isArray(item.servers)) {
-          const primaryServer =
-            item.servers.find((s) => s?.connected) || item.servers[0];
-          const id = primaryServer?.server_id || item.id;
-          if (!id || seenIds.has(id)) continue;
-          seenIds.add(id);
-          for (const srv of item.servers) {
-            if (srv?.server_id) seenIds.add(srv.server_id);
-          }
-          merged.push({
-            id,
-            name: item.name || item.id,
-            is_verified: Boolean(item.connected ?? primaryServer?.connected),
-            source: "gateway",
-          });
-        } else if (item.id && !seenIds.has(item.id)) {
-          seenIds.add(item.id);
-          merged.push(item);
-        }
-      }
-    }
-
-    const customServers = page?.orgConfig?.mcp?.servers;
-    if (customServers && typeof customServers === "object") {
-      for (const [serverId, cfg] of Object.entries(customServers)) {
-        if (!serverId || seenIds.has(serverId) || cfg?.enabled === false) {
-          continue;
-        }
-        seenIds.add(serverId);
-        merged.push({
-          id: serverId,
-          name: cfg?.name || cfg?.display_name || serverId,
-          is_verified: true,
-          source: "gateway",
-        });
-      }
-    }
-
-    return merged;
+    const results =
+      connectorsData?.pages?.[0]?.data?.results ||
+      connectorsData?.pages?.[0]?.data ||
+      [];
+    return Array.isArray(results) ? results : [];
   }, [connectorsData]);
 
   const {
@@ -1029,25 +926,11 @@ const ModelSelector = ({
     );
   }, [modelPages, modelSearch]);
 
-  // Every Your Models row is unusable here (for example Future AGI credits
-  // on and no provider key): one line under the header says what works.
-  const noApiModelUsable = useMemo(
-    () =>
-      !modelsLoading &&
-      apiModels.length > 0 &&
-      apiModels.every(
-        (m) => !getModelEligibility(m, m.is_available !== false).selectable,
-      ),
-    [apiModels, modelsLoading],
-  );
-  const creditsRoute = useFutureAgiCreditsRoute({
-    enabled: Boolean(modelAnchor) && noApiModelUsable,
-  });
-
-  // Determine display name for the current model: a decision model by its
-  // catalog label (with its connection), any other model by its label
-  // (evaluatorModelLabel, which other screens name models by, also resolves
-  // a stray bare value such as "small" to its FAGI label).
+  // Determine display name for the current model. Match on the full
+  // canonical value first (e.g. "turing_small"); fall back to a suffix
+  // match so a stray bare value ("small", "large", "flash") — which the
+  // backend's eval-list endpoint sometimes returns for built-in templates
+  // — still resolves to its FAGI label instead of rendering as "small".
   const modelDisplayName = useMemo(() => {
     if (!model) return "Select model";
     if (isDecisionModel(model)) {
@@ -1060,7 +943,11 @@ const ModelSelector = ({
         ? label
         : `${label} · ${connection.label}`;
     }
-    return evaluatorModelLabel(model) ?? model;
+    const exact = FAGI_MODELS.find((m) => m.value === model);
+    if (exact) return exact.label;
+    const suffix = FAGI_MODELS.find((m) => m.value.endsWith(`_${model}`));
+    if (suffix) return suffix.label;
+    return model;
   }, [model, decisionGroups]);
 
   const handleToggleConnector = useCallback((id) => {
@@ -1084,14 +971,8 @@ const ModelSelector = ({
   }, [modelSearch]);
 
   const filteredDecisionModels = useMemo(
-    () =>
-      filterDecisionGroups(
-        decisionCatalogShown
-          ? decisionGroups
-          : decisionGroups.filter(isNativeJevGroup),
-        modelSearch,
-      ),
-    [decisionCatalogShown, decisionGroups, modelSearch],
+    () => filterDecisionGroups(decisionGroups, modelSearch),
+    [decisionGroups, modelSearch],
   );
 
   // When Turing models aren't enabled, callers still seed `model` with
@@ -1492,19 +1373,6 @@ const ModelSelector = ({
           />
         </Box>
 
-        {/* Connected Accounts: test the user's own pooled accounts. Above
-            the scrolling list so paging the catalog never pushes it away. */}
-        <ConnectedModelsPickerSection
-          enabled={Boolean(modelAnchor)}
-          search={modelSearch}
-          onManage={closeModelMenu}
-          onTest={(m, models) => {
-            closeModelMenu();
-            setConnectedTest({ model: m, models });
-          }}
-          sx={{ flexShrink: 0, maxHeight: 168, overflowY: "auto", px: 0.75 }}
-        />
-
         <Box
           role="menu"
           aria-label="Evaluation models"
@@ -1553,7 +1421,6 @@ const ModelSelector = ({
             jevLocked={jevModelsLocked}
             loading={decisionCatalog.isLoading}
             error={decisionCatalog.isError}
-            hasCatalog={Boolean(decisionCatalog.data?.length)}
             onRetry={decisionCatalog.refetch}
             onSelect={selectModel}
             onAddKey={openKeysDrawer}
@@ -1563,29 +1430,12 @@ const ModelSelector = ({
           {(apiModels.length > 0 || modelsLoading) && (
             <>
               <PickerSectionLabel>Your models</PickerSectionLabel>
-              {noApiModelUsable && (
-                <NoUsableModelNotice
-                  creditsRoute={creditsRoute}
-                  onLinkClick={() => setModelAnchor(null)}
-                  sx={{ px: 1.5, pb: 0.5 }}
-                />
-              )}
               {apiModels.map((m) => {
-                // Rows funded by Future AGI credits need no provider key; BYOK
-                // and pre-contract rows keep the is_available !== false gate.
-                const {
-                  selectable: available,
-                  payerLabel,
-                  needsProviderSetup,
-                } = getModelEligibility(m, m.is_available !== false);
-                const caption = !available
-                  ? needsProviderSetup
-                    ? addKeyHint(m.providers)
-                    : "Model access unavailable. Refresh or choose another model."
-                  : payerLabel
-                    ? [m.providers, payerLabel].filter(Boolean).join(" · ")
-                    : m.providers;
-                const logoUrl = localProviderLogo(m);
+                const available = m.is_available !== false;
+                const logoUrl = m.logo_url;
+                const meta = [m.providers, !available && "Add API key"]
+                  .filter(Boolean)
+                  .join(" · ");
                 return (
                   <PickerRow
                     key={m.model_name}
@@ -1608,7 +1458,7 @@ const ModelSelector = ({
                       )
                     }
                     label={m.model_name}
-                    meta={caption}
+                    meta={meta}
                     selected={m.model_name === model}
                     trailing={
                       !available
@@ -1621,7 +1471,7 @@ const ModelSelector = ({
                       if (!available) {
                         // Open keys drawer for this model; close the picker
                         // so its backdrop doesn't cover the drawer.
-                        if (needsProviderSetup) openKeysDrawer(m);
+                        openKeysDrawer(m);
                         return;
                       }
                       selectModel(m.model_name);
@@ -1737,20 +1587,12 @@ const ModelSelector = ({
           <Divider sx={{ my: 0.5 }} />
 
           {[
-            // Connectors are Falcon AI's MCP connectors, managed on its
-            // falcon-ai-connectors settings page: the menu offers them, and
-            // Manage connectors with them, only where the capabilities answer
-            // says Falcon AI is allowed.
-            ...(falconAllowed && !isPrototypeMode()
-              ? [
-                  {
-                    key: "connectors",
-                    icon: "solar:widget-linear",
-                    label: "Connectors",
-                    desc: "Connect external tools to enhance evaluations.",
-                  },
-                ]
-              : []),
+            {
+              key: "connectors",
+              icon: "solar:widget-linear",
+              label: "Connectors",
+              desc: "Connect external tools to enhance evaluations.",
+            },
             {
               key: "knowledge",
               icon: "solar:book-linear",
@@ -1770,11 +1612,7 @@ const ModelSelector = ({
               desc: "Control how detailed or brief the evaluation output should be",
             },
           ]
-            .filter(
-              (item) =>
-                (item.key !== "connectors" || connectorsAvailable) &&
-                (!isJevModel || item.key !== "summary"),
-            )
+            .filter((item) => !isJevModel || item.key !== "summary")
             .map((item) => (
               <MenuItem
                 key={item.key}
@@ -1826,7 +1664,7 @@ const ModelSelector = ({
               pl: 0.5,
             }}
           >
-            {plusSubmenu === "connectors" && connectorsAvailable && (
+            {plusSubmenu === "connectors" && (
               <>
                 {connectors.length > 3 && (
                   <Box sx={{ p: 1 }}>
@@ -2207,15 +2045,8 @@ const ModelSelector = ({
             (isJevDecisionModel(pending.model_name) && jevModelsLocked)
           )
             return;
-          selectModel(pending.selectionId || pending.model_name);
+          selectModel(pending.model_name);
         }}
-      />
-      <ConnectedAccountTestDialog
-        open={Boolean(connectedTest)}
-        onClose={() => setConnectedTest(null)}
-        models={connectedTest?.models}
-        initialModelKey={connectedTest?.model?.id}
-        showManageLink
       />
     </Box>
   );
@@ -2227,18 +2058,6 @@ ModelSelector.propTypes = {
   disabled: PropTypes.bool,
   showMode: PropTypes.bool,
   showPlus: PropTypes.bool,
-  mode: PropTypes.string,
-  onModeChange: PropTypes.func,
-  useInternet: PropTypes.bool,
-  onUseInternetChange: PropTypes.func,
-  activeSummary: PropTypes.string,
-  onActiveSummaryChange: PropTypes.func,
-  activeConnectorIds: PropTypes.arrayOf(PropTypes.string),
-  onActiveConnectorIdsChange: PropTypes.func,
-  selectedKBs: PropTypes.array,
-  onSelectedKBsChange: PropTypes.func,
-  activeContextOptions: PropTypes.arrayOf(PropTypes.string),
-  onActiveContextOptionsChange: PropTypes.func,
   hideDatasetContextToggle: PropTypes.bool,
   openModelMenuSignal: PropTypes.number,
   outputType: PropTypes.string,

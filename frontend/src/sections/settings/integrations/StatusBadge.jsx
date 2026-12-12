@@ -11,6 +11,7 @@ const STATUS_CONFIG = {
   paused: { role: "warning", label: "Paused" },
   error: { role: "danger", label: "Error" },
   backfilling: { role: "info", label: "Backfilling" },
+  requested: { role: "warning", label: "Connection requested" },
 };
 
 // An export's first sync sends request logs out; it imports nothing.

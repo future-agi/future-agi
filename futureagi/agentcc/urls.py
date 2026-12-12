@@ -1,6 +1,7 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
+from agentcc.urls_account_pools import urlpatterns as account_pools_urlpatterns
 from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
@@ -95,5 +96,6 @@ urlpatterns = [
     ),
     path("api-keys/bulk/", APIKeyBulkView.as_view(), name="agentcc-api-key-bulk"),
     path("spend-summary/", SpendSummaryView.as_view(), name="agentcc-spend-summary"),
+    *account_pools_urlpatterns,
     *router.urls,
 ]

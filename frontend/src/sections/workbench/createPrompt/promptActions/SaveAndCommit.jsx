@@ -5,8 +5,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
-  Stack,
   Typography,
 } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -15,7 +13,6 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useParams } from "react-router";
-import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 
@@ -108,33 +105,16 @@ const SaveAndCommit = ({ open, onClose, data, promptName, askName }) => {
       maxWidth={false}
       PaperProps={{ sx: { maxWidth: 720 } }}
       open={open}
-      onClose={handleOnClose}
+      onClose={isPending ? undefined : handleOnClose}
     >
       <DialogTitle sx={{ pb: "0" }}>
-        <Stack
-          direction={"row"}
-          justifyContent={"space-between"}
-          alignItems={"center"}
+        <Typography
+          typography="m3"
+          fontWeight={"fontWeightBold"}
+          color={"text.primary"}
         >
-          <Typography
-            typography="m3"
-            fontWeight={"fontWeightBold"}
-            color={"text.primary"}
-          >
-            Commit changes to prompt
-          </Typography>
-          <IconButton
-            disabled={isPending}
-            sx={{
-              color: "text.primary",
-              padding: 0,
-              margin: 0,
-            }}
-            onClick={handleOnClose}
-          >
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
-        </Stack>
+          Commit changes to prompt
+        </Typography>
       </DialogTitle>
       <Box component={"form"} onSubmit={handleSubmit(onSubmit)}>
         <DialogContent>

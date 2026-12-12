@@ -28,7 +28,7 @@ export function getGatewayAuthenticationErrorMessage(error) {
     : GATEWAY_AUTHENTICATION_REMEDY;
 }
 
-const VIEWER_READ_ONLY_CODE = "viewer_read_only";
+export const VIEWER_READ_ONLY_CODE = "viewer_read_only";
 
 const DEFAULT_RATE_LIMIT_MESSAGE = "Rate limit reached.";
 const DEFAULT_RETRY_GUIDANCE = "Please try again in a few minutes.";
@@ -59,7 +59,6 @@ const SAFE_VALIDATION_STATUS_CODES = new Set([400, 404, 409, 422]);
 const USER_FACING_ERROR_CODES = new Set([
   ...Object.values(DatasetLimitCheckFailedErrorApiCode),
   "permission_denied",
-  VIEWER_READ_ONLY_CODE,
 ]);
 // The internal-error and query-text markers live in safeMessage.js, shared
 // with the refusal reader (refusal.js).
@@ -168,10 +167,8 @@ export function getThrottledMessage(error) {
     error?.message,
     error?.detail,
   ).trim();
-  const showable =
-    isShowableShape(message, { maxLength: 240 }) &&
-    hasNoInternalDetail(message);
-  return showable ? message : withRetryGuidance(DEFAULT_RATE_LIMIT_MESSAGE);
+  if (!message || message.length > 240 || /[\r\n]/.test(message)) return null;
+  return message;
 }
 
 const WORKSPACE_CHANGED_ACTION_LINE = "Your workspace changed. Try again.";

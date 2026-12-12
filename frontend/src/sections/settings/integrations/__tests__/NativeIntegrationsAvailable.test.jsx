@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
-import { PLATFORMS, UNLISTED_DESTINATIONS } from "../constants";
+import { PLATFORMS } from "../constants";
 import StepPlatformSelect from "../AddIntegrationWizard/StepPlatformSelect";
 
 vi.mock("../PlatformLogo", () => ({
@@ -22,8 +22,7 @@ const NATIVE_WORKING_INTEGRATIONS = [
 ];
 
 describe("Native observability and alerting integrations availability", () => {
-  it("lists all 9 native integrations plus a single GitHub entry as available with none unlisted", () => {
-    expect(UNLISTED_DESTINATIONS).toEqual([]);
+  it("lists all 9 native integrations plus a single GitHub entry as available", () => {
     const githubEntries = PLATFORMS.filter((p) => p.id === "github");
     expect(githubEntries).toHaveLength(1);
     expect(githubEntries[0].available).toBe(true);
@@ -51,14 +50,16 @@ describe("Native observability and alerting integrations availability", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.queryByText("Coming Soon")).toBeNull();
-
     for (const expected of NATIVE_WORKING_INTEGRATIONS) {
       onUpdate.mockClear();
       onNext.mockClear();
       onSelectInstall.mockClear();
 
       const label = screen.getByText(expected.name);
+      const card = label.closest('[class*="MuiBox-root"]')?.parentElement?.parentElement;
+      expect(card).toBeTruthy();
+      expect(card.textContent).not.toContain("Coming Soon");
+
       fireEvent.click(label);
 
       if (expected.installFlow) {

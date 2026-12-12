@@ -12,7 +12,7 @@
 # already downloaded, see Dockerfile.base) built from this pin; a base with an
 # older Go stops at go.mod's `go` line. The runtime is `scratch`, which has no
 # tag or digest to pin; its CA bundle comes from GO_IMAGE whatever the builder.
-ARG GO_IMAGE=golang:1.26.10-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba
+ARG GO_IMAGE=golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
 ARG BUILDER_IMAGE=${GO_IMAGE}
 
 # Cross-compile on the build host ($BUILDPLATFORM) instead of running the Go

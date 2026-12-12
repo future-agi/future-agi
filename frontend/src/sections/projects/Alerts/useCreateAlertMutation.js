@@ -83,9 +83,113 @@ export const alertEventFields = (
   );
 };
 
+const SERVER_TO_FORM_FIELD = Object.freeze({
+  name: "name",
+  metric_type: "metric_type",
+  metric: "metric",
+  alert_frequency: "alert_frequency",
+  threshold_type: "threshold_type",
+  threshold_operator: "threshold_operator",
+  warning_threshold_value: "warning_threshold_value",
+  critical_threshold_value: "critical_threshold_value",
+  threshold_metric_value: "threshold_metric_value",
+  auto_threshold_time_window: "auto_threshold_time_window",
+  notification_emails: "notification.emails",
+  slack_webhook_url: "notification.slack.webhookUrl",
+  webhook_url: "notification.webhook.url",
+});
+
+function formatErrorValue(value) {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (typeof item === "string" ? item : item?.message || String(item)))
+      .filter(Boolean)
+      .join(" ");
+  }
+  if (value && typeof value === "object") {
+    return Object.values(value).map(formatErrorValue).filter(Boolean).join(" ");
+  }
+  return "";
+}
+
+/**
+ * Map a 400 DRF serializer.errors response to react-hook-form field errors via
+ * `setError`, and surface any non-field or non-400 server error in a persistent
+ * in-form banner via `setServerError`.
+ */
+export const applyAlertServerError = (
+  error,
+  { setError, setServerError } = {},
+) => {
+  const status = error?.statusCode ?? error?.response?.status ?? null;
+  const payload = error?.response?.data ?? error;
+
+  const candidateErrorObj =
+    (payload &&
+      typeof payload === "object" &&
+      !Array.isArray(payload) &&
+      (typeof payload.errors === "object" && payload.errors !== null
+        ? payload.errors
+        : typeof payload.result === "object" &&
+            payload.result !== null &&
+            !Array.isArray(payload.result)
+          ? payload.result
+          : typeof payload.message === "object" &&
+              payload.message !== null &&
+              !Array.isArray(payload.message)
+            ? payload.message
+            : payload)) ||
+    null;
+
+  const bannerMessages = [];
+  let mappedAnyField = false;
+
+  if (status === 400 && candidateErrorObj) {
+    for (const [key, rawVal] of Object.entries(candidateErrorObj)) {
+      if (["status", "statusCode", "transportCode", "code"].includes(key)) {
+        continue;
+      }
+      const message = formatErrorValue(rawVal);
+      if (!message) continue;
+
+      const formField = SERVER_TO_FORM_FIELD[key];
+      if (formField && typeof setError === "function") {
+        setError(formField, { type: "server", message });
+        mappedAnyField = true;
+      } else {
+        bannerMessages.push(message);
+      }
+    }
+  }
+
+  if (bannerMessages.length > 0) {
+    if (typeof setServerError === "function") {
+      setServerError(bannerMessages.join(" "));
+    }
+    return;
+  }
+
+  if (!mappedAnyField) {
+    const fallback =
+      (typeof payload?.message === "string" && payload.message) ||
+      (typeof payload?.detail === "string" && payload.detail) ||
+      (typeof payload?.result === "string" && payload.result) ||
+      (typeof error?.message === "string" && error.message) ||
+      "Failed to save alert. Please try again.";
+    if (typeof setServerError === "function") {
+      setServerError(fallback);
+    }
+  } else if (typeof setServerError === "function") {
+    setServerError(null);
+  }
+};
+
 export const useCreateAlertMutation = ({
   metricType,
   onSuccessCallback,
+  onErrorCallback,
+  reset,
   handleClose,
   duplicateId,
   notificationMethod,
@@ -132,6 +236,11 @@ export const useCreateAlertMutation = ({
       // Confirm only once the list behind holds the new alert, so the toast
       // never sits over a stale "No alerts yet".
       enqueueSnackbar("Alert created successfully", { variant: "success" });
+    },
+    onError: (error, variables) => {
+      if (typeof onErrorCallback === "function") {
+        onErrorCallback(error, variables);
+      }
     },
   });
 };

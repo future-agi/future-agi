@@ -1,15 +1,12 @@
-// The actions the gateway takes for an organization's guardrail check, by
-// check type (api_contracts/gateway/guardrail-check-actions.json, which the
-// gateway's test and checkActions.test.jsx both read): every check blocks,
-// warns or logs, and only a check whose type can rewrite the request it reads
-// (pii-detection) can also mask, which replaces each match in the request
-// with *** and lets the request through. On any other check the gateway runs
-// "mask" as log, so it is not offered there.
+// The actions the gateway takes for an organization's guardrail check: every
+// check blocks, warns or logs. On dev's gateway, `mask` is mapped to log-only
+// and forwards the original text without redacting, so Mask is NOT offered as
+// a selectable action until the gateway implements active masking.
 const CHECK_ACTIONS = ["block", "warn", "log"];
 const MASKING_CHECK_ACTIONS = ["block", "warn", "mask", "log"];
 
-// Check types that can mask, by the names the gateway receives.
-const MASKING_CHECKS = new Set(["pii-detection"]);
+// No check on dev currently performs active masking via `action: "mask"`.
+const MASKING_CHECKS = new Set();
 
 // A section stored as rules names some checks by their rule names.
 const RULE_NAME_TO_CHECK = {
@@ -27,7 +24,7 @@ export const actionsForCheck = (name) =>
   canMask(name) ? MASKING_CHECK_ACTIONS : CHECK_ACTIONS;
 
 export const MASK_ACTION_HELP =
-  "Replaces each match in the request with *** and lets the request through.";
+  "On this gateway, Mask only logs matches and does not redact content.";
 
 // The options a dialog lists for a check whose stored action is current: the
 // actions the check takes, and the stored action too when it is not one of

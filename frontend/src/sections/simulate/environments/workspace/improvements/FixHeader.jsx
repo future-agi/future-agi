@@ -45,6 +45,20 @@ import {
 
 const STOPPABLE = new Set(["queued", "running"]);
 
+// Crumbs stay quiet so the epoch's own name leads the header.
+const crumb = { typography: "s1", color: "text.tertiary" };
+
+function CrumbSep() {
+  return (
+    <Typography
+      aria-hidden
+      sx={{ typography: "s1", color: "text.disabled", flexShrink: 0 }}
+    >
+      /
+    </Typography>
+  );
+}
+
 function stopSummary(fix) {
   const n = fix.candidates?.length ?? 0;
   const max = fix.plan?.max_candidates;
@@ -209,7 +223,7 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
       spacing={2}
       sx={{
         px: 3,
-        py: 2,
+        py: 1.25,
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
@@ -230,29 +244,25 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
         />
       </IconButton>
       <Box flex={1} minWidth={0}>
-        <Stack direction="row" alignItems="center" spacing={1}>
+        <Stack direction="row" alignItems="center" spacing={0.75}>
           {/* The design's crumbs: the environment, then its Epochs tab. */}
           {fix.environment?.name && (
-            <Typography
-              noWrap
-              sx={{ typography: "m3", color: "text.secondary", minWidth: 0 }}
-            >
-              <Link
-                component={RouterLink}
-                href={paths.dashboard.simulate.environments.detail(envId)}
-                color="inherit"
-                underline="hover"
-                data-testid="epoch-environment-crumb"
-              >
-                {fix.environment.name}
-              </Link>
-              {" /"}
-            </Typography>
+            <>
+              <Typography noWrap sx={{ ...crumb, minWidth: 0 }}>
+                <Link
+                  component={RouterLink}
+                  href={paths.dashboard.simulate.environments.detail(envId)}
+                  color="inherit"
+                  underline="hover"
+                  data-testid="epoch-environment-crumb"
+                >
+                  {fix.environment.name}
+                </Link>
+              </Typography>
+              <CrumbSep />
+            </>
           )}
-          <Typography
-            noWrap
-            sx={{ typography: "m3", color: "text.secondary", flexShrink: 0 }}
-          >
+          <Typography noWrap sx={{ ...crumb, flexShrink: 0 }}>
             <Link
               component={RouterLink}
               href={epochsHref}
@@ -262,11 +272,11 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
             >
               Epochs
             </Link>
-            {" /"}
           </Typography>
+          <CrumbSep />
           <Typography
             noWrap
-            sx={{ typography: "m3", fontWeight: 600, flexShrink: 0 }}
+            sx={{ typography: "m2", fontWeight: 600, flexShrink: 0, pr: 0.5 }}
           >
             {fixName(fix)}
           </Typography>

@@ -340,6 +340,12 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
     "slackWebhookUrl",
     "slack_webhook_url",
   );
+  const webhookConfigured = Boolean(
+    readAlertField(existingConfig, "webhookConfigured", "webhook_configured"),
+  );
+  const slackConfigured = Boolean(
+    readAlertField(existingConfig, "slackConfigured", "slack_configured"),
+  );
   const notificationEmails = readAlertField(
     existingConfig,
     "notificationEmails",
@@ -404,10 +410,15 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       scaleDefaults.warning,
     ),
     notification: {
-      method: webhookUrl ? "webhook" : slackWebhookUrl ? "slack" : "email",
+      method:
+        webhookUrl || webhookConfigured
+          ? "webhook"
+          : slackWebhookUrl || slackConfigured
+            ? "slack"
+            : "email",
       emails: notificationEmails || [],
       slack: {
-        webhookUrl: slackWebhookUrl || "",
+        webhookUrl: slackWebhookUrl || (slackConfigured ? undefined : ""),
         notes:
           readAlertField(existingConfig, "slackNotes", "slack_notes") || "",
       },

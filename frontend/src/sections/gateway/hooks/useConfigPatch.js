@@ -62,13 +62,51 @@ export function buildConfigPatch(before, after, sections) {
 
 // The guardrail config keys the backend encrypts, and the placeholder it
 // stores in their place (agentcc/serializers/guardrail_policy.py).
-const GUARDRAIL_SECRET_KEYS = [
+export const GUARDRAIL_SECRET_KEYS = [
   "api_key",
   "secret_key",
   "access_key",
   "password",
+  "token",
+  "secret",
+  "auth_token",
+  "bearer_token",
+  "private_key",
+  "client_id",
+  "client_secret",
 ];
+const GUARDRAIL_SECRET_KEY_SET = new Set(GUARDRAIL_SECRET_KEYS);
 const ENCRYPTED_PLACEHOLDER = "__encrypted__";
+const MASKED_DISPLAY = "***";
+
+/**
+ * Recursively masks sensitive secret fields in a gateway config object before
+ * displaying it (e.g., in the Full Config tab), so plaintext partner guardrail
+ * keys or tokens are never echoed in the UI.
+ */
+export function maskSensitiveConfig(value) {
+  if (Array.isArray(value)) {
+    return value.map(maskSensitiveConfig);
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+  const masked = {};
+  Object.entries(value).forEach(([key, entry]) => {
+    if (
+      GUARDRAIL_SECRET_KEY_SET.has(key.toLowerCase()) &&
+      typeof entry === "string" &&
+      entry.trim() !== "" &&
+      entry !== ENCRYPTED_PLACEHOLDER &&
+      entry !== MASKED_DISPLAY
+    ) {
+      masked[key] = ENCRYPTED_PLACEHOLDER;
+    } else {
+      masked[key] = maskSensitiveConfig(entry);
+    }
+  });
+  return masked;
+}
 
 function guardrailEntries(guardrails) {
   const { rules, checks } = guardrails || {};

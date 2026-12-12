@@ -152,12 +152,18 @@ const AllActionForm = ({
     [workspacesData],
   );
 
-  // Invite form
+  // Invite form — default workspace role matches the initial org role so a
+  // Viewer invite never silently grants Workspace Member write access.
+  const initialInviteOrgLevel =
+    isOwner || isAdmin ? undefined : LEVELS.VIEWER;
   const inviteForm = useForm({
     defaultValues: {
       emails: [],
-      orgLevel: isOwner || isAdmin ? undefined : LEVELS.VIEWER,
-      wsLevel: LEVELS.WORKSPACE_MEMBER,
+      orgLevel: initialInviteOrgLevel,
+      wsLevel:
+        initialInviteOrgLevel === LEVELS.VIEWER
+          ? LEVELS.WORKSPACE_VIEWER
+          : LEVELS.WORKSPACE_MEMBER,
       workspaceIds: workspaceId ? [workspaceId] : [],
     },
     mode: "onChange",
@@ -550,7 +556,11 @@ const AllActionForm = ({
 
   const handleInvite = (formData) => {
     const orgLevel = formData.orgLevel ?? LEVELS.VIEWER;
-    const wsLevel = formData.wsLevel ?? LEVELS.WORKSPACE_MEMBER;
+    const defaultWsLevel =
+      orgLevel === LEVELS.VIEWER
+        ? LEVELS.WORKSPACE_VIEWER
+        : LEVELS.WORKSPACE_MEMBER;
+    const wsLevel = formData.wsLevel ?? defaultWsLevel;
     const workspaceIds = formData.workspaceIds || [];
 
     // Build workspace_access array
@@ -692,10 +702,23 @@ const AllActionForm = ({
     reactivateMutate({ user_id: userData.id });
   };
 
-  // Watch org level to auto-disable ws fields
+  // Watch org level to auto-disable ws fields and keep default workspace role
+  // aligned (selecting Org Viewer defaults workspace role to Workspace Viewer).
   const watchedOrgLevel = inviteForm.watch("orgLevel");
   const isOrgAdminOrAbove =
     watchedOrgLevel != null && watchedOrgLevel >= LEVELS.ADMIN;
+
+  useEffect(() => {
+    if (watchedOrgLevel === LEVELS.VIEWER) {
+      inviteForm.setValue("wsLevel", LEVELS.WORKSPACE_VIEWER, {
+        shouldValidate: true,
+      });
+    } else if (watchedOrgLevel === LEVELS.MEMBER) {
+      inviteForm.setValue("wsLevel", LEVELS.WORKSPACE_MEMBER, {
+        shouldValidate: true,
+      });
+    }
+  }, [watchedOrgLevel, inviteForm]);
 
   // Show workspace selector for Member/Viewer in org-level edit
   const showEditWorkspaceSelector =

@@ -23,7 +23,6 @@ import {
   OrgRoleCell,
   WorkspaceRoleCell,
   WorkspaceChipsCell,
-  canManageUsersFor,
   useCanSendInvite,
 } from "./CellRender";
 import AllActionForm from "./AllActionForm";
@@ -32,6 +31,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useLocation, useNavigate, useParams } from "react-router";
 import BackButton from "src/sections/develop-detail/Common/BackButton";
+import { LEVELS } from "./constant";
 import { useUserManagementStore } from "./UserManagementStore";
 import { endpoints } from "src/utils/axios";
 import { safeGridSortModelToMemberListSort } from "./memberListGridQuery";
@@ -53,23 +53,14 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
   const [selectedRole, setSelectedRole] = useState("");
   const { setUsersList } = useUserManagementStore();
   workspaceId = workspaceId ?? currentWorkspaceId ?? user?.default_workspace_id;
-  // The form a row's menu opened, that row, and the workspace it opened in.
-  // It lives here, not in the row's cell: a table reload builds the cells
-  // again, which would close a form held there. It acts on the workspace it
-  // opened in, and a workspace change closes it with nothing sent.
-  const [rowAction, setRowAction] = useState(null);
-  const openRowAction = useCallback(
-    (form, userData) => setRowAction({ form, userData, workspaceId }),
-    [workspaceId],
-  );
-  useEffect(() => {
-    setRowAction((open) => {
-      if (open && open.workspaceId !== workspaceId) return null;
-      return open;
-    });
-  }, [workspaceId]);
 
-  const canManageUsers = canManageUsersFor({ orgLevel, effectiveLevel, role });
+  // Use integer levels when available, fall back to string role check
+  const canManageUsers =
+    (orgLevel != null && orgLevel >= LEVELS.ADMIN) ||
+    (effectiveLevel != null && effectiveLevel >= LEVELS.ADMIN) ||
+    role === "Owner" ||
+    role === "Admin" ||
+    role === "workspace_admin";
 
   const { allowed: canSendInvite } = useCanSendInvite(orgLevel, effectiveLevel);
 
@@ -84,14 +75,16 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
         headerName: "User name",
         field: "name",
         flex: 1,
+        minWidth: 180,
         // Show expand chevron for master/detail rows in org-level view
         ...(!workspaceScope ? { cellRenderer: "agGroupCellRenderer" } : {}),
       },
       {
-        headerName: "Organization role",
+        headerName: "Organisation Role",
         field: "org_role",
         colId: "org_level",
         flex: 1,
+        minWidth: 140,
         cellRenderer: OrgRoleCell,
         // The workspace member endpoint cannot sort by organisation role.
         ...(workspaceScope ? { sortable: false } : {}),
@@ -100,10 +93,11 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
       ...(workspaceScope
         ? [
             {
-              headerName: "Workspace role",
+              headerName: "Workspace Role",
               field: "ws_role",
               colId: "ws_level",
               flex: 1,
+              minWidth: 140,
               cellRenderer: WorkspaceRoleCell,
             },
           ]
@@ -112,6 +106,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
               headerName: "Workspaces",
               field: "workspaces",
               flex: 1.5,
+              minWidth: 180,
               cellRenderer: WorkspaceChipsCell,
               sortable: false,
             },
@@ -120,17 +115,20 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
         headerName: "Email",
         field: "email",
         flex: 1,
+        minWidth: 200,
       },
       {
         headerName: "Status",
         field: "status",
         flex: 1,
+        minWidth: 110,
         cellRenderer: ProcessingStatusCell,
       },
       {
         headerName: "Start date",
         field: "created_at",
         flex: 1,
+        minWidth: 140,
         valueFormatter: (params) => fDateLocal(params.value),
         cellRenderer: (params) => (
           <LocalDateTime
@@ -145,6 +143,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
               headerName: "Invite link",
               field: "invite_link",
               flex: 1.8,
+              minWidth: 180,
               sortable: false,
               cellRenderer: InviteLinkCell,
             },
@@ -155,18 +154,16 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
             {
               headerName: " ",
               field: "action",
-              width: 50,
+              width: 56,
+              minWidth: 56,
               cellRenderer: ActionRender,
-              cellRendererParams: {
-                workspaceScope,
-                onOpenActionForm: openRowAction,
-              },
+              cellRendererParams: { workspaceScope, workspaceId },
               sortable: false,
             },
           ]
         : []),
     ],
-    [canManageUsers, workspaceScope, useInviteLinks, openRowAction],
+    [canManageUsers, workspaceScope, workspaceId, useInviteLinks],
   );
 
   // When workspaceScope is true, use workspace-specific member endpoint
@@ -294,7 +291,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
           description={
             workspaceScope
               ? "Manage workspace members and their roles"
-              : "Manage who has access to your organization"
+              : "Manage who has access to workspace"
           }
           sx={{ mb: 0 }}
         />
@@ -303,7 +300,8 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
             paddingX: 0,
             paddingY: 2,
             display: "flex",
-            flexWrap: { xs: "wrap", md: "nowrap" },
+            flexWrap: "wrap",
+            alignItems: "center",
             gap: 2,
             width: "100%",
             justifyContent: "space-between",
@@ -333,16 +331,6 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
           gridApi={gridApiRef?.current?.api}
           workspaceId={workspaceId}
         />
-        {rowAction && (
-          <AllActionForm
-            key={`${rowAction.userData?.id}:${rowAction.form.action}`}
-            openActionForm={rowAction.form}
-            onClose={() => setRowAction(null)}
-            userData={rowAction.userData}
-            gridApi={gridApiRef?.current?.api}
-            workspaceId={rowAction.workspaceId}
-          />
-        )}
         {/* table data */}
         <Box
           sx={{

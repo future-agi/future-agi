@@ -6,7 +6,7 @@ import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
 const EVAL_TYPE_CONFIG = {
   llm: {
     label: "LLM",
-    icon: "mdi:gavel",
+    icon: "solar:scale",
   },
   code: {
     label: "Code",

@@ -25,7 +25,7 @@ vi.mock("../components/AlertsSheetView/AlertsSheetView", () => ({
   default: () => null,
 }));
 
-describe("AlertsListView error state (qa-1210 ux-audit)", () => {
+describe("AlertsListView error state", () => {
   let client;
 
   beforeEach(() => {

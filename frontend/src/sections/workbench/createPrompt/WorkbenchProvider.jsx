@@ -74,6 +74,7 @@ const buildPromptRunOutput = (runStatus) => {
         text: typeof output === "string" ? output : JSON.stringify(output),
         metadata: {
           cost: metadata?.cost?.total_cost,
+          pricingSource: metadata?.cost?.pricing_source,
           tokens: metadata?.usage?.total_tokens,
           promptTokens: metadata?.usage?.prompt_tokens,
           completionTokens: metadata?.usage?.completion_tokens,
@@ -651,6 +652,7 @@ const WorkbenchProvider = ({ children }) => {
                     ...opt,
                     metadata: {
                       cost: wsData.metadata?.cost?.total_cost,
+                      pricingSource: wsData.metadata?.cost?.pricing_source,
                       tokens: wsData.metadata?.usage?.total_tokens,
                       promptTokens: wsData.metadata?.usage?.prompt_tokens,
                       completionTokens:
@@ -805,6 +807,7 @@ const WorkbenchProvider = ({ children }) => {
           text: opt,
           metadata: {
             cost: data?.metadata?.[outputIdx]?.cost?.total_cost,
+            pricingSource: data?.metadata?.[outputIdx]?.cost?.pricing_source,
             tokens: data?.metadata?.[outputIdx]?.usage?.total_tokens,
             promptTokens: data?.metadata?.[outputIdx]?.usage?.prompt_tokens,
             completionTokens:
@@ -987,6 +990,8 @@ const WorkbenchProvider = ({ children }) => {
             text: opt,
             metadata: {
               cost: version?.metadata?.[outputIdx]?.cost?.total_cost,
+              pricingSource:
+                version?.metadata?.[outputIdx]?.cost?.pricing_source,
               tokens: version?.metadata?.[outputIdx]?.usage?.total_tokens,
               promptTokens:
                 version?.metadata?.[outputIdx]?.usage?.prompt_tokens,
@@ -1607,6 +1612,7 @@ const WorkbenchProvider = ({ children }) => {
           text: opt,
           metadata: {
             cost: version?.metadata?.[index]?.cost?.total_cost,
+            pricingSource: version?.metadata?.[index]?.cost?.pricing_source,
             tokens: version?.metadata?.[index]?.usage?.total_tokens,
             promptTokens: version?.metadata?.[index]?.usage?.prompt_tokens,
             completionTokens:
