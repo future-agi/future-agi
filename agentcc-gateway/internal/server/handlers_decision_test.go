@@ -1022,6 +1022,29 @@ func signLicenceToken(t *testing.T, key *rsa.PrivateKey, services, scopeModels [
 	return signed + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
+func TestDecisionProviderLockUsesOrganizationRouting(t *testing.T) {
+	g := newDecisionGateway(t, decisionGatewayOptions{
+		config: func(cfg *config.Config, _ string) {
+			cfg.Routing.ProviderLock = config.ProviderLockConfig{AllowedProviders: []string{"openai"}}
+		},
+	})
+	headers := []string{"x-agentcc-provider-lock", "typesafe"}
+	expectError(t, g.post(t, keyByok, decisionSysBody, headers...), http.StatusBadRequest, "provider_lock_disabled")
+	expectNoCalls(t, g)
+
+	org := defaultOrgA()
+	org.Routing = &tenant.RoutingConfig{
+		ProviderLock: &tenant.ProviderLockConfig{Enabled: true, AllowedProviders: []string{"typesafe"}},
+	}
+	g.tenants.Set("org-a", org)
+	if rr := g.post(t, keyByok, decisionSysBody, headers...); rr.Code != http.StatusOK {
+		t.Fatalf("organization lock returned %d", rr.Code)
+	}
+	if n := g.upstream.calls(); n != 1 {
+		t.Fatalf("got %d upstream calls, want 1", n)
+	}
+}
+
 // A provider lock filters the org's own providers. One naming any other
 // provider, from the header or from metadata, is refused before any call.
 func TestDecisionProviderLock(t *testing.T) {

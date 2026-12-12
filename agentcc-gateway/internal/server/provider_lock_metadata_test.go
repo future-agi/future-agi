@@ -19,6 +19,97 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
+func TestDisabledProviderLockStopsChatBeforeRouting(t *testing.T) {
+	var calls atomic.Int64
+	upstream := adaptiveUpstream(t, false, 0, &calls)
+	cfg := config.DefaultConfig()
+	cfg.Providers = map[string]config.ProviderConfig{
+		"a": {BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"primary-model"}},
+	}
+	cfg.Routing.ProviderLock = config.ProviderLockConfig{}
+	srv, _ := adaptiveServer(t, cfg)
+	for _, source := range []string{"header", "metadata-header", "metadata-body"} {
+		t.Run(source, func(t *testing.T) {
+			body := map[string]any{
+				"model":    "primary-model",
+				"messages": []map[string]string{{"role": "user", "content": "Hello"}},
+			}
+			if source == "metadata-body" {
+				body["metadata"] = map[string]string{"provider_lock": "a"}
+			}
+			data, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(data))
+			req.Header.Set("Content-Type", "application/json")
+			switch source {
+			case "header":
+				req.Header.Set("x-agentcc-provider-lock", "a")
+			case "metadata-header":
+				req.Header.Set("x-agentcc-metadata", `{"provider_lock":"a"}`)
+			}
+			rr := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(rr, req)
+			expectError(t, rr, http.StatusBadRequest, "provider_lock_disabled")
+			if n := calls.Load(); n != 0 {
+				t.Fatalf("got %d upstream calls for a disabled lock", n)
+			}
+		})
+	}
+}
+
+func TestProviderLockRoutingPerOrganization(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		global     bool
+		orgEnabled bool
+		orgAllowed []string
+		target     string
+		wantStatus int
+	}{
+		{"org enables locking", false, true, nil, "a", http.StatusOK},
+		{"org admits its own target", false, true, []string{"b"}, "b", http.StatusOK},
+		{"org excludes global target", true, true, []string{"b"}, "a", http.StatusForbidden},
+		{"global enables lock with org list", true, false, []string{"b"}, "b", http.StatusOK},
+		{"empty org list inherits global", false, true, nil, "b", http.StatusForbidden},
+		{"global list with no org override", true, false, nil, "a", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var aCalls, bCalls atomic.Int64
+			a := adaptiveUpstream(t, false, 0, &aCalls)
+			b := adaptiveUpstream(t, false, 0, &bCalls)
+			cfg := lockedFallbackConfig(a.URL, b.URL, false)
+			cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: tc.global, AllowedProviders: []string{"a"}}
+			bConfig := cfg.Providers["b"]
+			bConfig.Models = []string{"primary-model"}
+			cfg.Providers["b"] = bConfig
+			org := &tenant.OrgConfig{Routing: &tenant.RoutingConfig{
+				ProviderLock: &tenant.ProviderLockConfig{Enabled: tc.orgEnabled, AllowedProviders: tc.orgAllowed},
+			}}
+			_, gateway := lockedFallbackServer(t, cfg, org, nil)
+			status, _, headers := lockedFallbackRequest(t, gateway, false, tc.target, "", lockedFallbackManagedKey)
+			if status != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", status, tc.wantStatus)
+			}
+			var wantA, wantB int64
+			if tc.wantStatus == http.StatusOK {
+				if got := headers.Get("x-agentcc-provider-locked"); got != tc.target {
+					t.Fatalf("locked provider = %q, want %q", got, tc.target)
+				}
+				if tc.target == "a" {
+					wantA = 1
+				} else {
+					wantB = 1
+				}
+			}
+			if aCalls.Load() != wantA || bCalls.Load() != wantB {
+				t.Fatalf("calls to a/b = %d/%d, want %d/%d", aCalls.Load(), bCalls.Load(), wantA, wantB)
+			}
+		})
+	}
+}
+
 func TestCallerMetadataPreservesProviderLockResults(t *testing.T) {
 	for _, source := range []string{"header", "body"} {
 		for _, accepted := range []bool{false, true} {

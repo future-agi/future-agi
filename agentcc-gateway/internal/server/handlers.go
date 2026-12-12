@@ -1305,26 +1305,22 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Provider locking — bypasses all routing if set.
-	var providerLocked bool
+	lockTarget, lockErr := h.requestedProviderLock(rc, r.Header, orgCfg)
+	if lockErr != nil {
+		models.WriteError(w, lockErr)
+		return
+	}
+	providerLocked := lockTarget != ""
 	var lockedProvider providers.Provider
-	if h.providerLockResolver.IsEnabled() {
-		lockTarget := h.providerLockResolver.ExtractLock(rc, r.Header)
-		if lockTarget != "" {
-			if err := h.providerLockResolver.Validate(lockTarget); err != nil {
-				models.WriteError(w, models.ErrForbidden(err.Error()))
-				return
-			}
-			p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
-			if err != nil {
-				models.WriteErrorFromError(w, err)
-				return
-			}
-			providerLocked = true
-			lockedProvider = p
-			rc.Provider = lockTarget
-			rc.SetMetadata("provider_locked", "true")
-			rc.SetMetadata("provider_lock_target", lockTarget)
+	if providerLocked {
+		lockedProvider, err = h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
+		if err != nil {
+			models.WriteErrorFromError(w, err)
+			return
 		}
+		rc.Provider = lockTarget
+		rc.SetMetadata("provider_locked", "true")
+		rc.SetMetadata("provider_lock_target", lockTarget)
 	}
 
 	// Keep the caller's model provenance before gateway retargeting (routing,
@@ -1530,6 +1526,40 @@ func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType strin
 // to its org's providers is barred, including one whose type is unknown.
 func (h *Handlers) configuredProvidersBarred(ctx context.Context, rc *models.RequestContext) bool {
 	return h.orgProvidersOnly(ctx, rc) && rc.Metadata["key_type"] != "managed"
+}
+
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations.
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	orgEnabled := orgLock != nil && orgLock.Enabled
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	resolver := h.providerLockResolver
+	if resolver == nil || (!resolver.IsEnabled() && !orgEnabled) {
+		if requested || orgEnabled {
+			return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+		}
+		return "", nil
+	}
+	if !requested {
+		return "", nil
+	}
+	target := resolver.ExtractLock(rc, header)
+	if strings.TrimSpace(target) == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	var allowed []string
+	if orgLock != nil {
+		allowed = orgLock.AllowedProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
 }
 
 // resolveLockedProvider returns the provider an accepted provider lock names.

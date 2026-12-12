@@ -3,6 +3,7 @@ package routing
 import (
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -61,10 +62,20 @@ func (r *ProviderLockResolver) ExtractLock(rc *models.RequestContext, header htt
 
 // Validate checks if the lock target is allowed by access control rules.
 func (r *ProviderLockResolver) Validate(lockTarget string) error {
+	return r.ValidateForOrg(lockTarget, nil)
+}
+
+// ValidateForOrg uses a configured organization allow list in place of the
+// global one for this request. Explicit global denials still take precedence.
+func (r *ProviderLockResolver) ValidateForOrg(lockTarget string, orgAllowed []string) error {
 	if r.denied[lockTarget] {
 		return fmt.Errorf("provider %q is in the deny list and cannot be locked to", lockTarget)
 	}
-	if r.allowed != nil && !r.allowed[lockTarget] {
+	allowed := r.allowed == nil || r.allowed[lockTarget]
+	if len(orgAllowed) > 0 {
+		allowed = slices.Contains(orgAllowed, lockTarget)
+	}
+	if !allowed {
 		return fmt.Errorf("provider %q is not in the allowed providers list", lockTarget)
 	}
 	return nil

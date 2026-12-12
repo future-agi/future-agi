@@ -39,6 +39,24 @@ func TestNewProviderLockResolverRespectsEnabledFalse(t *testing.T) {
 	}
 }
 
+func TestProviderLockOrgListIsRequestScoped(t *testing.T) {
+	r := NewProviderLockResolver(config.ProviderLockConfig{
+		Enabled:          true,
+		AllowedProviders: []string{"a"},
+		DenyProviders:    []string{"c"},
+	})
+	allowed := []string{"b", "c"}
+	if err := r.ValidateForOrg("b", allowed); err != nil {
+		t.Fatalf("organization target: %v", err)
+	}
+	if r.ValidateForOrg("a", allowed) == nil || r.ValidateForOrg("c", allowed) == nil {
+		t.Fatal("expected organization list and explicit global denials to apply")
+	}
+	if r.Validate("a") != nil || r.Validate("b") == nil {
+		t.Fatal("organization selection changed the global resolver")
+	}
+}
+
 func TestNewProviderLockResolverEnabledTrue(t *testing.T) {
 	r := NewProviderLockResolver(config.ProviderLockConfig{
 		Enabled:          true,
