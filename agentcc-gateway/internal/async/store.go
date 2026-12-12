@@ -2,6 +2,7 @@ package async
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,6 +35,11 @@ type Job struct {
 	CompletedAt  *time.Time                     `json:"completed_at,omitempty"`
 	TTL          time.Duration                  `json:"-"`
 	ExpiresAt    time.Time                      `json:"expires_at"`
+
+	// CallerMetadataKeys records the Metadata keys supplied by the caller
+	// (x-agentcc-metadata header or request body metadata) so queued execution
+	// restores RequestContext.CustomMetadataKeys before running the pipeline.
+	CallerMetadataKeys []string `json:"caller_metadata_keys,omitempty"`
 
 	// Principal is derived from verified key metadata at submission, never a client org header.
 	// Empty identifies jobs in explicitly unauthenticated deployments.
@@ -145,6 +151,7 @@ func (s *Store) GetForPrincipal(id, principal string) *Job {
 // snapshot returns a shallow copy of the Job safe for reading outside the lock.
 func (j *Job) snapshot() *Job {
 	cp := *j
+	cp.CallerMetadataKeys = slices.Clone(j.CallerMetadataKeys)
 	cp.CancelFn = nil // don't leak cancel function
 	return &cp
 }
