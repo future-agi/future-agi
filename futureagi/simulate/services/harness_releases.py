@@ -1510,6 +1510,14 @@ def composition_of(job: HostedHarnessJob) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def unscorable_scenarios(composition: dict[str, Any]) -> dict[str, str]:
+    """The saved binding proof's exclusions, shared by preview and run admission."""
+    return {
+        one["scenario_key"]: one.get("reason") or "Cannot be scored with this agent"
+        for one in (composition.get("alignment") or {}).get("unscorable") or []
+    }
+
+
 def held_composition(job: HostedHarnessJob) -> dict[str, Any]:
     """`composition_of` where the job has to be a composition."""
     composition = composition_of(job)
@@ -1612,10 +1620,7 @@ def freeze_run_manifest(
     binding = composition["binding"]
     # A tool-routed binding is scored only on the scenarios its proof proved; compose refuses the
     # rest (`scenario_unscorable`), so the run is refused here, before a sandbox starts.
-    unscorable = {
-        one["scenario_key"]: one.get("reason") or ""
-        for one in (composition.get("alignment") or {}).get("unscorable") or []
-    }
+    unscorable = unscorable_scenarios(composition)
     if refused := [key for key in scenario_keys if key in unscorable]:
         raise _error(
             "scenario_unscorable",

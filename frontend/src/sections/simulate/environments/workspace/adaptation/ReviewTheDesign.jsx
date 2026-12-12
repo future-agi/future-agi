@@ -23,6 +23,7 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { paths } from "src/routes/paths";
 import {
   approveHarnessAdaptation,
+  createHarnessAdaptation,
   harnessAdaptationDesignKey,
   useHarnessAdaptationDesign,
 } from "src/api/harness/releases";
@@ -168,6 +169,7 @@ function Design({
   canEdit,
   onRevise,
   revising,
+  onRetry,
 }) {
   const { world, agent, fit, check } = design;
   const tables = Object.entries(world.records).filter(([, n]) => n > 0);
@@ -281,6 +283,7 @@ function Design({
               RECOVERY_ENDINGS[design.failure?.code] || "The adaptation failed"
             }
             detail={design.failure?.message}
+            onRetry={design.retry && canEdit ? onRetry : undefined}
             sx={{ mb: 2 }}
           />
         )
@@ -415,6 +418,8 @@ Design.propTypes = {
   canEdit: PropTypes.bool,
   onRevise: PropTypes.func,
   revising: PropTypes.bool,
+  // Starts a failed adaptation again with the same agent and pairing (`design.retry`).
+  onRetry: PropTypes.func,
 };
 
 /**
@@ -456,6 +461,22 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
       navigate(
         `${paths.dashboard.simulate.environments.root}?build=${encodeURIComponent(`world:${design.ready_environment_id}:start`)}`,
       ),
+    onError: (error) =>
+      enqueueSnackbar(errorMessage(error), { variant: "error" }),
+  });
+  const retry = useMutation({
+    // One new adaptation per failed one: pressing Retry again returns the same job.
+    mutationFn: () =>
+      createHarnessAdaptation({
+        ...design.retry,
+        idempotency_key: `retry:${jobId}`,
+      }),
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      navigate(
+        paths.dashboard.simulate.environments.detail(created.job.job_id),
+      );
+    },
     onError: (error) =>
       enqueueSnackbar(errorMessage(error), { variant: "error" }),
   });
@@ -580,6 +601,7 @@ export default function ReviewTheDesign({ jobId, job, chat }) {
               notMade={notMade}
               onRevise={() => revise.mutate()}
               revising={revise.isPending}
+              onRetry={() => !retry.isPending && retry.mutate()}
               onApprove={() => approve.mutate()}
               approving={approve.isPending}
               canEdit={canEdit}
