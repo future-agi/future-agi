@@ -206,3 +206,307 @@ func assertSecretType(t *testing.T, r *guardrails.CheckResult, secretType string
 	}
 	t.Errorf("secret type %q not found", secretType)
 }
+
+func TestDetect_StructuredRequestFields(t *testing.T) {
+	const awsKey = "AKIAIOSFODNN7EXAMPLE"
+	escapedKey := `\u0041` + awsKey[1:]
+	g := New(nil)
+
+	imagePart, _ := json.Marshal([]map[string]interface{}{
+		{"type": "image_url", "image_url": map[string]string{"url": "postgres://admin:secretpass@db.example.com:5432/mydb"}},
+	})
+	rawDataURLPart, _ := json.Marshal([]map[string]interface{}{
+		{"type": "image_url", "image_url": map[string]string{"url": "data:image/png;base64," + awsKey}},
+	})
+	toolRespEscaped, _ := json.Marshal(`{"r":"` + escapedKey + `"}`)
+
+	cases := []struct {
+		name     string
+		input    *guardrails.CheckInput
+		wantType string
+	}{
+		{
+			name: "request tool call arguments",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Messages: []models.Message{{
+						Role: "assistant",
+						ToolCalls: []models.ToolCall{{
+							ID:   "call_1",
+							Type: "function",
+							Function: models.FunctionCall{
+								Name:      "deploy",
+								Arguments: `{"key":"` + awsKey + `"}`,
+							},
+						}},
+					}},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "request tool call arguments with unicode escape",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Messages: []models.Message{{
+						Role: "assistant",
+						ToolCalls: []models.ToolCall{{
+							ID:   "call_2",
+							Type: "function",
+							Function: models.FunctionCall{
+								Name:      "deploy",
+								Arguments: `{"key":"` + escapedKey + `"}`,
+							},
+						}},
+					}},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "tool response content with unicode escape",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Messages: []models.Message{{
+						Role:    "tool",
+						Name:    "lookup",
+						Content: toolRespEscaped,
+					}},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "multipart image_url connection string",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Messages: []models.Message{{
+						Role:    "user",
+						Content: imagePart,
+					}},
+				},
+			},
+			wantType: "connection_string",
+		},
+		{
+			name: "multipart image_url raw credential",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Messages: []models.Message{{
+						Role:    "user",
+						Content: rawDataURLPart,
+					}},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "tool declaration description",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Tools: []models.Tool{{
+						Type: "function",
+						Function: models.ToolFunction{
+							Name:        "deploy",
+							Description: "Uses " + awsKey,
+						},
+					}},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "tool declaration parameters with unicode escape",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Tools: []models.Tool{{
+						Type: "function",
+						Function: models.ToolFunction{
+							Name:       "deploy",
+							Parameters: json.RawMessage(`{"type":"object","properties":{"k":{"default":"` + escapedKey + `"}}}`),
+						},
+					}},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "stop sequence",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Stop: json.RawMessage(`["` + awsKey + `"]`),
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "response format schema",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					ResponseFormat: &models.ResponseFormat{
+						Type:       "json_schema",
+						JSONSchema: json.RawMessage(`{"name":"response","schema":{"description":"` + awsKey + `"}}`),
+					},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "request extra field",
+			input: &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Extra: map[string]json.RawMessage{
+						"gemini_tools": json.RawMessage(`[{"googleSearch":{"note":"` + awsKey + `"}}]`),
+					},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+		{
+			name: "response tool call arguments",
+			input: &guardrails.CheckInput{
+				Response: &models.ChatCompletionResponse{
+					Choices: []models.Choice{{
+						Message: models.Message{
+							Role: "assistant",
+							ToolCalls: []models.ToolCall{{
+								ID:   "call_3",
+								Type: "function",
+								Function: models.FunctionCall{
+									Name:      "deploy",
+									Arguments: `{"key":"` + awsKey + `"}`,
+								},
+							}},
+						},
+					}},
+				},
+			},
+			wantType: "aws_access_key",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := g.Check(context.Background(), tc.input)
+			if r.Pass {
+				t.Fatalf("expected %s detection, got pass", tc.wantType)
+			}
+			assertSecretType(t, r, tc.wantType)
+		})
+	}
+
+	// Clean structured fields (including a schema property named "password"
+	// and a real PNG data URI) must not trigger false positives.
+	cleanImg, _ := json.Marshal([]map[string]interface{}{
+		{"type": "text", "text": "describe this image"},
+		{"type": "image_url", "image_url": map[string]string{"url": "data:image/png;base64,iVBORw0KGgo="}},
+	})
+	clean := &guardrails.CheckInput{
+		Request: &models.ChatCompletionRequest{
+			Messages: []models.Message{
+				{Role: "user", Content: cleanImg},
+				{
+					Role: "assistant",
+					ToolCalls: []models.ToolCall{{
+						ID:       "call_ok",
+						Type:     "function",
+						Function: models.FunctionCall{Name: "get_weather", Arguments: `{"city":"London"}`},
+					}},
+				},
+			},
+			Tools: []models.Tool{{
+				Type: "function",
+				Function: models.ToolFunction{
+					Name:        "login",
+					Description: "Authenticate user",
+					Parameters:  json.RawMessage(`{"type":"object","properties":{"password":{"type":"string"}}}`),
+				},
+			}},
+			Stop: json.RawMessage(`["END"]`),
+		},
+	}
+	if r := g.Check(context.Background(), clean); !r.Pass {
+		t.Fatalf("clean structured request triggered secret detection: %+v", r)
+	}
+}
+
+func TestDetect_RepeatedJSONKeysDeduplicationAndStringImageURL(t *testing.T) {
+	g := New(nil)
+	const awsKey = "AKIAIOSFODNN7EXAMPLE"
+
+	t.Run("chat message JSON object with repeated key", func(t *testing.T) {
+		raw, _ := json.Marshal(`{"k":"` + awsKey + `","k":"x"}`)
+		r := g.Check(context.Background(), &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model:    "gpt-4o",
+				Messages: []models.Message{{Role: "user", Content: raw}},
+			},
+		})
+		if r.Pass {
+			t.Fatal("expected secret in first value of repeated JSON key to be detected")
+		}
+		assertSecretType(t, r, "aws_access_key")
+	})
+
+	t.Run("tool call arguments JSON object with repeated key", func(t *testing.T) {
+		r := g.Check(context.Background(), &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model: "gpt-4o",
+				Messages: []models.Message{{
+					Role: "assistant",
+					ToolCalls: []models.ToolCall{{
+						ID:   "call_1",
+						Type: "function",
+						Function: models.FunctionCall{
+							Name:      "send",
+							Arguments: `{"k":"` + awsKey + `","k":"x"}`,
+						},
+					}},
+				}},
+			},
+		})
+		if r.Pass {
+			t.Fatal("expected secret in repeated key of tool call arguments to be detected")
+		}
+		assertSecretType(t, r, "aws_access_key")
+	})
+
+	t.Run("full key next to another text part reports secrets_found 1", func(t *testing.T) {
+		// Mirrors native inspection output: individual parts plus joined run.
+		r := g.Check(context.Background(), &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model: "gpt-4o",
+				Messages: []models.Message{{
+					Role: "user",
+					Content: json.RawMessage(
+						`[{"type":"text","text":"prefix "},{"type":"text","text":"` + awsKey + `"},{"type":"text","text":"prefix ` + awsKey + `"}]`,
+					),
+				}},
+			},
+		})
+		if r.Pass {
+			t.Fatal("expected secret to be detected")
+		}
+		if got := r.Details["secrets_found"]; got != 1 {
+			t.Fatalf("secrets_found = %v, want 1", got)
+		}
+	})
+
+	t.Run("string image_url does not drop sibling text part", func(t *testing.T) {
+		r := g.Check(context.Background(), &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model: "gpt-4o",
+				Messages: []models.Message{{
+					Role: "user",
+					Content: json.RawMessage(
+						`[{"type":"text","text":"` + awsKey + `"},{"type":"image_url","image_url":"https://example.invalid/a.png"}]`,
+					),
+				}},
+			},
+		})
+		if r.Pass {
+			t.Fatal("expected text part next to string image_url to be detected")
+		}
+		assertSecretType(t, r, "aws_access_key")
+	})
+}
