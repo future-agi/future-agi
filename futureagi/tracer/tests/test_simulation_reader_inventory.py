@@ -1134,6 +1134,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,
         "error_messages_in_traces": _ROOT_CAUSE_AGENT_READ,
         "list_spans_in_traces": _ROOT_CAUSE_AGENT_READ,
+        "search_sessions_in_traces": _ROOT_CAUSE_AGENT_READ,
         "search_spans_in_traces": _ROOT_CAUSE_AGENT_READ,
         "search_trace_ids": _ROOT_CAUSE_AGENT_READ,
         "timeline_trace_counts": _ROOT_CAUSE_AGENT_READ,

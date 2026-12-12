@@ -343,6 +343,49 @@ class TestInvestigationFindingAdapter:
         ) == ([], 0)
         assert selectors.get_scan_issue_for_read(str(finding.id), str(home.id)) is None
 
+    def test_count_matching_scan_issues_counts_total_and_traces(self, tenants):
+        home, _ = tenants
+        cluster = _cluster(home, "V2-COUNT")
+        issue_a1 = _scan_issue(home, cluster)
+        issue_a1.statement = "RateLimitReached on upstream call"
+        issue_a1.save(update_fields=["statement"])
+        TraceInvestigationFinding.objects.create(
+            id=uuid.uuid4(),
+            report=issue_a1.report,
+            finding_id="legacy-2",
+            ordinal=1,
+            cluster=cluster,
+            category="cat",
+            group_label="Tool Failures",
+            fix_layer="Tools",
+            statement="Second RateLimitReached failure on same trace",
+        )
+        issue_b = _scan_issue(home, cluster)
+        issue_b.statement = "RateLimitReached on retry"
+        issue_b.save(update_fields=["statement"])
+        issue_c = _scan_issue(home, cluster)
+        issue_c.statement = "Unrelated timeout"
+        issue_c.save(update_fields=["statement"])
+
+        trace_a = str(issue_a1.report.trace_id)
+        trace_b = str(issue_b.report.trace_id)
+        trace_c = str(issue_c.report.trace_id)
+        all_traces = [trace_a, trace_b, trace_c]
+
+        page = selectors.search_cluster_scan_issues(
+            str(cluster.id), all_traces, "RateLimitReached", 1
+        )
+        assert len(page) == 2
+        assert selectors.count_matching_scan_issues(
+            str(cluster.id), all_traces, "RateLimitReached"
+        ) == (3, 2)
+        assert selectors.count_matching_scan_issues(
+            str(cluster.id), [trace_a], "RateLimitReached"
+        ) == (2, 1)
+        assert selectors.count_matching_scan_issues(
+            str(cluster.id), all_traces, "absent"
+        ) == (0, 0)
+
 
 @pytest.mark.django_db
 class TestF6CurrentMembership:

@@ -363,24 +363,38 @@ def list_cluster_scan_issues(
     return [_as_issue(f) for f in rows], total
 
 
+def _matching_scan_issues(cluster_uuid: str, trace_uuids: list[str], query: str):
+    return _current_findings(cluster_uuid, trace_uuids).filter(
+        Q(statement__icontains=query)
+        | Q(kind__icontains=query)
+        | Q(category__icontains=query)
+        | Q(group_label__icontains=query)
+        | Q(cluster__issue_group__icontains=query)
+    )
+
+
 def search_cluster_scan_issues(
     cluster_uuid: str, trace_uuids: list[str], query: str, limit: int
 ) -> list[InvestigationIssue]:
     """[transitive] Scan issues matching ``query`` (brief / category / group),
     capped at ``limit + 1`` for has_more."""
     rows = (
-        _current_findings(cluster_uuid, trace_uuids)
-        .filter(
-            Q(statement__icontains=query)
-            | Q(kind__icontains=query)
-            | Q(category__icontains=query)
-            | Q(group_label__icontains=query)
-            | Q(cluster__issue_group__icontains=query)
-        )
+        _matching_scan_issues(cluster_uuid, trace_uuids, query)
         .select_related("cluster", "report")
         .order_by("-created_at", "-id")[: limit + 1]
     )
     return [_as_issue(f) for f in rows]
+
+
+def count_matching_scan_issues(
+    cluster_uuid: str, trace_uuids: list[str], query: str
+) -> tuple[int, int]:
+    """[transitive] Total matching scan issues and distinct matched traces."""
+    agg = _matching_scan_issues(cluster_uuid, trace_uuids, query).aggregate(
+        total=Count("id"),
+        matched_traces=Count("report__trace_id", distinct=True),
+    )
+    return int(agg["total"] or 0), int(agg["matched_traces"] or 0)
 
 
 def count_cluster_scan_issues(cluster_uuid: str, trace_uuids: list[str]) -> int:

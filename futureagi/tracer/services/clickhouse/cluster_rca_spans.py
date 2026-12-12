@@ -240,9 +240,15 @@ def search_spans_in_traces(
     query_text: str,
     *,
     limit: int = 20,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], tuple[int, int] | None]:
     """Case-insensitive substring search over span input/output/name/
-    status_message within a trace set."""
+    status_message within a trace set.
+
+    Returns ``(page, (total_spans, matched_traces))``. When the count query
+    fails (``_execute_read`` returns ``[]`` on an ungrouped aggregate), returns
+    ``(page, None)`` rather than ``(page, (0, 0))`` so callers can surface the
+    outage instead of pairing hits with zero matches.
+    """
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TRAJECTORY_SPAN_COLUMNS,
         is_trajectory_store_read_enabled,
@@ -250,7 +256,7 @@ def search_spans_in_traces(
 
     ids = _ids_list(trace_ids)
     if not ids or not query_text:
-        return []
+        return [], (0, 0)
     include_traj = is_trajectory_store_read_enabled()
     query_cols = _SPAN_COLS + TRAJECTORY_SPAN_COLUMNS if include_traj else _SPAN_COLS
     cols = ", ".join(query_cols)
@@ -260,19 +266,34 @@ def search_spans_in_traces(
         "OR positionCaseInsensitive(name, %(q)s) > 0 "
         "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0)"
     )
-    query = f"""
-        SELECT {cols}
-        FROM spans
-        WHERE project_id = %(pid)s AND is_deleted = 0
-          AND toString(trace_id) IN %(tids)s
-          AND {text_pred}
-        ORDER BY trace_id, start_time
-        LIMIT 1 BY id
-        LIMIT %(limit)s
-    """
-    params = {"pid": str(project_id), "tids": ids, "q": query_text, "limit": limit}
-    rows = _rows_to_dicts(_execute_read(query, params), query_cols)
-    return _hydrate_rca_rows(project_id, rows) if include_traj else rows
+    base = (
+        "FROM spans "
+        "WHERE project_id = %(pid)s AND is_deleted = 0 "
+        "AND toString(trace_id) IN %(tids)s "
+        f"AND {text_pred}"
+    )
+    count_params: dict[str, Any] = {
+        "pid": str(project_id),
+        "tids": ids,
+        "q": query_text,
+    }
+    rows = _rows_to_dicts(
+        _execute_read(
+            f"SELECT {cols} {base} ORDER BY trace_id, start_time "
+            "LIMIT 1 BY id LIMIT %(limit)s",
+            {**count_params, "limit": limit},
+        ),
+        query_cols,
+    )
+    if include_traj:
+        _hydrate_rca_rows(project_id, rows)
+    count_rows = _execute_read(
+        f"SELECT uniqExact(id), uniqExact(trace_id) {base}",
+        count_params,
+    )
+    if not count_rows:
+        return rows, None
+    return rows, (int(count_rows[0][0]), int(count_rows[0][1]))
 
 
 # group_by token → (CH column, extra predicate) for span_count aggregation.
@@ -500,26 +521,77 @@ def timeline_trace_counts(
 
 def search_trace_ids(
     project_id: str, trace_ids: Iterable[str], query_text: str, *, limit: int = 50
-) -> list[str]:
-    """Distinct trace_ids whose any span matches the text (input/output/name)."""
+) -> tuple[list[str], int | None]:
+    """Distinct trace_ids whose any span matches the text (input/output/name),
+    plus the exact total distinct trace count (or ``None`` if the count read
+    fails)."""
     ids = _ids_list(trace_ids)
     if not ids or not query_text:
-        return []
-    query = """
-        SELECT DISTINCT toString(trace_id)
-        FROM spans
-        WHERE project_id = %(pid)s AND is_deleted = 0
-          AND toString(trace_id) IN %(tids)s
-          AND (positionCaseInsensitive(input, %(q)s) > 0
-            OR positionCaseInsensitive(output, %(q)s) > 0
-            OR positionCaseInsensitive(name, %(q)s) > 0)
-        LIMIT %(limit)s
-    """
-    rows = _execute_read(
-        query,
-        {"pid": str(project_id), "tids": ids, "q": query_text, "limit": limit},
+        return [], 0
+    base = (
+        "FROM spans "
+        "WHERE project_id = %(pid)s AND is_deleted = 0 "
+        "AND toString(trace_id) IN %(tids)s "
+        "AND (positionCaseInsensitive(input, %(q)s) > 0 "
+        "OR positionCaseInsensitive(output, %(q)s) > 0 "
+        "OR positionCaseInsensitive(name, %(q)s) > 0)"
     )
-    return [r[0] for r in rows]
+    count_params: dict[str, Any] = {
+        "pid": str(project_id),
+        "tids": ids,
+        "q": query_text,
+    }
+    rows = _execute_read(
+        f"SELECT DISTINCT toString(trace_id) {base} LIMIT %(limit)s",
+        {**count_params, "limit": limit},
+    )
+    matched = [str(r[0]) for r in rows]
+    count_rows = _execute_read(f"SELECT uniqExact(trace_id) {base}", count_params)
+    if not count_rows:
+        return matched, None
+    return matched, int(count_rows[0][0])
+
+
+def search_sessions_in_traces(
+    project_id: str,
+    trace_ids: Iterable[str],
+    query_text: str,
+    *,
+    limit: int = 20,
+) -> tuple[list[str], tuple[int, int] | None]:
+    """Distinct session_ids whose any span matches the text (input/output/name),
+    plus ``(total_sessions, matched_traces)`` or ``None`` if the count read
+    fails."""
+    ids = _ids_list(trace_ids)
+    if not ids or not query_text:
+        return [], (0, 0)
+    base = (
+        "FROM spans "
+        "WHERE project_id = %(pid)s AND is_deleted = 0 "
+        "AND toString(trace_id) IN %(tids)s "
+        "AND trace_session_id IS NOT NULL "
+        "AND toString(trace_session_id) != '' "
+        "AND (positionCaseInsensitive(input, %(q)s) > 0 "
+        "OR positionCaseInsensitive(output, %(q)s) > 0 "
+        "OR positionCaseInsensitive(name, %(q)s) > 0)"
+    )
+    count_params: dict[str, Any] = {
+        "pid": str(project_id),
+        "tids": ids,
+        "q": query_text,
+    }
+    rows = _execute_read(
+        f"SELECT DISTINCT toString(trace_session_id) {base} LIMIT %(limit)s",
+        {**count_params, "limit": limit},
+    )
+    sessions = [str(r[0]) for r in rows if r[0]]
+    count_sql = (
+        f"SELECT uniqExact(toString(trace_session_id)), uniqExact(trace_id) {base}"
+    )
+    count_rows = _execute_read(count_sql, count_params)
+    if not count_rows:
+        return sessions, None
+    return sessions, (int(count_rows[0][0]), int(count_rows[0][1]))
 
 
 def distinct_sessions(project_id: str, trace_ids: Iterable[str]) -> list[str]:
