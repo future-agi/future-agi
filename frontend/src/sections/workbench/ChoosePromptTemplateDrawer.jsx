@@ -284,7 +284,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
       getNextPageParam: (lastPage, allPages) => {
         const currentPage = allPages.length - 1;
         const totalItems = lastPage?.result?.total_count || 0;
-        const pageSize = 10;
+        const pageSize = 30;
         const totalPages = Math.ceil(totalItems / pageSize);
 
         return currentPage < totalPages - 1 ? currentPage + 1 : undefined;
@@ -393,8 +393,8 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
             color="text.secondary"
             fontWeight={"fontWeightRegular"}
           >
-            Browse and discover curated prompt templates for writing,
-            coding,research and more.
+            Browse and discover curated prompt templates for writing, coding,
+            research, and more.
           </Typography>
         </Box>
 
@@ -577,7 +577,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
                       })
                     }
                     onDelete={
-                      category === "templates"
+                      category === "templates" && !template.is_sample
                         ? () => {
                             setTemplateToDelete({
                               id: template.id,

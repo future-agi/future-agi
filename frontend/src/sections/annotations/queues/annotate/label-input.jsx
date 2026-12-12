@@ -387,7 +387,7 @@ function StarInput({ value, settings, onChange, focused }) {
                   sx={{
                     position: "absolute",
                     bottom: -1,
-                    fontSize: 8,
+                    fontSize: 11,
                     fontWeight: 600,
                     color: "text.disabled",
                     lineHeight: 1,

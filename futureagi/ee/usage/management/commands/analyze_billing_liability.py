@@ -7,7 +7,7 @@ import csv
 import sys
 from datetime import datetime
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 
 class Command(BaseCommand):
@@ -31,7 +31,13 @@ class Command(BaseCommand):
         parser.add_argument("--csv", default="", help="Write results to a CSV file")
 
     def handle(self, *args, **options):
-        from ee.cloud.billing.stripe_service import StripeService
+        try:
+            from ee.cloud.billing.stripe_service import StripeService
+        except ImportError as exc:
+            raise CommandError(
+                "analyze_billing_liability is only available on Future AGI Cloud "
+                "deployments (the optional ee.cloud Stripe billing package is not installed)."
+            ) from exc
         from ee.usage.models.usage import OrganizationSubscription
         from ee.usage.services.billing_engine import BillingEngine
 

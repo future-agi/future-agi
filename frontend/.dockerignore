@@ -27,7 +27,12 @@ coverage/
 .vitest-cache/
 playwright-report/
 test-results/
-scripts/.artifacts/
+scripts/
+src/__tests__/
+**/*.test.*
+**/*.spec.*
+**/*.stories.*
+package-lock.json
 
 # Lint / type caches
 .eslintcache

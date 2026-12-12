@@ -564,9 +564,7 @@ describe("The Epochs page route", () => {
     renderMetricsRoute(url, {
       features: { fix_my_agent: { allowed: false, reason_code: "plan" } },
     });
-    expect(
-      await screen.findByText(/Epochs is not included in your current/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Upgrade to use Epoch")).toBeInTheDocument();
     expect(screen.queryByText(/fix_my_agent/)).not.toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: "Epochs" }),

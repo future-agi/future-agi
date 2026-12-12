@@ -380,8 +380,24 @@ const toModelId = (value) => {
   return value == null ? "" : String(value).trim();
 };
 
+const splitModelTokens = (raw) =>
+  String(raw ?? "")
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
 const normalizeModels = (list) =>
-  Array.isArray(list) ? list.map(toModelId).filter(Boolean) : [];
+  Array.isArray(list)
+    ? Array.from(
+        new Set(
+          list.flatMap((item) => {
+            const id = toModelId(item);
+            if (!id) return [];
+            return /[,\n]/.test(id) ? splitModelTokens(id) : [id];
+          }),
+        ),
+      )
+    : [];
 
 const KEY_FETCH_FAILED =
   "Couldn't load any models with this key. Check that it is valid for this " +
@@ -1724,10 +1740,10 @@ const AddProviderDialog = ({
               onInputChange={(_, value) => setModelInput(value)}
               onBlur={() => {
                 // Commit only typed text, never the option highlighted by hover.
-                const typedModel = modelInput.trim();
-                if (typedModel) {
+                const tokens = splitModelTokens(modelInput);
+                if (tokens.length > 0) {
                   setModels((prev) =>
-                    Array.from(new Set([...prev, typedModel])),
+                    Array.from(new Set([...prev, ...tokens])),
                   );
                 }
                 setModelInput("");
@@ -1786,14 +1802,24 @@ const AddProviderDialog = ({
                             ? "Type or paste comma-separated model IDs"
                             : "Enter API key to load models, or type manually"
                   }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && /[,\n]/.test(modelInput)) {
+                      const tokens = splitModelTokens(modelInput);
+                      if (tokens.length > 0) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setModels((prev) =>
+                          Array.from(new Set([...prev, ...tokens])),
+                        );
+                        setModelInput("");
+                      }
+                    }
+                  }}
                   onPaste={(e) => {
                     const pasted = e.clipboardData.getData("text");
                     if (!/[,\n]/.test(pasted)) return;
                     e.preventDefault();
-                    const tokens = pasted
-                      .split(/[,\n]/)
-                      .map((s) => s.trim())
-                      .filter(Boolean);
+                    const tokens = splitModelTokens(pasted);
                     if (tokens.length === 0) return;
                     setModels((prev) =>
                       Array.from(new Set([...prev, ...tokens])),
