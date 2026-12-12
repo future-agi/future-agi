@@ -11,6 +11,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import types
 from pathlib import Path
@@ -83,6 +84,16 @@ def mounts(argv):
     ]
 
 
+def flag_values(argv, flag):
+    """Values passed to `flag` before `--` in an nsjail argv."""
+    jail_args = argv[: argv.index("--")]
+    return [
+        value
+        for opt, value in zip(jail_args, jail_args[1:], strict=False)
+        if opt == flag
+    ]
+
+
 def own_run_dir(argv):
     """The host directory the command mounts at /sandbox."""
     sources = [
@@ -152,7 +163,7 @@ def assert_sees_only_its_own_run(executor, language, this, other):
     # other run's directory and not the base they share.
     assert mounts(argv) == [
         ("-R", "/"),
-        ("-T", "/tmp:size=16777216"),
+        ("-m", "none:/tmp:tmpfs:size=16777216"),
         ("-R", f"{run_dir}:/sandbox"),
     ]
     assert not any(other["run_dir"] in str(item) for item in argv)
@@ -263,3 +274,81 @@ def test_the_shared_base_lies_under_the_directory_each_jail_replaces():
     assert binds == ["/", f"{run_dir}:/sandbox"]
     # The old directory every run shared is gone.
     assert "/sandbox/scripts" not in SERVER.read_text()
+
+
+@pytest.mark.parametrize("language", sorted(LAUNCHERS))
+def test_nsjail_mounts_writable_tmpfs_and_sets_tmp_cwd_and_env(
+    executor, language, monkeypatch
+):
+    monkeypatch.setenv("HOME", "/host/home")
+    monkeypatch.setenv("TMPDIR", "/host/tmp")
+    monkeypatch.setenv("HOST_SECRET", "must-not-leak")
+    jail = Jail(executor)
+    with mock.patch.object(executor.subprocess, "run", jail):
+        result = run(executor, language, MARKERS[0])
+
+    assert result["status"] == "success", result
+    (call,) = jail.calls
+    argv = call["argv"]
+    jail_args = argv[: argv.index("--")]
+
+    # -T only takes a mount path (no :size=...); -m mounts the sized tmpfs at /tmp.
+    assert "-T" not in jail_args
+    assert "--tmpfsmount" not in jail_args
+    assert ("-m", "none:/tmp:tmpfs:size=16777216") in mounts(argv)
+    # Jailed process starts in /tmp, not read-only "/", and points HOME/TMPDIR there.
+    assert flag_values(argv, "-D") == ["/tmp"]
+    assert flag_values(argv, "-E") == ["TMPDIR=/tmp", "HOME=/tmp"]
+    assert "-e" not in jail_args
+    assert "--keep_env" not in jail_args
+    assert "/host/home" not in " ".join(jail_args)
+    assert "/host/tmp" not in " ".join(jail_args)
+    assert "must-not-leak" not in " ".join(jail_args)
+
+
+def test_fallback_eval_writes_temp_files_when_cwd_and_home_are_readonly(
+    monkeypatch, tmp_path
+):
+    readonly_dir = tmp_path / "readonly"
+    readonly_dir.mkdir()
+    writable_tmp = tmp_path / "writable-tmp"
+    writable_tmp.mkdir()
+    readonly_dir.chmod(0o555)
+    try:
+        monkeypatch.chdir(readonly_dir)
+        monkeypatch.setenv("HOME", str(readonly_dir))
+        monkeypatch.setenv("TMPDIR", str(writable_tmp))
+        monkeypatch.setattr(tempfile, "tempdir", None)
+
+        executor = load_executor()
+        code = (
+            "import os, tempfile\n"
+            "def evaluate(**kwargs):\n"
+            "    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:\n"
+            "        tmp.write('ok')\n"
+            "        tmp_path = tmp.name\n"
+            "    with open('relative.txt', 'w') as rel:\n"
+            "        rel.write('ok')\n"
+            "    home_file = os.path.expanduser('~/home.txt')\n"
+            "    with open(home_file, 'w') as home:\n"
+            "        home.write('ok')\n"
+            "    return {\n"
+            "        'result': 1.0,\n"
+            "        'paths': [\n"
+            "            os.path.realpath(tmp_path),\n"
+            "            os.path.realpath('relative.txt'),\n"
+            "            os.path.realpath(home_file),\n"
+            "        ],\n"
+            "    }\n"
+        )
+        result = executor._execute_python_fallback(code, {}, 10)
+    finally:
+        readonly_dir.chmod(0o755)
+
+    assert result["status"] == "success", result
+    written = result["data"]["paths"]
+    assert len(written) == 3
+    expected_root = os.path.realpath(writable_tmp)
+    for path in written:
+        assert os.path.commonpath([path, expected_root]) == expected_root
+        assert not os.path.exists(path)
