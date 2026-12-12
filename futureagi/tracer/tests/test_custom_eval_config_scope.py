@@ -401,6 +401,10 @@ def test_non_default_workspace_scopes_knowledge_bases_to_its_own_workspace(
         organization=organization,
         workspace=None,
     )
+    KnowledgeBaseFile.no_workspace_objects.filter(pk=unassigned_kb.pk).update(
+        workspace=None
+    )
+    unassigned_kb.refresh_from_db()
     assert unassigned_kb.workspace_id is None
 
     auth_client.set_workspace(sibling_rows.workspace)
@@ -447,6 +451,10 @@ def test_default_workspace_accepts_own_unassigned_knowledge_base(
         organization=organization,
         workspace=None,
     )
+    KnowledgeBaseFile.no_workspace_objects.filter(pk=own_unassigned_kb.pk).update(
+        workspace=None
+    )
+    own_unassigned_kb.refresh_from_db()
     other_unassigned_kb = KnowledgeBaseFile.no_workspace_objects.create(
         name="Config scope other legacy kb",
         organization=other_org.organization,
@@ -550,3 +558,35 @@ def test_serializer_kb_queryset_for_requests_without_workspace(
     denied_serializer = CustomEvalConfigSerializer(context={"request": denied})
     denied_fields = denied_serializer.get_fields()
     assert not denied_fields["kb_id"].queryset.exists()
+
+
+def test_default_workspace_rejects_a_project_in_a_sibling_workspace(
+    auth_client, project, eval_template, custom_eval_config, sibling_rows
+):
+    name = f"sibling-project-{uuid.uuid4().hex}"
+    create_response = auth_client.post(
+        CONFIG_URL,
+        {
+            "project": str(sibling_rows.project.id),
+            "eval_template": str(eval_template.id),
+            "name": name,
+            "mapping": {"input": "input"},
+        },
+        format="json",
+    )
+
+    assert create_response.status_code == 400, create_response.content
+    assert not CustomEvalConfig.objects.filter(name=name).exists()
+    assert not CustomEvalConfig.objects.filter(
+        project=sibling_rows.project, name=name
+    ).exists()
+
+    patch_response = auth_client.patch(
+        f"{CONFIG_URL}{custom_eval_config.id}/",
+        {"project": str(sibling_rows.project.id)},
+        format="json",
+    )
+
+    assert patch_response.status_code == 400, patch_response.content
+    custom_eval_config.refresh_from_db()
+    assert custom_eval_config.project_id == project.id
