@@ -8,6 +8,8 @@ secrets:
   llm:
     openaiApiKey: sk-ci
   extra:
+    AGENTCC_ADMIN_TOKEN: current-ci
+    AGENTCC_ADMIN_TOKEN_PREVIOUS: rotation-ci
     RECAPTCHA_SECRET_KEY: recaptcha-ci
 config:
   recaptcha: true

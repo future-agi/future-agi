@@ -10,9 +10,11 @@ POD_IP comes first (ALLOWED_HOSTS references $(POD_IP)), then the
 secret-backed variables (the Redis URLs reference $(REDIS_PASSWORD)), then
 every plain variable, sorted. Plain values merge in
 this order, later wins: the chart's shared values, config.extraEnv, the
-component's own values, the component's extraEnv. A secret-backed variable
-named in an extraEnv map is left out, so the user's value is the only one;
-a user's REDIS_PASSWORD keeps its place at the top, before the URLs.
+component's own values, the component's extraEnv. AGENTCC_ADMIN_TOKEN and
+AGENTCC_ADMIN_TOKEN_PREVIOUS must come from the app Secret (validate.yaml
+refuses them in extraEnv). For other secret-backed variables named in
+extraEnv, only the user's value is emitted; a user's REDIS_PASSWORD keeps
+its place at the top, before the URLs.
 NO_STARTUP_DB_MUTATIONS is "true" everywhere except the bootstrap job.
 "direct" true (the bootstrap job): Django connects to PostgreSQL directly,
 never through postgres.pooler or a read replica.
@@ -44,7 +46,9 @@ never through postgres.pooler or a read replica.
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
-{{- range $name := keys $v.secrets.extra | sortAlpha -}}
+{{- /* Both admin tokens come from the app Secret only, as the gateway reads them. */ -}}
+{{- $extra := omit $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS" "AGENTCC_ADMIN_TOKEN" -}}
+{{- range $name := keys $extra | sortAlpha -}}
 {{- $secretEnv = append $secretEnv (dict "name" $name "secret" $chartSecret "key" $name) -}}
 {{- end -}}
 {{- /* The pod's IP, before ALLOWED_HOSTS: Kubernetes expands $(POD_IP) only
@@ -392,6 +396,30 @@ redis.external.tls. */}}
 {{- $tls := and (eq .Values.redis.mode "external") .Values.redis.external.tls -}}
 {{- if eq $mode "true" -}}true
 {{- else if and (eq $mode "auto") (not $tls) (eq (include "futureagi.multiReplica" $g) "true") -}}true
+{{- end -}}
+{{- end -}}
+
+{{/* An existing app Secret is external to the render. Put the empty default
+last in envFrom, before Kubernetes resolves its optional explicit key. */}}
+{{- define "futureagi.env.adminEnvFrom" -}}
+{{- $sources := .sources | default list -}}
+{{- if .root.Values.secrets.existingSecret -}}
+{{- $name := printf "%s-admin-env-defaults" (include "futureagi.fullname" .root) -}}
+{{- $sources = append $sources (dict "configMapRef" (dict "name" $name)) -}}
+{{- end -}}
+{{- with $sources -}}
+envFrom:
+  {{- toYaml . | nindent 2 }}
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.env.previousAdminToken" -}}
+{{- $key := "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- if or .Values.secrets.existingSecret (hasKey .Values.secrets.extra $key) -}}
+{{ include "futureagi.secretEnv" (dict "name" $key "key" $key "secret" (include "futureagi.appSecretName" .) "optional" .Values.secrets.existingSecret) }}
+{{- else -}}
+- name: {{ $key }}
+  value: ""
 {{- end -}}
 {{- end -}}
 

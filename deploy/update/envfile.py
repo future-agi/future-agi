@@ -84,7 +84,9 @@ def _unescape(match: re.Match) -> str:
     return "\\" + digits
 
 
-def _quoted(text: str, start: int, quote: str) -> Optional[Tuple[str, int]]:
+def _quoted(
+    text: str, start: int, quote: str, *, unescape=_unescape
+) -> tuple[str, int] | None:
     """The value of the string quoted at `start`, and where its closing quote is.
 
     Compose's extractVarValue for a quoted value: a backslash before the
@@ -101,7 +103,9 @@ def _quoted(text: str, start: int, quote: str) -> Optional[Tuple[str, int]]:
         if char == quote:
             if not escaped:
                 value = "".join(chars)
-                return (_ESCAPE_RE.sub(_unescape, value) if quote == '"' else value), index
+                if quote == '"':
+                    value = _ESCAPE_RE.sub(unescape, value)
+                return value, index
             chars.append(char)
             escaped = False
         elif escaped:

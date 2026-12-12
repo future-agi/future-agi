@@ -147,15 +147,17 @@ must atomically replace status.json (0644); never write secrets or private state
 here. Empty directories intentionally remain reporting-unavailable.
 
 After host registration agrees with the source/slot, explicitly choose an overlay.
-The following commands only validate configuration; they do NOT recreate anything.
-Use the same ordered -f arguments for any separately approved recreation:
+Run these commands from the selected checkout. They only validate configuration;
+they do NOT recreate anything.
+For any separately approved recreation, keep the full command prefix, including
+the production Compose helper, selected env file and ordered -f arguments:
 
 Standalone:
   docker compose -f docker-compose.yml -f deploy/docker-compose.host-status.standalone.yml config --quiet
 Distributed:
   docker compose -f docker-compose.distributed.yml -f deploy/docker-compose.host-status.distributed.yml config --quiet
 Production (exactly these three ordered files, never ambient COMPOSE_FILE):
-  docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml -f deploy/docker-compose.host-status.distributed.yml config --quiet
+  python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml -f deploy/docker-compose.host-status.distributed.yml config --quiet
   ./bin/update --production schedule init --docker-context NAME --status-overlay
   ./bin/update --production reporting init --directory /absolute/dedicated/public-parent
 

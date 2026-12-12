@@ -1,10 +1,12 @@
 # Production overlay for the distributed topology. Layered on top of
 # docker-compose.distributed.yml:
-#   docker compose --env-file deploy/.env.production \
-#     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d
+#   python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
+#     -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
+#     up -d --no-build --wait --wait-timeout 1200
 # Re-binds required env vars with ${VAR:?error} so compose refuses to boot
 # if any are still unset. Pair with deploy/.env.production.
 
+# The two receivers read their admin tokens from per-command service env files.
 x-production-backend-env: &production-backend-env
   ENV_TYPE: production
   BASE_URL: &production-base-url "${BASE_URL:?set BASE_URL to the public HTTPS address of the API, e.g. https://api.example.com}"
@@ -14,7 +16,6 @@ x-production-backend-env: &production-backend-env
   ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
   FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
-  AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
   PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
   MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?must be set for production}
   PROPERTY_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?must be set for production}
@@ -85,8 +86,14 @@ services:
 
   backend:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+    # Stops Compose on an empty AGENTCC_ADMIN_TOKEN. Only Compose reads this
+    # key; the container takes the token from the service env file below.
+    x-admin-token-required: "${AGENTCC_ADMIN_TOKEN:?the backend and gateway need the admin token}"
+    env_file:
+      - ${FI_ADMIN_ENV_DIR:?use the target release updater or production Compose helper}/backend.env
     environment:
       <<: *production-backend-env
+      AGENTCC_ADMIN_TOKEN: !reset null
       FRONTEND_URL: ${FRONTEND_URL:?must be set for production}
     restart: always
 
@@ -95,6 +102,7 @@ services:
       image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
       environment:
         <<: *production-backend-env
+        AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
       restart: always
 
   worker-default:
@@ -120,10 +128,15 @@ services:
 
   agentcc-gateway:
     image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:?must be set for production}
+    # As on the backend; AGENTCC_CONTROL_PLANE_TOKEN is the same token.
+    x-admin-token-required: "${AGENTCC_ADMIN_TOKEN:?the backend and gateway need the admin token}"
+    env_file:
+      - ${FI_ADMIN_ENV_DIR:?use the target release updater or production Compose helper}/gateway.env
     environment:
       BASE_URL: *production-base-url
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
-      AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
+      AGENTCC_ADMIN_TOKEN: !reset null
+      AGENTCC_CONTROL_PLANE_TOKEN: !reset null
     restart: always
 
   frontend:

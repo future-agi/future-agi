@@ -52,16 +52,30 @@ def compose(
         from .compose_test_tools import compose_command
     except ImportError:
         from compose_test_tools import compose_command
-    args = [*compose_command(), "--env-file", env_file, "-f", base_file]
-    for overlay in overlays:
-        args.extend(["-f", overlay])
-    result = subprocess.run(
-        [*args, "config", "--format", "json"],
-        cwd=ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
+    with tempfile.TemporaryDirectory() as directory:
+        command = compose_command()
+        if "deploy/docker-compose.production.yml" in overlays:
+            selected = Path(directory) / "production.env"
+            selected.write_bytes(Path(env_file).read_bytes())
+            # The helper takes only an env file its owner alone can open.
+            selected.chmod(0o600)
+            with selected.open("a") as stream:
+                current = env.pop("AGENTCC_ADMIN_TOKEN", "")
+                stream.write(f"\nAGENTCC_ADMIN_TOKEN={current}\n")
+            env_file = str(selected)
+            command = [
+                sys.executable, "-I", "deploy/update/production_compose.py", *command
+            ]
+        args = [*command, "--env-file", env_file, "-f", base_file]
+        for overlay in overlays:
+            args.extend(["-f", overlay])
+        result = subprocess.run(
+            [*args, "config", "--format", "json"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
     if result.returncode:
         raise AssertionError(result.stderr)
     return json.loads(result.stdout)
@@ -803,6 +817,80 @@ class ProductionCatalogContractTests(unittest.TestCase):
             ("PROPERTY_CATALOG_CONSUMER_PASSWORD", "oss-observed-writer-local-only"),
         ):
             self.assertTrue(env[name] == value)
+
+
+class ReceiverAdminTokenGuardTests(unittest.TestCase):
+    """Compose itself stops the backend and gateway without the admin token."""
+
+    OVERLAY = ROOT / "deploy/docker-compose.production.yml"
+    GUARD = 'x-admin-token-required: "${AGENTCC_ADMIN_TOKEN:?'
+    MESSAGE = "the backend and gateway need the admin token"
+    WORKER_GUARD = (
+        "        AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}\n"
+    )
+
+    def test_receivers_use_the_required_form_for_the_current_token(self):
+        overlay = self.OVERLAY.read_text()
+        for name in ("backend", "agentcc-gateway"):
+            with self.subTest(service=name):
+                block = overlay.split(f"\n  {name}:\n", 1)[1].split("\n\n", 1)[0]
+                self.assertIn(self.GUARD, block)
+
+    def render(self, token: str) -> subprocess.CompletedProcess:
+        """`config` as bin/update runs it: raw Compose over the projection,
+        without the helper's own checks. In a copy of the overlay the workers'
+        guard is relaxed, so only the receivers' guards can stop the render."""
+        # compose_test_tools puts the checkout on sys.path for deploy.update.
+        try:
+            from .compose_test_tools import compose_command
+        except ImportError:
+            from compose_test_tools import compose_command
+        from deploy.update.admin_tokens import admin_environment
+
+        command = compose_command()
+
+        overlay = self.OVERLAY.read_text()
+        self.assertEqual(overlay.count(self.WORKER_GUARD), 1)
+        relaxed = overlay.replace(
+            self.WORKER_GUARD, "        AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-}\n"
+        )
+        values = {
+            **PRODUCTION_PINS,
+            "SECRET_KEY": "guard-contract-secret",
+            "AGENTCC_INTERNAL_API_KEY": "guard-contract-internal-key",
+            "AGENTCC_ADMIN_TOKEN": token,
+            "PG_PASSWORD": "guard-contract-pg-password",
+            "MINIO_ROOT_PASSWORD": "guard-contract-minio-password",
+            "PROPERTY_CATALOG_API_PASSWORD": "guard-contract-reader",
+            "PROPERTY_CATALOG_CONSUMER_PASSWORD": "guard-contract-writer",
+            "BASE_URL": "https://api.example.com",
+            "FRONTEND_URL": "https://app.example.com",
+            "VITE_HOST_API": "https://api.example.com",
+        }
+        base = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME")}
+        with tempfile.TemporaryDirectory() as directory:
+            selected = Path(directory) / "production.env"
+            selected.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+            selected.chmod(0o600)
+            copy = Path(directory) / "production.yml"
+            copy.write_text(relaxed)
+            with admin_environment(selected, base) as env:
+                return subprocess.run(
+                    [*command, "--env-file", str(selected),
+                     "-f", "docker-compose.distributed.yml", "-f", str(copy),
+                     "config", "--format", "json"],
+                    cwd=ROOT, env=env, text=True, capture_output=True, timeout=60,
+                )
+
+    def test_compose_stops_the_receivers_without_the_current_token(self):
+        result = self.render("")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AGENTCC_ADMIN_TOKEN", result.stderr)
+        self.assertIn(self.MESSAGE, result.stderr)
+
+    def test_compose_renders_the_receivers_with_the_current_token(self):
+        result = self.render("guard-contract-admin-token")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 def service_networks(service: dict) -> set[str]:

@@ -4079,9 +4079,11 @@ class StagedUpdateTests(UpdaterCase):
         # Round 5: the plan's jobs text (T22/T25 reworded its shell rule); apply prints the same.
         self.assertIn("Next, run the release's initialization jobs, which now use these images, with "
                       f"{jobs_text(self.inst)}.", text)
-        self.assertIn("`docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f "
-                      "deploy/docker-compose.production.yml run --rm ...` (deploy/README.md › Upgrading a production "
-                      "install", text)
+        self.assertIn(
+            f"`{PRODUCTION_COMPOSE} run --rm ...` "
+            "(deploy/README.md › Upgrading a production install",
+            text,
+        )
         self.assertIn("Then run `./bin/update --production apply` to restart the stack on v1.1.0", text)
         self.assertLess(text.index("initialization jobs"), text.index("Then run"))
 
@@ -4216,9 +4218,12 @@ class ProductionTwoStepTests(UpdaterCase):
         # Round 5: the plan's jobs text (T22/T25 reworded its shell rule); apply prints the same.
         self.assertIn(f"run the release's initialization jobs with {jobs_text(self.inst)}, then ./bin/update --production "
                       "--env-file deploy/prod-eu.env apply. Nothing was changed", str(exc))
-        self.assertIn("`docker compose --env-file deploy/prod-eu.env -f docker-compose.distributed.yml -f "
-                      "deploy/docker-compose.production.yml run --rm ...` (deploy/README.md › Upgrading a production "
-                      "install", str(exc))
+        self.assertIn(
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/prod-eu.env "
+            "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
+            "run --rm ...` (deploy/README.md › Upgrading a production install",
+            str(exc),
+        )
 
     def test_stage_then_apply(self):
         staged = self.run_apply(stage=True)
@@ -4653,8 +4658,7 @@ class ComposeHintTests(UpdaterCase):
         self.build("production")
         self.inst.failures["up"] = InstallError("`docker compose up` failed with exit code 1")
         exc = self.assertRaisesExactly(FailedDuringRollout, self.apply)
-        hint = ("docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                "-f deploy/docker-compose.production.yml")
+        hint = PRODUCTION_COMPOSE
         self.assertIn(f"Inspect `{hint} ps -a` and `{hint} logs`", str(exc))
 
     def test_rollback_hint_too(self):
@@ -4662,7 +4666,7 @@ class ComposeHintTests(UpdaterCase):
         self.applied()
         self.inst.failures["up"] = InstallError("`docker compose up` failed with exit code 1")
         exc = self.assertRaisesExactly(FailedDuringRollout, self.rollback)
-        self.assertIn("Inspect `docker compose --env-file deploy/.env.production -f", str(exc))
+        self.assertIn(f"Inspect `{PRODUCTION_COMPOSE} ps -a`", str(exc))
 
     def test_standalone_binary_is_named(self):
         self.inst.compose = ["docker-compose"]
@@ -5532,8 +5536,11 @@ class StaleCheckScopeTests(UpdaterCase):
 
 # ------------------------------------------------------------------ round 3 --
 
-PRODUCTION_COMPOSE = ("docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                      "-f deploy/docker-compose.production.yml")
+PRODUCTION_ENV_GUARD = "python3 -I deploy/update/production_compose.py"
+PRODUCTION_COMPOSE = (
+    f"{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/.env.production "
+    "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+)
 
 
 def staged_by(case, plan=None, **kwargs):
@@ -5807,8 +5814,11 @@ class ProductionStoppedRolloutInitJobsTests(UpdaterCase):
         self.inst.env = read_env(path)
         text = self.failed_finish()
         jobs = text[text.index("If a bootstrap"):]
-        self.assertEqual(backticked(jobs, "docker compose")[:4], ["docker", "compose", "--env-file",
-                                                                   "deploy/prod-eu.env"])
+        prefix = [*PRODUCTION_ENV_GUARD.split(), "docker", "compose", "--env-file"]
+        self.assertEqual(
+            backticked(jobs, PRODUCTION_ENV_GUARD)[: len(prefix) + 1],
+            [*prefix, "deploy/prod-eu.env"],
+        )
         self.assertEqual(backticked(jobs, "./bin/update"),
                          ["./bin/update", "--production", "--env-file", "deploy/prod-eu.env", "apply"])
 
@@ -5837,10 +5847,14 @@ class StagedInitJobsCommandTests(UpdaterCase):
         staged_by(self)
         text = self.out.getvalue()
         jobs = text[text.index("Next, run the release's initialization jobs"):]
-        self.assertEqual(backticked(jobs, "docker compose"),
-                         ["docker", "compose", "--env-file", "deploy/prod-eu.env", "-f",
-                          "docker-compose.distributed.yml", "-f", "deploy/docker-compose.production.yml", "run",
-                          "--rm", "..."])
+        self.assertEqual(
+            backticked(jobs, PRODUCTION_ENV_GUARD),
+            [
+                *PRODUCTION_ENV_GUARD.split(), "docker", "compose", "--env-file",
+                "deploy/prod-eu.env", "-f", "docker-compose.distributed.yml", "-f",
+                "deploy/docker-compose.production.yml", "run", "--rm", "...",
+            ],
+        )
         self.assertNotIn("deploy/.env.production", text[text.index("Staged v1.1.0"):])
 
     def test_a_path_with_a_space_is_quoted(self):
@@ -5848,21 +5862,33 @@ class StagedInitJobsCommandTests(UpdaterCase):
         self.use_env_file("deploy/prod eu.env")
         staged_by(self)
         text = self.out.getvalue()
-        self.assertIn("`docker compose --env-file 'deploy/prod eu.env' -f docker-compose.distributed.yml", text)
+        self.assertIn(
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file 'deploy/prod eu.env' "
+            "-f docker-compose.distributed.yml",
+            text,
+        )
 
     def test_the_standalone_compose_binary_is_named(self):
         self.build("production")
         self.inst.compose = ["docker-compose"]
         staged_by(self)
-        self.assertIn("with `docker-compose --env-file deploy/.env.production -f", self.out.getvalue())
+        self.assertIn(
+            f"with `{PRODUCTION_ENV_GUARD} docker-compose --env-file "
+            "deploy/.env.production -f",
+            self.out.getvalue(),
+        )
 
     def test_refusing_to_stage_a_stopped_rollout_names_it_too(self):
         self.build("production")
         self.use_env_file("deploy/prod-eu.env")
         self.craft_apply(status="failed_during_rollout")
         exc = self.assertRaisesExactly(Blocked, staged_by, self, finishing_plan(self))
-        self.assertIn("run the release's initialization jobs first if they have not run, with `docker compose "
-                      "--env-file deploy/prod-eu.env -f docker-compose.distributed.yml", str(exc))
+        self.assertIn(
+            "run the release's initialization jobs first if they have not run, with "
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/prod-eu.env "
+            "-f docker-compose.distributed.yml",
+            str(exc),
+        )
 
 
 class StrayContainerRolloutTests(UpdaterCase):
@@ -8126,7 +8152,7 @@ class Round6StagedRollbackNoteTests(GitCheckoutCase):
         self.rollback(updater=updater_with(self, caller_cwd=elsewhere))
         text = self.out.getvalue()
         hint = self.inst.compose_hint()
-        self.assertTrue(hint.startswith(f"cd {self.root} && docker compose --env-file deploy/.env.production"), hint)
+        self.assertEqual(hint, f"cd {self.root} && {PRODUCTION_COMPOSE}")
         self.assertIn(f"then restart it with `{hint} up -d --no-build --wait`. "
                       f"{SHELL_RULE.format(env='deploy/.env.production')} Before updating again, run `cd {self.root} "
                       "&& git checkout v1.1.0 -- docker-compose.yml deploy/clickhouse`.", text)

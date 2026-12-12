@@ -182,6 +182,26 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- $errors = append $errors "agentccGateway runs more than one replica without Redis, so each replica would count rate limits and budgets on its own: set agentccGateway.redis.enabled=true (or auto), set AGENTCC_REDIS_ADDRESS in agentccGateway.extraEnv, or run one replica" -}}
 {{- end -}}
 {{- end -}}
+{{- /* The admin tokens come from the app Secret only: an extraEnv entry would
+put a token in the pod spec as a plain value. Names are compared trimmed, as
+the rendered env name is (YAML drops a plain scalar's outer spaces). */ -}}
+{{- $appSecretName := include "futureagi.appSecretName" . -}}
+{{- range $source := concat (list $v.config $v.backend $v.worker $gw $v.frontend $v.fiCollector $v.serving $v.codeExecutor) ($v.worker.queues | default list) -}}
+{{- range $name, $value := $source.extraEnv | default dict -}}
+{{- $key := trim (toString $name) -}}
+{{- if has $key (list "AGENTCC_ADMIN_TOKEN" "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
+{{- $errors = append $errors (printf "put %s in the app Secret %s, not in extraEnv" $key $appSecretName) -}}
+{{- else if eq $key "AGENTCC_CONTROL_PLANE_TOKEN" -}}
+{{- $errors = append $errors (printf "remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv: with agentccGateway.controlPlaneSync the gateway reads it from AGENTCC_ADMIN_TOKEN in the app Secret %s, and otherwise it belongs in a Secret listed in agentccGateway.extraEnvFrom" $appSecretName) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
+{{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN_PREVIOUS in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- end -}}
+{{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN") -}}
+{{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN" -}}
+{{- end -}}
 {{- if and $v.config.recaptcha (not (hasKey $v.secrets.extra "RECAPTCHA_SECRET_KEY")) (not (hasKey $v.config.extraEnv "RECAPTCHA_SECRET_KEY")) (not $v.config.extraEnvFrom) -}}
 {{- $errors = append $errors "config.recaptcha needs secrets.extra.RECAPTCHA_SECRET_KEY (or a config.extraEnvFrom source with it): without it every login from outside localhost is refused" -}}
 {{- end -}}

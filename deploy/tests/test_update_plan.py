@@ -2958,12 +2958,14 @@ class StagedUpdateTests(PlanTestCase):
             with self.subTest(source=source):
                 plan = self.plan(installation, manifest=manifest, history=[self.staged(manifest_source=source)])
                 reason = self.assertReasonContaining(plan, "is staged")
-                self.assertIn("Finish it first (check out v1.52.0 with `git checkout v1.52.0`, or at least its "
-                              "deployment files (your env file stays as it is), run its initialization jobs with `"
-                              f"{PRODUCTION_HINT} run --rm ...` (deploy/README.md › Upgrading a production install. "
-                              "Run it from a shell that does not export any key of deploy/.env.production (Compose "
-                              "prefers your shell over the env file).) if they have not run yet, then "
-                              f"./bin/update --production apply --manifest {shown})", reason)
+                self.assertIn(
+                    "Finish it first (check out v1.52.0 with `git checkout v1.52.0` "
+                    "(your env file stays as it is), run `./bin/update --production "
+                    f"check --manifest {shown}` and follow that release's initialization "
+                    "instructions if the jobs have not run yet, then "
+                    f"./bin/update --production apply --manifest {shown})",
+                    reason,
+                )
         self.write("update.conf", "FUTURE_AGI_UPDATE_MANIFEST_URL=/srv/m.json\n")
         plan = self.plan(installation, manifest=manifest, history=[self.staged(manifest_source="")])
         self.assertIn("apply --manifest <the manifest of v1.52.0>", self.assertReasonContaining(plan, "is staged"))
@@ -3141,11 +3143,12 @@ class StoppedUpdateCommandTests(PlanTestCase):
         prefix = "./bin/update --production --env-file 'deploy/prod eu.env'"
         self.assertIn(f"then {prefix} apply --manifest /srv/m.json) or roll it back ({prefix} rollback --receipt",
                       reason)
-        # Round 6 (U7): the release's initialization jobs come before it, with this install's env file.
-        self.assertIn("Finish it (check out v1.52.0 with `git checkout v1.52.0`, or at least its deployment files "
-                      "(your env file stays as it is), run its initialization jobs with `docker compose --env-file "
-                      "'deploy/prod eu.env' -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
-                      "run --rm ...`", reason)
+        self.assertIn(
+            "Finish it (check out v1.52.0 with `git checkout v1.52.0` "
+            f"(your env file stays as it is), run `{prefix} check --manifest "
+            "/srv/m.json` and follow that release's initialization instructions",
+            reason,
+        )
 
     def test_a_run_that_is_still_a_journal_is_undone_by_a_plain_rollback(self):
         # check and apply --dry-run plan with a killed run's journal: it has no receipt until the rollback
@@ -4110,15 +4113,20 @@ class InitializationJobsPointerTests(PlanTestCase):
                 f"deploy/docker-compose.production.yml run --rm ...` (deploy/README.md › Upgrading a production "
                 f"install. {SHELL_RULE.format(env=env_file)})")
 
-    def test_a_staged_update_blocking_a_newer_release_names_the_jobs_command(self):
+    def test_a_staged_update_selects_its_release_and_env_for_check_and_apply(self):
         plan = self.plan(self.production(labels=ALL_PREVIOUS), history=[receipt("1", status=STAGED,
                                                                                 manifest_source=STAGED_SOURCE)],
                          manifest=self.manifest(version="v1.53.0"))
         reason = self.assertReasonContaining(plan, "is staged")
-        self.assertIn("Finish it first (check out v1.52.0 with `git checkout v1.52.0`, or at least its deployment files "
-                      f"(your env file stays as it is), run its initialization jobs with {self.hint()} if they have "
-                      "not run yet, then ./bin/update --production --env-file deploy/prod-eu.env apply --manifest "
-                      f"{STAGED_SOURCE})", reason)
+        prefix = "./bin/update --production --env-file deploy/prod-eu.env"
+        self.assertIn(
+            "Finish it first (check out v1.52.0 with `git checkout v1.52.0` "
+            f"(your env file stays as it is), run `{prefix} check --manifest "
+            f"{STAGED_SOURCE}` and follow that release's initialization instructions "
+            f"if the jobs have not run yet, then {prefix} apply --manifest "
+            f"{STAGED_SOURCE})",
+            reason,
+        )
         self.assertNotIn("deploy/.env.production", reason)
 
     def test_the_staged_release_s_jobs_are_named_whatever_the_newer_release_needs(self):
@@ -4126,7 +4134,11 @@ class InitializationJobsPointerTests(PlanTestCase):
         manifest["migration"]["requires_bootstrap"] = False
         plan = self.plan(self.production(labels=ALL_PREVIOUS), history=[receipt("1", status=STAGED)],
                          manifest=manifest)
-        self.assertIn(self.hint(), self.assertReasonContaining(plan, "is staged"))
+        self.assertIn(
+            "check --manifest " + STAGED_SOURCE + "` and follow that release's "
+            "initialization instructions",
+            self.assertReasonContaining(plan, "is staged"),
+        )
 
     def test_every_pointer_carries_the_shell_rule(self):
         plans = [
@@ -4597,16 +4609,38 @@ class Round5CheckoutCommandTests(PlanTestCase):
         self.assertIn(f"Finish it first ({checkout}, or at least its deployment files (your env file stays as it "
                       f"is), then {self.cd()}./bin/update apply --manifest {STAGED_SOURCE}) or undo it", reason)
 
-    def test_production_checks_out_then_runs_the_jobs_then_finishes(self):
-        installation = self.distributed(TARGET, mode="production", production=True, labels=ALL_PREVIOUS)
-        plan = self.plan(installation, manifest=self.manifest(version="v1.53.0"),
-                         history=[receipt("1", status=STAGED, manifest_source=STAGED_SOURCE)])
+    def test_production_recovery_uses_the_staged_releases_compose_command(self):
+        installation = self.distributed(
+            TARGET, mode="production", production=True, labels=ALL_PREVIOUS
+        )
+        installation.env_file = self.root / "deploy" / "custom env"
+        history = [receipt("1", status=STAGED, manifest_source=STAGED_SOURCE)]
+        older_hint = installation.compose_hint()
+        helper = "python3 -I deploy/update/production_compose.py"
+        with mock.patch.object(
+            installation, "compose_hint", return_value=f"{helper} {older_hint}"
+        ):
+            plan = self.plan(
+                installation, manifest=self.manifest(version="v1.53.0"), history=history
+            )
         reason = self.assertReasonContaining(plan, "is staged")
+        prefix = "./bin/update --production --env-file 'deploy/custom env'"
         checkout = reason.index("`git checkout v1.52.0`")
-        jobs = reason.index("run --rm ...")
-        finish = reason.index(f"./bin/update --production apply --manifest {STAGED_SOURCE}")
-        self.assertLess(checkout, jobs)
-        self.assertLess(jobs, finish)
+        check = reason.index(f"`{prefix} check --manifest {STAGED_SOURCE}`")
+        finish = reason.index(f"{prefix} apply --manifest {STAGED_SOURCE}")
+        self.assertLess(checkout, check)
+        self.assertLess(check, finish)
+        self.assertNotIn(helper, reason)
+
+        # At the staged release the updater names Compose directly.
+        resumed = self.plan(
+            installation, source=STAGED_SOURCE, history=history,
+            command_options=["--manifest", STAGED_SOURCE],
+        )
+        self.assertIn(f"`{older_hint} run --rm ...`", resumed["before_next_command"])
+        self.assertEqual(
+            resumed["next_command"], f"{prefix} apply --manifest {STAGED_SOURCE}"
+        )
 
 
 class Round5ProductionPointerTests(PlanTestCase):
@@ -5392,10 +5426,34 @@ class Round6AnotherReleaseTests(PlanTestCase):
                                  history=[record])
                 self.assertNotIn("--channel", self.assertReasonContaining(plan, "is staged"))
         # An install that follows beta finishes a beta staging run without the option.
-        plan = self.plan(self.standalone(TARGET, label=PREVIOUS), manifest=self.manifest(version=self.NEWER),
-                         history=[staged], settings=self.settings(channel="beta"))
+        plan = self.plan(
+            self.standalone(TARGET, label=PREVIOUS),
+            manifest=self.manifest(version=self.NEWER, channel="beta"),
+            history=[staged],
+            settings=self.settings(environ={"FUTURE_AGI_UPDATE_CHANNEL": "beta"}),
+        )
         self.assertIn("then ./bin/update apply --manifest /srv/beta.json) or undo it",
                       self.assertReasonContaining(plan, "is staged"))
+
+    def test_beta_override_is_repeated_for_both_staged_recovery_commands(self):
+        staged = receipt(
+            "1", status=STAGED, channel="beta", manifest_source="/srv/beta.json"
+        )
+        self.assertEqual(self.settings().channel, "stable")
+        plan = self.plan(
+            self.production(labels=ALL_PREVIOUS),
+            manifest=self.manifest(version=self.NEWER, channel="beta"),
+            history=[staged],
+            settings=self.settings(channel="beta"),
+            command_options=["--channel", "beta"],
+        )
+        self.assertInOrder(
+            self.assertReasonContaining(plan, "is staged"),
+            "run `./bin/update --production check --manifest /srv/beta.json "
+            "--channel beta`",
+            "then ./bin/update --production apply --manifest /srv/beta.json "
+            "--channel beta)",
+        )
 
     def test_a_stopped_update_of_another_release_is_finished_from_its_checkout(self):
         record = receipt("1", status="failed_during_rollout", channel="beta", manifest_source="/srv/v1.52.0.json")
@@ -5409,7 +5467,8 @@ class Round6AnotherReleaseTests(PlanTestCase):
             self.plan(self.production(labels=ALL_PREVIOUS), manifest=self.manifest(version=self.NEWER),
                       history=[record]), "stopped while containers were starting")
         self.assertInOrder(reason, "check out v1.52.0 with `git checkout v1.52.0`",
-                           f"run its initialization jobs with {jobs_text(self.production())} if they have not run yet",
+                           "run `./bin/update --production check --manifest "
+                           "/srv/v1.52.0.json --channel beta`",
                            "then ./bin/update --production apply --manifest /srv/v1.52.0.json --channel beta)",
                            f"or roll it back (./bin/update --production {self.UNDO})")
 
@@ -5428,12 +5487,14 @@ class Round6AnotherReleaseTests(PlanTestCase):
                 plan = self.plan(installation, history=[self.dropped(channel="beta")],
                                  manifest=self.manifest(version=self.NEWER))
                 reason = self.assertReasonContaining(plan, "Finish that update")
+                subset = "" if production else ", or at least its deployment files"
                 self.assertInOrder(reason, "Finish that update rather than restarting the stack by hand: check out "
-                                           "v1.52.0 with `git checkout v1.52.0`, or at least its deployment files "
+                                           f"v1.52.0 with `git checkout v1.52.0`{subset} "
                                            "(your env file stays as it is), ",
                                    f"set {keys} in {env} again, ",
-                                   *([f"run its initialization jobs with {jobs_text(installation)} if they have not "
-                                      "run yet, "] if production else []),
+                                   *([f"run `{command} check --manifest "
+                                      "/srv/v1.52.0.json --channel beta`"]
+                                     if production else []),
                                    f"then run `{command} apply --manifest /srv/v1.52.0.json --channel beta`, which "
                                    "finishes it",
                                    f"; or undo it with `{command} {self.UNDO}`")
