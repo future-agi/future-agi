@@ -1048,7 +1048,7 @@ def finish_validation(job_id: Any) -> str | None:
             ),
         )
     _finish_move(job_id)
-    return outcome
+    return str(outcome) if outcome is not None else None
 
 
 def _move_pending(metadata: dict[str, Any]) -> bool:
