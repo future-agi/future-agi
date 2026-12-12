@@ -267,7 +267,15 @@ const countWords = (text) => {
  * Used by the KPI strip in CallAnalyticsView. Everything is optional —
  * returns null on the corresponding key when the source data is missing.
  */
-export const computeCallMetrics = (turns) => {
+export const computeCallMetrics = (
+  turns,
+  { ttfwMs = null, mediaConnectedOffsetMs = null } = {},
+) => {
+  const serverTtfwSeconds =
+    ttfwMs != null && Number.isFinite(Number(ttfwMs)) && Number(ttfwMs) >= 0
+      ? Number(ttfwMs) / 1000
+      : null;
+
   if (!Array.isArray(turns) || turns.length === 0) {
     return {
       duration: null,
@@ -278,7 +286,7 @@ export const computeCallMetrics = (turns) => {
       interruptionCount: 0,
       silenceTotal: 0,
       silenceCount: 0,
-      timeToFirstWord: null,
+      timeToFirstWord: serverTtfwSeconds,
     };
   }
 
@@ -317,13 +325,23 @@ export const computeCallMetrics = (turns) => {
     if (t.overlapsPrev) interruptionCount += 1;
   });
 
-  // Time to first word: earliest start among non-system turns. For voice
-  // drive-thru-style calls this is how long before the agent greets you.
-  let ttfw = null;
-  for (const t of turns) {
-    if (t.role === "user" || t.role === "assistant") {
-      if (t.start != null && (ttfw == null || t.start < ttfw)) {
-        ttfw = t.start;
+  // Time to first word: prefer the server-measured TTFW (measured from
+  // media connect to the agent's first word). Otherwise fall back to the
+  // first assistant turn's start minus mediaConnectedOffsetMs (or 0).
+  let ttfw = serverTtfwSeconds;
+  if (ttfw == null) {
+    const offsetSeconds =
+      mediaConnectedOffsetMs != null &&
+      Number.isFinite(Number(mediaConnectedOffsetMs)) &&
+      Number(mediaConnectedOffsetMs) >= 0
+        ? Number(mediaConnectedOffsetMs) / 1000
+        : 0;
+    for (const t of turns) {
+      if (t.role === "assistant" && t.start != null) {
+        const candidate = Math.max(0, t.start - offsetSeconds);
+        if (ttfw == null || candidate < ttfw) {
+          ttfw = candidate;
+        }
       }
     }
   }

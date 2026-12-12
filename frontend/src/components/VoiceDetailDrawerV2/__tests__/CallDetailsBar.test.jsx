@@ -90,4 +90,41 @@ describe("CallDetailsBar", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/room_end:ServerError/)).not.toBeInTheDocument();
   });
+
+  it("renders the Retell end reason line and maps provider_media_lost to Media link lost", () => {
+    renderWithClient(
+      <CallDetailsBar
+        data={{
+          call_type: "voice",
+          status: "failed",
+          provider: "retell",
+          ended_reason: "provider_media_lost",
+          provider_end_reason: "inactivity",
+        }}
+        onAction={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Ended\s*:\s*Media link lost/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/provider_media_lost/)).not.toBeInTheDocument();
+    expect(screen.getByText("Retell: inactivity")).toBeInTheDocument();
+  });
+
+  it("omits the Retell line when provider_end_reason is absent", () => {
+    renderWithClient(
+      <CallDetailsBar
+        data={{
+          call_type: "voice",
+          status: "completed",
+          provider: "retell",
+          ended_reason: "provider_disconnected",
+        }}
+        onAction={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText(/^Retell:/)).not.toBeInTheDocument();
+  });
 });

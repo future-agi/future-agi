@@ -191,6 +191,9 @@ const formatProviderLabel = (provider) => {
 const formatEndedReason = (reason) => {
   const raw = String(reason || "").trim();
   if (!raw) return "";
+  if (/^provider[-_]media[-_]lost$/i.test(raw)) {
+    return "Media link lost";
+  }
   if (
     /failed to create the livekit room/i.test(raw) ||
     /room_end:ServerError|room_delete:ServerError/i.test(raw)
@@ -251,6 +254,13 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
     return out;
   }, [data]);
 
+  const providerEndReason = useMemo(() => {
+    const raw =
+      data?.provider_end_reason ?? data?.call_metadata?.provider_end_reason;
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    return trimmed || null;
+  }, [data?.provider_end_reason, data?.call_metadata?.provider_end_reason]);
+
   // Tags persist on the trace record, so we need the canonical trace_id
   // (not the call_execution_id that `data.id` carries in simulate mode).
   const traceId = data?.trace_id;
@@ -279,7 +289,13 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
     return availableActions.filter((a) => !hiddenIds.has(a.id));
   }, [data?.trace_id, hiddenActionIds]);
 
-  if (chips.length === 0 && tags.length === 0 && !onAction && !traceId)
+  if (
+    chips.length === 0 &&
+    !providerEndReason &&
+    tags.length === 0 &&
+    !onAction &&
+    !traceId
+  )
     return null;
 
   return (
@@ -316,6 +332,20 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
             <MetricChip key={c.label} label={c.label} value={c.value} />
           ))}
         </Stack>
+      )}
+
+      {/* Provider-reported end reason (e.g. Retell disconnection_reason) */}
+      {providerEndReason && (
+        <Box
+          sx={{
+            mt: 0.5,
+            fontSize: 12,
+            color: "text.secondary",
+            lineHeight: "16px",
+          }}
+        >
+          {`Retell: ${providerEndReason}`}
+        </Box>
       )}
 
       {/* Inline tags row with "+ tag" — only when we have a traceId to
