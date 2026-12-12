@@ -1878,6 +1878,9 @@ def test_source_generation_reports_exhausted_activity_retries(
     def offline(*args):
         raise error
 
+    # The fixture's Environment has no sealed bundle, which generation now refuses
+    # before the paid call; this test is about the paid call failing.
+    monkeypatch.setattr(harness_source_generation, "_suite_bundle", lambda owner: None)
     monkeypatch.setattr(harness_source_generation, "_generate", offline)
     env = ActivityEnvironment()
     for attempt in (1, 2):
