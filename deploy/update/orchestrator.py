@@ -33,6 +33,13 @@ class GuardRefused(Blocked):
         super().__init__(self.reason_code.value)
 
 
+class StageConfigurationChanged(GuardRefused):
+    """Manual stage only. Keep all host paths and config values out of the guard."""
+
+    def __init__(self):
+        super().__init__(ReasonCode.IMMUTABLE_RELEASE_CHANGED)
+
+
 def require(ok, reason=ReasonCode.CONFIGURATION_CHANGED):
     if not ok:
         raise GuardRefused(reason)
