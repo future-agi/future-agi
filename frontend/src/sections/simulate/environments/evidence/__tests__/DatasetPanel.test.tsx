@@ -16,6 +16,12 @@ vi.mock("src/auth/hooks", () => ({
 
 const { default: axios } = await import("src/utils/axios");
 const { default: DatasetPanel } = await import("../DatasetPanel");
+const { importedSourcesKey } = await import(
+  "src/api/simulate-environments/evidenceImports"
+);
+const { importedDatasetRowsKey } = await import(
+  "src/api/simulate-environments/evidenceSources"
+);
 
 const ENV = {
   id: "11111111-1111-1111-1111-111111111111",
@@ -39,8 +45,10 @@ const fixture = vi.hoisted(() => ({
   columns: [] as unknown[],
   rows: [] as unknown[],
   name: "",
-  // The rows of d1 this environment already added or drafted.
+  // The rows of d1 this environment already added or drafted, and whether
+  // more were left out of that answer.
   held: {} as Record<string, "added" | "drafted">,
+  truncated: false,
 }));
 
 const row = (id: string, text: string) => ({
@@ -61,10 +69,11 @@ const answerGet = async (
     const params = config?.params ?? {};
     if (Object.keys(params).join() !== "dataset_id")
       throw new Error(`unexpected params ${JSON.stringify(params)}`);
+    const d1 = params.dataset_id === "d1";
     return {
       data: {
-        statuses: params.dataset_id === "d1" ? fixture.held : {},
-        truncated: false,
+        statuses: d1 ? fixture.held : {},
+        truncated: d1 && fixture.truncated,
         limit: 2000,
       },
     };
@@ -120,6 +129,7 @@ beforeEach(() => {
   ];
   fixture.name = "Support tickets";
   fixture.held = {};
+  fixture.truncated = false;
   get = vi.spyOn(axios, "get").mockImplementation(answerGet);
   post = vi
     .spyOn(axios, "post")
@@ -168,6 +178,14 @@ const roleSelect = (column: string) =>
 const setRole = async (column: string, label: string) => {
   fireEvent.mouseDown(roleSelect(column));
   fireEvent.click(await screen.findByRole("option", { name: label }));
+};
+
+// Select all and Continue wait for the read of the rows already added or
+// drafted here, which may answer after the rows show.
+const whenEnabled = async (name: string) => {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  return button;
 };
 
 describe("DatasetPanel", () => {
@@ -230,9 +248,7 @@ describe("DatasetPanel", () => {
   it("sends Select all as selected_all_rows, with the rows left out", async () => {
     const { onCreated } = renderPanel();
     await chooseDataset();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Select all 3" }),
-    );
+    fireEvent.click(await whenEnabled("Select all 3"));
     fireEvent.click(screen.getByRole("checkbox", { name: "Pick row 2" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Continue with 2 rows" }),
@@ -281,9 +297,7 @@ describe("DatasetPanel", () => {
     fireEvent.click(
       await screen.findByRole("checkbox", { name: "Pick row 1" }),
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Continue with 1 row" }),
-    );
+    fireEvent.click(await whenEnabled("Continue with 1 row"));
     fireEvent.click(
       await screen.findByRole("button", { name: "Change selection" }),
     );
@@ -363,9 +377,7 @@ describe("DatasetPanel", () => {
     ];
     renderPanel();
     await chooseDataset();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Select all 2,001" }),
-    );
+    fireEvent.click(await whenEnabled("Select all 2,001"));
 
     expect(
       screen.getByText(
@@ -414,6 +426,20 @@ describe("DatasetPanel", () => {
         IMPORTED_URL,
         expect.objectContaining({ params: { dataset_id: "d1" } }),
       );
+    });
+
+    it("names their column, and each one's checkbox says why it's off", async () => {
+      fixture.held = { r1: "added", r3: "drafted" };
+      renderPanel();
+      await chooseDataset();
+      await screen.findByText("Already added");
+
+      expect(
+        screen.getByRole("columnheader", { name: "In this environment" }),
+      ).toBeInTheDocument();
+      expect(pickRow(1)).toHaveAccessibleDescription("Already added");
+      expect(pickRow(3)).toHaveAccessibleDescription("Drafted");
+      expect(pickRow(2)).not.toHaveAttribute("aria-describedby");
     });
 
     it("leaves them out of Select all: the import lists them with the rows left out", async () => {
@@ -521,9 +547,7 @@ describe("DatasetPanel", () => {
       fixture.held = held;
       renderPanel();
       await chooseDataset();
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Select all 3,000" }),
-      );
+      fireEvent.click(await whenEnabled("Select all 3,000"));
       expect(
         await screen.findByRole("button", { name: "Continue with 1,000 rows" }),
       ).toBeEnabled();
@@ -555,9 +579,7 @@ describe("DatasetPanel", () => {
       fireEvent.click(
         await screen.findByRole("checkbox", { name: "Pick row 1" }),
       );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Continue with 1 row" }),
-      );
+      fireEvent.click(await whenEnabled("Continue with 1 row"));
       fireEvent.click(
         await screen.findByRole("button", { name: "Create 1 draft" }),
       );
@@ -567,12 +589,7 @@ describe("DatasetPanel", () => {
       ).toBeInTheDocument();
       await waitFor(() =>
         expect(
-          client.getQueryData([
-            "harness-evidence-imported-sources",
-            ENV.id,
-            "dataset",
-            "d1",
-          ]),
+          client.getQueryData(importedDatasetRowsKey(ENV.id, "d1")),
         ).toMatchObject({ statuses: { r1: "drafted" } }),
       );
       // Let the panel render that answer before reading it.
@@ -584,6 +601,159 @@ describe("DatasetPanel", () => {
         screen.getByText("1 row from Support tickets"),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    });
+
+    it("sends nothing until they are read", async () => {
+      let answer!: () => void;
+      get.mockImplementation(
+        async (url: string, config?: { params?: Record<string, unknown> }) => {
+          if (url === IMPORTED_URL)
+            await new Promise<void>((done) => {
+              answer = () => done();
+            });
+          return answerGet(url, config);
+        },
+      );
+      renderPanel();
+      await chooseDataset();
+      fireEvent.click(
+        await screen.findByRole("checkbox", { name: "Pick row 1" }),
+      );
+      await waitFor(() =>
+        expect(get).toHaveBeenCalledWith(IMPORTED_URL, expect.anything()),
+      );
+
+      expect(
+        screen.getByRole("button", { name: "Continue with 1 row" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Select all 3" }),
+      ).toBeDisabled();
+
+      await act(async () => answer());
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Continue with 1 row" }),
+        ).toBeEnabled(),
+      );
+      expect(
+        screen.getByRole("button", { name: "Select all 3" }),
+      ).toBeEnabled();
+    });
+
+    it("says when they can't be read, sends nothing, and reads them again on Retry", async () => {
+      fixture.held = { r1: "added" };
+      let fail = true;
+      get.mockImplementation(
+        async (url: string, config?: { params?: Record<string, unknown> }) => {
+          if (url === IMPORTED_URL && fail) throw new Error("busy");
+          return answerGet(url, config);
+        },
+      );
+      renderPanel();
+      await chooseDataset();
+
+      const warning = await screen.findByText(
+        "Couldn't check which rows are already added or drafted here.",
+      );
+      fireEvent.click(
+        await screen.findByRole("checkbox", { name: "Pick row 2" }),
+      );
+      expect(
+        screen.getByRole("button", { name: "Continue with 1 row" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Select all 3" }),
+      ).toBeDisabled();
+      // Unread, so row 1 isn't marked yet.
+      expect(screen.queryByText("Already added")).toBeNull();
+
+      fail = false;
+      const alert = warning.closest('[role="alert"]') as HTMLElement;
+      fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+
+      expect(await screen.findByText("Already added")).toBeInTheDocument();
+      expect(pickRow(1)).toBeDisabled();
+      expect(
+        screen.queryByText(
+          "Couldn't check which rows are already added or drafted here.",
+        ),
+      ).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Continue with 1 row" }),
+      ).toBeEnabled();
+    });
+
+    it("refuses every row at once when more are held than the answer marks", async () => {
+      fixture.held = { r1: "drafted" };
+      fixture.truncated = true;
+      // The upload hands its dataset over with every row picked.
+      renderPanel({ datasetId: "d1", rowIds: [], selectedAllRows: true });
+
+      expect(
+        await screen.findByText(
+          "Not all the rows already added or drafted here are marked: there are too many to show. Every row can't be imported at once, and rows you pick may include some already here.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Continue with 2 rows" }),
+      ).toBeDisabled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      expect(
+        screen.getByRole("button", { name: "Select all 3" }),
+      ).toBeDisabled();
+
+      // Rows picked one by one still go.
+      fireEvent.click(pickRow(2));
+      expect(
+        screen.getByRole("button", { name: "Continue with 1 row" }),
+      ).toBeEnabled();
+    });
+
+    it("still refuses a search's Select all that left matches unread once more of its picks read as held", async () => {
+      fixture.datasets = [
+        { id: "d1", name: "Support tickets", number_of_datapoints: 2003 },
+      ];
+      fixture.rows = Array.from({ length: 2003 }, (_, i) =>
+        row(`r${i + 1}`, `Ask ${i + 1}`),
+      );
+      const { client } = renderPanel();
+      await chooseDataset();
+      fireEvent.change(await screen.findByLabelText("Search rows"), {
+        target: { value: "Ask" },
+      });
+      expect(
+        await screen.findByText("2,003 of 2,003 rows match"),
+      ).toBeInTheDocument();
+      fireEvent.click(await whenEnabled("Select all 2,003"));
+      expect(
+        await screen.findByRole("button", {
+          name: /^Continue with 2,00\d rows$/,
+        }),
+      ).toBeDisabled();
+
+      // Two of the picked rows are drafted meanwhile: the picks drop them, and
+      // the matches never read still don't fit one import.
+      fixture.held = { r1: "drafted", r2: "drafted" };
+      await act(async () => {
+        await client.invalidateQueries({
+          queryKey: importedSourcesKey(ENV.id),
+        });
+      });
+      await waitFor(() =>
+        expect(screen.getAllByText("Drafted")).toHaveLength(2),
+      );
+
+      expect(
+        screen.getByRole("button", { name: /^Continue with/ }),
+      ).toBeDisabled();
+      expect(
+        screen.getByText(
+          "More rows match than an import takes (up to 2,000). Clear the selection, then search to narrow them.",
+        ),
+      ).toBeInTheDocument();
     });
   });
 });

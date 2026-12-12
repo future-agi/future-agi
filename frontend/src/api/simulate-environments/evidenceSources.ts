@@ -7,7 +7,10 @@ import {
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessEnvironmentKey } from "./environment";
-import { EVIDENCE_REQUEST_TIMEOUT_MS } from "./evidenceImports";
+import {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
+  importedSourcesKey,
+} from "./evidenceImports";
 import type {
   ErrorFeedIssueItemApi,
   ErrorFeedIssuesResponseApi,
@@ -171,7 +174,7 @@ export function useImportedEvidenceSources(
 ) {
   const keyIds = ids.slice(0, 100).join(",");
   return useQuery({
-    queryKey: ["harness-evidence-imported-sources", envId, projectId, keyIds],
+    queryKey: [...importedSourcesKey(envId), projectId, keyIds],
     queryFn: async ({ signal }) =>
       (
         await axios.get<ImportedSourcesResponseApi>(
@@ -191,19 +194,20 @@ export function useImportedEvidenceSources(
   });
 }
 
-// The rows of a dataset this environment already added or drafted, by row id.
-// Under the Observe key's prefix, so an import or a review write refreshes it.
+// Under the prefix an import or a review write refreshes (importedSourcesKey).
+export const importedDatasetRowsKey = (
+  envId: string,
+  datasetId: string | null,
+) => [...importedSourcesKey(envId), "dataset", datasetId];
+
+// The rows of a dataset this environment already added or drafted, by row id:
+// at most `limit` of them, with `truncated` when more were left out.
 export function useImportedDatasetRows(
   envId: string,
   datasetId: string | null,
 ) {
   return useQuery({
-    queryKey: [
-      "harness-evidence-imported-sources",
-      envId,
-      "dataset",
-      datasetId,
-    ],
+    queryKey: importedDatasetRowsKey(envId, datasetId),
     queryFn: async ({ signal }) =>
       (
         await axios.get<ImportedSourcesResponse>(importedSourcesPath(envId), {

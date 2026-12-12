@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -63,6 +63,15 @@ interface Picks {
 // The rows this environment already added or drafted, by row id.
 type Held = ImportedSourcesResponse["statuses"];
 const NONE_HELD: Held = {};
+
+// How that read stands: answered, failed (with a retry), or answered with
+// rows past its limit left out, which then read as not held.
+interface HeldRead {
+  answered: boolean;
+  failed: boolean;
+  truncated: boolean;
+  retry: () => void;
+}
 
 // The picks as sent: a row the environment holds is never picked. An all-rows
 // pick leaves it out, and a one-by-one pick drops it.
@@ -135,11 +144,17 @@ export default function DatasetPanel({
           number_of_datapoints: head.total,
         }
       : null);
-  // Until this is read, or if it fails, every row stays pickable: the import's
-  // own repeat check still catches a row it holds, as it does a row past the
-  // answer's limit, which reads as not held.
+  // Nothing is sent until this answers: the import's own repeat check can take
+  // an edited row it holds for a new one. A row past the answer's limit reads
+  // as not held, so a truncated answer refuses an all-rows pick.
   const imported = useImportedDatasetRows(env.id, datasetId);
   const held = imported.data?.statuses ?? NONE_HELD;
+  const heldRead: HeldRead = {
+    answered: imported.isSuccess,
+    failed: imported.isError,
+    truncated: Boolean(imported.data?.truncated),
+    retry: () => imported.refetch(),
+  };
 
   // Another dataset starts afresh: no rows picked, its roles guessed again.
   const choose = (one: EvidenceDataset) => {
@@ -158,6 +173,7 @@ export default function DatasetPanel({
       picks={picks}
       onPicks={setPicks}
       held={held}
+      heldRead={heldRead}
       roles={roles}
       onRoles={setRoles}
       onNext={(next) => {
@@ -384,6 +400,7 @@ function RowsPicker({
   picks,
   onPicks,
   held,
+  heldRead,
   roles,
   onRoles,
   onNext,
@@ -394,6 +411,7 @@ function RowsPicker({
   picks: Picks;
   onPicks: (picks: Picks) => void;
   held: Held;
+  heldRead: HeldRead;
   roles: Record<string, ColumnRole> | null;
   onRoles: (roles: Record<string, ColumnRole>) => void;
   onNext: (sent: Picks) => void;
@@ -406,6 +424,11 @@ function RowsPicker({
   const [pages, setPages] = useState(1);
   const [selecting, setSelecting] = useState(false);
   const [selectError, setSelectError] = useState(false);
+  // A search's Select all left matches unread: the picks stay over the cap,
+  // however many of them read as held later. Clear, or Select all of every
+  // row, replaces those picks.
+  const [readCapped, setReadCapped] = useState(false);
+  const badgeIds = useId();
   useEffect(() => setPages(1), [rowSearch]);
   const read = useDatasetRows(datasetId, rowSearch, pages);
   const columns = useMemo(
@@ -454,21 +477,29 @@ function RowsPicker({
     onPicks({ all: picks.all, ids });
   };
 
+  const clearPicks = () => {
+    setReadCapped(false);
+    onPicks({ all: false, ids: new Set() });
+  };
+
   const selectAll = async () => {
-    if (!rowSearch) return onPicks({ all: true, ids: new Set() });
+    if (!rowSearch) {
+      setReadCapped(false);
+      onPicks({ all: true, ids: new Set() });
+      return;
+    }
     setSelecting(true);
     setSelectError(false);
     try {
       // Held rows are dropped from the picks, so read past the cap by as many:
-      // more matches than one import takes still read as over it.
-      const matching = await matchingRowIds(
-        datasetId,
-        rowSearch,
-        MAX_IMPORT_CASES + 1 + Object.keys(held).length,
-      );
+      // more matches than one import takes still read as over it. One more
+      // tells whether any match was left unread.
+      const limit = MAX_IMPORT_CASES + 1 + Object.keys(held).length;
+      const matching = await matchingRowIds(datasetId, rowSearch, limit + 1);
       const ids = new Set(picks.ids);
       matching.forEach((id) => (picks.all ? ids.delete(id) : ids.add(id)));
       onPicks({ all: picks.all, ids });
+      if (matching.length > limit) setReadCapped(true);
     } catch {
       setSelectError(true);
     } finally {
@@ -484,10 +515,12 @@ function RowsPicker({
     read.rows.length >= shown;
   const anyHeld = read.rows.some((row) => held[row.row_id]);
   const noRequest = Boolean(roles) && !hasRequest(roles!);
-  const overCap = count > MAX_IMPORT_CASES;
+  const overCap = count > MAX_IMPORT_CASES || readCapped;
   // An all-rows import names the rows left out, held ones too, and takes no
   // more of them than of rows.
   const tooManyLeftOut = sent.all && sent.ids.size > MAX_IMPORT_CASES;
+  // Held rows past the answer's limit aren't known, so can't be left out.
+  const allRefused = sent.all && heldRead.truncated;
   const updated = dataset?.updated_at ? fToNow(dataset.updated_at) : null;
 
   // The table sits flat in the panel, with hairline rows (DS: never in a card).
@@ -531,7 +564,14 @@ function RowsPicker({
           size="small"
           variant="contained"
           color="primary"
-          disabled={!count || noRequest || overCap || tooManyLeftOut}
+          disabled={
+            !count ||
+            noRequest ||
+            overCap ||
+            tooManyLeftOut ||
+            !heldRead.answered ||
+            allRefused
+          }
           onClick={() => onNext(sent)}
         >
           {DATASET_COPY.continue(count)}
@@ -561,7 +601,7 @@ function RowsPicker({
         {count ? (
           <Button
             size="small"
-            onClick={() => onPicks({ all: false, ids: new Set() })}
+            onClick={clearPicks}
             sx={{ color: "text.secondary" }}
           >
             {DATASET_COPY.clearSelection}
@@ -571,7 +611,13 @@ function RowsPicker({
           size="small"
           variant="outlined"
           loading={selecting}
-          disabled={!shown || allShownPicked || (picks.all && !picks.ids.size)}
+          disabled={
+            !shown ||
+            allShownPicked ||
+            (picks.all && !picks.ids.size) ||
+            !heldRead.answered ||
+            (!rowSearch && heldRead.truncated)
+          }
           onClick={selectAll}
         >
           {DATASET_COPY.selectAll(shown)}
@@ -592,6 +638,24 @@ function RowsPicker({
           {DATASET_COPY.hint}
         </Typography>
       </Stack>
+      {heldRead.failed ? (
+        <Box sx={{ px: 1.5, pb: 1 }}>
+          <Alert
+            severity="warning"
+            action={
+              <Button color="inherit" size="small" onClick={heldRead.retry}>
+                {DATASET_COPY.retry}
+              </Button>
+            }
+          >
+            {DATASET_COPY.heldError}
+          </Alert>
+        </Box>
+      ) : heldRead.truncated ? (
+        <Box sx={{ px: 1.5, pb: 1 }}>
+          <Alert severity="warning">{DATASET_COPY.heldTruncated}</Alert>
+        </Box>
+      ) : null}
       {noRequest || overCap || tooManyLeftOut || selectError ? (
         <Box sx={{ px: 1.5, pb: 1 }}>
           <Alert severity={selectError ? "error" : "warning"}>
@@ -599,9 +663,11 @@ function RowsPicker({
               ? DATASET_COPY.rowsError
               : noRequest
                 ? DATASET_COPY.needsRequest
-                : overCap
-                  ? DATASET_COPY.overCap
-                  : DATASET_COPY.leftOutCap}
+                : readCapped
+                  ? DATASET_COPY.matchCap
+                  : overCap
+                    ? DATASET_COPY.overCap
+                    : DATASET_COPY.leftOutCap}
           </Alert>
         </Box>
       ) : null}
@@ -621,7 +687,15 @@ function RowsPicker({
           <TableHead>
             <TableRow>
               <TableCell padding="checkbox" />
-              {anyHeld ? <TableCell /> : null}
+              {anyHeld ? (
+                <TableCell sx={{ verticalAlign: "top", whiteSpace: "nowrap" }}>
+                  <Typography
+                    sx={{ typography: "s1", fontWeight: "fontWeightSemiBold" }}
+                  >
+                    {DATASET_COPY.heldColumn}
+                  </Typography>
+                </TableCell>
+              ) : null}
               {columns.map((column) => (
                 <TableCell
                   key={column.id}
@@ -651,7 +725,9 @@ function RowsPicker({
           <TableBody>
             {read.rows.map((row: DatasetRow, index: number) => {
               // Already added or drafted here: shown, but not picked again.
+              // Its badge says why the checkbox is off.
               const state = held[row.row_id];
+              const badgeId = `${badgeIds}-${index}`;
               return (
                 <TableRow key={row.row_id} hover>
                   <TableCell padding="checkbox">
@@ -662,6 +738,7 @@ function RowsPicker({
                       onChange={() => toggle(row.row_id)}
                       inputProps={{
                         "aria-label": DATASET_COPY.pickRow(index + 1),
+                        "aria-describedby": state ? badgeId : undefined,
                       }}
                     />
                   </TableCell>
@@ -671,6 +748,7 @@ function RowsPicker({
                     >
                       {state ? (
                         <StatusBadge
+                          id={badgeId}
                           role={state === "added" ? "success" : "info"}
                           label={
                             state === "added"

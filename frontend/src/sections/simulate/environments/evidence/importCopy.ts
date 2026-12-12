@@ -266,7 +266,14 @@ export const DATASET_COPY = {
   needsRequest:
     "Set one column to Caller's request — it's what each scenario's caller asks for.",
   overCap: `An import takes up to ${count(MAX_IMPORT_CASES)} rows. Pick fewer, or search to narrow them.`,
+  // A search's Select all read as many matches as one import takes, and more
+  // were left unread: unticking can't bring those picks under the limit.
+  matchCap: `More rows match than an import takes (up to ${count(MAX_IMPORT_CASES)}). Clear the selection, then search to narrow them.`,
   leftOutCap: `An import can leave out up to ${count(MAX_IMPORT_CASES)} rows, counting the ones already added or drafted. Search to narrow them instead.`,
+  heldColumn: "In this environment",
+  heldError: "Couldn't check which rows are already added or drafted here.",
+  heldTruncated:
+    "Not all the rows already added or drafted here are marked: there are too many to show. Every row can't be imported at once, and rows you pick may include some already here.",
   chooseDataset: "Choose a dataset to see its rows.",
   noDatasets: "No datasets in this workspace yet.",
   uploadFile: "Upload a CSV or JSON",

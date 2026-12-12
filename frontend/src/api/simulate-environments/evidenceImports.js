@@ -66,6 +66,12 @@ export const evidenceImportsKey = (envId) => [
   "harness-evidence-imports",
   envId,
 ];
+// Which sources (Observe ids, dataset rows) the environment already added or
+// drafted: the prefix every such read sits under, refreshed after each write.
+export const importedSourcesKey = (envId) => [
+  "harness-evidence-imported-sources",
+  envId,
+];
 const refreshImports = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
   queryClient.invalidateQueries({
@@ -77,9 +83,7 @@ const refreshImports = (queryClient, envId) => {
   queryClient.invalidateQueries({
     queryKey: ["harness-evidence-failing-cases", envId],
   });
-  queryClient.invalidateQueries({
-    queryKey: ["harness-evidence-imported-sources", envId],
-  });
+  queryClient.invalidateQueries({ queryKey: importedSourcesKey(envId) });
 };
 // Every import review of the environment: one import's change can move another's
 // cases, as a discard or a Reject that makes another import's copy the case to

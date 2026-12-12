@@ -17,9 +17,11 @@ vi.mock("src/utils/axios", () => ({
 
 import {
   EVIDENCE_REQUEST_TIMEOUT_MS,
+  importedSourcesKey,
   useEvidenceImports,
 } from "../evidenceImports";
 import {
+  importedDatasetRowsKey,
   useErrorFeedEvidenceSources,
   useErrorFeedIssueSituations,
   useFailingCaseEvidenceSources,
@@ -135,8 +137,12 @@ describe("evidence read hooks signal and timeout forwarding", () => {
   });
 
   it("asks for a dataset's held rows by dataset_id alone, and reads them again when an import write refreshes the imported sources", async () => {
-    mockAxios.get.mockResolvedValue({
+    mockAxios.get.mockResolvedValueOnce({
       data: { statuses: { r1: "added" }, truncated: false, limit: 2000 },
+    });
+    // Read again after the write: more than the answer's limit, so cut short.
+    mockAxios.get.mockResolvedValueOnce({
+      data: { statuses: { r1: "added" }, truncated: true, limit: 2000 },
     });
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -165,11 +171,20 @@ describe("evidence read hooks signal and timeout forwarding", () => {
       },
     );
 
+    expect(
+      client.getQueryData(importedDatasetRowsKey(ENV_ID, DATASET_ID)),
+    ).toEqual(result.current.data);
+
     // The key evidenceImports.js and evidenceReview.ts refresh after a write.
-    await client.invalidateQueries({
-      queryKey: ["harness-evidence-imported-sources", ENV_ID],
-    });
+    await client.invalidateQueries({ queryKey: importedSourcesKey(ENV_ID) });
     await waitFor(() => expect(mockAxios.get).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(result.current.data).toEqual({
+        statuses: { r1: "added" },
+        truncated: true,
+        limit: 2000,
+      }),
+    );
   });
 
   it("forwards AbortSignal and timeout for evidence-imports and disables implicit retries", async () => {
