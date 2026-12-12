@@ -272,6 +272,14 @@ class TestContractRetentionEffectiveDaysFallback:
             assert (
                 retention_svc.get_effective_retention_days(str(org.pk), "traces") == 180
             )
+            # observe_retention_days applies only to traces, not non-trace streams
+            assert (
+                retention_svc.get_effective_retention_days(str(org.pk), "gateway_logs")
+                is None
+            )
+            # Per-stream extra_limits.retention_days overrides non-trace streams cleanly
+            contract.extra_limits = {"retention_days": {"gateway_logs": 180}}
+            contract.save(update_fields=["extra_limits"])
             assert (
                 retention_svc.get_effective_retention_days(str(org.pk), "gateway_logs")
                 == 180

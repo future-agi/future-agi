@@ -432,6 +432,7 @@ function formatNumericEntitlement(val) {
 }
 
 const V2_MATRIX_PLAN_ORDER = ["developer", "team", "business", "enterprise"];
+const V2_EXCLUSIVE_PLAN_KEYS = ["developer", "team", "business"];
 const LEGACY_MATRIX_PLAN_ORDER = ["free", "payg", "boost", "scale", "enterprise"];
 const LEGACY_MATRIX_PLAN_LABELS = {
   free: "Free",
@@ -447,8 +448,8 @@ const V2_MATRIX_PLAN_LABELS = {
   enterprise: "Enterprise",
 };
 
-function resolveMatrixPlans(plansData) {
-  const hasV2 = V2_MATRIX_PLAN_ORDER.some((key) => Boolean(plansData?.[key]));
+export function resolveMatrixPlans(plansData) {
+  const hasV2 = V2_EXCLUSIVE_PLAN_KEYS.some((key) => Boolean(plansData?.[key]));
   if (hasV2) {
     const keys = V2_MATRIX_PLAN_ORDER.filter((key) => Boolean(plansData?.[key]));
     return keys.map((key) => {
@@ -470,15 +471,52 @@ function resolveMatrixPlans(plansData) {
   }));
 }
 
-function buildCatalogUsageRateRows(pricing) {
+const HIDDEN_CUSTOMER_CATALOG_DIMENSIONS = new Set([
+  "rl_environment_model_usd",
+]);
+
+const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
+  sandboxes_deployments: [
+    "sandbox_vcpu_hours",
+    "sandbox_ram_gib_hours",
+    "deployment_vcpu_hours",
+    "deployment_ram_gib_hours",
+  ],
+  ai_gateway_direct: ["model_passthrough_usd"],
+  voice_simulation: ["voice_sim_minutes"],
+  evals: ["eval_code_checks", "eval_judge_runs"],
+};
+
+export function formatCatalogUnitPrice(price) {
+  const num = Number(price);
+  if (!Number.isFinite(num)) return "$0.00";
+  if (num === 0) return "$0.00";
+  const abs = Math.abs(num);
+  // Preserve sub-cent precision (e.g. $0.048, $0.015, $0.0005) without rounding
+  // $0.048 -> $0.05 or $0.015 -> $0.02.
+  const fixed = abs >= 1 ? num.toFixed(2) : num.toFixed(6).replace(/0+$/, "");
+  const parts = fixed.split(".");
+  if (parts.length === 1) {
+    return `$${parts[0]}.00`;
+  }
+  const decimals = parts[1].length < 2 ? parts[1].padEnd(2, "0") : parts[1];
+  return `$${parts[0]}.${decimals}`;
+}
+
+export function buildCatalogUsageRateRows(pricing) {
   if (!pricing || typeof pricing !== "object") {
     return PLATFORM_RATE_CARD_ROWS;
   }
   const catalogRows = [];
+  const presentDimKeys = new Set();
   for (const [dimKey, dim] of canonicalEntries(pricing)) {
     const keyLower = String(dimKey || "").toLowerCase();
     const nameLower = String(dim?.display_name || "").toLowerCase();
-    if (keyLower.includes("seat") || nameLower.includes("seat fee")) {
+    if (
+      keyLower.includes("seat") ||
+      nameLower.includes("seat fee") ||
+      HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(keyLower)
+    ) {
       continue;
     }
     const tiers = Array.isArray(dim?.tiers) ? dim.tiers : [];
@@ -486,22 +524,27 @@ function buildCatalogUsageRateRows(pricing) {
     if (paidTiers.length === 0) {
       continue;
     }
+    presentDimKeys.add(keyLower);
     const unit = dim?.display_unit || "unit";
     const firstPaid = paidTiers[0];
     const freeTier = tiers.find((t) => Number(t?.price_per_unit || 0) === 0);
-    const formattedUnitPrice =
-      Number(firstPaid.price_per_unit) >= 0.01
-        ? fCurrency(firstPaid.price_per_unit)
-        : fCurrency(firstPaid.price_per_unit, true);
+    const freeAllowance = Number(dim?.free_allowance || 0);
+    const formattedUnitPrice = formatCatalogUnitPrice(firstPaid.price_per_unit);
     const rateLabel =
       paidTiers.length === 1
         ? `${formattedUnitPrice} / ${unit}`
         : `From ${formattedUnitPrice} / ${unit}`;
-    const allowanceLabel = freeTier?.up_to
-      ? `First ${formatCompact(freeTier.up_to)} ${unit} free`
-      : "Metered per unit";
+    let allowanceLabel = "Metered per unit";
+    if (freeTier?.up_to) {
+      allowanceLabel = `First ${formatCompact(freeTier.up_to)} ${unit} free`;
+    } else if (freeAllowance > 0) {
+      allowanceLabel = dim?.free_pool
+        ? `First ${formatCompact(freeAllowance)} ${unit} free (shared pool)`
+        : `First ${formatCompact(freeAllowance)} ${unit} free`;
+    }
     catalogRows.push({
       key: `catalog-${dimKey}`,
+      dimensionKey: keyLower,
       surface: dim?.display_name || dimKey,
       rate: rateLabel,
       allowance: allowanceLabel,
@@ -514,12 +557,17 @@ function buildCatalogUsageRateRows(pricing) {
   if (catalogRows.length === 0) {
     return PLATFORM_RATE_CARD_ROWS;
   }
-  const covered = new Set(
+  const coveredSurfaces = new Set(
     catalogRows.map((r) => String(r.surface || "").toLowerCase()),
   );
-  const supplement = PLATFORM_RATE_CARD_ROWS.filter(
-    (row) => !covered.has(String(row.surface || "").toLowerCase()),
-  );
+  const supplement = PLATFORM_RATE_CARD_ROWS.filter((row) => {
+    const surfaceCovered = coveredSurfaces.has(
+      String(row.surface || "").toLowerCase(),
+    );
+    const dims = STATIC_RATE_ROW_DIMENSION_COVERAGE[row.key] || [];
+    const dimCovered = dims.some((d) => presentDimKeys.has(d));
+    return !surfaceCovered && !dimCovered;
+  });
   return [...catalogRows, ...supplement];
 }
 
@@ -1216,7 +1264,7 @@ export default function PricingPage() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {canonicalEntries(customDetails.pricing).flatMap(
+                      {canonicalEntries(customDetails.pricing).filter(([dimKey]) => !HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(String(dimKey || "").toLowerCase())).flatMap(
                         ([dimKey, dim]) =>
                           dim.tiers.map((tier, idx) => (
                             <TableRow key={`${dimKey}-${idx}`}>
@@ -1525,7 +1573,7 @@ export default function PricingPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {canonicalEntries(data.pricing).map(([dimKey, pricing]) => {
+                  {canonicalEntries(data.pricing).filter(([dimKey]) => !HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(String(dimKey || "").toLowerCase())).map(([dimKey, pricing]) => {
                     const isSingleTier = pricing.tiers.length === 1;
                     return pricing.tiers.map((tier, i) => (
                       <TableRow key={`${dimKey}-${i}`}>

@@ -149,12 +149,14 @@ class TuringClient:
             + usage.get("completion_tokens", 0),
             "total_tokens": self._usage["total_tokens"] + usage.get("total_tokens", 0),
         }
-        cost = llm.cost
+        cost = llm.cost or {}
         self._cost = {
-            "prompt_cost": self._cost["prompt_cost"] + cost.get("prompt_cost", 0.0),
-            "completion_cost": self._cost["completion_cost"]
-            + cost.get("completion_cost", 0.0),
-            "total_cost": self._cost["total_cost"] + cost.get("total_cost", 0.0),
+            "prompt_cost": (self._cost.get("prompt_cost") or 0.0)
+            + (cost.get("prompt_cost") or 0.0),
+            "completion_cost": (self._cost.get("completion_cost") or 0.0)
+            + (cost.get("completion_cost") or 0.0),
+            "total_cost": (self._cost.get("total_cost") or 0.0)
+            + (cost.get("total_cost") or 0.0),
         }
 
     def _accumulate_response_usage(self, response: Dict[str, Any]) -> None:

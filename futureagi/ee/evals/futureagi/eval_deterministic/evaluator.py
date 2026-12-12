@@ -537,10 +537,16 @@ class DeterministicEvaluator(LLM):
                     "completion_tokens", 0
                 )
                 self.token_usage["total_tokens"] += agent_usage.get("total_tokens", 0)
-                agent_cost = agent.cost
-                self.cost["prompt_cost"] += agent_cost.get("prompt_cost", 0.0)
-                self.cost["completion_cost"] += agent_cost.get("completion_cost", 0.0)
-                self.cost["total_cost"] += agent_cost.get("total_cost", 0.0)
+                agent_cost = agent.cost or {}
+                self.cost["prompt_cost"] = (self.cost.get("prompt_cost") or 0.0) + (
+                    agent_cost.get("prompt_cost") or 0.0
+                )
+                self.cost["completion_cost"] = (
+                    self.cost.get("completion_cost") or 0.0
+                ) + (agent_cost.get("completion_cost") or 0.0)
+                self.cost["total_cost"] = (self.cost.get("total_cost") or 0.0) + (
+                    agent_cost.get("total_cost") or 0.0
+                )
         gc.collect()
 
         end_time = time.time()

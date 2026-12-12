@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"strings"
+	"fmt"
 	"encoding/json"
 	"log/slog"
 	"strconv"
@@ -68,7 +70,7 @@ func TestDeveloperObserveIngestByteCapAndCounterAcrossModes(t *testing.T) {
 		t.Fatalf("paid plan must allow ingestion beyond 1GB, got %+v", res)
 	}
 
-	// Both storage and events modes increment usage:{org}:observe_ingest_gb:{period}
+	// Both storage and events modes increment collector-owned obsbytes:{org}:{period}
 	// and events-mode tracing_event carries accurate byte telemetry in properties.
 	mr.FlushAll()
 	setTracingMode(t, rdb, "org-storage", "storage")
@@ -150,5 +152,61 @@ func TestObserveIngestCounterEnforcesCapEndToEnd(t *testing.T) {
 	}
 	if denied := m.CheckIngestBytes(context.Background(), orgID, 2_000); denied.Allowed || denied.ErrorCode != "FREE_TIER_LIMIT" {
 		t.Fatalf("2000 bytes over 1GB must be denied, got %+v", denied)
+	}
+}
+
+func TestObserveIngestKeyDoesNotCollideWithConsumerFloatGBKey(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	orgID := "org-v2-coexist"
+	now := time.Now().UTC()
+	period := now.Format("2006-01")
+	collectorKey := ObserveIngestKey(orgID, now)
+	consumerKey := fmt.Sprintf("usage:%s:observe_ingest_gb:%s", orgID, period)
+
+	if collectorKey == consumerKey {
+		t.Fatalf("collector key %q collides with billing consumer key %q", collectorKey, consumerKey)
+	}
+	if !strings.HasPrefix(collectorKey, "obsbytes:") {
+		t.Fatalf("expected dedicated obsbytes: key prefix, got %q", collectorKey)
+	}
+
+	// Seed the consumer key with a float GB value (0.0001 GB = 100 KB) as written
+	// by INCRBYFLOAT on the billing consumer side.
+	if err := mr.Set(consumerKey, "0.0001"); err != nil {
+		t.Fatalf("seed consumer key: %v", err)
+	}
+	if err := mr.Set("plan:"+orgID, "free"); err != nil {
+		t.Fatalf("seed plan: %v", err)
+	}
+
+	setTracingMode(t, rdb, orgID, "storage")
+	emitter := NewUsageEmitter(rdb, nil, slog.Default(), 0)
+	metering := NewMetering(rdb, nil, slog.Default())
+
+	// Emit 100 KB through collector; consumer key must remain untouched (0.0001 GB)
+	// while collector tracks raw bytes on obsbytes:{org}:{period}.
+	emitter.EmitIngestion(orgID, 1, 1, 100_000, "trace-1")
+	gotConsumer, err := mr.Get(consumerKey)
+	if err != nil || gotConsumer != "0.0001" {
+		t.Fatalf("consumer float GB key corrupted: got %q (err=%v), want 0.0001", gotConsumer, err)
+	}
+	gotCollector, err := mr.Get(collectorKey)
+	if err != nil || gotCollector != "100000" {
+		t.Fatalf("collector byte key = %q (err=%v), want 100000", gotCollector, err)
+	}
+	if ttl := mr.TTL(collectorKey); ttl <= 0 {
+		t.Fatalf("expected positive TTL on collector byte key, got %v", ttl)
+	}
+
+	// Remaining capacity under 1 GB cap still admits a small request and refuses
+	// a request that pushes past 1,000,000,000 bytes.
+	if res := metering.CheckIngestBytes(context.Background(), orgID, 100_000); !res.Allowed {
+		t.Fatalf("expected second 100 KB request allowed, got %+v", res)
+	}
+	if res := metering.CheckIngestBytes(context.Background(), orgID, 999_900_001); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
+		t.Fatalf("expected >1GB request refused with FREE_TIER_LIMIT, got %+v", res)
 	}
 }
