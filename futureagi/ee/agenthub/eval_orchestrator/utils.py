@@ -11,6 +11,7 @@ import json
 from contextlib import closing
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import structlog
 
@@ -246,7 +247,7 @@ def default_feedback_vectors(
     feedback_ids = Feedback.no_workspace_objects.filter(
         Q(workspace_id=workspace_id) | Q(workspace__isnull=True),
         organization_id=organization_id,
-        eval_template_id=eval_template_id,
+        eval_template_id=UUID(str(eval_template_id)),
         deleted=False,
     ).values_list("id", flat=True)
     return DatasetFeedbackVectorDB(feedback_ids)
