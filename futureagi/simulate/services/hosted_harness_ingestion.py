@@ -19,10 +19,12 @@ from django.utils.dateparse import parse_datetime
 from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
+    EVIDENCE_ARTIFACT_KINDS,
     HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
+    protected_evidence_bytes,
 )
 from simulate.models import (
     AgentDefinition,
@@ -520,6 +522,23 @@ def _artifact_object_exists(object_key: str) -> bool:
     return True
 
 
+def _check_artifact_budget(
+    attempt: HostedHarnessAttempt,
+    job: HostedHarnessJob,
+    kind: str,
+    size: int,
+) -> None:
+    cap = job.max_artifact_bytes
+    if kind not in EVIDENCE_ARTIFACT_KINDS:
+        cap -= protected_evidence_bytes(cap)
+    if attempt.uploaded_artifact_bytes + size > int(cap * 1.1):
+        raise HostedHarnessError(
+            "artifact_budget_exceeded",
+            "artifact exceeds the remaining attempt upload budget",
+            status_code=413,
+        )
+
+
 def ingest_artifact(
     attempt: HostedHarnessAttempt,
     *,
@@ -570,13 +589,7 @@ def ingest_artifact(
                 )
             stored = existing
         else:
-            absolute_budget = int(job.max_artifact_bytes * 1.1)
-            if job.uploaded_artifact_bytes + size > absolute_budget:
-                raise HostedHarnessError(
-                    "artifact_budget_exceeded",
-                    "artifact exceeds the remaining job upload budget",
-                    status_code=413,
-                )
+            _check_artifact_budget(attempt, job, kind, size)
 
     # Checked outside the transaction so row locks are not held over storage I/O.
     if stored is not None and _artifact_object_exists(stored.object_key):
@@ -618,8 +631,8 @@ def ingest_artifact(
     )
     object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
     if stored is not None:
-        # Restoring a missing object: keep the row's own key and type, and leave the job's
-        # byte accounting alone because the row was already counted when it was created.
+        # Restoring a missing object: keep the row's own key and type, and leave the attempt
+        # and job byte accounting alone because the row was already counted when it was created.
         object_key = stored.object_key
         content_type = stored.content_type
     try:
@@ -639,9 +652,12 @@ def ingest_artifact(
 
     try:
         with transaction.atomic():
-            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=attempt.job_id
+            locked = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .select_related("job")
+                .get(id=attempt.id)
             )
+            job = locked.job
             try:
                 with transaction.atomic():
                     artifact = HostedHarnessArtifact.no_workspace_objects.create(
@@ -660,15 +676,12 @@ def ingest_artifact(
                 return artifact, False
             # The first budget check is only an early rejection. Other scenario uploads can finish
             # while this artifact is being streamed to object storage, so repeat the decision while
-            # holding the job row lock immediately before accounting bytes. Raise inside the atomic
-            # block so the artifact row is rolled back and never left dangling on budget overflow.
-            absolute_budget = int(job.max_artifact_bytes * 1.1)
-            if job.uploaded_artifact_bytes + size > absolute_budget:
-                raise HostedHarnessError(
-                    "artifact_budget_exceeded",
-                    "artifact exceeds the remaining job upload budget",
-                    status_code=413,
-                )
+            # holding the attempt and job row locks immediately before accounting bytes. Raise
+            # inside the atomic block so the artifact row is rolled back and never left dangling
+            # on budget overflow.
+            _check_artifact_budget(locked, job, kind, size)
+            locked.uploaded_artifact_bytes += size
+            locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             return artifact, True

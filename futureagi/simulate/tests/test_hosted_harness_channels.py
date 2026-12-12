@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 from simulate.models import (
     CallExecution,
     HostedHarnessArtifact,
+    HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -2458,9 +2459,9 @@ def test_artifact_budget_is_rechecked_after_concurrent_upload(organization, sett
     def account_competing_upload(*args, **kwargs):
         # Simulate another scenario finishing its upload between this request's early check and
         # final accounting lock.  The second check must reject the object and clean it up.
-        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-            uploaded_artifact_bytes=8
-        )
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            id=capability.attempt.id
+        ).update(uploaded_artifact_bytes=8)
 
     storage.put_object.side_effect = account_competing_upload
     with patch(
@@ -2479,8 +2480,346 @@ def test_artifact_budget_is_rechecked_after_concurrent_upload(organization, sett
 
     assert response.status_code == 413
     storage.remove_object.assert_called_once()
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.uploaded_artifact_bytes == 8
     job.refresh_from_db()
-    assert job.uploaded_artifact_bytes == 8
+    assert job.uploaded_artifact_bytes == 0
+
+
+def _put_artifact(client, capability, *, kind: str, content: bytes):
+    digest = hashlib.sha256(content).hexdigest()
+    response = client.generic(
+        "PUT",
+        f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+        content,
+        content_type="application/octet-stream",
+        HTTP_X_ARTIFACT_KIND=kind,
+        HTTP_X_ARTIFACT_SIZE=str(len(content)),
+        **_headers(capability),
+    )
+    entry = {
+        "artifact_id": f"sha256:{digest}",
+        "kind": kind,
+        "size": len(content),
+        "scenario_key": None,
+    }
+    return response, entry
+
+
+def _post_terminal_event(client, capability, *, event_id: str, sequence: int = 1):
+    terminal_payload = {
+        "stage": "completed",
+        "reason": None,
+        "failure": None,
+        "scenario_counts": {"passed": 1, "failed": 0, "errored": 0, "skipped": 0},
+    }
+    return client.post(
+        f"{BASE}/{capability.attempt.id}/events/",
+        {
+            "schema_version": "futureagi.harness-event.v1",
+            "events": [
+                {
+                    "event_id": event_id,
+                    "job_id": str(capability.attempt.job_id),
+                    "attempt_id": str(capability.attempt.id),
+                    "attempt_number": capability.attempt.attempt_number,
+                    "sequence": sequence,
+                    "emitted_at": datetime.now(UTC).isoformat(),
+                    "stage": "completed",
+                    "type": "terminal",
+                    "payload": terminal_payload,
+                    "digest": canonical_digest(terminal_payload),
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+
+
+def _post_complete_manifest(client, capability, entries):
+    manifest = {
+        "schema_version": "futureagi.harness-manifest.v1",
+        "job_id": str(capability.attempt.job_id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "entries": entries,
+        "complete": True,
+    }
+    manifest["digest"] = canonical_digest(manifest)
+    return client.post(
+        f"{BASE}/{capability.attempt.id}/artifacts/manifest/",
+        manifest,
+        format="json",
+        **_headers(capability),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "retry_pending",
+    [False, True],
+    ids=["rerun_or_resume", "infra_retry"],
+)
+def test_each_attempt_gets_its_own_artifact_budget(
+    organization, settings, retry_pending
+):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"per-attempt-budget-{retry_pending}"
+    )
+    attempt1_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    client = APIClient()
+    storage = MagicMock()
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp, _ = _put_artifact(
+            client,
+            attempt1_cap,
+            kind="recording_combined",
+            content=b"a" * 880,
+        )
+        assert resp.status_code == 201
+        resp, _ = _put_artifact(
+            client,
+            attempt1_cap,
+            kind="recording_combined",
+            content=b"b" * 200,
+        )
+        assert resp.status_code == 413
+        assert resp.json()["error"] == "artifact_budget_exceeded"
+
+    if not retry_pending:
+        terminal_resp = _post_terminal_event(
+            client, attempt1_cap, event_id=f"term-a1-{retry_pending}"
+        )
+        assert terminal_resp.status_code == 200
+    record_cleanup(
+        attempt1_cap.attempt.id,
+        provider_ref="",
+        verified_absent=True,
+        retry_pending=retry_pending,
+    )
+
+    attempt2_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    attempt2_uploads = [
+        ("transcript", b'[{"role":"user","content":"attempt 2"}]'),
+        ("tool_trace", b'{"tool":"lookup","ok":true}\n'),
+        ("recording_combined", b"c" * 600),
+        ("build", b'{"build":"attempt-2"}'),
+        ("result", b'{"result":"attempt-2"}'),
+        ("log", b"attempt 2 completed\n"),
+    ]
+    attempt2_entries = []
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        for kind, content in attempt2_uploads:
+            resp, entry = _put_artifact(
+                client, attempt2_cap, kind=kind, content=content
+            )
+            assert resp.status_code == 201, f"{kind} rejected: {resp.content}"
+            attempt2_entries.append(entry)
+
+    terminal_resp = _post_terminal_event(
+        client, attempt2_cap, event_id=f"term-a2-{retry_pending}"
+    )
+    assert terminal_resp.status_code == 200
+    manifest_resp = _post_complete_manifest(client, attempt2_cap, attempt2_entries)
+    assert manifest_resp.status_code == 200
+
+    attempt1_cap.attempt.refresh_from_db()
+    attempt2_cap.attempt.refresh_from_db()
+    job.refresh_from_db()
+    expected_attempt2_bytes = sum(len(content) for _, content in attempt2_uploads)
+    assert attempt1_cap.attempt.uploaded_artifact_bytes == 880
+    assert attempt2_cap.attempt.uploaded_artifact_bytes == expected_attempt2_bytes
+    assert job.uploaded_artifact_bytes == 880 + expected_attempt2_bytes
+    assert attempt2_cap.attempt.manifest_acked is True
+
+
+@pytest.mark.django_db
+def test_media_cannot_use_the_protected_evidence_share(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="protected-evidence-share"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    storage = MagicMock()
+
+    entries = []
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        # Media ceiling is int((1000 - 100) * 1.1) = 990 bytes.
+        resp, rec_entry = _put_artifact(
+            client, capability, kind="recording_combined", content=b"r" * 980
+        )
+        assert resp.status_code == 201
+        entries.append(rec_entry)
+
+        # Pushing media past 990 is refused even though total cap is 1100.
+        resp, _ = _put_artifact(
+            client, capability, kind="recording_combined", content=b"x" * 20
+        )
+        assert resp.status_code == 413
+        assert resp.json()["error"] == "artifact_budget_exceeded"
+
+        # Evidence kinds can still use the protected share up to int(1000 * 1.1) = 1100.
+        for kind, content in (
+            ("build", b"b" * 30),
+            ("result", b"s" * 30),
+            ("log", b"l" * 30),
+        ):
+            resp, entry = _put_artifact(client, capability, kind=kind, content=content)
+            assert resp.status_code == 201
+            entries.append(entry)
+
+    assert (
+        _post_terminal_event(client, capability, event_id="term-protected").status_code
+        == 200
+    )
+    manifest_resp = _post_complete_manifest(client, capability, entries)
+    assert manifest_resp.status_code == 200
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.manifest_acked is True
+    assert capability.attempt.uploaded_artifact_bytes == 1070
+
+
+@pytest.mark.django_db
+def test_evidence_kinds_are_hard_capped_per_attempt(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="evidence-hard-cap"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    storage = MagicMock()
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp1, _ = _put_artifact(client, capability, kind="log", content=b"1" * 600)
+        assert resp1.status_code == 201
+        resp2, _ = _put_artifact(client, capability, kind="log", content=b"2" * 500)
+        assert resp2.status_code == 201
+        resp3, _ = _put_artifact(client, capability, kind="log", content=b"3" * 10)
+        assert resp3.status_code == 413
+        assert resp3.json()["error"] == "artifact_budget_exceeded"
+
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.uploaded_artifact_bytes == 1100
+    storage.remove_object.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_reuploading_a_digest_from_an_earlier_attempt_is_free(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="dedup-across-attempts"
+    )
+    attempt1_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    client = APIClient()
+    storage = MagicMock()
+    build_bytes = b'{"build":"shared-across-attempts"}' + (b" " * 166)
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp, build_entry = _put_artifact(
+            client, attempt1_cap, kind="build", content=build_bytes
+        )
+        assert resp.status_code == 201
+
+    record_cleanup(
+        attempt1_cap.attempt.id,
+        provider_ref="",
+        verified_absent=True,
+        retry_pending=True,
+    )
+    attempt2_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        dup_resp, _ = _put_artifact(
+            client, attempt2_cap, kind="build", content=build_bytes
+        )
+        assert dup_resp.status_code == 200
+        attempt2_cap.attempt.refresh_from_db()
+        assert attempt2_cap.attempt.uploaded_artifact_bytes == 0
+
+        res_resp, result_entry = _put_artifact(
+            client, attempt2_cap, kind="result", content=b'{"ok":true}'
+        )
+        log_resp, log_entry = _put_artifact(
+            client, attempt2_cap, kind="log", content=b"done\n"
+        )
+        assert res_resp.status_code == 201
+        assert log_resp.status_code == 201
+
+    assert (
+        _post_terminal_event(client, attempt2_cap, event_id="term-dedup-a2").status_code
+        == 200
+    )
+    manifest_resp = _post_complete_manifest(
+        client, attempt2_cap, [build_entry, result_entry, log_entry]
+    )
+    assert manifest_resp.status_code == 200
+    attempt2_cap.attempt.refresh_from_db()
+    assert attempt2_cap.attempt.manifest_acked is True
+    assert attempt2_cap.attempt.uploaded_artifact_bytes == len(b'{"ok":true}') + len(
+        b"done\n"
+    )
 
 
 @pytest.mark.django_db
