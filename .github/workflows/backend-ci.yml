@@ -1324,6 +1324,13 @@ jobs:
 
       - name: Run the races against two workers
         run: |
+          saml_lic=$(mktemp /tmp/saml-license.XXXXXXXX.env)
+          .venv/bin/python -I ../e2e/scripts/create-error-feed-license.py --output "$saml_lic"
+          set -a
+          # shellcheck disable=SC1090
+          source "$saml_lic"
+          set +a
+          rm -f "$saml_lic"
           : > "$RUNNER_TEMP/saml-worker.pids"
           for port in 38001 38002; do
             DJANGO_SETTINGS_MODULE=tfc.settings.test PG_DB=test_tfc_test \

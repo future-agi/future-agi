@@ -24,11 +24,15 @@ NO_THIRD_PARTY_KEYS = {
 
 
 @override_settings(**NO_THIRD_PARTY_KEYS)
-def test_signup_hook_registers_without_third_party_keys_and_without_waiting():
+def test_signup_hook_registers_without_third_party_keys_and_without_waiting(
+    monkeypatch,
+):
     """The first account triggers registration on a background thread even
     though HubSpot, Slack and the analytics keys are all unset, and the
     caller returns while registration is still in flight."""
     from accounts.utils import _fire_deployment_telemetry_registration
+
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
 
     entered = threading.Event()
     release = threading.Event()

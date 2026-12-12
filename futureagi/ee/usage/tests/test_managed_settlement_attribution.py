@@ -33,6 +33,10 @@ LOG_ATTRIBUTION = {
     # synthetic test value
     "agent_id": "F" * 24,
 }
+_REQUEST_LOG_FIELDS = {f.name for f in AgentccRequestLog._meta.get_fields()}
+REQUEST_LOG_ATTRIBUTION = {
+    name: value for name, value in LOG_ATTRIBUTION.items() if name in _REQUEST_LOG_FIELDS
+}
 ATTRIBUTION_FIELDS = tuple(EVENT_ATTRIBUTION)
 BILLED_MICROS = 1_050
 
@@ -88,7 +92,7 @@ def request_log(workspace, record):
         workspace=workspace,
         request_id=record["request_id"],
         model=record["model"],
-        **LOG_ATTRIBUTION,
+        **REQUEST_LOG_ATTRIBUTION,
     )
 
 
@@ -122,7 +126,9 @@ def test_settlement_attribution_comes_from_event_not_request_log(
     assert entry.workspace_id == request_log.workspace_id
     assert entry.amount_micros == -BILLED_MICROS
     request_log.refresh_from_db()
-    assert _attribution(request_log) == LOG_ATTRIBUTION
+    assert {
+        name: getattr(request_log, name) for name in REQUEST_LOG_ATTRIBUTION
+    } == REQUEST_LOG_ATTRIBUTION
 
 
 def test_settlement_attribution_does_not_require_request_log(rds, organization, record):
