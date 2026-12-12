@@ -1155,9 +1155,10 @@ def create_composition(
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
-        index_suite_release_scenarios(job, suite, prune=bool(onto))
+        sealed = release_scenario_documents(suite)
+        index_suite_release_scenarios(job, suite, prune=bool(onto), documents=sealed)
         # Its releases as versions, so it can be locked; never its default pointers.
-        land_release_pair(job)
+        land_release_pair(job, documents=sealed)
         now = timezone.now()
         job.run_test = run_test
         job.state = HostedHarnessJob.State.COMPLETED
@@ -2521,19 +2522,27 @@ def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, st
     ]
 
 
+def release_scenario_documents(suite: HarnessSuiteRelease) -> list[dict[str, Any]]:
+    """A sealed suite release's scenarios as the scenario index reads them, from its
+    stored archive."""
+    files = archive_files(_download(suite.object_key))
+    return scenario_documents(suite.manifest, files.__getitem__)
+
+
 def index_suite_release_scenarios(
     job: HostedHarnessJob,
     suite: HarnessSuiteRelease,
     *,
     prune: bool = False,
+    documents: list[dict[str, Any]] | None = None,
 ) -> int:
-    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them."""
+    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them;
+    `documents` are those scenarios when the caller has read them already."""
     from simulate.services.harness_scenarios import index_scenarios
 
-    files = archive_files(_download(suite.object_key))
     return index_scenarios(
         job,
-        scenario_documents(suite.manifest, files.__getitem__),
+        release_scenario_documents(suite) if documents is None else documents,
         strict_keys=True,
         prune=prune,
     )
