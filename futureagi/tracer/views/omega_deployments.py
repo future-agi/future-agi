@@ -151,7 +151,8 @@ def _deferred(deferred: AlertsDeferred | None) -> dict | None:
 def _threshold_words(value) -> str | None:
     fn = getattr(_monitor_serializers, "threshold_words", None)
     if fn is not None:
-        return fn(value)
+        result = fn(value)
+        return str(result) if result is not None else None
     if isinstance(value, float):
         if math.isnan(value):
             return "NaN"

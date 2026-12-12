@@ -19,7 +19,7 @@ import asyncio
 import threading
 import uuid as _uuid
 from collections.abc import Awaitable, Callable, Coroutine
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -603,7 +603,7 @@ async def run_cluster_rca(
                 stop_event=stop_event,
                 workspace_check=workspace_allows,
             )
-            agent._falcon_tool_context = tool_context
+            cast(Any, agent)._falcon_tool_context = tool_context
             result = agent.run()
             # The workspace can go away during the run. A run the agent ended
             # on the workspace check, or one whose workspace is gone by now,

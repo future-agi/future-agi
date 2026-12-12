@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import KeyManagementSection from "../KeyManagementSection";
@@ -54,11 +55,13 @@ describe("KeyManagementSection viewer access", () => {
 
   it("hides Create key and Sync controls for Viewers", () => {
     render(
-      <MemoryRouter>
-        <ThemeProvider theme={theme}>
-          <KeyManagementSection />
-        </ThemeProvider>
-      </MemoryRouter>,
+      <HelmetProvider>
+        <MemoryRouter>
+          <ThemeProvider theme={theme}>
+            <KeyManagementSection />
+          </ThemeProvider>
+        </MemoryRouter>
+      </HelmetProvider>,
     );
 
     expect(
@@ -75,11 +78,13 @@ describe("KeyManagementSection viewer access", () => {
     mockWs.currentWorkspaceRole = "workspace_member";
 
     render(
-      <MemoryRouter>
-        <ThemeProvider theme={theme}>
-          <KeyManagementSection />
-        </ThemeProvider>
-      </MemoryRouter>,
+      <HelmetProvider>
+        <MemoryRouter>
+          <ThemeProvider theme={theme}>
+            <KeyManagementSection />
+          </ThemeProvider>
+        </MemoryRouter>
+      </HelmetProvider>,
     );
 
     expect(screen.getByRole("button", { name: /create key/i })).toBeEnabled();

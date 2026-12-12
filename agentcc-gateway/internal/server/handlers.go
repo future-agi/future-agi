@@ -1856,11 +1856,11 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	// admission judges and dispatch walks. Routing has not fixed the route
 	// yet (it is choosing the first attempt), so the plan is resolved on a
 	// provisional route for model.
-	// Only chat takes a model fallback here: a non-chat request (embeddings,
-	// rerank, images, audio, OCR) served by another model than the one it
-	// named would answer in another model's terms, and an embedding would
-	// land in another vector space.
-	if rc.Request != nil {
+	// Only chat and native GenAI routes take a model fallback here: other
+	// non-chat requests (embeddings, rerank, images, audio, OCR) served by
+	// another model than the one named would answer in another model's terms,
+	// and an embedding would land in another vector space.
+	if allowsResolutionFallback(rc) {
 		// refused is the first refusal of a skipped entry: when every entry
 		// that resolves is refused, the request gets the answer a direct
 		// request for it gets, not the resolution error.
@@ -1904,7 +1904,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 				}
 				rc.Provider = fbResult.Provider.ID()
 				noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
-				rc.Request.Model = upstreamModel
+				if rc.Request != nil {
+					rc.Request.Model = upstreamModel
+				}
 				rc.Flags.FallbackUsed = true
 				rc.Metadata["original_model"] = model
 				rc.Metadata["fallback_model"] = fbModel
@@ -1941,7 +1943,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					rc.Provider = orgProvID
 					rc.Metadata["billing_mode"] = billingBYOK
 					noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, ""), upstreamModel)
-					rc.Request.Model = upstreamModel
+					if rc.Request != nil {
+						rc.Request.Model = upstreamModel
+					}
 					rc.Flags.FallbackUsed = true
 					rc.Metadata["original_model"] = model
 					rc.Metadata["fallback_model"] = fbModel
@@ -1955,6 +1959,21 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	}
 
 	return nil, "", err
+}
+
+func allowsResolutionFallback(rc *models.RequestContext) bool {
+	if rc == nil {
+		return false
+	}
+	if rc.Request != nil {
+		return true
+	}
+	switch rc.EndpointType {
+	case "genai_generate", "genai_stream", "genai_embed", "genai_count_tokens":
+		return true
+	default:
+		return false
+	}
 }
 
 // noteRoutedModel records on rc the model a routing override (a

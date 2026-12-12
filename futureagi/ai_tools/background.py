@@ -39,7 +39,11 @@ def background_tool_denial(tool, context):
         return None
     cls = type(tool)
     identity = f"{cls.__module__}.{cls.__name__}"
-    if BACKGROUND_TOOL_ALLOWLIST.get(getattr(tool, "name", None)) == identity:
+    tool_name = getattr(tool, "name", None)
+    if (
+        isinstance(tool_name, str)
+        and BACKGROUND_TOOL_ALLOWLIST.get(tool_name) == identity
+    ):
         return None
     return ToolResult.error(
         "This tool is not allowed for background trace analysis.",

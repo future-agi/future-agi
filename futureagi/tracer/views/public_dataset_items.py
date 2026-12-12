@@ -22,11 +22,13 @@ import tracer.views.dataset as _dataset_views
 from model_hub.models.develop_dataset import Dataset
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
-from tfc.utils.base_model import workspace_scope_q as _workspace_scope_q
 from tracer.serializers.public_dataset_items import (
     MAX_ITEMS,
     PublicDatasetItemsRequestSerializer,
     PublicDatasetItemsResponseSerializer,
+)
+from tracer.services.dataset_export_scope import (
+    workspace_scope_q as _workspace_scope_q,
 )
 from tracer.services.public_dataset_items import (
     PUBLIC_MESSAGES,

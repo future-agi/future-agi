@@ -2908,6 +2908,35 @@ export interface AgentccBlocklistApi {
   readonly updated_at?: string;
 }
 
+export type ConnectorCatalogListResponseApiResultsItem = {
+  [key: string]: string;
+};
+
+export interface ConnectorCatalogMetaApi {
+  version: string;
+  sha256: string;
+  source_commit: string;
+}
+
+export interface ConnectorCatalogListResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  total_pages: number;
+  current_page: number;
+  results: ConnectorCatalogListResponseApiResultsItem[];
+  catalog: ConnectorCatalogMetaApi;
+}
+
+export type ConnectorCatalogAppResponseApiResult = { [key: string]: string };
+
+export interface ConnectorCatalogAppResponseApi {
+  status: boolean;
+  result: ConnectorCatalogAppResponseApiResult;
+}
+
 export type AgentccCustomPropertySchemaApiPropertyType =
   (typeof AgentccCustomPropertySchemaApiPropertyType)[keyof typeof AgentccCustomPropertySchemaApiPropertyType];
 
@@ -3719,6 +3748,157 @@ export interface AgentccGuardrailPolicyApi {
   readonly updated_at?: string;
 }
 
+export type MCPRegistryEntryApiSource =
+  (typeof MCPRegistryEntryApiSource)[keyof typeof MCPRegistryEntryApiSource];
+
+export const MCPRegistryEntryApiSource = {
+  official: "official",
+  org: "org",
+  futureagi: "futureagi",
+} as const;
+
+export type MCPRegistryEntryApiReviewStatus =
+  (typeof MCPRegistryEntryApiReviewStatus)[keyof typeof MCPRegistryEntryApiReviewStatus];
+
+export const MCPRegistryEntryApiReviewStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+} as const;
+
+export type MCPRegistryEntryApiServerJson = { [key: string]: unknown };
+
+export type MCPRegistryEntryApiProbe = { [key: string]: unknown };
+
+export interface MCPRegistryEntryApi {
+  id: number;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  version: string;
+  description: string;
+  remote_url: string;
+  /** @minLength 1 */
+  transport: string;
+  source: MCPRegistryEntryApiSource;
+  review_status: MCPRegistryEntryApiReviewStatus;
+  mirror: boolean;
+  editable: boolean;
+  server_json: MCPRegistryEntryApiServerJson;
+  probe: MCPRegistryEntryApiProbe;
+  reviewed_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MCPRegistryListResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next: string;
+  /** @minLength 1 */
+  previous: string;
+  total_pages: number;
+  current_page: number;
+  results: MCPRegistryEntryApi[];
+}
+
+export type MCPRegistryCreateRequestApiTransport =
+  (typeof MCPRegistryCreateRequestApiTransport)[keyof typeof MCPRegistryCreateRequestApiTransport];
+
+export const MCPRegistryCreateRequestApiTransport = {
+  "streamable-http": "streamable-http",
+  sse: "sse",
+} as const;
+
+export type MCPRegistryCreateRequestApiReviewStatus =
+  (typeof MCPRegistryCreateRequestApiReviewStatus)[keyof typeof MCPRegistryCreateRequestApiReviewStatus];
+
+export const MCPRegistryCreateRequestApiReviewStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+} as const;
+
+export interface MCPRegistryCreateRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\n)
+   */
+  name: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\n)
+   */
+  version: string;
+  /** @maxLength 1000 */
+  description?: string;
+  /**
+   * Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.
+   * @maxLength 2048
+   */
+  remote_url?: string;
+  transport?: MCPRegistryCreateRequestApiTransport;
+  review_status?: MCPRegistryCreateRequestApiReviewStatus;
+}
+
+export interface MCPRegistryResponseApi {
+  status: boolean;
+  result: MCPRegistryEntryApi;
+}
+
+export type MCPRegistryPatchRequestApiTransport =
+  (typeof MCPRegistryPatchRequestApiTransport)[keyof typeof MCPRegistryPatchRequestApiTransport];
+
+export const MCPRegistryPatchRequestApiTransport = {
+  "streamable-http": "streamable-http",
+  sse: "sse",
+} as const;
+
+export type MCPRegistryPatchRequestApiReviewStatus =
+  (typeof MCPRegistryPatchRequestApiReviewStatus)[keyof typeof MCPRegistryPatchRequestApiReviewStatus];
+
+export const MCPRegistryPatchRequestApiReviewStatus = {
+  pending: "pending",
+  approved: "approved",
+  rejected: "rejected",
+} as const;
+
+export interface MCPRegistryPatchRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9.-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$(?!\n)
+   */
+  name?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9.+_-]*$(?!\n)
+   */
+  version?: string;
+  /** @maxLength 1000 */
+  description?: string;
+  /**
+   * Absolute HTTP or HTTPS URL without userinfo, query or fragment, or empty.
+   * @maxLength 2048
+   */
+  remote_url?: string;
+  transport?: MCPRegistryPatchRequestApiTransport;
+  review_status?: MCPRegistryPatchRequestApiReviewStatus;
+}
+
+export interface MCPRegistryDeleteResultApi {
+  deleted: boolean;
+  id: number;
+}
+
+export interface MCPRegistryDeleteResponseApi {
+  status: boolean;
+  result: MCPRegistryDeleteResultApi;
+}
+
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
 
 export type AgentccOrgConfigApiRouting = { [key: string]: unknown };
@@ -4445,8 +4625,8 @@ export interface DeploymentInfoResultApi {
   budget_notices_delivered: boolean;
   host_update_status: boolean;
   sdk_urls: SdkUrlsApi | null;
-  account_exists?: boolean | null;
   public_signup_open?: boolean | null;
+  account_exists?: boolean | null;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -6125,6 +6305,9 @@ export interface MCPConnectorCreateApi {
   /** @maxLength 100 */
   auth_header_name?: string;
   auth_header_value?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  oauth_client_secret?: string;
 }
 
 export type MCPConnectorDetailApiTransport =
@@ -6165,6 +6348,9 @@ export interface MCPConnectorDetailApi {
   auth_type?: MCPConnectorDetailApiAuthType;
   /** @maxLength 100 */
   auth_header_name?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  readonly has_oauth_client_secret?: boolean;
   is_active?: boolean;
   is_verified?: boolean;
   discovered_tools?: MCPConnectorDetailApiDiscoveredTools;
@@ -6208,6 +6394,9 @@ export interface MCPConnectorUpdateRequestApi {
   /** @maxLength 100 */
   auth_header_name?: string;
   auth_header_value?: string;
+  /** @maxLength 500 */
+  oauth_client_id?: string;
+  oauth_client_secret?: string;
   is_active?: boolean;
 }
 
@@ -9051,6 +9240,17 @@ export interface UpdateAnnotationCellsRequestApi {
   response_field_values?: AnnotationResponseFieldUpdateApi[];
 }
 
+/**
+ * Origin of the provider key entry ('model_hub' or 'gateway').
+ */
+export type ApiKeyResponseApiSource =
+  (typeof ApiKeyResponseApiSource)[keyof typeof ApiKeyResponseApiSource];
+
+export const ApiKeyResponseApiSource = {
+  model_hub: "model_hub",
+  gateway: "gateway",
+} as const;
+
 export type ApiKeyResponseApiMaskedActualKey = { [key: string]: unknown };
 
 export interface ApiKeyResponseApi {
@@ -9069,6 +9269,8 @@ export interface ApiKeyResponseApi {
    * @minLength 1
    */
   auth_error_class?: string;
+  /** Origin of the provider key entry ('model_hub' or 'gateway'). */
+  source?: ApiKeyResponseApiSource;
 }
 
 export interface ApiKeyListResponseApi {
@@ -50991,6 +51193,99 @@ export interface BulkAnnotationResponseApi {
   result: BulkAnnotationResponseResultApi;
 }
 
+export type BulkExportCreateApiCompression =
+  (typeof BulkExportCreateApiCompression)[keyof typeof BulkExportCreateApiCompression];
+
+export const BulkExportCreateApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export type BulkExportCreateApiRowType =
+  (typeof BulkExportCreateApiRowType)[keyof typeof BulkExportCreateApiRowType];
+
+export const BulkExportCreateApiRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
+export type BulkExportCreateApiFilters = { [key: string]: unknown };
+
+export type BulkExportCreateApiFormat =
+  (typeof BulkExportCreateApiFormat)[keyof typeof BulkExportCreateApiFormat];
+
+export const BulkExportCreateApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+export interface BulkExportCreateApi {
+  /** @maxItems 1000 */
+  fields?: string[];
+  compression?: BulkExportCreateApiCompression;
+  project_id: string;
+  row_type: BulkExportCreateApiRowType;
+  filters?: BulkExportCreateApiFilters;
+  format?: BulkExportCreateApiFormat;
+}
+
+export type BulkExportStatusApiRowType =
+  (typeof BulkExportStatusApiRowType)[keyof typeof BulkExportStatusApiRowType];
+
+export const BulkExportStatusApiRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
+export type BulkExportStatusApiFormat =
+  (typeof BulkExportStatusApiFormat)[keyof typeof BulkExportStatusApiFormat];
+
+export const BulkExportStatusApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+export type BulkExportStatusApiFields = { [key: string]: unknown };
+
+export type BulkExportStatusApiCompression =
+  (typeof BulkExportStatusApiCompression)[keyof typeof BulkExportStatusApiCompression];
+
+export const BulkExportStatusApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export type BulkExportStatusApiStatus =
+  (typeof BulkExportStatusApiStatus)[keyof typeof BulkExportStatusApiStatus];
+
+export const BulkExportStatusApiStatus = {
+  queued: "queued",
+  running: "running",
+  completed: "completed",
+  failed: "failed",
+} as const;
+
+export interface BulkExportStatusApi {
+  readonly id?: string;
+  readonly project_id?: string;
+  readonly row_type?: BulkExportStatusApiRowType;
+  readonly format?: BulkExportStatusApiFormat;
+  readonly fields?: BulkExportStatusApiFields;
+  readonly compression?: BulkExportStatusApiCompression;
+  readonly status?: BulkExportStatusApiStatus;
+  readonly row_count?: number;
+  /** @minLength 1 */
+  readonly error?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly started_at?: string;
+  readonly finished_at?: string;
+  /** @minLength 1 */
+  readonly download_url?: string;
+}
+
 export type FetchGraphResponseApiResultMetricStatistic =
   (typeof FetchGraphResponseApiResultMetricStatistic)[keyof typeof FetchGraphResponseApiResultMetricStatistic];
 
@@ -54065,6 +54360,42 @@ export interface MetricUnitValuesRequestApi {
   context: MetricUnitValuesRequestApiContext;
 }
 
+export type EmbeddingProjectionApiStatus =
+  (typeof EmbeddingProjectionApiStatus)[keyof typeof EmbeddingProjectionApiStatus];
+
+export const EmbeddingProjectionApiStatus = {
+  pending: "pending",
+  ready: "ready",
+  failed: "failed",
+  busy: "busy",
+} as const;
+
+export interface EmbeddingProjectionPointApi {
+  /** @minLength 1 */
+  trace_id: string;
+  x: number;
+  y: number;
+  /** @minLength 1 */
+  cluster_id: string;
+  has_issues: boolean;
+  eval_score: number;
+}
+
+export interface EmbeddingProjectionApi {
+  status: EmbeddingProjectionApiStatus;
+  stale?: boolean;
+  /** @minLength 1 */
+  method: string;
+  sample_size: number;
+  sample_limit: number;
+  points: EmbeddingProjectionPointApi[];
+}
+
+export interface EmbeddingProjectionApiResponseApi {
+  status?: boolean;
+  result: EmbeddingProjectionApi;
+}
+
 export type EvalTaskApiFilters = {
   /** Project scope for the evaluation task. */
   project_id?: string | null;
@@ -55505,6 +55836,278 @@ export interface EvalTaskUpdateResultApi {
 export interface EvalTaskUpdateResponseApi {
   status?: boolean;
   result: EvalTaskUpdateResultApi;
+}
+
+export type ExportScheduleReadApiRowType =
+  (typeof ExportScheduleReadApiRowType)[keyof typeof ExportScheduleReadApiRowType];
+
+export const ExportScheduleReadApiRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
+export type ExportScheduleReadApiFormat =
+  (typeof ExportScheduleReadApiFormat)[keyof typeof ExportScheduleReadApiFormat];
+
+export const ExportScheduleReadApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+export type ExportScheduleReadApiCompression =
+  (typeof ExportScheduleReadApiCompression)[keyof typeof ExportScheduleReadApiCompression];
+
+export const ExportScheduleReadApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export interface ExportDestinationReadApi {
+  readonly type?: string;
+  /** @minLength 1 */
+  bucket?: string;
+  /** @minLength 1 */
+  prefix?: string;
+  /** @minLength 1 */
+  region?: string;
+  /** @minLength 1 */
+  endpoint_url?: string;
+  /** @minLength 1 */
+  project_id?: string;
+  /** @minLength 1 */
+  dataset?: string;
+  /** @minLength 1 */
+  table?: string;
+  /** @minLength 1 */
+  location?: string;
+  /** @minLength 1 */
+  account?: string;
+  /** @minLength 1 */
+  user?: string;
+  /** @minLength 1 */
+  warehouse?: string;
+  /** @minLength 1 */
+  database?: string;
+  /** @minLength 1 */
+  schema?: string;
+  /** @minLength 1 */
+  role?: string;
+}
+
+export type ExportScheduleReadApiInterval =
+  (typeof ExportScheduleReadApiInterval)[keyof typeof ExportScheduleReadApiInterval];
+
+export const ExportScheduleReadApiInterval = {
+  hourly: "hourly",
+  daily: "daily",
+} as const;
+
+export type ExportScheduleReadApiFilters = { [key: string]: unknown };
+
+export type ExportScheduleReadApiFields = { [key: string]: unknown };
+
+export interface ExportScheduleReadApi {
+  readonly id?: string;
+  readonly project_id?: string;
+  readonly row_type?: ExportScheduleReadApiRowType;
+  readonly filters?: ExportScheduleReadApiFilters;
+  readonly format?: ExportScheduleReadApiFormat;
+  readonly fields?: ExportScheduleReadApiFields;
+  readonly compression?: ExportScheduleReadApiCompression;
+  destination?: ExportDestinationReadApi;
+  readonly interval?: ExportScheduleReadApiInterval;
+  readonly last_run_at?: string;
+  readonly enabled?: boolean;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+}
+
+export interface ExportScheduleListApi {
+  results: ExportScheduleReadApi[];
+}
+
+export type ExportScheduleWriteApiCompression =
+  (typeof ExportScheduleWriteApiCompression)[keyof typeof ExportScheduleWriteApiCompression];
+
+export const ExportScheduleWriteApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export type ExportScheduleWriteApiRowType =
+  (typeof ExportScheduleWriteApiRowType)[keyof typeof ExportScheduleWriteApiRowType];
+
+export const ExportScheduleWriteApiRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
+export type ExportScheduleWriteApiFilters = { [key: string]: unknown };
+
+export type ExportScheduleWriteApiFormat =
+  (typeof ExportScheduleWriteApiFormat)[keyof typeof ExportScheduleWriteApiFormat];
+
+export const ExportScheduleWriteApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+export type ExportScheduleWriteApiInterval =
+  (typeof ExportScheduleWriteApiInterval)[keyof typeof ExportScheduleWriteApiInterval];
+
+export const ExportScheduleWriteApiInterval = {
+  hourly: "hourly",
+  daily: "daily",
+} as const;
+
+export type ExportDestinationApiType =
+  (typeof ExportDestinationApiType)[keyof typeof ExportDestinationApiType];
+
+export const ExportDestinationApiType = {
+  s3: "s3",
+  bigquery: "bigquery",
+  snowflake: "snowflake",
+} as const;
+
+export interface ExportDestinationApi {
+  type?: ExportDestinationApiType;
+  /** @minLength 1 */
+  bucket?: string;
+  prefix?: string;
+  /** @minLength 1 */
+  region?: string;
+  /** @minLength 1 */
+  endpoint_url?: string;
+  /** @minLength 1 */
+  project_id?: string;
+  /** @minLength 1 */
+  dataset?: string;
+  /** @minLength 1 */
+  table?: string;
+  /** @minLength 1 */
+  location?: string;
+  /** @minLength 1 */
+  account?: string;
+  /** @minLength 1 */
+  user?: string;
+  /** @minLength 1 */
+  warehouse?: string;
+  /** @minLength 1 */
+  database?: string;
+  /** @minLength 1 */
+  schema?: string;
+  /** @minLength 1 */
+  role?: string;
+}
+
+export interface ExportCredentialsApi {
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  aws_access_key_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   */
+  aws_secret_access_key?: string;
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  aws_session_token?: string;
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  service_account_json?: string;
+  /**
+   * @minLength 1
+   * @maxLength 16384
+   */
+  private_key?: string;
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   */
+  private_key_passphrase?: string;
+}
+
+export interface ExportScheduleWriteApi {
+  /** @maxItems 1000 */
+  fields?: string[];
+  compression?: ExportScheduleWriteApiCompression;
+  project_id: string;
+  row_type: ExportScheduleWriteApiRowType;
+  filters?: ExportScheduleWriteApiFilters;
+  format?: ExportScheduleWriteApiFormat;
+  destination: ExportDestinationApi;
+  credentials: ExportCredentialsApi;
+  interval: ExportScheduleWriteApiInterval;
+  enabled?: boolean;
+}
+
+export interface ExportConnectionTestApi {
+  project_id: string;
+  destination: ExportDestinationApi;
+  credentials: ExportCredentialsApi;
+}
+
+export interface ExportConnectionResultApi {
+  ok: boolean;
+  /** @minLength 1 */
+  error: string;
+}
+
+export type ExportSchedulePatchApiCompression =
+  (typeof ExportSchedulePatchApiCompression)[keyof typeof ExportSchedulePatchApiCompression];
+
+export const ExportSchedulePatchApiCompression = {
+  none: "none",
+  gzip: "gzip",
+} as const;
+
+export type ExportSchedulePatchApiRowType =
+  (typeof ExportSchedulePatchApiRowType)[keyof typeof ExportSchedulePatchApiRowType];
+
+export const ExportSchedulePatchApiRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
+export type ExportSchedulePatchApiFilters = { [key: string]: unknown };
+
+export type ExportSchedulePatchApiFormat =
+  (typeof ExportSchedulePatchApiFormat)[keyof typeof ExportSchedulePatchApiFormat];
+
+export const ExportSchedulePatchApiFormat = {
+  csv: "csv",
+  parquet: "parquet",
+} as const;
+
+export type ExportSchedulePatchApiInterval =
+  (typeof ExportSchedulePatchApiInterval)[keyof typeof ExportSchedulePatchApiInterval];
+
+export const ExportSchedulePatchApiInterval = {
+  hourly: "hourly",
+  daily: "daily",
+} as const;
+
+export interface ExportSchedulePatchApi {
+  /** @maxItems 1000 */
+  fields?: string[];
+  compression?: ExportSchedulePatchApiCompression;
+  project_id: string;
+  row_type: ExportSchedulePatchApiRowType;
+  filters?: ExportSchedulePatchApiFilters;
+  format?: ExportSchedulePatchApiFormat;
+  destination: ExportDestinationApi;
+  credentials: ExportCredentialsApi;
+  interval: ExportSchedulePatchApiInterval;
+  enabled?: boolean;
 }
 
 export interface FeedEscalationValuesApi {
@@ -58667,6 +59270,40 @@ export interface PublishInvestigationResponseApi {
   grouping_status: string;
 }
 
+export type ObserveMediaCollectorRequestApiMimeType =
+  (typeof ObserveMediaCollectorRequestApiMimeType)[keyof typeof ObserveMediaCollectorRequestApiMimeType];
+
+export const ObserveMediaCollectorRequestApiMimeType = {
+  "audio/mpeg": "audio/mpeg",
+  "audio/ogg": "audio/ogg",
+  "audio/wav": "audio/wav",
+  "image/gif": "image/gif",
+  "image/jpeg": "image/jpeg",
+  "image/png": "image/png",
+  "image/webp": "image/webp",
+  "video/mp4": "video/mp4",
+  "video/webm": "video/webm",
+} as const;
+
+export interface ObserveMediaCollectorRequestApi {
+  project_id: string;
+  mime_type: ObserveMediaCollectorRequestApiMimeType;
+  /**
+   * @minLength 1
+   * @maxLength 13981016
+   */
+  data: string;
+}
+
+export interface ObserveMediaCollectorResponseApi {
+  id: string;
+  /** @minLength 1 */
+  mime_type: string;
+  size_bytes: number;
+  /** @minLength 1 */
+  token: string;
+}
+
 export type ObservabilityProviderApiProvider =
   (typeof ObservabilityProviderApiProvider)[keyof typeof ObservabilityProviderApiProvider];
 
@@ -59466,6 +60103,103 @@ export interface ObservationSpanDetailResponseApi {
   result: ObservationSpanDetailResultApi;
 }
 
+export type ObserveCommentApiTargetType =
+  (typeof ObserveCommentApiTargetType)[keyof typeof ObserveCommentApiTargetType];
+
+export const ObserveCommentApiTargetType = {
+  span: "span",
+  trace: "trace",
+  session: "session",
+} as const;
+
+export type ObserveCommentApiAuthor = { [key: string]: unknown };
+
+export interface ObserveCommentApi {
+  id: string;
+  target_type: ObserveCommentApiTargetType;
+  /** @minLength 1 */
+  target_id: string;
+  /** @minLength 1 */
+  body: string;
+  readonly author?: ObserveCommentApiAuthor;
+  readonly mentioned_users?: readonly string[];
+  created_at: string;
+  readonly can_delete?: boolean;
+}
+
+export interface ObserveCommentListResultApi {
+  comments: ObserveCommentApi[];
+  count: number;
+  /** True when older comments exist beyond the newest 200 returned. */
+  has_more: boolean;
+}
+
+export interface ObserveCommentListResponseApi {
+  status?: boolean;
+  result: ObserveCommentListResultApi;
+}
+
+export type ObserveCommentCreateApiTargetType =
+  (typeof ObserveCommentCreateApiTargetType)[keyof typeof ObserveCommentCreateApiTargetType];
+
+export const ObserveCommentCreateApiTargetType = {
+  span: "span",
+  trace: "trace",
+  session: "session",
+} as const;
+
+export interface ObserveCommentCreateApi {
+  project_id: string;
+  target_type: ObserveCommentCreateApiTargetType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  target_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 10000
+   */
+  body: string;
+  /** @maxItems 50 */
+  mentioned_user_ids?: string[];
+}
+
+export interface ObserveCommentResponseApi {
+  status?: boolean;
+  result: ObserveCommentApi;
+}
+
+export type ObserveCommentCountsResultApiCounts = { [key: string]: number };
+
+export interface ObserveCommentCountsResultApi {
+  counts: ObserveCommentCountsResultApiCounts;
+}
+
+export interface ObserveCommentCountsResponseApi {
+  status?: boolean;
+  result: ObserveCommentCountsResultApi;
+}
+
+export interface ObserveCommentDeleteResultApi {
+  id: string;
+  deleted: boolean;
+}
+
+export interface ObserveCommentDeleteResponseApi {
+  status?: boolean;
+  result: ObserveCommentDeleteResultApi;
+}
+
+export interface ObserveMediaUrlResponseApi {
+  /** @minLength 1 */
+  url: string;
+  /** @minLength 1 */
+  mime_type: string;
+  size_bytes: number;
+  expires_in: number;
+}
+
 export type ProjectVersionApiMetadata = { [key: string]: unknown };
 
 export type ProjectVersionApiError = { [key: string]: unknown };
@@ -59920,6 +60654,70 @@ export interface ProjectListResponseApi {
   result: ProjectListResultApi;
 }
 
+export type TracerRunSummaryBatchResultApiWindow =
+  (typeof TracerRunSummaryBatchResultApiWindow)[keyof typeof TracerRunSummaryBatchResultApiWindow];
+
+export const TracerRunSummaryBatchResultApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "30d": "30d",
+} as const;
+
+export type TracerRunSummaryApiWindow =
+  (typeof TracerRunSummaryApiWindow)[keyof typeof TracerRunSummaryApiWindow];
+
+export const TracerRunSummaryApiWindow = {
+  "24h": "24h",
+  "7d": "7d",
+  "30d": "30d",
+} as const;
+
+export interface TracerRunSummaryLatencyApi {
+  p50: number;
+  p95: number;
+}
+
+export type TracerRunSummaryCostApiSource =
+  (typeof TracerRunSummaryCostApiSource)[keyof typeof TracerRunSummaryCostApiSource];
+
+export const TracerRunSummaryCostApiSource = {
+  traces: "traces",
+} as const;
+
+export interface TracerRunSummaryCostApi {
+  estimated_usd: number;
+  source: TracerRunSummaryCostApiSource;
+}
+
+export interface TracerRunSummaryApi {
+  project_id: string;
+  window: TracerRunSummaryApiWindow;
+  window_start: string;
+  window_end: string;
+  /** @minimum 0 */
+  runs: number;
+  /** @minimum 0 */
+  errors: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  error_rate: number;
+  latency_ms: TracerRunSummaryLatencyApi;
+  cost: TracerRunSummaryCostApi;
+  last_run_at: string;
+}
+
+export interface TracerRunSummaryBatchResultApi {
+  window: TracerRunSummaryBatchResultApiWindow;
+  items: TracerRunSummaryApi[];
+}
+
+export interface TracerRunSummaryBatchResponseApi {
+  status?: boolean;
+  result: TracerRunSummaryBatchResultApi;
+}
+
 export interface ProjectNameUpdateApi {
   /** @maxLength 200 */
   sampling_contact_attribute?: string;
@@ -60017,6 +60815,43 @@ export interface ProjectDetailResultApi {
 export interface ProjectDetailResponseApi {
   status?: boolean;
   result: ProjectDetailResultApi;
+}
+
+export interface OtlpForwardingReadApi {
+  /** @minLength 1 */
+  endpoint_url: string;
+  enabled: boolean;
+  sampling_ratio: number;
+  has_headers: boolean;
+}
+
+export type OtlpForwardingWriteApiHeaders = { [key: string]: string };
+
+export interface OtlpForwardingWriteApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  endpoint_url: string;
+  headers?: OtlpForwardingWriteApiHeaders;
+  enabled: boolean;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  sampling_ratio: number;
+}
+
+export interface OtlpForwardingTestResultApi {
+  ok: boolean;
+  status_code?: number;
+  /** @minLength 1 */
+  error?: string;
+}
+
+export interface TracerRunSummaryResponseApi {
+  status?: boolean;
+  result: TracerRunSummaryApi;
 }
 
 export type ReplaySessionListApiReplayType =
@@ -60315,6 +61150,7 @@ export const SavedViewListApiTabType = {
   users: "users",
   user_detail: "user_detail",
   sessions: "sessions",
+  trace_drawer: "trace_drawer",
 } as const;
 
 export type SavedViewListApiVisibility =
@@ -60378,6 +61214,7 @@ export const SavedViewDetailApiTabType = {
   users: "users",
   user_detail: "user_detail",
   sessions: "sessions",
+  trace_drawer: "trace_drawer",
 } as const;
 
 export type SavedViewDetailApiVisibility =
@@ -60440,6 +61277,7 @@ export const SharedLinkListApiResourceType = {
   project: "project",
   call_execution: "call_execution",
   error_feed_issue: "error_feed_issue",
+  session: "session",
 } as const;
 
 export type SharedLinkListApiAccessType =
@@ -60509,6 +61347,7 @@ export const SharedLinkDetailApiResourceType = {
   project: "project",
   call_execution: "call_execution",
   error_feed_issue: "error_feed_issue",
+  session: "session",
 } as const;
 
 export type SharedLinkDetailApiAccessType =
@@ -60577,6 +61416,7 @@ export const SharedLinkResolveResponseApiResourceType = {
   project: "project",
   call_execution: "call_execution",
   error_feed_issue: "error_feed_issue",
+  session: "session",
 } as const;
 
 export type SharedLinkResolveResponseApiAccessType =
@@ -62676,8 +63516,10 @@ export const UserAlertMonitorApiMetricType = {
   token_usage: "token_usage",
   daily_tokens_spent: "daily_tokens_spent",
   monthly_tokens_spent: "monthly_tokens_spent",
+  daily_cost: "daily_cost",
   evaluation_metrics: "evaluation_metrics",
   derived_metric: "derived_metric",
+  annotation_score: "annotation_score",
 } as const;
 
 export type UserAlertMonitorApiAlertWhen =
@@ -62697,7 +63539,7 @@ export const UserAlertMonitorApiThresholdOperator = {
 } as const;
 
 /**
- * Method to set the threshold for the monitor (Static or Percentage change).
+ * Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).
  */
 export type UserAlertMonitorApiThresholdType =
   (typeof UserAlertMonitorApiThresholdType)[keyof typeof UserAlertMonitorApiThresholdType];
@@ -62705,6 +63547,18 @@ export type UserAlertMonitorApiThresholdType =
 export const UserAlertMonitorApiThresholdType = {
   static: "static",
   percentage_change: "percentage_change",
+  anomaly_detection: "anomaly_detection",
+} as const;
+
+/**
+ * How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.
+ */
+export type UserAlertMonitorApiThresholdRule =
+  (typeof UserAlertMonitorApiThresholdRule)[keyof typeof UserAlertMonitorApiThresholdRule];
+
+export const UserAlertMonitorApiThresholdRule = {
+  earlier: "earlier",
+  current: "current",
 } as const;
 
 export type UserAlertMonitorApiFilters = { [key: string]: unknown };
@@ -62718,6 +63572,10 @@ export interface UserAlertMonitorApi {
   name: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -62730,7 +63588,7 @@ export interface UserAlertMonitorApi {
   metric?: string;
   alert_when?: UserAlertMonitorApiAlertWhen;
   threshold_operator: UserAlertMonitorApiThresholdOperator;
-  /** Method to set the threshold for the monitor (Static or Percentage change). */
+  /** Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection). */
   threshold_type?: UserAlertMonitorApiThresholdType;
   /**
    * For choice and pass/fail evals, the specific metric value to monitor.
@@ -62753,14 +63611,33 @@ export interface UserAlertMonitorApi {
    * @maximum 2147483647
    */
   auto_threshold_time_window?: number;
+  /** How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise. */
+  threshold_rule?: UserAlertMonitorApiThresholdRule;
+  /** Anomaly detection: how many standard deviations from the mean count as an anomaly. */
+  anomaly_std_multiplier?: number;
+  /**
+   * Anomaly detection: how many past evaluation periods form the baseline.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  anomaly_history_periods?: number;
+  /**
+   * Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.
+   * @maxLength 32
+   */
+  last_evaluation_state?: string;
+  /** Anomaly detection: when the last check ran. */
+  last_evaluation_at?: string;
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
   slack_notes?: string;
+  /** @maxLength 255 */
+  pagerduty_routing_key?: string;
   /** @maxLength 200 */
-  webhook_url?: string;
+  dynatrace_environment_url?: string;
+  /** @maxLength 255 */
+  dynatrace_api_token?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorApiFilters;
   readonly logs?: readonly UserAlertMonitorApiLogsItem[];
@@ -62958,8 +63835,10 @@ export const UserAlertMonitorPreviewGraphApiMetricType = {
   token_usage: "token_usage",
   daily_tokens_spent: "daily_tokens_spent",
   monthly_tokens_spent: "monthly_tokens_spent",
+  daily_cost: "daily_cost",
   evaluation_metrics: "evaluation_metrics",
   derived_metric: "derived_metric",
+  annotation_score: "annotation_score",
 } as const;
 
 export type UserAlertMonitorPreviewGraphApiAlertWhen =
@@ -62979,7 +63858,7 @@ export const UserAlertMonitorPreviewGraphApiThresholdOperator = {
 } as const;
 
 /**
- * Method to set the threshold for the monitor (Static or Percentage change).
+ * Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection).
  */
 export type UserAlertMonitorPreviewGraphApiThresholdType =
   (typeof UserAlertMonitorPreviewGraphApiThresholdType)[keyof typeof UserAlertMonitorPreviewGraphApiThresholdType];
@@ -62987,6 +63866,18 @@ export type UserAlertMonitorPreviewGraphApiThresholdType =
 export const UserAlertMonitorPreviewGraphApiThresholdType = {
   static: "static",
   percentage_change: "percentage_change",
+  anomaly_detection: "anomaly_detection",
+} as const;
+
+/**
+ * How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise.
+ */
+export type UserAlertMonitorPreviewGraphApiThresholdRule =
+  (typeof UserAlertMonitorPreviewGraphApiThresholdRule)[keyof typeof UserAlertMonitorPreviewGraphApiThresholdRule];
+
+export const UserAlertMonitorPreviewGraphApiThresholdRule = {
+  earlier: "earlier",
+  current: "current",
 } as const;
 
 export type UserAlertMonitorPreviewGraphApiFilters = { [key: string]: unknown };
@@ -63001,6 +63892,10 @@ export interface UserAlertMonitorPreviewGraphApi {
   name?: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  /** @maxLength 200 */
+  slack_webhook_url?: string;
+  /** @maxLength 200 */
+  webhook_url?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -63013,7 +63908,7 @@ export interface UserAlertMonitorPreviewGraphApi {
   metric?: string;
   alert_when?: UserAlertMonitorPreviewGraphApiAlertWhen;
   threshold_operator: UserAlertMonitorPreviewGraphApiThresholdOperator;
-  /** Method to set the threshold for the monitor (Static or Percentage change). */
+  /** Method to set the threshold for the monitor (Static, Percentage change or Anomaly detection). */
   threshold_type?: UserAlertMonitorPreviewGraphApiThresholdType;
   /**
    * For choice and pass/fail evals, the specific metric value to monitor.
@@ -63036,14 +63931,33 @@ export interface UserAlertMonitorPreviewGraphApi {
    * @maximum 2147483647
    */
   auto_threshold_time_window?: number;
+  /** How the saved thresholds are judged: earlier for monitors saved before the threshold update and not edited since, current otherwise. */
+  threshold_rule?: UserAlertMonitorPreviewGraphApiThresholdRule;
+  /** Anomaly detection: how many standard deviations from the mean count as an anomaly. */
+  anomaly_std_multiplier?: number;
+  /**
+   * Anomaly detection: how many past evaluation periods form the baseline.
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  anomaly_history_periods?: number;
+  /**
+   * Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.
+   * @maxLength 32
+   */
+  last_evaluation_state?: string;
+  /** Anomaly detection: when the last check ran. */
+  last_evaluation_at?: string;
   /** The last time the monitor was checked for alerts. */
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
-  /** @maxLength 200 */
-  slack_webhook_url?: string;
   slack_notes?: string;
+  /** @maxLength 255 */
+  pagerduty_routing_key?: string;
   /** @maxLength 200 */
-  webhook_url?: string;
+  dynatrace_environment_url?: string;
+  /** @maxLength 255 */
+  dynatrace_api_token?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorPreviewGraphApiFilters;
   readonly logs?: readonly UserAlertMonitorPreviewGraphApiLogsItem[];
@@ -66203,6 +67117,47 @@ export type AgentccBlocklistsList200 = {
   results: AgentccBlocklistApi[];
 };
 
+export type AgentccConnectorsCatalogListParams = {
+  /**
+   * @minLength 1
+   * @pattern ^[a-z][a-z0-9-]{0,31}$
+   */
+  category?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  q?: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  kind?: string;
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  tier?: string;
+  connected?: AgentccConnectorsCatalogListConnected;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
+
+export type AgentccConnectorsCatalogListConnected =
+  (typeof AgentccConnectorsCatalogListConnected)[keyof typeof AgentccConnectorsCatalogListConnected];
+
+export const AgentccConnectorsCatalogListConnected = {
+  true: "true",
+  false: "false",
+} as const;
+
 export type AgentccCustomPropertiesListParams = {
   /**
    * A page number within the paginated result set.
@@ -66315,6 +67270,18 @@ export type AgentccGuardrailPoliciesList200 = {
   results: AgentccGuardrailPolicyApi[];
 };
 
+export type AgentccMcpRegistryListParams = {
+  /**
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
+
 export type AgentccOrgConfigsListParams = {
   /**
    * A page number within the paginated result set.
@@ -66394,6 +67361,10 @@ export type AgentccRequestLogsListParams = {
    * @maxLength 255
    */
   api_key_id?: string;
+  /**
+   * Comma-separated connected account pool IDs.
+   */
+  account_pool_id?: string;
   request_id?: string;
   /**
    * Comma-separated model names.
@@ -71728,6 +72699,21 @@ export const TracerAlertsOptionsListKind = {
   error_feed: "error_feed",
 } as const;
 
+export type TracerBulkExportsListParams = {
+  project_id: string;
+  row_type: TracerBulkExportsListRowType;
+  filters?: string;
+};
+
+export type TracerBulkExportsListRowType =
+  (typeof TracerBulkExportsListRowType)[keyof typeof TracerBulkExportsListRowType];
+
+export const TracerBulkExportsListRowType = {
+  traces: "traces",
+  spans: "spans",
+  sessions: "sessions",
+} as const;
+
 export type TracerChartsFetchGraphParams = {
   /**
    * @minLength 1
@@ -72193,6 +73179,12 @@ export const TracerDerivedMetricsUnitValuesContext = {
   traces: "traces",
 } as const;
 
+export type TracerEmbeddingProjectionListParams = {
+  project_id: string;
+  start_date: string;
+  end_date: string;
+};
+
 export type TracerEvalTaskListParams = {
   /**
    * A one-based page number. Deep pages whose offset exceeds 50000 are rejected.
@@ -72339,6 +73331,10 @@ export type TracerEvalTaskSamplingAuditParams = {
 
 export type TracerEvalTaskUnpauseEvalTaskParams = {
   eval_task_id: string;
+};
+
+export type TracerExportSchedulesListParams = {
+  project_id: string;
 };
 
 export type TracerFeedIssuesListParams = {
@@ -73076,6 +74072,44 @@ export type TracerObservationSpanReadParams = {
   expected_version?: string;
 };
 
+export type ObserveCommentsListParams = {
+  project_id: string;
+  target_type: ObserveCommentsListTargetType;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  target_id: string;
+};
+
+export type ObserveCommentsListTargetType =
+  (typeof ObserveCommentsListTargetType)[keyof typeof ObserveCommentsListTargetType];
+
+export const ObserveCommentsListTargetType = {
+  span: "span",
+  trace: "trace",
+  session: "session",
+} as const;
+
+export type ObserveCommentsCountsParams = {
+  project_id: string;
+  target_type: ObserveCommentsCountsTargetType;
+  /**
+   * Comma-separated target ids.
+   * @minLength 1
+   */
+  target_ids: string;
+};
+
+export type ObserveCommentsCountsTargetType =
+  (typeof ObserveCommentsCountsTargetType)[keyof typeof ObserveCommentsCountsTargetType];
+
+export const ObserveCommentsCountsTargetType = {
+  span: "span",
+  trace: "trace",
+  session: "session",
+} as const;
+
 export type TracerProjectVersionListParams = {
   /**
    * A page number within the paginated result set.
@@ -73297,8 +74331,26 @@ export type TracerProjectProjectSdkCode200 = {
   results: ProjectApi[];
 };
 
+export type TracerProjectRunSummaryBatchParams = {
+  /**
+   * Rolling window ending now: 24h (default), 7d or 30d.
+   */
+  window?: string;
+  /**
+   * Comma-separated project ids, at most 50. Ids outside the caller's scope are omitted from the items.
+   */
+  project_ids?: string;
+};
+
 export type TracerProjectReadParams = {
   include_has_traces?: boolean;
+};
+
+export type TracerProjectRunSummaryReadParams = {
+  /**
+   * Rolling window ending now: 24h (default), 7d or 30d.
+   */
+  window?: string;
 };
 
 export type TracerSavedSqlQueryListParams = {

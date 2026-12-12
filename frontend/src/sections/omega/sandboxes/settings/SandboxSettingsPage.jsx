@@ -357,6 +357,11 @@ function CheckList({ items, selected, disabled, onToggle, testId }) {
                 checked={checked}
                 // Never turned on, even by a click that reaches a disabled box.
                 onChange={() => !unavailable && onToggle(item.id)}
+                sx={(theme) => ({
+                  "&.Mui-disabled": {
+                    color: theme.palette.text.disabled,
+                  },
+                })}
                 inputProps={{
                   "data-testid": `${testId}-${item.id}`,
                   "aria-describedby": item.reasonId,

@@ -63,7 +63,7 @@ test.describe.configure({ mode: 'default' });
 test('AUTH-E2E-018: workspace landing stays within the current organization and authorized workspaces', {
   tag: ['@flow', '@workspace-landing'],
   annotation: flowAnnotation({
-    id: 'AUTH-E2E-018', area: 'auth',
+    id: 'AUTH-E2E-022', area: 'auth',
     userGoal: 'Sign in as a multi-workspace SAML member, self-serve owner or invited member and land only in the workspace selected by the current organization access policy',
     steps: [
       'mint two synthetic tenants and seed each deterministic landing case with the existing landing fixture',

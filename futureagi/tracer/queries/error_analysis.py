@@ -2,7 +2,7 @@ import os
 import random
 import uuid
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -339,7 +339,8 @@ class TraceErrorAnalysisDB:
 
     def get_error_category_aggregates(self, project_id, cutoff_date) -> QuerySet:
         try:
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(
                     analysis__project_id=project_id,
                     analysis__analysis_date__gte=cutoff_date,
@@ -351,11 +352,12 @@ class TraceErrorAnalysisDB:
                     medium_impact_count=Count("id", filter=Q(impact="MEDIUM")),
                     low_impact_count=Count("id", filter=Q(impact="LOW")),
                 )
-                .order_by("-error_count")
+                .order_by("-error_count"),
             )
         except Exception as e:
             logger.exception(f"Error in get_error_category_aggregates: {str(e)}")
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.none()
                 .values("category")
                 .annotate(
@@ -364,7 +366,7 @@ class TraceErrorAnalysisDB:
                     medium_impact_count=Count("id", filter=Q(impact="MEDIUM")),
                     low_impact_count=Count("id", filter=Q(impact="LOW")),
                 )
-                .order_by("-error_count")
+                .order_by("-error_count"),
             )
 
     def get_tool_error_patterns(
@@ -514,7 +516,8 @@ class TraceErrorAnalysisDB:
 
     def get_error_category_statistics(self, project_id) -> QuerySet:
         try:
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(analysis__project_id=project_id)
                 .values("category")
                 .annotate(
@@ -523,7 +526,7 @@ class TraceErrorAnalysisDB:
                     medium_impact_count=Count("id", filter=Q(impact="MEDIUM")),
                     low_impact_count=Count("id", filter=Q(impact="LOW")),
                 )
-                .order_by("-total_count")
+                .order_by("-total_count"),
             )
         except Exception as e:
             logger.exception(f"Error in get_error_category_statistics: {str(e)}")
@@ -553,7 +556,8 @@ class TraceErrorAnalysisDB:
         self, project_id, min_count: int = 2, limit: int = 10
     ) -> QuerySet:
         try:
-            return (
+            return cast(
+                QuerySet,
                 TraceErrorDetail.objects.filter(
                     analysis__project_id=project_id,
                     location_spans__isnull=False,
@@ -562,7 +566,7 @@ class TraceErrorAnalysisDB:
                 .values("category", "recommendation", "immediate_fix")
                 .annotate(error_count=Count("id"))
                 .filter(error_count__gte=min_count)
-                .order_by("-error_count")[:limit]
+                .order_by("-error_count")[:limit],
             )
         except Exception as e:
             logger.exception(f"Error in get_tool_error_aggregates: {str(e)}")

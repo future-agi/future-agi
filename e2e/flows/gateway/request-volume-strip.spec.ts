@@ -77,7 +77,7 @@ test(
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'GW-E2E-020',
+      id: 'GW-E2E-046',
       area: 'gateway',
       userGoal:
         'A platform engineer reconciles the same requests across filtered Logs and Models: volume counts follow every table filter including Future AGI, and Models retains selected-period Cache hits even when node response caching is off',

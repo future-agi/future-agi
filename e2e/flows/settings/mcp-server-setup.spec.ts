@@ -41,7 +41,7 @@ interface ConfigEnvelope {
 test("SET-E2E-006: a user finds this deployment's MCP server URL and its setup guide", {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SET-E2E-006', area: 'settings',
+    id: 'SET-E2E-014', area: 'settings',
     userGoal: "A user reads this deployment's MCP server URL and its setup guide before connecting a client",
     steps: ['open Settings MCP Server', 'read the MCP server URL under Connect Your IDE',
             'follow View Docs', 'read the MCP server setup guide'],

@@ -28,7 +28,7 @@ class ObserveCommentSerializer(serializers.Serializer):
     can_delete = serializers.SerializerMethodField()
 
     @staticmethod
-    def _user(user):
+    def _user(user) -> dict[str, str] | None:
         if user is None:
             return None
         return {"id": str(user.id), "name": user.name, "email": user.email}

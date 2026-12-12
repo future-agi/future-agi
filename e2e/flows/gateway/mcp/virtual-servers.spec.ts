@@ -101,7 +101,7 @@ test(
   {
     tag: ['@flow', profileTag('mcp')],
     annotation: flowAnnotation({
-      id: 'GW-E2E-024',
+      id: 'GW-E2E-048',
       area: 'gateway',
       userGoal:
         'An organization admin gives an agent one MCP endpoint that offers only the tools picked for it, out of everything the organization\'s servers serve',

@@ -765,7 +765,7 @@ def test_a_sign_in_to_a_server_that_answers_but_not_as_a_connector_is_told(
 
     assert response.status_code == 200
     assert NOT_A_CONNECTOR.encode() in response.content
-    assert b"status: 'error'" in response.content
+    assert b'"status": "error"' in response.content
     assert b"Connected successfully" not in response.content
     stored = row(record)
     assert_told_not_a_connector(stored)

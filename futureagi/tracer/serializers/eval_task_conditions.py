@@ -1,6 +1,7 @@
 """Shared validation for task execution dependencies."""
 
 from contextlib import contextmanager
+from typing import Any, cast
 
 from rest_framework import serializers
 
@@ -94,9 +95,9 @@ def validate_run_condition(attrs, instance=None):
     # leave every downstream row waiting on a result that never exists.
     from tracer.services.eval_tasks.entries import _TARGET_TYPE
 
-    if _TARGET_TYPE.get(upstream.row_type) != _TARGET_TYPE.get(
-        str(row_type or "spans")
-    ):
+    if cast(dict[Any, Any], _TARGET_TYPE).get(upstream.row_type) != cast(
+        dict[Any, Any], _TARGET_TYPE
+    ).get(str(row_type or "spans")):
         raise serializers.ValidationError(
             {
                 "run_condition": (

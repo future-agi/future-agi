@@ -429,7 +429,7 @@ class TestModelServingClient:
         """Test model status retrieval failure"""
         mock_get.side_effect = requests.exceptions.ConnectionError()
 
-        with pytest.raises(Exception):
+        with pytest.raises(requests.exceptions.ConnectionError):
             self.client.get_model_status()
 
     def test_close_session(self):

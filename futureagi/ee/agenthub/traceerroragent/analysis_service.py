@@ -1,10 +1,9 @@
 from datetime import datetime, timedelta
-from typing import Any
-
-from django.db import transaction
-from django.db.models import Avg, Count, Max, Q
+from typing import Any, cast
 
 import structlog
+from django.db import transaction
+from django.db.models import Avg, Count, Max, Q
 
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import (
@@ -145,7 +144,7 @@ class TraceErrorAnalysisService:
                 logger.info(
                     f"Saved analysis result for trace {trace_id} with {len(analysis_result.get('errors', []))} errors"
                 )
-                return analysis
+                return cast(TraceErrorAnalysis, analysis)
 
         except Exception as e:
             logger.error(f"Error saving analysis result: {str(e)}")
@@ -407,7 +406,7 @@ class TraceErrorAnalysisService:
             if filters.get("date_to"):
                 queryset = queryset.filter(analysis_date__lte=filters["date_to"])
 
-            return queryset.order_by("-analysis_date")
+            return list(queryset.order_by("-analysis_date"))
 
         except Exception as e:
             logger.error(f"Error searching analyses: {str(e)}")

@@ -184,7 +184,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		bindStreamEvidence(rc, streamAttemptID, streamed.generation, effectiveUsage)
 		markStreamCallEnd(rc, upstreamEnded, ctx, upstreamStreamCtx, clientWriteFailed, streamFailure)
 		if callerStoppedStream(ctx, clientWriteFailed) {
-			rc.SetMetadata("outcome", "cancelled")
+			rc.SetMetadata("stream_outcome", "cancelled")
 		}
 		if !upstreamEnded && !callerStoppedStream(ctx, clientWriteFailed) && effectiveUsage.NeedsTokenEstimate() {
 			markDispatchedWithoutUsage(rc, streamAttemptID)

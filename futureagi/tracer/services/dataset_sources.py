@@ -2,6 +2,7 @@
 
 from collections import Counter
 from datetime import UTC, timedelta
+from typing import Any
 
 from django.db.models import Q
 from django.utils import timezone
@@ -197,6 +198,7 @@ def preview_sources(project, options, *, request=None):
         key = "span_ids" if kind == "spans" else "trace_ids"
         options = {**options, key: selection.ids}
         since, now = BaseQueryBuilder.parse_time_range(options["filters"], strict=True)
+        assert since is not None and now is not None
         since, now = since.replace(tzinfo=UTC), now.replace(tzinfo=UTC)
     elif not any(key in options for key in _SOURCE_ID_COLUMNS):
         # Only discovery gets an implicit window. Pinned rows are bounded by
@@ -212,7 +214,10 @@ def preview_sources(project, options, *, request=None):
     where = ["project_id = %(project)s", "org_id = %(org)s"]
     if not pinned:
         where.append("is_deleted = 0")
-    params = {"project": str(project.id), "org": str(project.organization_id)}
+    params: dict[str, Any] = {
+        "project": str(project.id),
+        "org": str(project.organization_id),
+    }
     if since is not None:
         where.append("start_time >= %(since)s")
         where.append("start_time < %(now)s" if scoped else "start_time <= %(now)s")
@@ -354,11 +359,11 @@ def preview_sources(project, options, *, request=None):
             or (row[2] and str(row[2]) in failed_sessions)
         ]
     if not limited:
-        column = {"traces": 1, "sessions": 2}.get(kind)
+        unique_col = {"traces": 1, "sessions": 2}.get(kind)
         matching = (
             len(rows)
-            if column is None
-            else len({str(row[column]) for row in rows if row[column]})
+            if unique_col is None
+            else len({str(row[unique_col]) for row in rows if row[unique_col]})
         )
     return {
         "items": [

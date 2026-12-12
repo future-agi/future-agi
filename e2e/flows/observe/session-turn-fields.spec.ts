@@ -49,7 +49,7 @@ test(
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'OBS-E2E-065',
+      id: 'OBS-E2E-077',
       area: 'observe',
       userGoal: 'Choose ordered per-turn JSON fields and a metric, retain them across reloads, and inspect the same project preferences in session drawers',
       steps: [

@@ -29,7 +29,7 @@ test.skip(process.env.E2E_STACK === 'standalone', 'Retained credentials need an 
 test('OBS-E2E-063: personal traces remain visible while retired and revoked credentials are refused', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'OBS-E2E-063', area: 'observe',
+    id: 'OBS-E2E-075', area: 'observe',
     userGoal: 'A developer can ingest and inspect traces with a personal key, while retired credentials and a revoked personal key can no longer add traces.',
     steps: [
       'provision the actor with a session-created personal key and explicitly create two flow-specific personal keys',

@@ -148,12 +148,11 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
         by_timestamp: dict[datetime, Any] = {}
         for row in rows:
             raw_timestamp = row.get("timestamp")
-            if isinstance(raw_timestamp, str):
-                parsed_timestamp = datetime.fromisoformat(
-                    raw_timestamp.replace("Z", "+00:00")
-                )
-            else:
-                parsed_timestamp = raw_timestamp
+            parsed_timestamp: datetime | None = (
+                datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
+                if isinstance(raw_timestamp, str)
+                else raw_timestamp
+            )
             if parsed_timestamp is not None:
                 if timezone.is_naive(parsed_timestamp):
                     parsed_timestamp = parsed_timestamp.replace(tzinfo=UTC)

@@ -23,7 +23,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test('SET-E2E-009: a person explicitly creates and saves workspace-scoped and unrestricted keys', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SET-E2E-009', area: 'settings',
+    id: 'SET-E2E-016', area: 'settings',
     userGoal: 'A person starting without keys explicitly creates and saves a personal key with the workspace access they selected.',
     steps: [
       'open both Keys routes with zero keys and open each prefilled form without creating a credential',

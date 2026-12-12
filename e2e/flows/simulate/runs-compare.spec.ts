@@ -204,7 +204,7 @@ function seedFinishedRuns(organizationId: string, workspaceId: string): Seeded {
 test('SIM-E2E-003: two finished runs of an environment are compared from the Runs tab', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-003', area: 'simulate',
+    id: 'SIM-E2E-102', area: 'simulate',
     userGoal: 'A developer ticks two finished runs on an environment\'s Runs tab, with versioning on or off, presses Compare, reads the newer run set against the older one and what the comparison cannot tell, and closes it; another organization cannot read it',
     steps: ['open the environment Runs tab', 'tick the two finished runs, leaving the unfinished one unticked',
             'press Compare', 'read the comparison', 'close it'],

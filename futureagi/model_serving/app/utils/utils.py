@@ -342,22 +342,3 @@ def download_audio_from_url(audio_url, max_retries=5, timeout=200):
             time.sleep(2**attempt)
 
     raise ValueError("ERROR_DOWNLOADING_AUDIO: Max retries exceeded")
-
-
-def safe_download_media_bytes(
-    url: str,
-    *,
-    max_bytes: int = MAX_SERVING_IMAGE_BYTES,
-    timeout: float = 10,
-    headers: dict[str, str] | None = None,
-) -> tuple[bytes, str]:
-    """Download media bytes from a validated public URL with a strict byte cap."""
-    status_code, resp_headers, body = _fetch_pinned_once(
-        url,
-        headers=dict(headers or {}),
-        timeout=timeout,
-        max_bytes=max_bytes,
-    )
-    if status_code >= 400:
-        raise ValueError(f"Failed to download media. Status Code: {status_code}")
-    return body, str(resp_headers.get("Content-Type", ""))

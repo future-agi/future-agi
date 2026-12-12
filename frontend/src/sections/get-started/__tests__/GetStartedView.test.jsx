@@ -105,9 +105,11 @@ describe("GetStartedView setup steps", () => {
     expect(await screen.findByTestId("setup-steps")).toHaveTextContent("tab:addKeys");
     act(() => pickTab("inviteTeamMembers"));
     view.rerender(
-      <QueryClientProvider client={client}>
-        <GetStartedView />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <GetStartedView />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
     expect(screen.getByTestId("setup-steps")).toHaveTextContent("tab:inviteTeamMembers");
   });
@@ -118,9 +120,11 @@ describe("GetStartedView setup steps", () => {
     const view = renderView(client);
     await screen.findByTestId("setup-steps");
     view.rerender(
-      <QueryClientProvider client={client}>
-        <GetStartedView />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <GetStartedView />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
     await waitFor(() => expect(trackEvent).toHaveBeenCalledTimes(1));
     expect(sessionStorage.getItem("videoShows")).toBe("yes");

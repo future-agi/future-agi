@@ -173,7 +173,7 @@ function seedScenarios(organizationId: string, workspaceId: string): Seeded {
 test('SIM-E2E-004: a scenario\'s text filters match part of the text', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-004', area: 'simulate',
+    id: 'SIM-E2E-103', area: 'simulate',
     userGoal: 'A developer opens an environment\'s Scenarios tab, filters the scenarios on the Scenario name with Contains, Starts with and Does not contain and on the Situation with Contains by typing part of a text, sees exactly the matching scenarios each time, and clears the filter to see them all again',
     steps: ['open the environment Scenarios tab', 'filter Scenario Contains refund', 'change it to Starts with refund',
             'change it to Does not contain refund', 'filter Situation Contains REFUND', 'clear the filter'],

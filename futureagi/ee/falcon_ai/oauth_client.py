@@ -129,6 +129,7 @@ def _read_bounded_json(response):
 
 def _bounded_request_json(method: str, url: str, *, headers=None, **kwargs):
     """Execute a guarded streaming HTTP request with bounded body reading."""
+    from typing import Any
     from unittest.mock import Base as MockBase
 
     import httpx
@@ -137,7 +138,8 @@ def _bounded_request_json(method: str, url: str, *, headers=None, **kwargs):
 
     req_headers = {"Accept-Encoding": "identity", **(headers or {})}
     with outbound.client(HTTP_TIMEOUT) as client:
-        if method == "POST" and isinstance(httpx.Client.post, MockBase):
+        post_attr: Any = httpx.Client.post
+        if method == "POST" and isinstance(post_attr, MockBase):
             response = client.post(url, headers=req_headers, **kwargs)
             response.raise_for_status()
             return response.json()
