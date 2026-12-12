@@ -76,6 +76,22 @@ function formatCompact(n) {
   return n.toLocaleString();
 }
 
+// Storage is metered on the data ingested each month, so its rate reads per GB/mo.
+function rateUnit(dimKey, pricing) {
+  const unit = pricing.display_unit || dimKey;
+  return dimKey === "storage" ? `${unit}/mo` : unit;
+}
+
+function storageBillingNote(storage) {
+  const included = storage?.tiers?.find(
+    (tier) => tier.price_per_unit === 0 && tier.up_to,
+  );
+  const paid = storage?.tiers?.find((tier) => tier.price_per_unit > 0);
+  if (!included || !paid) return null;
+  const unit = storage.display_unit || "GB";
+  return `Storage is billed monthly on the data ingested. The first ${formatCompact(included.up_to)} ${unit} each month are included; above that, tiered rates start at ${fCurrency(paid.price_per_unit, true)} per ${unit}.`;
+}
+
 // Constants imported from ./constants.js
 
 // ── Tier Card (Free / PAYG) ────────────────────────────────────────────────
@@ -1051,6 +1067,7 @@ export default function PricingPage() {
     : addons.find((a) => a.key === currentPlan);
   const dialogAddon = addons.find((a) => a.key === addonDialog.plan);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
+  const storageNote = storageBillingNote(data?.pricing?.storage);
 
   // Build plan data map for feature matrix
   const plansData = {};
@@ -1246,7 +1263,7 @@ export default function PricingPage() {
                                 }}
                               >
                                 {fCurrency(tier.rate, true)} per{" "}
-                                {dim.display_unit}
+                                {rateUnit(dimKey, dim)}
                               </TableCell>
                             </TableRow>
                           )),
@@ -1448,6 +1465,16 @@ export default function PricingPage() {
             calls pass through at 0.0% markup; RL Environments &amp; Simulate
             bill active sandbox compute + model credits + Evals.
           </Typography>
+          {storageNote && (
+            <Typography
+              variant="s1"
+              component="p"
+              color="text.secondary"
+              mb={2}
+            >
+              {storageNote}
+            </Typography>
+          )}
 
           <TableContainer
             component={Paper}
@@ -1583,7 +1610,7 @@ export default function PricingPage() {
                               variant="caption"
                               color="text.secondary"
                             >
-                              per {pricing.display_unit}
+                              per {rateUnit(dimKey, pricing)}
                             </Typography>
                           </Stack>
                         </TableCell>
