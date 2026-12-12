@@ -84,6 +84,7 @@ export const RUN_STATUS = {
   resolved: { role: "success", label: "Resolved" },
   connected: { role: "success", label: "Connected" },
   disconnected: { role: "neutral", label: "Disconnected" },
+  needs_agent: { role: "neutral", label: "Needs agent" },
   open: { role: "warning", label: "Open" },
   escalating: { role: "danger", label: "Escalating" },
   reopened: { role: "danger", label: "Reopened" },

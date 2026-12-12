@@ -439,6 +439,7 @@ export const endpoints = {
     register: apiPath("/accounts/signup/"),
     user_onboarding_info: apiPath("/accounts/onboarding/"),
     passwordResetInitiate: apiPath("/accounts/password-reset-initiate/"),
+    changePassword: apiPath("/accounts/change-password/"),
     passwordReset: (uidb64, token) =>
       apiPath("/accounts/password-reset-confirm/{uidb64}/{token}/", {
         uidb64,
@@ -1732,6 +1733,8 @@ export const endpoints = {
     scan: apiPath("/simulate/agents/scan/"),
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
+    scanStop: (id) =>
+      apiPath("/simulate/agents/scan/{scan_id}/stop/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
     connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
@@ -2458,6 +2461,7 @@ export const endpoints = {
     github: {
       install: apiPath("/integrations/github/install/"),
       installComplete: apiPath("/integrations/github/install/complete/"),
+      installRequest: apiPath("/integrations/github/install/request/"),
     },
     connections: {
       list: apiPath("/integrations/connections/"),

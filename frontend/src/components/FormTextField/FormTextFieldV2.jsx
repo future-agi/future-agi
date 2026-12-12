@@ -20,9 +20,6 @@ const FormTextFieldV2 = React.forwardRef(
       onBlur,
       onChange: propOnChange,
       fieldType = "text",
-      // A number field keeps one leading "-" only when this is set. Taken out
-      // of ``rest`` so it never reaches MUI or the DOM.
-      allowNegative = false,
       // Filter ``shrink`` out of ``rest`` — it belongs only on InputLabel.
       // See note in rhf-text-field.jsx for why.
       // eslint-disable-next-line no-unused-vars
@@ -45,15 +42,11 @@ const FormTextFieldV2 = React.forwardRef(
             onChange={(e) => {
               const newValue =
                 fieldType === "number"
-                  ? handleNumericInput(e.target.value, { allowNegative })
+                  ? handleNumericInput(e.target.value)
                   : e.target.value;
               const parsedValue =
                 isNumber && newValue !== "" ? parseFloat(newValue) : newValue;
-              // "-" or "-." alone is half a number: the form gets "", as a
-              // number input reports it, never NaN.
-              onChange(
-                allowNegative && Number.isNaN(parsedValue) ? "" : parsedValue,
-              );
+              onChange(parsedValue);
               propOnChange?.(e);
             }}
             onBlur={() => {
@@ -76,12 +69,6 @@ const FormTextFieldV2 = React.forwardRef(
                 ?.message || helperText
             }
             sx={{
-              "& .MuiOutlinedInput-notchedOutline legend": {
-                width:
-                  (label?.length || 0) > 7
-                    ? `${(label?.length || 0) - 1}ch`
-                    : `${label?.length || 0}ch`,
-              },
               "& .MuiFormHelperText-root": {
                 marginLeft: 0,
               },
@@ -129,23 +116,9 @@ const FormTextFieldV2 = React.forwardRef(
                   },
               },
             }}
+            // Label layout comes from the theme; inline label styles here overrode it.
+            InputLabelProps={{ shrink: true }}
             {...rest}
-            // Merged, not replaced: a caller that sets only `shrink` keeps the
-            // label's paper background. No left padding, so the label starts
-            // where the field and the section text above it start.
-            InputLabelProps={{
-              shrink: true,
-              ...rest.InputLabelProps,
-              style: {
-                display: "flex",
-                paddingLeft: 0,
-                paddingRight: 2,
-                flexDirection: "row",
-                alignItems: "center",
-                background: "var(--bg-paper)",
-                ...rest.InputLabelProps?.style,
-              },
-            }}
           />
         )}
         control={control}
@@ -169,7 +142,6 @@ FormTextFieldV2.propTypes = {
   defaultValue: PropTypes.any,
   onBlur: PropTypes.func,
   fieldType: PropTypes.string,
-  allowNegative: PropTypes.bool,
   onChange: PropTypes.func,
   ref: PropTypes.object,
   shrink: PropTypes.bool,

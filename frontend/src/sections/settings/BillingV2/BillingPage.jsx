@@ -9,6 +9,7 @@
  */
 
 import EmptyState from "src/components/empty-state";
+import ErrorState from "src/components/error-state";
 import PageHeader from "src/components/page-header";
 import { useState } from "react";
 import PropTypes from "prop-types";
@@ -36,8 +37,13 @@ import Iconify from "src/components/iconify";
 
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
+import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
 import BudgetManager from "./BudgetManager";
+import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
+import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
+import SpendLimitCard from "./SpendLimitCard";
+import { useCustomBillingSummary } from "./useCustomBillingSummary";
 
 // Status badge colors
 const STATUS_CONFIG = {
@@ -121,7 +127,7 @@ function CurrentPeriodSummary({ data }) {
                   sx={{ "&:last-child td": { borderBottom: 0 } }}
                 >
                   <TableCell sx={{ pl: 0 }}>
-                    <Typography variant="body2">{item.description}</Typography>
+                    <Typography variant="body2">{formatInvoiceLineDescription(item)}</Typography>
                   </TableCell>
                   <TableCell
                     align="right"
@@ -291,7 +297,7 @@ function InvoiceRow({ inv }) {
                       >
                         <TableCell>
                           <Typography variant="caption">
-                            {item.description}
+                            {formatInvoiceLineDescription(item)}
                           </Typography>
                         </TableCell>
                         <TableCell
@@ -421,6 +427,93 @@ function InvoiceHistory() {
   );
 }
 
+const INVOICE_METER_DISPLAY_NAMES = {
+  observe_ingest_gb: "Observe Trace Ingest",
+  gateway_logs_gb: "Gateway Log Storage",
+  eval_code_checks: "Hosted Code Checks",
+  eval_judge_runs: "Hosted Judge Runs",
+  protect_checks: "Protect Checks",
+  voice_sim_minutes: "Voice Simulation",
+  real_call_scoring_minutes: "Real-Call Scoring",
+  sandbox_vcpu_hours: "Sandbox Compute (vCPU-hr)",
+  sandbox_ram_gib_hours: "Sandbox Memory (GiB-hr)",
+  deployment_vcpu_hours: "Deployment Compute (vCPU-hr)",
+  deployment_ram_gib_hours: "Deployment Memory (GiB-hr)",
+  deployment_edge_requests: "Deployment Edge Requests",
+  rl_environment_model_usd: "RL Environments (1.2× model usage)",
+  mcp_byo_calls: "MCP Tool Calls",
+  mcp_managed_calls: "Managed MCP Calls",
+  retention_traces_gb_month: "Extended Trace Retention",
+  retention_gateway_logs_gb_month: "Extended Gateway Log Retention",
+  retention_eval_results_gb_month: "Extended Eval Results Retention",
+  retention_sim_recordings_gb_month: "Extended Simulation Recording Retention",
+};
+
+export function formatInvoiceLineDescription(item) {
+  const raw = String(item?.description || item?.dimension || "").trim();
+  if (!raw) return "Usage charge";
+  const key = raw.toLowerCase();
+  if (INVOICE_METER_DISPLAY_NAMES[key]) {
+    return INVOICE_METER_DISPLAY_NAMES[key];
+  }
+  if (/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(raw)) {
+    return raw
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  }
+  return raw;
+}
+
+const MANAGED_MODELS_DISABLED_RE =
+  /no\s+future\s+agi\s+models|no\s+credit\s+is\s+being\s+spent/i;
+const REFUSES_UNTIL_CREDIT_RE =
+  /refuses\s+requests|until\s+credit\s+is\s+added|credit\s+balance\s+is\s+empty/i;
+
+/**
+ * Suppress contradicting "$0 / gateway refuses requests" credit warnings when
+ * the gateway currently serves no Future AGI models ("no credit is being spent").
+ */
+export function filterContradictingCreditBanners(
+  banners,
+  { gatewayWarning = null } = {},
+) {
+  if (!Array.isArray(banners) || banners.length === 0) return [];
+  const hasNoManagedModelsNotice =
+    gatewayWarning === "managed_models_disabled" ||
+    banners.some(
+      (b) =>
+        b?.code === "managed_models_disabled" ||
+        b?.id === "managed_models_disabled" ||
+        MANAGED_MODELS_DISABLED_RE.test(String(b?.message || "")),
+    );
+  if (!hasNoManagedModelsNotice) return banners;
+  return banners.filter(
+    (b) =>
+      b?.code !== "out_of_credit" &&
+      b?.code !== "managed_credits_exhausted" &&
+      !REFUSES_UNTIL_CREDIT_RE.test(String(b?.message || "")),
+  );
+}
+
+/**
+ * Determine whether an empty/zero-balance Future AGI credit warning should be
+ * shown. When `gateway_warning === "managed_models_disabled"` the info banner
+ * already explains that no credit is being spent, so showing an out-of-credit
+ * refusal warning alongside it would contradict it.
+ */
+export function shouldShowOutOfCreditBanner(
+  summary,
+  { purchasePaused = false } = {},
+) {
+  if (!summary || purchasePaused) return false;
+  if (summary.gateway_warning === "managed_models_disabled") return false;
+  const raw = summary.available_usd;
+  if (raw == null || raw === "") return false;
+  const available = Number(raw);
+  return Number.isFinite(available) && available <= 0;
+}
+
 // ── Main Page ──────────────────────────────────────────────────────────────
 
 export default function BillingPageV2() {
@@ -436,6 +529,18 @@ export default function BillingPageV2() {
     select: (res) => res.data?.result?.banners || [],
   });
 
+  const {
+    data: customBilling,
+    isError: customBillingError,
+    refetch: refetchCustomBilling,
+  } = useCustomBillingSummary(
+    Boolean(
+      !isLoading &&
+        !billingData?.custom_contract &&
+        !billingData?.scoped_credits,
+    ),
+  );
+
   const [dismissedBanners, setDismissedBanners] = useState(new Set());
 
   if (isLoading) {
@@ -448,6 +553,19 @@ export default function BillingPageV2() {
     );
   }
 
+  const customContract =
+    billingData?.custom_contract ?? customBilling?.custom_contract ?? null;
+  const scopedCredits =
+    billingData?.scoped_credits ?? customBilling?.scoped_credits ?? null;
+  const hasCustomContractOrCredits = Boolean(
+    (customContract && customContract.plan_display_name) ||
+      (Array.isArray(scopedCredits?.grants) && scopedCredits.grants.length > 0),
+  );
+
+  const visibleBanners = filterContradictingCreditBanners(notifications, {
+    gatewayWarning: billingData?.gateway_warning ?? null,
+  }).filter((b) => !dismissedBanners.has(b.id));
+
   return (
     <Box>
       <PageHeader
@@ -457,11 +575,9 @@ export default function BillingPageV2() {
       />
 
       {/* Alert banners from notifications API */}
-      {notifications?.filter((b) => !dismissedBanners.has(b.id)).length > 0 && (
+      {visibleBanners.length > 0 && (
         <Stack spacing={1} mb={3}>
-          {notifications
-            .filter((b) => !dismissedBanners.has(b.id))
-            .map((banner) => (
+          {visibleBanners.map((banner) => (
               <Alert
                 key={banner.id}
                 severity={banner.type === "error" ? "error" : "warning"}
@@ -503,12 +619,45 @@ export default function BillingPageV2() {
         </Alert>
       )}
 
+      {/* Custom contract & category-scoped monthly credits */}
+      {hasCustomContractOrCredits ? (
+        <Box mb={3}>
+          <CustomContractAndCreditsCard
+            customContract={customContract}
+            scopedCredits={scopedCredits}
+          />
+        </Box>
+      ) : customBillingError ? (
+        <Box mb={3}>
+          <ErrorState
+            title="Unable to load custom contract details"
+            detail="Retry to refresh your contract and scoped credits."
+            onRetry={() => refetchCustomBilling()}
+          />
+        </Box>
+      ) : null}
+
       {/* Current period cost breakdown */}
       <CurrentPeriodSummary data={billingData} />
+
+      {/* Automatic credit reload */}
+      <Box mt={4}>
+        <AutoReloadSettingsCard />
+      </Box>
+
+      {/* Monthly spend limit (OME-1822: reads ?suggested_hard_cap=) */}
+      <Box mt={4}>
+        <SpendLimitCard />
+      </Box>
 
       {/* Usage budgets */}
       <Box mt={4}>
         <BudgetManager />
+      </Box>
+
+      {/* Data retention & log storage */}
+      <Box mt={4}>
+        <DataRetentionSection plan={billingData?.plan} />
       </Box>
 
       {/* Invoice history */}

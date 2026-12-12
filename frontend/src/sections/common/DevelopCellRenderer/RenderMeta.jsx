@@ -8,11 +8,49 @@ import SvgColor from "src/components/svg-color";
 import { copyToClipboard } from "src/utils/utils";
 import logger from "src/utils/logger";
 
+const formatCellCost = (cost) => {
+  if (typeof cost === "number") {
+    return `${cost}`;
+  }
+  if (!cost) {
+    return "-";
+  }
+  if (cost.pricing_source === "unknown" || cost.total_cost === null) {
+    return "Price unknown";
+  }
+  if (cost.total_cost === undefined) {
+    return "-";
+  }
+  return `${cost.total_cost}`;
+};
+
 const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
-  if (!["run_prompt", "optimisation", "text"].includes(originType)) {
+  if (
+    !["run_prompt", "optimisation", "text", "evaluation"].includes(originType)
+  ) {
     return <></>;
   }
   if (!meta || !Object.values(meta).find((value) => value)) {
+    return <></>;
+  }
+
+  const responseTimeMs = meta?.responseTimeMs ?? meta?.response_time_ms;
+  const tokenCount = meta?.tokenCount ?? meta?.token_count;
+  const costDisplay =
+    originType === "text"
+      ? formatCellCost(meta?.cost)
+      : originType === "evaluation"
+        ? formatCellCost(meta?.cost ?? valuesInfo?.metadata?.cost)
+        : valuesInfo?.metadata
+          ? formatCellCost(valuesInfo?.metadata?.cost)
+          : "-";
+
+  if (
+    originType === "evaluation" &&
+    costDisplay === "-" &&
+    !responseTimeMs &&
+    !tokenCount
+  ) {
     return <></>;
   }
 
@@ -39,9 +77,7 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
             color="text.secondary"
           />
           <Typography typography="s3" color="text.secondary">
-            {meta?.response_time_ms
-              ? `${Math.round(meta?.response_time_ms)} ms`
-              : "-"}
+            {responseTimeMs ? `${Math.round(responseTimeMs)} ms` : "-"}
           </Typography>
         </Box>
         <ShowComponent condition={showToken}>
@@ -51,7 +87,7 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
               sx={{ width: "15px", height: "15px", color: "text.secondary" }}
             />
             <Typography typography="s3" color="text.secondary">
-              {meta?.token_count ? `${meta?.token_count}` : "-"}
+              {tokenCount ? `${tokenCount}` : "-"}
             </Typography>
           </Box>
         </ShowComponent>
@@ -63,11 +99,7 @@ const RenderMeta = ({ meta, originType, showToken = true, valuesInfo }) => {
             color="text.secondary"
           />
           <Typography typography="s3" color="text.secondary">
-            {originType == "text"
-              ? meta?.cost?.total_cost
-              : valuesInfo?.metadata
-                ? `${valuesInfo?.metadata?.cost?.total_cost}`
-                : "-"}
+            {costDisplay}
           </Typography>
         </Box>
       </Box>

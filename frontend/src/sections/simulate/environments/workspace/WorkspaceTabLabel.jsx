@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
+import { unsavedNote } from "./workspace.constants";
 
 // A rail tab's or second-row view's label: its name, an optional item count, and — when the tab owns a
 // blocking setup gap — an amber attention dot. The count is hidden while the
@@ -8,6 +9,7 @@ import { Box, Stack, Typography } from "@mui/material";
 export default function WorkspaceTabLabel({
   label,
   count,
+  unsaved = 0,
   gaps,
   small = false,
 }) {
@@ -31,6 +33,7 @@ export default function WorkspaceTabLabel({
           sx={{ typography: "s3", color: "text.subtitle", fontVariantNumeric: "tabular-nums" }}
         >
           {count}
+          {unsavedNote(unsaved)}
         </Typography>
       )}
       {hasGaps && (
@@ -54,6 +57,8 @@ export default function WorkspaceTabLabel({
 WorkspaceTabLabel.propTypes = {
   label: PropTypes.string.isRequired,
   count: PropTypes.number,
+  // Scenarios waiting unsaved beyond the saved count.
+  unsaved: PropTypes.number,
   // The smaller type of a group's second row.
   small: PropTypes.bool,
   gaps: PropTypes.arrayOf(

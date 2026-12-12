@@ -110,6 +110,52 @@ export const FEATURES = {
     name: "Billing",
     description: "Billing holds your payment methods and invoices.",
   },
+  fixMyAgent: {
+    name: "Epoch",
+    eyebrow: "Enterprise feature",
+    title: "Upgrade to use Epoch",
+    description:
+      "Automated recursive agent self-improvement: turn failing runs and Error Feed issues into verified candidate fixes and pull requests.",
+    image: optimizationPreview,
+    imageDark: optimizationPreviewDark,
+    steps: [
+      "Talk to us about an Enterprise license that includes Epoch.",
+      "Pick a simulation environment or Error Feed issue and launch an Epoch.",
+      "Review verified diffs and ship the winning candidate.",
+    ],
+    kept: "Your past epochs and candidates are kept and open again with a valid license.",
+    docsUrl: "https://docs.futureagi.com",
+    blurFrom: 0,
+    blur: 16,
+  },
+  dataMasking: {
+    name: "Privacy & Data Masking",
+    eyebrow: "Enterprise feature",
+    title: "Upgrade to use Privacy & Data Masking",
+    description:
+      "Automatically redact PII and sensitive custom patterns from AI Gateway request and response logs.",
+    steps: [
+      "Talk to us about an Enterprise license that includes Data Masking.",
+      "Choose full PII redaction or define custom regex patterns in Gateway Settings.",
+      "Sensitive fields are masked automatically before logs are stored.",
+    ],
+    kept: "Your saved masking configuration is kept and reactivates with a valid license.",
+    docsUrl: "https://docs.futureagi.com",
+  },
+  protect: {
+    name: "Protect Guardrails",
+    eyebrow: "Enterprise feature",
+    title: "Upgrade to use Protect Guardrails",
+    description:
+      "Real-time Future AGI Protect models for toxicity, prompt injection, and policy enforcement on every AI Gateway request.",
+    steps: [
+      "Talk to us about an Enterprise license that includes Protect.",
+      "Select Protect templates in Gateway Guardrails and choose block or warn mode.",
+      "Unsafe inputs and outputs are intercepted before reaching your users.",
+    ],
+    kept: "Your Protect guardrail rules are kept and reactivate with a valid license.",
+    docsUrl: "https://docs.futureagi.com",
+  },
 };
 
 // What the feature needs, per denial reason from /api/capabilities/

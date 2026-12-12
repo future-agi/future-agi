@@ -9,7 +9,10 @@ Bug regression: Previously, GLOBAL_ACCESS_ROLES included Member and Viewer,
 allowing all org-level users to see every workspace in the organization.
 """
 
+from unittest.mock import patch
+
 import pytest
+from django.test import TestCase
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -346,8 +349,29 @@ class TestSingleWorkspaceInvite:
 
 @pytest.mark.django_db
 class TestExistingActiveMemberReinvite:
+    def _invite(self, client, email, workspace):
+        with (
+            patch("accounts.utils.email_helper") as mail,
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            response = client.post(
+                INVITE_URL,
+                {
+                    "emails": [email],
+                    "org_level": Level.MEMBER,
+                    "workspace_access": [
+                        {
+                            "workspace_id": str(workspace.id),
+                            "level": Level.WORKSPACE_MEMBER,
+                        }
+                    ],
+                },
+                format="json",
+            )
+        return response, mail
+
     def test_existing_active_member_gets_email_when_workspace_access_is_added(
-        self, monkeypatch, owner_client, org, owner, ws_default, ws_second
+        self, owner_client, org, owner, ws_default, ws_second
     ):
         existing_user = _create_invited_user(
             org,
@@ -356,36 +380,19 @@ class TestExistingActiveMemberReinvite:
             [{"workspace": ws_default, "level": Level.WORKSPACE_MEMBER}],
             owner,
         )
-        sent_emails = []
-
-        def fake_send_invite_email(email, organization, invited_by):
-            sent_emails.append((email, organization.id, invited_by.id))
-
-        monkeypatch.setattr(
-            "accounts.views.rbac_views.send_invite_email", fake_send_invite_email
-        )
-
-        response = owner_client.post(
-            INVITE_URL,
-            {
-                "emails": [existing_user.email],
-                "org_level": Level.MEMBER,
-                "workspace_access": [
-                    {
-                        "workspace_id": str(ws_second.id),
-                        "level": Level.WORKSPACE_MEMBER,
-                    }
-                ],
-            },
-            format="json",
-        )
+        response, mail = self._invite(owner_client, existing_user.email, ws_second)
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"] == {
             "invited": [],
             "already_members": [existing_user.email],
         }
-        assert sent_emails == [(existing_user.email, org.id, owner.id)]
+        mail.assert_called_once()
+        _, template, context, recipients = mail.call_args.args
+        assert template == "existing_user_invite.html"
+        assert recipients == [existing_user.email]
+        assert context["org_name"] == (org.display_name or org.name)
+        assert context["invited_by"] == owner.name
         assert WorkspaceMembership.no_workspace_objects.filter(
             user=existing_user,
             workspace=ws_second,
@@ -394,7 +401,7 @@ class TestExistingActiveMemberReinvite:
         ).exists()
 
     def test_existing_active_member_does_not_get_email_when_access_is_unchanged(
-        self, monkeypatch, owner_client, org, owner, ws_default
+        self, owner_client, org, owner, ws_default
     ):
         existing_user = _create_invited_user(
             org,
@@ -403,31 +410,11 @@ class TestExistingActiveMemberReinvite:
             [{"workspace": ws_default, "level": Level.WORKSPACE_MEMBER}],
             owner,
         )
-        sent_emails = []
-
-        monkeypatch.setattr(
-            "accounts.views.rbac_views.send_invite_email",
-            lambda email, organization, invited_by: sent_emails.append(email),
-        )
-
-        response = owner_client.post(
-            INVITE_URL,
-            {
-                "emails": [existing_user.email],
-                "org_level": Level.MEMBER,
-                "workspace_access": [
-                    {
-                        "workspace_id": str(ws_default.id),
-                        "level": Level.WORKSPACE_MEMBER,
-                    }
-                ],
-            },
-            format="json",
-        )
+        response, mail = self._invite(owner_client, existing_user.email, ws_default)
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["already_members"] == [existing_user.email]
-        assert sent_emails == []
+        mail.assert_not_called()
 
 
 # ===========================================================================

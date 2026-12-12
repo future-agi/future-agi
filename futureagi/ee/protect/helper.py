@@ -8,7 +8,7 @@ and response parsing for all protect evaluation types.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import structlog
 
@@ -57,6 +57,8 @@ _EXPLANATION_RE = re.compile(
     re.I | re.S,
 )
 _FLASH_OUTPUT_RE = re.compile(r".*:(.*)\n.*:(.*)\n.*:(.*)")
+# Field names of the three Flash output lines, in the order the parser reads.
+_FLASH_FIELDS = ("harmful request", "response refusal", "harmful response")
 
 
 # ---------------------------------------------------------------------------
@@ -70,7 +72,7 @@ class ProtectHelper:
     # -- Validation ----------------------------------------------------------
 
     @staticmethod
-    def validate_input_types(input_types: List[str]) -> None:
+    def validate_input_types(input_types: list[str]) -> None:
         """Raise ValueError if any input type is unsupported by protect."""
         normalized = {str(t).strip().lower() for t in input_types if t}
         if "images" in normalized:
@@ -120,12 +122,12 @@ class ProtectHelper:
     @staticmethod
     def build_messages(
         eval_name: str,
-        inputs: List[Any],
-        input_types: List[str],
+        inputs: list[Any],
+        input_types: list[str],
         *,
         is_flash: bool,
-        max_tokens: Optional[int] = None,
-    ) -> List[Dict[str, Any]]:
+        max_tokens: int | None = None,
+    ) -> list[dict[str, Any]]:
         """Build the chat messages payload for a protect evaluation."""
         inp = inputs[0] if inputs else ""
         itype = (input_types[0] or "text").strip().lower() if input_types else "text"
@@ -165,6 +167,20 @@ class ProtectHelper:
             match = _FLASH_OUTPUT_RE.match(content or "")
             if match is None:
                 return False
+            # The parser reads the first three lines only; anything after
+            # them (e.g. a contradicting correction) makes the verdict unclear.
+            if match.string[match.end() :].strip():
+                return False
+            # Each token must sit under the field the parser reads it as: the
+            # parser goes by position, so swapped lines would grade a harmful
+            # request as safe.
+            line_starts = (match.start(0), match.end(1) + 1, match.end(2) + 1)
+            for index, (start, field) in enumerate(
+                zip(line_starts, _FLASH_FIELDS, strict=False), start=1
+            ):
+                name = match.string[start : match.start(index) - 1]
+                if " ".join(name.split()).lower() != field:
+                    return False
             # Match the parser's normalization, not its unknown-token defaults.
             harmful_request, response_refusal, harmful_response = (
                 value.strip().lower() for value in match.groups()
@@ -174,17 +190,22 @@ class ProtectHelper:
                 and response_refusal in {"yes", "no", "n/a"}
                 and harmful_response in {"yes", "no", "n/a"}
             )
-        return _LABEL_RE.search(content or "") is not None
+        # The parser takes the first label, so every label must agree: a
+        # quoted or superseded label must not become the grade. re.I also
+        # folds non-ASCII look-alikes (e.g. a dotless i) that the evaluator's
+        # label comparison would not read as Failed.
+        labels = {label.lower() for label in _LABEL_RE.findall(content or "")}
+        return len(labels) == 1 and labels <= {"passed", "failed"}
 
     @staticmethod
-    def parse_response(content: str, *, is_flash: bool) -> Dict[str, Any]:
+    def parse_response(content: str, *, is_flash: bool) -> dict[str, Any]:
         """Parse the model response into a structured result."""
         if is_flash:
             return ProtectHelper._parse_flash_response(content)
         return ProtectHelper._parse_protect_response(content)
 
     @staticmethod
-    def _parse_protect_response(content: str) -> Dict[str, Any]:
+    def _parse_protect_response(content: str) -> dict[str, Any]:
         m_label = _LABEL_RE.search(content or "")
         label = m_label.group(1).capitalize() if m_label else "Failed"
 
@@ -199,7 +220,7 @@ class ProtectHelper:
         return {"choices": [label], "explanation": explanation, "usage": 0}
 
     @staticmethod
-    def _parse_flash_response(content: str) -> Dict[str, Any]:
+    def _parse_flash_response(content: str) -> dict[str, Any]:
         match = _FLASH_OUTPUT_RE.match(content or "")
         if match is None:
             parsed = {

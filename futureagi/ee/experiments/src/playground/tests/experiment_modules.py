@@ -4,7 +4,6 @@ import multiprocessing
 import os
 
 import dspy
-
 from datasets import load_dataset
 from experiments.src.agent.modules import (
     OpenRouter,
@@ -15,7 +14,6 @@ from experiments.src.playground.llm import QualitativeEvaluator
 from experiments.src.playground.scorer import ConversationScorer
 
 from ...core.llm.llm import LLM
-from ...core.utils.functions import calculate_score
 
 llm = LLM()
 
