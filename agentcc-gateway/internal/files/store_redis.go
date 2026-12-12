@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -13,7 +15,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
-const defaultRedisOpTimeout = 5 * time.Second
+const (
+	defaultRedisOpTimeout         = 5 * time.Second
+	maxExpiredFileIndexPruneBatch = 64
+)
 
 // redisBackend persists uploaded files in Redis so every gateway replica can
 // read, list, download, and delete them. Metadata and binary content share the
@@ -53,6 +58,59 @@ func (b *redisBackend) metaKey(id string) string        { return b.prefix + "{" 
 func (b *redisBackend) dataKey(id string) string        { return b.prefix + "{" + id + "}:data" }
 func (b *redisBackend) allIndexKey() string             { return b.prefix + "index:all" }
 func (b *redisBackend) orgIndexKey(orgID string) string { return b.prefix + "index:org:" + orgID }
+func (b *redisBackend) expIndexKey() string             { return b.prefix + "index:exp" }
+
+func fileExpMember(id, orgID string) string {
+	return id + ":" + orgID
+}
+
+func splitFileExpMember(member string) (id, orgID string) {
+	id, orgID, _ = strings.Cut(member, ":")
+	return id, orgID
+}
+
+func (b *redisBackend) pruneExpired(ctx context.Context, nowMs int64) {
+	var expired []string
+	if err := b.do("prune_exp_fetch", func(rdb redis.UniversalClient) error {
+		got, err := rdb.ZRangeByScore(ctx, b.expIndexKey(), &redis.ZRangeBy{
+			Min:   "-inf",
+			Max:   strconv.FormatInt(nowMs, 10),
+			Count: maxExpiredFileIndexPruneBatch,
+		}).Result()
+		if err != nil {
+			return err
+		}
+		expired = got
+		return nil
+	}); err != nil || len(expired) == 0 {
+		return
+	}
+
+	expMembers := make([]any, 0, len(expired))
+	allIDs := make([]any, 0, len(expired))
+	byOrg := make(map[string][]any)
+	for _, m := range expired {
+		expMembers = append(expMembers, m)
+		id, orgID := splitFileExpMember(m)
+		if id != "" {
+			allIDs = append(allIDs, id)
+			byOrg[orgID] = append(byOrg[orgID], id)
+		}
+	}
+
+	_ = b.do("prune_exp_rem", func(rdb redis.UniversalClient) error {
+		pipe := rdb.Pipeline()
+		pipe.ZRem(ctx, b.expIndexKey(), expMembers...)
+		if len(allIDs) > 0 {
+			pipe.ZRem(ctx, b.allIndexKey(), allIDs...)
+		}
+		for orgID, ids := range byOrg {
+			pipe.ZRem(ctx, b.orgIndexKey(orgID), ids...)
+		}
+		_, err := pipe.Exec(ctx)
+		return err
+	})
+}
 
 // usageKeys are orgID's quota keys: sizes, expiries and total, in that order.
 func (b *redisBackend) usageKeys(orgID string) []string {
@@ -227,11 +285,16 @@ func (b *redisBackend) upload(f *StoredFile, maxOrgBytes int64) error {
 		return err
 	}
 
-	score := float64(time.Now().UnixMilli())
+	nowMs := time.Now().UnixMilli()
+	score := float64(nowMs)
 	if err := b.do("upload_index", func(rdb redis.UniversalClient) error {
 		pipe := rdb.Pipeline()
 		pipe.ZAdd(ctx, b.allIndexKey(), redis.Z{Score: score, Member: f.Meta.ID})
 		pipe.ZAdd(ctx, b.orgIndexKey(f.OrgID), redis.Z{Score: score, Member: f.Meta.ID})
+		if ttlMs > 0 {
+			expScore := float64(nowMs + ttlMs)
+			pipe.ZAdd(ctx, b.expIndexKey(), redis.Z{Score: expScore, Member: fileExpMember(f.Meta.ID, f.OrgID)})
+		}
 		_, pipeErr := pipe.Exec(ctx)
 		return pipeErr
 	}); err != nil {
@@ -239,6 +302,7 @@ func (b *redisBackend) upload(f *StoredFile, maxOrgBytes int64) error {
 		b.rollback(f, maxOrgBytes > 0)
 		return err
 	}
+	b.pruneExpired(ctx, nowMs)
 	return nil
 }
 
@@ -352,22 +416,36 @@ func (b *redisBackend) list(orgID, purpose string) ([]models.FileObject, error) 
 
 	var result []models.FileObject
 	var stale []string
+	var orphanedMeta []string
+	var staleExp []any
 	if err := b.do("list_meta", func(rdb redis.UniversalClient) error {
 		pipe := rdb.Pipeline()
-		cmds := make([]*redis.MapStringStringCmd, len(ids))
+		metaCmds := make([]*redis.MapStringStringCmd, len(ids))
+		dataCmds := make([]*redis.IntCmd, len(ids))
 		for i, id := range ids {
-			cmds[i] = pipe.HGetAll(ctx, b.metaKey(id))
+			metaCmds[i] = pipe.HGetAll(ctx, b.metaKey(id))
+			dataCmds[i] = pipe.Exists(ctx, b.dataKey(id))
 		}
 		if _, err := pipe.Exec(ctx); err != nil {
 			return err
 		}
-		for i, cmd := range cmds {
+		for i, cmd := range metaCmds {
 			fields, err := cmd.Result()
 			if err != nil {
 				return err
 			}
-			if len(fields) == 0 {
+			dataExists, err := dataCmds[i].Result()
+			if err != nil {
+				return err
+			}
+			if len(fields) == 0 || dataExists == 0 {
 				stale = append(stale, ids[i])
+				if len(fields) > 0 {
+					orphanedMeta = append(orphanedMeta, b.metaKey(ids[i]))
+					staleExp = append(staleExp, fileExpMember(ids[i], fields["org_id"]))
+				} else {
+					staleExp = append(staleExp, fileExpMember(ids[i], orgID))
+				}
 				continue
 			}
 			storedOrg := fields["org_id"]
@@ -399,6 +477,12 @@ func (b *redisBackend) list(orgID, purpose string) ([]models.FileObject, error) 
 			pipe.ZRem(ctx, b.orgIndexKey(orgID), members...)
 			if orgID != "" {
 				pipe.ZRem(ctx, b.orgIndexKey(""), members...)
+			}
+			if len(staleExp) > 0 {
+				pipe.ZRem(ctx, b.expIndexKey(), staleExp...)
+			}
+			for _, k := range orphanedMeta {
+				pipe.Del(ctx, k)
 			}
 			_, err := pipe.Exec(ctx)
 			return err
@@ -440,9 +524,11 @@ func (b *redisBackend) delete(id, orgID string) (bool, error) {
 			pipe := rdb.Pipeline()
 			pipe.ZRem(ctx, b.allIndexKey(), id)
 			pipe.ZRem(ctx, b.orgIndexKey(storedOrg), id)
+			pipe.ZRem(ctx, b.expIndexKey(), fileExpMember(id, storedOrg))
 			_, err := pipe.Exec(ctx)
 			return err
 		})
+		b.pruneExpired(ctx, time.Now().UnixMilli())
 		// A deleted file's bytes stop counting against its organization.
 		b.release(storedOrg, id)
 	}
@@ -470,11 +556,12 @@ func (b *redisBackend) count() (int, error) {
 
 	var live int
 	var stale []any
+	var orphanKeys []string
 	if err := b.do("count_exists", func(rdb redis.UniversalClient) error {
 		pipe := rdb.Pipeline()
 		cmds := make([]*redis.IntCmd, len(ids))
 		for i, id := range ids {
-			cmds[i] = pipe.Exists(ctx, b.metaKey(id))
+			cmds[i] = pipe.Exists(ctx, b.metaKey(id), b.dataKey(id))
 		}
 		if _, err := pipe.Exec(ctx); err != nil {
 			return err
@@ -484,10 +571,13 @@ func (b *redisBackend) count() (int, error) {
 			if err != nil {
 				return err
 			}
-			if n > 0 {
+			if n == 2 {
 				live++
 			} else {
 				stale = append(stale, ids[i])
+				if n == 1 {
+					orphanKeys = append(orphanKeys, b.metaKey(ids[i]), b.dataKey(ids[i]))
+				}
 			}
 		}
 		return nil
@@ -497,8 +587,15 @@ func (b *redisBackend) count() (int, error) {
 
 	if len(stale) > 0 {
 		_ = b.do("count_prune", func(rdb redis.UniversalClient) error {
-			return rdb.ZRem(ctx, b.allIndexKey(), stale...).Err()
+			pipe := rdb.Pipeline()
+			pipe.ZRem(ctx, b.allIndexKey(), stale...)
+			for _, k := range orphanKeys {
+				pipe.Del(ctx, k)
+			}
+			_, err := pipe.Exec(ctx)
+			return err
 		})
 	}
+	b.pruneExpired(ctx, time.Now().UnixMilli())
 	return live, nil
 }

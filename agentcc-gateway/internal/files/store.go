@@ -134,15 +134,20 @@ func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*mod
 	}
 	id := generateFileID()
 	data := append([]byte(nil), content...)
+	now := time.Now()
 
 	meta := models.FileObject{
 		ID:        id,
 		Object:    "file",
 		Bytes:     len(data),
-		CreatedAt: time.Now().Unix(),
+		CreatedAt: now.Unix(),
 		Filename:  filename,
 		Purpose:   purpose,
 		Status:    "uploaded",
+	}
+	if s.redis != nil && s.redis.ttl > 0 {
+		exp := now.Add(s.redis.ttl).Unix()
+		meta.ExpiresAt = &exp
 	}
 
 	stored := &StoredFile{
