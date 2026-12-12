@@ -2055,12 +2055,12 @@ def set_defaults(
     locked.environment_version = environment_version
     locked.suite_version = suite_version
     if "suite" in pieces:
-        # Reads the new default's members off the job: its rows come back.
-        harness_scenarios.index_scenarios(
-            locked,
-            (suite_version.documents or {}).get("scenarios") or [],
-            prune=True,
-        )
+        documents = (suite_version.documents or {}).get("scenarios") or []
+        # Reads the new default's members off the job: its rows come back. A version
+        # that counts scenarios but keeps no documents for them (a backfill that lost
+        # its archive) leaves the rows as they are.
+        if documents or not suite_version.scenario_count:
+            harness_scenarios.index_scenarios(locked, documents, prune=True)
         _bind_added_scenarios(locked)
     _default_outputs(locked, environment_version, suite_version)
     update_fields = [

@@ -39,6 +39,7 @@ from simulate.tests.test_harness_environment_list_filters import _get, _payload,
 State = HostedHarnessJob.State
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("state", "stage", "requested", "registered", "expected"),
     [
@@ -385,6 +386,37 @@ def test_building_environment_scenario_count_matches_target_despite_partial_inde
 
     _set(build, state=State.FAILED, current_stage="generating_scenarios")
     assert scenario_count(build) == 12
+
+
+@pytest.mark.django_db
+def test_an_environment_whose_every_scenario_was_removed_reports_none(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "oss-e2e-react-agent")
+    version = agent.create_version(
+        description="p", commit_message="v1", status="active"
+    )
+    emptied, never = (
+        _set(
+            _building_job(agent, minute, scenario_count=2),
+            agent_version=version,
+            state=State.COMPLETED,
+            current_stage="completed",
+        )
+        for minute in (7, 8)
+    )
+    _index_partial(emptied, 2)
+    # An edit that removes every scenario saves an empty suite.
+    index_scenarios(emptied, [], prune=True)
+
+    rows = {row["id"]: row for row in _get(auth_client, workspace)["results"]}
+    detail = _detail(auth_client, workspace, emptied.id)
+    assert rows[str(emptied.id)]["scenario_count"] == 0
+    assert detail["overview"]["scenario_count"] == 0
+    assert scenario_count(emptied) == 0
+    # One that never registered a scenario still reports the count it asked for.
+    assert rows[str(never.id)]["scenario_count"] == 2
+    assert scenario_count(never) == 2
 
 
 @pytest.mark.django_db
