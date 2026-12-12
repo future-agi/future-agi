@@ -234,6 +234,32 @@ def _assert_no_raw_payload_in_logs(logs):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("reader", ["executor", "local"])
+@pytest.mark.parametrize("status_bytes", [b"", b'{"outcome":"success"}'])
+def test_completed_child_status_read_never_waits_for_eof(
+    monkeypatch, reader, status_bytes
+):
+    module = _load_executor_server() if reader == "executor" else sandbox
+    read_fd, write_fd = os.pipe()
+    original_read = os.read
+
+    def checked_read(fd, length):
+        # Fail immediately on a blocking read so a regression cannot hang CI.
+        if fd == read_fd:
+            assert not os.get_blocking(fd)
+        return original_read(fd, length)
+
+    try:
+        if status_bytes:
+            os.write(write_fd, status_bytes)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "read", checked_read)
+            assert module._read_status_fd(read_fd) == status_bytes.decode()
+    finally:
+        os.close(write_fd)
+        os.close(read_fd)
+
+
 def test_executor_and_sandbox_fault_category_constants_match():
     executor = _load_executor_server()
     assert executor.FAULT_CATEGORY_HEADER == sandbox.FAULT_CATEGORY_HEADER

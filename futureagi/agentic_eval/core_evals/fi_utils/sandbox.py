@@ -739,10 +739,16 @@ def _set_resource_limits(keep_fd: int | None = None):
 
 
 def _read_status_fd(fd: int) -> str:
+    # The child has exited. Drain only what it already wrote, even if
+    # another writer still has an open descriptor.
+    os.set_blocking(fd, False)
     chunks: list[bytes] = []
     remaining = MAX_STATUS_BYTES + 1
     while remaining > 0:
-        data = os.read(fd, remaining)
+        try:
+            data = os.read(fd, remaining)
+        except BlockingIOError:
+            break
         if not data:
             break
         chunks.append(data)
