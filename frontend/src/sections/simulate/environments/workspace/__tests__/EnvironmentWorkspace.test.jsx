@@ -59,9 +59,10 @@ const { seedFromTemplate } = await import("../helpers/seedEnvState");
 const { PIPELINE_CHECKS_COPY } = await import(
   "../../buildEnvironment/build.constants"
 );
-const { SAVE_GRACE_MS } = await import(
+const environmentModule = await import(
   "src/api/simulate-environments/environment"
 );
+const { SAVE_GRACE_MS } = environmentModule;
 
 const NOW = "2026-09-15T09:00:00Z";
 
@@ -168,12 +169,15 @@ function LocationProbe() {
 // The workspace reads theme.palette.status / .data, so render with the app theme.
 const appTheme = createTheme({ palette: palette("light") });
 
-function renderWorkspace(entry) {
+function renderWorkspace(entry, cachedJob) {
   const client = new QueryClient({
     // harnessJobQuery sets its own `retry` fn (no-retry on 404), which overrides
     // the client default; retryDelay:0 keeps the non-404 retry path instant here.
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
+  if (cachedJob) {
+    client.setQueryData(["harness-job", "job-build"], cachedJob);
+  }
   const rendered = render(
     <ThemeProvider theme={appTheme}>
       <QueryClientProvider client={client}>
@@ -451,6 +455,46 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Environment not found")).toBeNull();
   });
+
+  it.each(["not-found", "server-error"])(
+    "shows %s instead of an endless automatic-run spinner when resolution fails",
+    async (failure) => {
+      const resolveSpy = vi
+        .spyOn(environmentModule, "useEnvironment")
+        .mockReturnValue({
+          env: null,
+          source: null,
+          notFound: failure === "not-found",
+          error: failure === "server-error" ? new Error("Unavailable") : null,
+          refetch: vi.fn(),
+        });
+      const cachedJob = {
+        ...BUILDING_JOB,
+        job: { ...BUILDING_JOB.job, metadata: { adaptation: { mode: "run" } } },
+      };
+      const { client } = renderWorkspace(
+        "/dashboard/simulate/environments/job-build",
+        cachedJob,
+      );
+      try {
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        expect(
+          screen.getByText(
+            failure === "not-found"
+              ? "Environment not found"
+              : /Couldn.t load this environment/,
+          ),
+        ).toBeVisible();
+        expect(screen.queryByRole("status", { name: "Loading" })).toBeNull();
+        if (failure === "server-error") {
+          expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+        }
+      } finally {
+        cleanup();
+        resolveSpy.mockRestore();
+      }
+    },
+  );
 
   it("shows the not-found state for an unknown id", async () => {
     // The axios interceptor rejects with statusCode (not response.status).

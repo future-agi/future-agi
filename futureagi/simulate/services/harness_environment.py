@@ -72,7 +72,11 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.harness_versioning import VersionStatus
-from simulate.selectors.agent_environments import AUTO_FAILED, UNSTARTED_AUTO
+from simulate.selectors.agent_environments import (
+    AUTO_FAILED,
+    UNSTARTED_AUTO,
+    deduplicate_environment_rows,
+)
 from simulate.selectors.environment_documents import (
     RUN_CONTRACT_VERSION,
     contract_data,
@@ -366,6 +370,7 @@ def _blank_as_null(expression: Any) -> NullIf:
 
 def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
     """Count list statuses, including automatic jobs waiting for dispatch."""
+    queryset = deduplicate_environment_rows(queryset)
     parked = HostedHarnessJob.State.PARKED
     known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
     state_rows = list(

@@ -14,6 +14,9 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
+import { automaticRunOutcome } from "./automaticRun";
+
+export { automaticRunOutcome } from "./automaticRun";
 
 // Grading finishes on its own, so an `Evaluating` run offers no Stop here.
 const STOPPABLE_RUN_STATUSES = STOPPABLE_STATUSES.filter(
@@ -409,13 +412,13 @@ export function adaptationRun(item) {
   const job = item?.job || {};
   const status = item?.status || {};
   const result = job.metadata?.adaptation_result || {};
-  const canceled = status.state === "canceled" || status.stage === "canceled";
+  const outcome = automaticRunOutcome(item);
+  const canceled = outcome === "cancelled";
   const failure =
     status.failure?.message ||
     result.run_failure?.message ||
     result.compose?.message;
-  const failed =
-    status.state === "failed" || status.stage === "failed" || Boolean(failure);
+  const failed = outcome === "failed";
   const stopping = Boolean(status.cancel_requested_at) && !canceled && !failed;
   return {
     id: job.job_id,

@@ -951,20 +951,36 @@ def test_automatic_adaptation_is_listed_until_run_dispatch(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("existing_environment", [False, True])
 def test_automatic_adaptation_is_replaced_by_composition_only_after_dispatch(
-    auth_client, organization, workspace
+    auth_client, organization, workspace, existing_environment
 ):
+    from simulate.tests.test_agent_overview_api import _detail, _register, _rows
+
     agent = _agent(organization, workspace, "Automatic")
     composition = _set(_environment(agent, 2), state=State.COMPLETED)
+    _register(composition, "leave-balance", minutes=3)
+    adaptation = {"mode": "run"}
+    if existing_environment:
+        adaptation["environment_id"] = str(composition.id)
     job = _payload(
         _set(_environment(agent, 1), state=State.COMPLETED),
         metadata={
-            "adaptation": {"mode": "run"},
+            "adaptation": adaptation,
             "adaptation_result": {"composition_id": str(composition.id)},
         },
     )
     assert _ids(_get(auth_client, workspace)) == {str(job.id)}
-    from simulate.tests.test_agent_overview_api import _detail, _rows
+
+    def assert_run_plan_accessible():
+        response = auth_client.get(
+            f"{ENVIRONMENTS}{composition.id}/run-plan/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert response.status_code == 200, response.data
+        assert response.data["calls"] == 1
+
+    assert_run_plan_accessible()
 
     assert _detail(auth_client, agent)["environment_count"] == 1
     assert _rows(auth_client)["Automatic"]["environment_count"] == 1
@@ -976,6 +992,7 @@ def test_automatic_adaptation_is_replaced_by_composition_only_after_dispatch(
     body = _get(auth_client, workspace)
     assert _ids(body) == {str(job.id)}
     assert body["status_counts"]["failed"] == 1
+    assert_run_plan_accessible()
     metadata["adaptation_result"].pop("run_failure")
     metadata["adaptation_result"]["run"] = {
         "job_id": "child",
@@ -991,7 +1008,10 @@ def test_automatic_adaptation_is_replaced_by_composition_only_after_dispatch(
 def test_pending_parent_handoff_respects_nullable_workspace_scope(
     organization, workspace, same_scope
 ):
-    from simulate.selectors.agent_environments import listed_environment_jobs
+    from simulate.selectors.agent_environments import (
+        deduplicate_environment_rows,
+        listed_environment_jobs,
+    )
 
     agent = _agent(organization, workspace, "Scoped automatic")
     composition = _set(_environment(agent, 2), state=State.COMPLETED, workspace=None)
@@ -1007,9 +1027,10 @@ def test_pending_parent_handoff_respects_nullable_workspace_scope(
         },
     )
     listed = set(
-        listed_environment_jobs()
+        deduplicate_environment_rows(listed_environment_jobs())
         .filter(organization=organization)
         .values_list("id", flat=True)
     )
     assert job.id in listed
     assert (composition.id in listed) is not same_scope
+    assert listed_environment_jobs().filter(id=composition.id).exists()

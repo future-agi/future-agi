@@ -26,6 +26,7 @@ import {
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import { usePrebuiltEnvironments } from "./prebuilt";
 import { keepChat } from "./chatHistory";
+import { automaticRunOutcome } from "./automaticRun";
 import { conversationInFlight } from "./conversationProjection";
 import { environmentVersionsKey, refreshDrafts } from "./versions";
 import { useDesignBuild } from "./designBuild";
@@ -61,13 +62,10 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   // Sealing an automatic adaptation and recording its run are separate writes.
   // Keep its Runs tab live through that gap, including after reload.
   const metadata = data?.job?.metadata;
-  const result = metadata?.adaptation_result;
   if (
     metadata?.adaptation?.mode === "run" &&
     (data?.status?.state || data?.status?.stage) === "completed" &&
-    !result?.run &&
-    !result?.run_failure &&
-    !result?.compose
+    !automaticRunOutcome(data)
   )
     return REFETCH_MS;
   const conversationId = data?.conversation?.conversation_id;

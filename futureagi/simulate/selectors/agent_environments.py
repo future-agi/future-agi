@@ -35,6 +35,7 @@ AUTO_FAILED = UNSTARTED_AUTO & (
     | Q(payload__metadata__adaptation_result__run_failure__isnull=False)
     | Q(payload__metadata__adaptation_result__compose__isnull=False)
 )
+# JSON path lookup: adaptation__isnull tests the nested value, not a key named isnull.
 LISTED = (
     Q(payload__metadata__adaptation__isnull=True)
     | (
@@ -108,12 +109,14 @@ def pending_adaptation_parent() -> Exists:
 
 
 def listed_environment_jobs() -> QuerySet[HostedHarnessJob]:
-    """The environments the Environments list shows, in any tenant; the caller scopes it."""
-    return (
-        environment_jobs()
-        .filter(LISTED)
-        .alias(
-            pending_adaptation_parent=pending_adaptation_parent(),
-        )
-        .filter(pending_adaptation_parent=False)
-    )
+    """Jobs eligible for listing and per-environment access; the caller scopes them."""
+    return environment_jobs().filter(LISTED)
+
+
+def deduplicate_environment_rows(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    """Show one row during automatic preparation; keep compositions addressable by ID."""
+    return queryset.alias(
+        pending_adaptation_parent=pending_adaptation_parent(),
+    ).filter(pending_adaptation_parent=False)

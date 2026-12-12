@@ -1005,7 +1005,9 @@ describe("jobRefetchInterval", () => {
     for (const outcome of [
       { run: { run_test_id: "rt-1", test_execution_id: "te-1" } },
       { run_failure: { code: "usage_limit_reached" } },
+      { run_failure: {} },
       { compose: { message: "no matching tools" } },
+      { compose: {} },
     ]) {
       expect(
         jobRefetchInterval({

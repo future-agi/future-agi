@@ -1,4 +1,3 @@
-import CancelBuildControl from "../../../buildEnvironment/building/CancelBuildControl";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
 import { paths } from "src/routes/paths";
@@ -20,6 +19,7 @@ import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { STATUS_META, runColor } from "../runs.constants";
 import StatusChip from "../StatusChip";
+import CancelBuildControl from "../../../buildEnvironment/building/CancelBuildControl";
 import UnfinishedCallsFlag from "../UnfinishedCallsFlag";
 import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
@@ -355,7 +355,11 @@ function SummaryRow({
             <StatusChip
               status={row.runState}
               label={row.statusLabel}
-              tip={row.statusReason || stopTipOf(row.stop)}
+              tip={
+                row.adaptationJobId && row.runState === "failed"
+                  ? undefined
+                  : row.statusReason || stopTipOf(row.stop)
+              }
               attention={(row.unfinished?.count ?? 0) > 0}
             />
           ) : (

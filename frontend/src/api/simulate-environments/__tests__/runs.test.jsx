@@ -23,6 +23,7 @@ const {
   RUN_INDEX_PAGE_SIZE,
   executionToRun,
   adaptationRun,
+  automaticRunOutcome,
   mapExecutions,
   baselineRunOf,
   runSimulationTarget,
@@ -938,6 +939,23 @@ describe("automatic adaptation in the Runs table", () => {
   const job = (status = {}, result = {}) => ({
     job: { job_id: "adapt-1", metadata: { adaptation_result: result } },
     status,
+  });
+  it.each([
+    [{ state: "completed" }, { composition_id: "env" }, null],
+    [{ state: "completed" }, { run: { test_execution_id: "ex" } }, "started"],
+    [{ state: "completed" }, { run_failure: {} }, "failed"],
+    [{ state: "completed" }, { compose: {} }, "failed"],
+    [{ state: "failed" }, {}, "failed"],
+    [{ state: "canceled" }, {}, "cancelled"],
+  ])("shares the terminal outcome for %j and %j", (status, result, outcome) => {
+    const item = job(status, result);
+    expect(automaticRunOutcome(item)).toBe(outcome);
+    if (outcome === "failed" || outcome === "cancelled") {
+      expect(adaptationRun(item)).toMatchObject({
+        runState: outcome,
+        canCancel: false,
+      });
+    }
   });
   it("keeps a durable job row without inventing an execution or measurements", () => {
     const run = adaptationRun(

@@ -1,5 +1,3 @@
-import { adaptationRun } from "src/api/simulate-environments/runs";
-import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, Stack } from "@mui/material";
@@ -16,6 +14,13 @@ import {
   errorMessage,
 } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
+import {
+  adaptationRun,
+  automaticRunOutcome,
+  refreshAfterRunStart,
+  runSimulationTarget,
+} from "src/api/simulate-environments/runs";
+import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEnvironmentBuildLogs } from "src/api/simulate-environments/sandboxLogs";
 import {
@@ -36,10 +41,6 @@ import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
-import {
-  refreshAfterRunStart,
-  runSimulationTarget,
-} from "src/api/simulate-environments/runs";
 import {
   environmentVersionsKey,
   useEnvironmentVersions,
@@ -641,7 +642,7 @@ export default function EnvironmentWorkspace() {
     automaticRun && searchParams.get("view") === "adaptation";
   const compositionId =
     jobQuery.data?.job?.metadata?.adaptation_result?.composition_id;
-  const automaticRunStarted = Boolean(metadata.adaptation_result?.run);
+  const automaticRunStarted = automaticRunOutcome(jobQuery.data) === "started";
   useEffect(() => {
     if (inspectingAdaptation) return;
     if (
@@ -719,77 +720,6 @@ export default function EnvironmentWorkspace() {
       />
     );
   }
-  if (automaticRun) {
-    if (!env) return <LoadingScreen />;
-    const pending = adaptationRun(jobQuery.data);
-    const pendingEnv = {
-      ...env,
-      buildingLabel:
-        pending.runState === "booting" ? pending.statusLabel : undefined,
-      buildingTooltip: pending.statusReason,
-      status: pending.runState === "booting" ? "building" : pending.runState,
-      buildStatus: ["failed", "cancelled"].includes(pending.runState)
-        ? "failed"
-        : "building",
-      awaitingApproval: false,
-      adaptationJobId: envId,
-      platform: {},
-    };
-    const pendingState = { ...envState, runs: [pending] };
-    return (
-      <Box
-        sx={{
-          display: "flex",
-          flexDirection: "column",
-          height: "100%",
-          minHeight: 0,
-        }}
-      >
-        <WorkspaceHeader
-          env={pendingEnv}
-          envState={pendingState}
-          canRun={false}
-          runBlockedReason={pending.statusReason}
-          locked
-          backed
-        />
-        {jobQuery.error && (
-          <Alert
-            severity="warning"
-            action={
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => jobQuery.refetch()}
-              >
-                Try again
-              </Button>
-            }
-          >
-            {
-              "Couldn't refresh this run's status. The job continues on the server."
-            }
-          </Alert>
-        )}
-        <Box sx={{ flex: 1, minHeight: 0 }}>
-          <WorkspacePanels
-            env={pendingEnv}
-            envState={pendingState}
-            tab="runs"
-            onTabChange={setTab}
-            locked
-            buildMode
-            tabWaits={Object.fromEntries(
-              ["overview", "world", "scenarios", "evals"].map((id) => [
-                id,
-                { phase: "adaptation" },
-              ]),
-            )}
-          />
-        </Box>
-      </Box>
-    );
-  }
   // Adapt to my agent opens its design at once, before the job has anything else to show;
   // nothing is built until it's approved, so the build stage never shows.
   if (
@@ -859,6 +789,78 @@ export default function EnvironmentWorkspace() {
             </Stack>
           }
         />
+      </Box>
+    );
+  }
+
+  if (automaticRun) {
+    if (!env) return <LoadingScreen />;
+    const pending = adaptationRun(jobQuery.data);
+    const pendingEnv = {
+      ...env,
+      buildingLabel:
+        pending.runState === "booting" ? pending.statusLabel : undefined,
+      buildingTooltip: pending.statusReason,
+      status: pending.runState === "booting" ? "building" : pending.runState,
+      buildStatus: ["failed", "cancelled"].includes(pending.runState)
+        ? "failed"
+        : "building",
+      awaitingApproval: false,
+      adaptationJobId: envId,
+      platform: {},
+    };
+    const pendingState = { ...envState, runs: [pending] };
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          height: "100%",
+          minHeight: 0,
+        }}
+      >
+        <WorkspaceHeader
+          env={pendingEnv}
+          envState={pendingState}
+          canRun={false}
+          runBlockedReason={pending.statusReason}
+          locked
+          backed
+        />
+        {jobQuery.error && (
+          <Alert
+            severity="warning"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => jobQuery.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            {
+              "Couldn't refresh this run's status. The job continues on the server."
+            }
+          </Alert>
+        )}
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <WorkspacePanels
+            env={pendingEnv}
+            envState={pendingState}
+            tab="runs"
+            onTabChange={setTab}
+            locked
+            buildMode
+            tabWaits={Object.fromEntries(
+              ["overview", "world", "scenarios", "evals"].map((id) => [
+                id,
+                { phase: "adaptation" },
+              ]),
+            )}
+          />
+        </Box>
       </Box>
     );
   }
