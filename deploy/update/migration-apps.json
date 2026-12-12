@@ -207,6 +207,14 @@
       "migrations": true
     },
     {
+      "label": "omega_hub",
+      "module": "omega_hub",
+      "source_root": "omega_hub",
+      "location": "backend",
+      "condition": "if_present",
+      "migrations": true
+    },
+    {
       "label": "omega_rollout",
       "module": "omega_rollout",
       "source_root": "omega_rollout",
