@@ -32,7 +32,7 @@ func (w *startupErrorRecorder) WriteHeader(status int) {
 }
 
 func TestStreamStartupRelaysSavedProviderError(t *testing.T) {
-	for _, route := range []string{"/v1/completions", "/v1/messages"} {
+	for _, route := range []string{"/v1/completions", "/v1/messages", "/v1/chat/completions"} {
 		t.Run(route, func(t *testing.T) {
 			h, p := reconciliationHandler(t)
 			rc := reconciliationRC(t)
@@ -48,9 +48,12 @@ func TestStreamStartupRelaysSavedProviderError(t *testing.T) {
 				return chunks, errs
 			}
 			w := &startupErrorRecorder{ResponseRecorder: httptest.NewRecorder(), original: errs, queued: -1}
-			if route == "/v1/completions" {
+			switch route {
+			case "/v1/chat/completions":
+				h.handleStream(t.Context(), w, rc, p, nil)
+			case "/v1/completions":
 				h.handleCompletionStream(t.Context(), w, rc, p)
-			} else {
+			case "/v1/messages":
 				anthropic, ok := translation.InboundFor("anthropic")
 				if !ok {
 					t.Fatal("anthropic translator not registered")

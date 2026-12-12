@@ -1965,7 +1965,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// callCtx bounds an attempt only until its first chunk. The stream itself
 	// lives on the request context: failover cancels callCtx as soon as the
 	// attempt returns, which would otherwise end the stream after one chunk.
-	openStream := func(callCtx context.Context, callProvider providers.Provider) error {
+	openStream := func(callCtx context.Context, callProvider providers.Provider, routed bool) error {
 		if err := h.reAdmitChangedInspection(callCtx, rc); err != nil {
 			return routing.RejectDispatch(err)
 		}
@@ -1980,7 +1980,15 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			return err
 		}
 
-		chunk, err := waitForFirstStreamChunk(callCtx, candidateChunks, candidateErrCh)
+		// Only routed attempts can switch providers before headers. On a
+		// direct stream, deliver buffered output and then its terminal error.
+		var chunk *models.StreamChunk
+		var err error
+		if routed {
+			chunk, err = waitForFirstStreamChunk(callCtx, candidateChunks, candidateErrCh)
+		} else {
+			chunk, candidateErrCh, err = waitForFirstStreamChunkWithErrCh(callCtx, candidateChunks, candidateErrCh)
+		}
 		if err != nil {
 			h.recordProviderOutcome(callCtx, callProvider, time.Since(start), err)
 			cancelAndDrainStream(attemptCancel, candidateChunks)
@@ -2010,7 +2018,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		if err != nil {
 			return err
 		}
-		err = openStream(callCtx, p)
+		err = openStream(callCtx, p, false)
 		if err != nil {
 			admitted.Complete(callCtx, err)
 		} else {
@@ -2045,7 +2053,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					rc.Request.Model = originalModel
 					rc.Flags.FallbackAccessGroupModel = originalGroupModel
 				}
-				return openStream(callCtx, p)
+				return openStream(callCtx, p, true)
 			}, &lease)
 			if err != nil {
 				return tryModelFallbacks(err)
@@ -2336,7 +2344,7 @@ func (h *Handlers) buildStreamingMetadataChunk(rc *models.RequestContext, stream
 	}
 }
 
-// Chat can still fail over before it commits headers. A provider that has
+// Routed chat can still fail over before it commits headers. A provider that has
 // already reported failure is not a usable attempt, even with buffered text.
 func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, error) {
 	first, remaining, err := waitForFirstStreamChunkWithErrCh(ctx, chunks, errCh)
