@@ -54,6 +54,41 @@ func buildOTLPSpan() ptrace.Traces {
 	return traces
 }
 
+func TestConvertFileReadEvidence(t *testing.T) {
+	const prefix = "fi.skill.files_read."
+	for _, size := range []int{32, 33} {
+		traces := buildOTLPSpan()
+		rs := traces.ResourceSpans().At(0)
+		span := rs.ScopeSpans().At(0).Spans().At(0)
+		attrs := span.Attributes()
+		attrs.PutStr(prefix+"sha256", "private-value")
+		attrs.PutEmptyMap("fi.skill.files_read").PutStr("path", "private-value")
+		rs.Resource().Attributes().PutStr(prefix+"path", "private-value")
+		span.Events().AppendEmpty().Attributes().PutStr(prefix+"ordinal", "private-value")
+		attrs.PutInt(prefix+"unmanaged_count", 2)
+		attrs.PutStr(prefix+"dropped_count", "private-value")
+		items := attrs.PutEmptySlice(prefix + "ordinal")
+		for i := 0; i < size; i++ {
+			items.AppendEmpty().SetInt(int64(i))
+		}
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(rows[0])
+		if err != nil || strings.Contains(string(wire), "private-value") {
+			t.Fatal("rejected file evidence reached storage")
+		}
+		ordinals, present := rows[0]["attributes_extra"].(map[string]any)[prefix+"ordinal"]
+		if present != (size == 32) || rows[0]["attrs_number"].(map[string]float64)[prefix+"unmanaged_count"] != 2 {
+			t.Fatal("incorrect stored ordinal/count evidence")
+		}
+		if present && !reflect.DeepEqual(ordinals, items.AsRaw()) {
+			t.Fatal("stored ordinals differ from the accepted batch")
+		}
+	}
+}
+
 func TestConvertMinimalGenAISpan(t *testing.T) {
 	rows, err := Convert(buildOTLPSpan())
 	if err != nil {

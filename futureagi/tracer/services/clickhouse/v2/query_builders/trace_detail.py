@@ -31,6 +31,7 @@ from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
+from tracer.utils.skill_files_read import stored_events
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -579,7 +580,7 @@ def retrieve_trace_detail_ch(
             "status_message": row.get("status_message"),
             "tags": _parse_json(row.get("tags"), default=[]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": (
                 PROVIDER_LOGOS.get(provider.lower()) if provider else None

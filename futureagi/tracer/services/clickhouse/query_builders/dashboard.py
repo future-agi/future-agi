@@ -916,7 +916,8 @@ class DashboardQueryBuilder:
             bd
             for bd in self.breakdowns
             if bd.get("type", "system_metric") == "system_metric"
-            and bd.get("name") in {"skill", "skill_version", "skill_agent"}
+            and bd.get("name")
+            in {"skill", "skill_version", "skill_agent", "skill_file"}
         ]
         if skill_dimensions:
             return self._build_skill_cohort_metric(metric, skill_dimensions)
@@ -3263,12 +3264,26 @@ class DashboardQueryBuilder:
                 bd.get("name")
                 for bd in self.breakdowns
                 if bd.get("type", "system_metric") == "system_metric"
-                and bd.get("name") in {"skill", "skill_version", "skill_agent"}
+                and bd.get("name")
+                in {"skill", "skill_version", "skill_agent", "skill_file"}
             ),
             None,
         )
         skill_labels = {}
-        if skill_dimension in {"skill", "skill_version"}:
+        if skill_dimension == "skill_file":
+            from tracer.services.clickhouse.query_builders.filters import (
+                skill_file_cohort_labels,
+            )
+
+            skill_labels = skill_file_cohort_labels(
+                self.project_ids,
+                {
+                    str(row.get("breakdown_value"))
+                    for _, rows in metric_results
+                    for row in rows
+                },
+            )
+        elif skill_dimension in {"skill", "skill_version"}:
             from tracer.services.clickhouse.query_builders.filters import (
                 resolve_skill_cohort_catalog,
             )
@@ -3287,7 +3302,11 @@ class DashboardQueryBuilder:
             series_data: dict[str, dict[str, Any]] = {}
             for row in rows:
                 breakdown_key = str(row.get("breakdown_value", "total"))
-                if skill_dimension in {"skill", "skill_version"}:
+                if skill_dimension == "skill_file":
+                    if breakdown_key not in skill_labels:
+                        continue
+                    breakdown_key = skill_labels[breakdown_key]
+                elif skill_dimension in {"skill", "skill_version"}:
                     breakdown_key = skill_labels.get(breakdown_key, "Unknown skill")
                 elif skill_dimension == "skill_agent":
                     project, service, agent = json.loads(breakdown_key)
@@ -3569,6 +3588,7 @@ class DashboardQueryBuilder:
                 "skill",
                 "skill_version",
                 "skill_agent",
+                "skill_file",
             }:
                 result.append(
                     {"type": "skill_cohort", "expr": "cohort_key", "join": None}

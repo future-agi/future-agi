@@ -46,6 +46,35 @@ const (
 	minSafeInt = -9007199254740992
 )
 
+// IsFileReadKey identifies the span-only, ordinal/count file evidence namespace.
+// NUL characters are removed first: the Postgres copy drops them from jsonb
+// keys, so a key split by them is stored inside the namespace.
+func IsFileReadKey(key string) bool {
+	key = strings.ReplaceAll(key, "\x00", "")
+	return key == "fi.skill.files_read" || strings.HasPrefix(key, "fi.skill.files_read.")
+}
+
+func validFileReadValue(key string, value pcommon.Value) bool {
+	switch key {
+	case "fi.skill.files_read.ordinal":
+		if value.Type() != pcommon.ValueTypeSlice || value.Slice().Len() > 32 {
+			return false
+		}
+		items := value.Slice()
+		for i := 0; i < items.Len(); i++ {
+			item := items.At(i)
+			if item.Type() != pcommon.ValueTypeInt || item.Int() < 0 || item.Int() > 999999 {
+				return false
+			}
+		}
+		return true
+	case "fi.skill.files_read.unmanaged_count", "fi.skill.files_read.dropped_count":
+		return value.Type() == pcommon.ValueTypeInt && value.Int() >= 0 && value.Int() <= math.MaxInt32
+	default:
+		return false
+	}
+}
+
 // Split routes each attribute into the right destination map. Overflow goes
 // into a JSON object that the caller serialises to a string for the
 // attributes_extra column.
@@ -62,6 +91,9 @@ func Split(
 	attrs.Range(func(k string, v pcommon.Value) bool {
 		// This namespace is assigned by the collector, never by the sender.
 		if strings.HasPrefix(strings.ReplaceAll(k, "\x00", ""), SkillReadPrefix) {
+			return true
+		}
+		if IsFileReadKey(k) && !validFileReadValue(k, v) {
 			return true
 		}
 		if hasOverflowPrefix(k) {

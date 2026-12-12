@@ -24139,7 +24139,7 @@
     },
     {
       "name": "get_skill_usage",
-      "description": "Read runtime usage for skills or one agent context from traced agent runs, grouped by version (default), skill, agent or context. Requires from and to (ISO 8601 datetimes, a window of at most 30 days ending now or earlier). kind=agent_context needs resource_id; agent or service filters need project_id. Use projection=table for rows; page with cursor=next_cursor and limit (default and maximum 100; pass a smaller limit such as 25 if the result exceeds the MCP size limit). Rows count traces where a version was recorded as loaded, plus outcome metrics; a load is client-reported delivery, never proof that the agent used the skill. coverage and diagnosis explain gaps such as projects without load tracing.",
+      "description": "Read runtime usage for skills or one agent context from traced agent runs, grouped by version (default), skill, agent, context or file (one skill with resource_id: files read, by published file name). Requires from and to (ISO 8601 datetimes, a window of at most 30 days ending now or earlier). kind=agent_context needs resource_id; agent or service filters need project_id. Use projection=table for rows; page with cursor=next_cursor and limit (default and maximum 100; pass a smaller limit such as 25 if the result exceeds the MCP size limit). Rows count traces where a version was recorded as loaded, plus outcome metrics; a load is client-reported delivery, never proof that the agent used the skill. coverage and diagnosis explain gaps such as projects without load tracing.",
       "group": "skills",
       "inputSchema": {
         "type": "object",
@@ -24177,7 +24177,8 @@
               "skill",
               "version",
               "agent",
-              "context"
+              "context",
+              "file"
             ],
             "default": "version"
           },

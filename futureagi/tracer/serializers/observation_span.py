@@ -29,6 +29,11 @@ from tracer.serializers.filters import (
 )
 from tracer.serializers.project import validate_project_move
 from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
+from tracer.utils.skill_files_read import (
+    events_as_sent,
+    stored_events,
+    stored_file_attributes,
+)
 
 
 class ProjectScopeQueryParamField(serializers.CharField):
@@ -378,6 +383,13 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
                 }
             )
 
+        # Create and update store the same bounded file-read evidence as
+        # bulk_create: no file names or other emitter text in event attributes.
+        # Events without it are kept as sent, and text stays text, so redaction
+        # reads them in the form they were sent.
+        if attrs.get("span_events") is not None:
+            attrs["span_events"] = events_as_sent(attrs["span_events"])
+
         validate_project_move(instance, attrs.get("project"))
         return attrs
 
@@ -387,14 +399,18 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
             return PROVIDER_LOGOS.get(provider.lower())
         return None
 
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        if result.get("span_events"):
+            result["span_events"] = stored_events(result["span_events"])
+        return result
+
     def get_span_attributes(self, obj):
         """
         Return span_attributes as the canonical source.
         Falls back to eval_attributes for old data.
         """
-        if obj.span_attributes and obj.span_attributes != {}:
-            return obj.span_attributes
-        return obj.eval_attributes or {}
+        return stored_file_attributes(obj.span_attributes or obj.eval_attributes)
 
 
 class SpanExportQuerySerializer(StrictInputSerializer):

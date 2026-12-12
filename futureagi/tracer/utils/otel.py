@@ -32,6 +32,11 @@ from tracer.utils.skill_attributes import (
     READ_NAME,
     drop_skill_read_markers,
 )
+from tracer.utils.skill_files_read import (
+    events_as_sent,
+    nonspan_attributes,
+    sanitize_skill_files_read,
+)
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -949,6 +954,8 @@ def convert_otel_span_to_observation_span(
         attributes = process_attributes(
             otel_span.get("attributes", {}), org_id=organization_id
         )
+        # Keep only bounded ordinals and counts from the file-read namespace.
+        attributes = sanitize_skill_files_read(attributes)
 
         # Detect semantic convention source
         semconv_source = detect_semconv(attributes)
@@ -1085,10 +1092,14 @@ def convert_otel_span_to_observation_span(
         )
 
         # Extract resource attributes if present (for OTLP format)
-        resource_attributes = otel_span.get("resource", {}).get("attributes", {})
+        resource_attributes = nonspan_attributes(
+            otel_span.get("resource", {}).get("attributes")
+        )
 
         # Parse attributes once for both fields (backward compatibility)
         parsed_attributes = _parse_attributes(attributes)
+        # JSON decoding can change a value's type; check the stored form again.
+        parsed_attributes = sanitize_skill_files_read(parsed_attributes)
 
         observation_span = {
             "id": span_id,
@@ -1119,7 +1130,11 @@ def convert_otel_span_to_observation_span(
                 attributes.get(SpanAttributes.TAG_TAGS, [])
             ),
             "metadata": decoder.parse_json_string(metadata) if metadata else None,
-            "span_events": decoder.parse_json_string(otel_span.get("events", [])),
+            # Events are stored as they reach the writer, less any file
+            # evidence in their attributes.
+            "span_events": events_as_sent(
+                decoder.parse_json_string(otel_span.get("events", []))
+            ),
             "status": otel_span.get("status", "UNSET"),
             "status_message": otel_span.get("status_message"),
             "provider": provider,
@@ -1650,6 +1665,8 @@ def _convert_single_span(
     attributes = process_attributes(
         otel_span.get("attributes", {}), org_id=organization_id
     )
+    # Keep only bounded ordinals and counts from the file-read namespace.
+    attributes = sanitize_skill_files_read(attributes)
 
     # Detect semantic convention source
     semconv_source = detect_semconv(attributes)
@@ -1772,10 +1789,14 @@ def _convert_single_span(
     )
 
     # Extract resource attributes if present (for OTLP format)
-    resource_attributes = otel_span.get("resource", {}).get("attributes", {})
+    resource_attributes = nonspan_attributes(
+        otel_span.get("resource", {}).get("attributes")
+    )
 
     # Parse attributes once for both fields (backward compatibility)
     parsed_attributes = _parse_attributes(attributes)
+    # JSON decoding can change a value's type; check the stored form again.
+    parsed_attributes = sanitize_skill_files_read(parsed_attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),
@@ -1806,7 +1827,11 @@ def _convert_single_span(
             if otel_span.get("metadata")
             else None
         ),
-        "span_events": DECODER.parse_json_string(otel_span.get("events", [])),
+        # Events are stored as they reach the writer, less any file evidence
+        # in their attributes.
+        "span_events": events_as_sent(
+            DECODER.parse_json_string(otel_span.get("events", []))
+        ),
         "status": otel_span.get("status", "UNSET"),
         "status_message": otel_span.get("status_message"),
         "provider": provider,

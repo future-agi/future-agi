@@ -125,6 +125,41 @@ describe('runtime hooks', () => {
     expect(axios.get.mock.calls[0][1].params).not.toHaveProperty('project_ids');
   });
 
+  it('reads every version unless versions are chosen', async () => {
+    const { result } = renderHook(() => useSkillRuntime('skill-a', { window: '30d' }), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get.mock.calls[0][1].params).not.toHaveProperty('version_ids');
+  });
+
+  it('breaks the chosen versions down by file, with a separate read per version set', async () => {
+    const files = {
+      rows: [{ version_id: 'v-id', traces: 2, loads: 3, file: { ordinal: 1, path: 'references/setup_guide.md' } }],
+      summary: { files_read: { loads_with_evidence: 3, unmanaged_reads: 1, dropped_reads: 0, unmatched_entries: 0, malformed_loads: 0 } },
+      next_cursor: null,
+    };
+    axios.get.mockResolvedValue({ data: { result: files } });
+    const { result, rerender } = renderHook(({ versionIds }) => useSkillRuntime('skill-a', { groupBy: 'file', versionIds }), { wrapper: wrapper(), initialProps: { versionIds: ['v-id'] } });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const [url, config] = axios.get.mock.calls[0];
+    expect(url).toBe('/model-hub/skills/usage/');
+    expect(config.params).toMatchObject({ resource_id: 'skill-a', group_by: 'file', version_ids: 'v-id' });
+    // File paths are values, so they reach the table exactly as published.
+    expect(result.current.data.rows).toEqual([{ versionId: 'v-id', traces: 2, loads: 3, file: { ordinal: 1, path: 'references/setup_guide.md' } }]);
+    expect(result.current.data.summary.filesRead).toEqual({ loadsWithEvidence: 3, unmanagedReads: 1, droppedReads: 0, unmatchedEntries: 0, malformedLoads: 0 });
+    rerender({ versionIds: ['v-id', 'v-other'] });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(axios.get.mock.calls[1][1].params).toMatchObject({ group_by: 'file', version_ids: 'v-id,v-other' });
+  });
+
+  it('names the skill when it lists file picker values', async () => {
+    axios.get.mockResolvedValue({ data: { result: { values: [], next_cursor: null, truncated: false } } });
+    const { result } = renderHook(() => useRuntimeFilterValues({ projectId: 'project-a', field: 'skill.file', skillId: 'skill-a' }), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const [url, config] = axios.get.mock.calls[0];
+    expect(url).toBe('/model-hub/skills/filter-values/');
+    expect(config.params).toMatchObject({ project_id: 'project-a', field: 'skill.file', skill_id: 'skill-a' });
+  });
+
   it('fails with a typed code, and calls nothing, while the route is not served', async () => {
     routes.pending = true;
     const { result } = renderHook(() => useSkillRuntime('skill-a'), { wrapper: wrapper() });

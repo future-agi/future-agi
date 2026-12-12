@@ -60,6 +60,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     restore_promoted_attributes,
     restore_promoted_in_attributes_extra,
 )
+from tracer.utils.skill_files_read import stored_events, stored_file_attributes
 
 logger = logging.getLogger(__name__)
 
@@ -4521,12 +4522,6 @@ class CHSpanReader:
             tags_parsed = json.loads(span.tags) if span.tags else []
         except json.JSONDecodeError:
             tags_parsed = []
-        try:
-            span_events_parsed = (
-                json.loads(span.span_events) if span.span_events else []
-            )
-        except json.JSONDecodeError:
-            span_events_parsed = []
         return {
             "id": span.id,
             "project": span.project_id,
@@ -4554,7 +4549,7 @@ class CHSpanReader:
             "status_message": span.status_message,
             "tags": tags_parsed,
             "metadata": metadata_parsed,
-            "span_events": span_events_parsed,
+            "span_events": stored_events(span.span_events),
             "provider": span.provider,
             "provider_logo": _provider_logo_url(span.provider),
             "span_attributes": span_attributes,
@@ -4593,7 +4588,8 @@ def merge_span_attributes(
     if isinstance(extra, dict):
         out.update(extra)
     restore_promoted_attributes(out, span_input=span_input, span_output=span_output)
-    return out
+    merged: dict[str, Any] = stored_file_attributes(out, ch_numbers=True)
+    return merged
 
 
 def _ch_span_attributes(span: CHSpan) -> dict[str, Any]:

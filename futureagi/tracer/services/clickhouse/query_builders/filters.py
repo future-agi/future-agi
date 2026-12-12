@@ -48,6 +48,38 @@ SKILL_VERSION_IDS_SQL = (
     "CAST([], 'Array(String)'))"
 )
 
+# Keep one sentinel past the cap so an oversized batch cannot match a file.
+# Invalid elements become -1; raw emitter strings never leave the query.
+SKILL_FILES_READ_ORDINALS_SQL = (
+    "if(position(attributes_extra, '\"fi.skill.files_read.ordinal\"') > 0, "
+    "arrayMap(x -> if(length(x) <= 6 AND match(x, '^(0|[1-9][0-9]*)$'), "
+    "toInt32OrZero(x), -1), "
+    "arraySlice(JSONExtractArrayRaw(attributes_extra, 'fi.skill.files_read.ordinal'), 1, 33)), "
+    "CAST([], 'Array(Int32)'))"
+)
+SKILL_VALID_BATCH_SQL = (
+    "length(files_read_ordinals) <= 32 AND NOT has(files_read_ordinals, -1)"
+)
+SKILL_COUNT_ONLY_SQL = (
+    "files_read_unmanaged BETWEEN 1 AND 2147483647 "
+    "AND files_read_unmanaged = floor(files_read_unmanaged) "
+    f"AND (empty(files_read_ordinals) OR NOT ({SKILL_VALID_BATCH_SQL}))"
+)
+SKILL_FILES_READ_KEYS_SQL = (
+    f"if({SKILL_VALID_BATCH_SQL}, "
+    "arrayMap(i -> tuple(toString(project_id), skill_id, skill_version_id, "
+    "skill_digest, toString(i)), files_read_ordinals), "
+    "CAST([], 'Array(Tuple(String, String, String, String, String))'))"
+)
+# Filter values name one published file of one version: "<version id>:<ordinal>".
+_SKILL_FILE_VALUE_RE = re.compile(
+    r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(0|[1-9][0-9]{0,5})"
+)
+# Bound the published file rows one skill.file filter reads from Postgres, and
+# the keys it binds: each key is ~150 bytes of SQL once the driver renders it.
+SKILL_FILE_INDEX_LIMIT = 20_000
+SKILL_FILE_KEY_LIMIT = 512
+
 _SAFE_ATTR_KEY_RE = re.compile(r"^[a-zA-Z0-9._\-]+$")
 
 _LEGACY_OP_ALIAS = {"is": "equals", "is_not": "not_equals"}
@@ -85,6 +117,8 @@ SKILL_FILTER_COLUMNS = {
     "skill.context_id": ("context_id", "text", {"equals", "in"}),
     "skill.context_version_id": ("context_version_id", "text", {"equals", "in"}),
     "skill.binding_id": ("binding_id", "text", {"equals", "in"}),
+    # "<version id>:<ordinal>" of a file in the authorized published version.
+    "skill.file": ("files_read_keys", "text", {"equals", "in"}),
     "skill.in_scope": (None, "text", {"equals", "in"}),
     "skill.load_result": (None, "text", {"equals"}),
     "skill.root_status": (None, "text", {"equals"}),
@@ -232,6 +266,11 @@ def validate_skill_filter_item(item: dict) -> None:
     }.get(key)
     if choices and any(member not in choices for member in values):
         raise ValueError(f"Invalid value for {key}")
+    if key == "skill.file" and not all(
+        _SKILL_FILE_VALUE_RE.fullmatch(member) for member in values
+    ):
+        # Never echo the value: it is free text until it parses.
+        raise ValueError("Invalid value for skill.file")
     if "attribute_value_types" in config:
         raise ValueError("SKILL filters do not accept attribute_value_types")
 
@@ -308,6 +347,98 @@ def resolve_failed_skill_names(
         for skill_workspace, name in skills
         if workspace == skill_workspace
     ]
+
+
+def _scoped_file_versions(project_ids, version_ids):
+    from django.db.models import F
+
+    from model_hub.models.skills_hub import HubSkillVersion
+    from tracer.models.project import Project
+
+    projects = list(
+        Project.no_workspace_objects.filter(
+            id__in=project_ids,
+            deleted=False,
+            workspace__organization_id=F("organization_id"),
+        ).values_list("id", "workspace_id")
+    )
+    versions = (
+        HubSkillVersion.objects.filter(
+            pk__in=version_ids,
+            skill__workspace_id__in={workspace for _, workspace in projects},
+            skill__organization_id=F("skill__workspace__organization_id"),
+            skill__deleted=False,
+            skill__kind="skill",
+        )
+        .select_related("skill")
+        .order_by("id")
+    )
+    return projects, list(versions)
+
+
+def skill_file_cohort_labels(project_ids, keys):
+    from model_hub.services.skills_hub.runtime_files import version_file_index
+
+    wanted = {
+        match[1]
+        for key in keys
+        if (match := _SKILL_FILE_VALUE_RE.fullmatch(key)) is not None
+    }
+    if not wanted:
+        return {}
+    _, versions = _scoped_file_versions(project_ids, wanted)
+    index = version_file_index(versions)
+    return {
+        f"{v.pk}:{i}": f"{v.skill.name} v{v.number} / {path}"
+        for v in versions
+        for i, path in enumerate(index[str(v.pk)])
+        if f"{v.pk}:{i}" in keys
+    }
+
+
+def resolve_skill_file_keys(
+    values: list[str], project_ids: list[str]
+) -> list[tuple[str, str, str, str, str]]:
+    """Resolve "<version id>:<ordinal>" to project-qualified file read keys.
+
+    Bind the project's verified skill/version identity and ordinal, and only
+    for projects in the skill's own workspace. A project with no
+    workspace, an unknown or foreign version, or an out-of-range ordinal
+    resolves to nothing. No path leaves Postgres.
+    """
+    from model_hub.services.skills_hub.errors import SkillsHubError
+    from model_hub.services.skills_hub.runtime_files import version_file_index
+
+    wanted: dict[str, set[int]] = {}
+    for value in values:
+        match = _SKILL_FILE_VALUE_RE.fullmatch(str(value))
+        if match is not None:
+            wanted.setdefault(match.group(1), set()).add(int(match.group(2)))
+    if not wanted:
+        return []
+    projects, versions = _scoped_file_versions(project_ids, wanted)
+    try:
+        index = version_file_index(versions, limit=SKILL_FILE_INDEX_LIMIT)
+    except SkillsHubError as exc:
+        raise _unsupported_filter_shape(
+            "Choose fewer skill files to filter on."
+        ) from exc
+    keys = list(
+        islice(
+            (
+                (str(project), str(v.skill_id), str(v.pk), v.digest, str(ordinal))
+                for project, workspace in projects
+                for v in versions
+                if v.skill.workspace_id == workspace
+                for ordinal in sorted(wanted[str(v.pk)])
+                if ordinal < len(index[str(v.pk)])
+            ),
+            SKILL_FILE_KEY_LIMIT + 1,
+        )
+    )
+    if len(keys) > SKILL_FILE_KEY_LIMIT:
+        raise _unsupported_filter_shape("Choose fewer skill files to filter on.")
+    return keys
 
 
 class SkillLoadViaExclusions(NamedTuple):
@@ -501,6 +632,8 @@ def resolve_skill_cohort_catalog(project_ids: list[str]) -> dict:
     let people find reported identities and mismatched content. Aggregates,
     however, exclude unverified content and cross-workspace claims by default.
     """
+    from django.db.models import F
+
     from model_hub.models.skills_hub import HubSkillVersion
     from tracer.models.project import Project
 
@@ -508,11 +641,13 @@ def resolve_skill_cohort_catalog(project_ids: list[str]) -> dict:
         Project.no_workspace_objects.filter(
             id__in=project_ids,
             deleted=False,
+            workspace__organization_id=F("organization_id"),
         ).values_list("id", "workspace_id")
     )
     versions = list(
         HubSkillVersion.objects.filter(
             skill__workspace_id__in=[workspace for _, workspace in projects],
+            skill__organization_id=F("skill__workspace__organization_id"),
             skill__deleted=False,
         ).values_list(
             "id", "skill_id", "digest", "number", "skill__name", "skill__workspace_id"
@@ -2274,6 +2409,7 @@ class ClickHouseFilterBuilder:
         batch_size: int = SKILL_REPLAY_BATCH_SIZE,
         params: dict | None = None,
         verified_identities_param: str | None = None,
+        files_read: bool = False,
     ) -> Iterator[tuple[str, dict]]:
         """Yield each admitted logical key once, in physical discovery order.
 
@@ -2309,6 +2445,7 @@ class ClickHouseFilterBuilder:
             skill_window=skill_window,
             bound_load_keys=True,
             verified_identities_param=verified_identities_param,
+            files_read=files_read,
         )
         limit = batch_size + 1
         seen: set[tuple[str, str, str]] = set()
@@ -2385,6 +2522,7 @@ class ClickHouseFilterBuilder:
         skill_window: SkillEvidenceWindow | None = None,
         bound_load_keys: bool = False,
         verified_identities_param: str | None = None,
+        files_read: bool = False,
     ) -> str:
         """Live load evidence from the latest eligible revision of each logical span.
 
@@ -2395,9 +2533,13 @@ class ClickHouseFilterBuilder:
         restricted successful load, bind ``verified_identities_param`` to a
         list of (skill_id, version_id, digest) triples. An empty list matches
         nothing; None means no catalogue constraint. Replay is unrestricted.
+        ``files_read`` adds the winning revision's per-file read evidence
+        (ordinals and counts, never paths), including count-only reports.
         """
         if not self.project_ids:
             raise _unsupported_filter_shape("SKILL filters require a project scope")
+        if failed and files_read:
+            raise ValueError("Failed loads have no file read evidence")
         from tracer.services.clickhouse.query_builders.session_list import (
             ResolvedSpanSource,
         )
@@ -2418,6 +2560,10 @@ class ClickHouseFilterBuilder:
             ctes = ""
             if bound_load_keys:
                 raise ValueError("Load key pages are not a sampling source")
+            if files_read:
+                raise _unsupported_filter_shape(
+                    "skill.file is not available for sampled reads"
+                )
             # dependency_source supplies all eligible revisions of the traces
             # being sampled; sampling_source defines candidate row admission.
             keys_sql = (
@@ -2476,6 +2622,22 @@ class ClickHouseFilterBuilder:
                        argMax(attrs_string['fi.skill.via_context.version_id'], _version) AS via_context_version_id,
                        argMax(attrs_string['fi.context.binding_id'], _version) AS binding_id,"""
             outcome = "skill_version_id != '' AND status != 'ERROR'"
+            unmanaged = "attrs_number['fi.skill.files_read.unmanaged_count']"
+            ordinals = SKILL_FILES_READ_ORDINALS_SQL
+            if files_read:
+                projection += (
+                    ", files_read_ordinals, files_read_unmanaged, files_read_dropped"
+                )
+                specific_fields += """
+                       argMax(attrs_number['fi.skill.files_read.dropped_count'], _version) AS files_read_dropped,"""
+            else:
+                # Only decode ordinals on a normal load read if needed to
+                # distinguish a mixed batch from a count-only host report.
+                ordinals = f"if({unmanaged} > 0, {ordinals}, CAST([], 'Array(Int32)'))"
+                outcome += f" AND NOT ({SKILL_COUNT_ONLY_SQL})"
+            specific_fields += f"""
+                       argMax({ordinals}, _version) AS files_read_ordinals,
+                       argMax({unmanaged}, _version) AS files_read_unmanaged,"""
             if skill_window and skill_window.loaded_identity_condition:
                 outcome += f" AND ({skill_window.loaded_identity_condition})"
             if identity_cte:
@@ -2523,7 +2685,8 @@ class ClickHouseFilterBuilder:
         dimensions = {
             "skill_version": "skill_version_id",
             "skill": "skill_id",
-            "skill_agent": "toJSONString(tuple(toString(project_id), service_name, agent_name))",
+            "skill_agent": "arrayJoin(load_agents)",
+            "skill_file": "concat(skill_version_id, ':', toString(arrayJoin(load_ordinals)))",
         }
         if dimension not in dimensions:
             raise _unsupported_filter_shape("Unknown skill cohort dimension")
@@ -2533,7 +2696,8 @@ class ClickHouseFilterBuilder:
             raise _unsupported_filter_shape(str(exc)) from exc
         self._params = {}
         self._param_counter = 0
-        alternatives = []
+        alternatives, agent_sets = [], []
+        agent = "toJSONString(tuple(toString(project_id), service_name, agent_name))"
         for members in groups.values():
             if any(
                 item["column_id"] == "skill.load_result"
@@ -2541,15 +2705,32 @@ class ClickHouseFilterBuilder:
                 for item in members
             ):
                 continue
-            selectors = [
-                self._skill_row_predicate(item, failed=False)
-                for item in members
-                if SKILL_FILTER_COLUMNS[item["column_id"]][0] is not None
-                and item["filter_config"]["filter_op"] not in {"not_in", "not_equals"}
-            ]
+            selectors, files = [], []
+            for item in members:
+                key = item["column_id"]
+                if SKILL_FILTER_COLUMNS[key][0] is None or item["filter_config"][
+                    "filter_op"
+                ] in {"not_in", "not_equals"}:
+                    continue
+                predicate = self._skill_row_predicate(item, failed=False)
+                if key == "skill.file":
+                    files.append(f"countIf({predicate}) > 0")
+                else:
+                    selectors.append(predicate)
+            match = " AND ".join(selectors) or "1 = 1"
+            if dimension == "skill_agent" and (files or selectors):
+                # Keep all matching agents without assigning later batches a
+                # second time bucket. File predicates qualify the whole load.
+                agents = f"groupUniqArrayIf({agent}, {match})"
+                if files:
+                    agents = "if(" + " AND ".join(files) + f", {agents}, [])"
+                agent_sets.append(agents)
             if selectors:
-                alternatives.append("(" + " AND ".join(selectors) + ")")
-        row_predicate = " OR ".join(alternatives) or "1 = 1"
+                files.append(f"countIf({match}) > 0")
+            if files:
+                alternatives.append("(" + " AND ".join(files) + ")")
+        having = " OR ".join(alternatives) or "1 = 1"
+        row_predicate = "1 = 1"
         if groups and all(
             any(
                 item["column_id"] == "skill.load_result"
@@ -2574,13 +2755,44 @@ class ClickHouseFilterBuilder:
             )
         else:
             row_predicate = "0 = 1"
+        files_read = dimension == "skill_file" or any(
+            item["column_id"] == "skill.file"
+            for members in groups.values()
+            for item in members
+        )
+        if files_read:
+            row_predicate = f"NOT ({SKILL_COUNT_ONLY_SQL}) AND ({row_predicate})"
+        # Decide membership and elect a timestamp before exploding a load into
+        # file series. The 32-entry limit applies to each batch, not their union.
+        coordinate = dimensions[dimension]
+        projection = f"{coordinate} AS cohort_key"
+        if dimension == "skill_file":
+            projection = (
+                "skill_version_id, groupUniqArrayArray("
+                f"if({SKILL_VALID_BATCH_SQL}, files_read_ordinals, [])) AS load_ordinals"
+            )
+        elif dimension == "skill_agent":
+            if len(agent_sets) > 1:
+                agents = "arrayDistinct(arrayConcat(" + ", ".join(agent_sets) + "))"
+            else:
+                agents = agent_sets[0] if agent_sets else f"groupUniqArray({agent})"
+            projection = f"{agents} AS load_agents"
+            # Each qualified set already applies its group's selectors.
+            having = "1 = 1"
+        source = self.skill_live_rows_sql(files_read=files_read)
+        logical = (
+            f"SELECT project_id, trace_id, min(start_time) AS load_start, {projection} "
+            f"FROM ({source}) WHERE {row_predicate} "
+            f"GROUP BY project_id, trace_id, skill_id, skill_version_id, evidence HAVING {having}"
+        )
+        output = (
+            f"{coordinate} AS cohort_key"
+            if dimension in {"skill_agent", "skill_file"}
+            else "cohort_key"
+        )
         sql = (
-            "SELECT project_id, trace_id, start_time, "
-            + dimensions[dimension]
-            + " AS cohort_key FROM ("
-            + self.skill_live_rows_sql()
-            + ") WHERE "
-            + row_predicate
+            f"SELECT project_id, trace_id, load_start AS start_time, {output} "
+            f"FROM ({logical})"
         )
         # Namespacing is required when this source and the full filter compiler
         # are used together in one query.
@@ -2604,6 +2816,14 @@ class ClickHouseFilterBuilder:
                 return "0 = 1"
             self._params[param] = tuple(pairs)
             return f"(toString(project_id), skill_name) IN %({param})s"
+        if key == "skill.file":
+            values = value if isinstance(value, list) else [value]
+            keys = resolve_skill_file_keys(values, self.project_ids or [])
+            if not keys:
+                return "0 = 1"
+            # hasAny requires an Array literal; a list binds as one.
+            self._params[param] = list(keys)
+            return f"hasAny({SKILL_FILES_READ_KEYS_SQL}, %({param})s)"
         if op in {"in", "not_in"}:
             self._params[param] = tuple(value)
             return f"{column} IN %({param})s"
@@ -2659,6 +2879,7 @@ class ClickHouseFilterBuilder:
             )
             positives: list[str] = []
             negatives: list[str] = []
+            evidence_filters: list[str] = []
             explicit_result = False
             for item in members:
                 key = item["column_id"]
@@ -2686,6 +2907,13 @@ class ClickHouseFilterBuilder:
                         )
                 elif key == "skill.root_status":
                     root_statuses.add(config["filter_value"])
+                elif key == "skill.file":
+                    predicate = self._skill_row_predicate(item, failed=False)
+                    evidence_filters.append(f"countIf({predicate}) > 0")
+                elif key == "skill.evidence":
+                    evidence_filters.append(
+                        self._skill_row_predicate(item, failed=False)
+                    )
                 elif key == "skill.load_result":
                     explicit_result = True
                 elif key == "skill.in_scope":
@@ -2716,29 +2944,41 @@ class ClickHouseFilterBuilder:
                         else positives
                     )
                     target.append(predicate)
-            if not (positives or negatives or explicit_result):
+            if not (positives or negatives or evidence_filters or explicit_result):
                 continue
-            source = self.skill_live_rows_sql(failed=failed, skill_window=window)
+            files_read = any(item["column_id"] == "skill.file" for item in members)
+            source = self.skill_live_rows_sql(
+                failed=failed, skill_window=window, files_read=files_read
+            )
             # Negative membership is absence of a matching row, never a row
             # with a different value. Other positive selectors still correlate.
             positive = " AND ".join(positives) or "1 = 1"
-            if positives or explicit_result:
-                members_sql = (
-                    f"SELECT project_id, trace_id FROM ({source}) WHERE {positive}"
-                )
+            group_keys = "project_id, trace_id, skill_version_id, evidence"
+            if files_read:
+                # A verified file hit cannot qualify a sibling with a different
+                # reported identity. Test each file anywhere in the load, but
+                # keep ordinary selectors together on one batch.
+                group_keys += ", skill_id, skill_digest"
+            evidence_group = (
+                f" GROUP BY {group_keys} HAVING " + " AND ".join(evidence_filters)
+                if evidence_filters
+                else ""
+            )
+            prefix = f"SELECT project_id, trace_id FROM ({source}) WHERE "
+            if files_read:
+                prefix += f"NOT ({SKILL_COUNT_ONLY_SQL}){evidence_group} AND countIf("
+                suffix = ") > 0"
+            else:
+                suffix = evidence_group
+            if positives or explicit_result or evidence_filters:
+                members_sql = prefix + positive + suffix
                 membership = f"{trace_identity} IN ({members_sql})"
                 conditions.append(membership)
                 if first_load_members is None:
                     first_load_members = membership, members_sql
             for negative in negatives:
                 conditions.append(
-                    f"{trace_identity} NOT IN (SELECT project_id, trace_id FROM ("
-                    + source
-                    + ") WHERE "
-                    + positive
-                    + " AND "
-                    + negative
-                    + ")"
+                    f"{trace_identity} NOT IN ({prefix}{positive} AND {negative}{suffix})"
                 )
         if not root_statuses:
             return conditions + span_conditions

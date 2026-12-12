@@ -509,6 +509,13 @@ export const taskFilterPanelSources = (rowType) => ({
   attributeSource: "spans",
 });
 
+// A task that samples its rows reads them through a path that refuses the
+// Skills "File read" filter, so the task panel leaves that one field out. The
+// other Skills fields, and a span attribute that is also named `skill.file`,
+// stay on offer. One frozen array, so the panel's field list is not rebuilt
+// on every render.
+const TASK_PANEL_EXCLUDED_FIELD_IDS = Object.freeze(["skill.file"]);
+
 // ── Main ──
 const TaskFilterBar = ({
   control,
@@ -766,6 +773,7 @@ const TaskFilterBar = ({
             ? SESSION_RULE_FILTER_FIELDS
             : undefined
         }
+        excludeFieldIds={TASK_PANEL_EXCLUDED_FIELD_IDS}
         onApply={(next) => applyPanelFilters(next || [])}
       />
     </Box>

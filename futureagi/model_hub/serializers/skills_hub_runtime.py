@@ -45,6 +45,7 @@ class RuntimeFilterValuesQuery(RuntimeWindowQuery):
             "skill.service",
             "skill.requested_label",
             "skill.context_id",
+            "skill.file",
         )
     )
     skill_id = serializers.UUIDField(required=False)
@@ -59,6 +60,11 @@ class RuntimeFilterValuesQuery(RuntimeWindowQuery):
         attrs = super().validate(attrs)
         if attrs["load_result"] == "failed" and attrs["field"] == "skill.version_id":
             raise serializers.ValidationError("Failed loads have no resolved version.")
+        if attrs["field"] == "skill.file":
+            if attrs["load_result"] == "failed":
+                raise serializers.ValidationError("Failed loads have no files read.")
+            if "skill_id" not in attrs:
+                raise serializers.ValidationError("Choose a skill to list its files.")
         return attrs
 
 
@@ -84,7 +90,7 @@ class RuntimeUsageQuery(RuntimeWindowQuery):
     resource_id = serializers.UUIDField(required=False)
     kind = serializers.ChoiceField(choices=("skill", "agent_context"), default="skill")
     group_by = serializers.ChoiceField(
-        choices=("skill", "version", "agent", "context"), default="version"
+        choices=("skill", "version", "agent", "context", "file"), default="version"
     )
     project_ids = serializers.CharField(required=False, max_length=1900)
     project_id = serializers.UUIDField(required=False)
@@ -127,6 +133,10 @@ class RuntimeUsageQuery(RuntimeWindowQuery):
             raise serializers.ValidationError(
                 "A context version requires a context resource."
             )
+        if attrs["group_by"] == "file" and (
+            attrs["kind"] != "skill" or "resource_id" not in attrs
+        ):
+            raise serializers.ValidationError("Choose a skill to break down by file.")
         return attrs
 
 

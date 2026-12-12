@@ -66,7 +66,9 @@ def dashboard(dimension="skill_version", **overrides):
     )
 
 
-@pytest.mark.parametrize("dimension", ["skill", "skill_version", "skill_agent"])
+@pytest.mark.parametrize(
+    "dimension", ["skill", "skill_version", "skill_agent", "skill_file"]
+)
 def test_skill_dimensions_use_trace_cohorts_not_load_span_averages(
     dimension, cohort_catalog
 ):
@@ -89,6 +91,21 @@ def test_skill_dimensions_use_trace_cohorts_not_load_span_averages(
     assert "INNER JOIN skill_trace_metrics" in sql
 
 
+def test_file_series_use_only_authorized_manifest_labels(monkeypatch):
+    from tracer.services.clickhouse.query_builders import filters
+
+    labels = {f"{VERSION}:0": "refund v3 / a", f"{VERSION}:1": "refund v3 / b"}
+    monkeypatch.setattr(
+        filters, "skill_file_cohort_labels", lambda projects, keys: labels
+    )
+    rows = [
+        {"breakdown_value": key, "time_bucket": START, "value": 1}
+        for key in [*labels, f"{VERSION}:100"]
+    ]
+    result = dashboard("skill_file").format_results([({"id": "trace_count"}, rows)])
+    assert {s["name"] for s in result["metrics"][0]["series"]} == set(labels.values())
+
+
 def test_cohort_source_does_not_split_into_unselected_versions():
     compiler = ClickHouseFilterBuilderV2(project_id=PROJECT)
     sql, params = compiler.skill_cohort_rows_sql(
@@ -108,7 +125,7 @@ def test_unverified_catalog_is_never_silently_accepted():
     sql, _ = compiler.skill_cohort_rows_sql(
         [], dimension="skill", verified_identities=()
     )
-    assert sql.endswith("WHERE 0 = 1")
+    assert "WHERE 0 = 1 GROUP BY" in sql
 
 
 def test_graph_split_preserves_all_skill_items_and_returns_nonadditive_series(

@@ -169,6 +169,9 @@ const ObserveToolbar = ({
   inputOutputSearchTarget = "primary",
   onInputOutputSearchChange,
   // Filter
+  // `{from, to}` of the list the filter panel edits; its Skills pickers read
+  // values for that range.
+  skillPickerWindow: skillValueRange,
   hasActiveFilter,
   // How many filters are applied, when the caller knows; the phone Filter
   // icon shows it.
@@ -1099,6 +1102,7 @@ const ObserveToolbar = ({
         open={isFilterOpen && Boolean(externalFilterAnchor || filterButtonEl)}
         onClose={onFilterToggle}
         currentFilters={panelFilters}
+        skillPickerWindow={skillValueRange}
         filterFields={panelFilterFields}
         tab={effectiveFilterTab}
         isSimulator={isSimulator}
@@ -1141,6 +1145,9 @@ const ObserveToolbar = ({
   return toolbarContent;
 };
 
+// One end of an ISO `{from, to}` range, as observeRange returns it.
+const isoInstant = PropTypes.string.isRequired;
+
 ObserveToolbar.propTypes = {
   mode: PropTypes.oneOf(["traces", "sessions", "users"]),
   projectId: PropTypes.string,
@@ -1153,6 +1160,7 @@ ObserveToolbar.propTypes = {
   inputOutputSearchScope: PropTypes.string,
   inputOutputSearchTarget: PropTypes.oneOf(["primary", "compare"]),
   onInputOutputSearchChange: PropTypes.func,
+  skillPickerWindow: PropTypes.shape({ from: isoInstant, to: isoInstant }),
   hasActiveFilter: PropTypes.bool,
   activeFilterCount: PropTypes.number,
   canSaveView: PropTypes.bool,

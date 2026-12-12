@@ -831,6 +831,27 @@ def test_public_get_executes_real_rmt_winner_and_serializes_canonical_reference(
     assert len(reader.calls) == 1
 
 
+def test_public_detail_removes_expanded_file_evidence_only(monkeypatch, detail_engine):
+    reader, insert = detail_engine
+    insert(
+        start_time=WINNER,
+        _version=1,
+        resource_attrs=json.dumps(
+            {
+                "fi.skill.files_read.path": "private.md",
+                "fi.skill.files_read.ordinal": [2],
+                "fi.skill.version": 3,
+                "fi.agent": "agent-a",
+            }
+        ),
+    )
+    response, _, _ = public_get(monkeypatch, selector(expected_version="1"), reader)
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["observation_span"]["resource_attributes"] == {
+        "fi": {"skill": {"version": 3}, "agent": "agent-a"}
+    }
+
+
 def test_public_rmt_resources_cost_and_structured_content_share_latest_winner(
     monkeypatch, detail_engine, request
 ):

@@ -162,6 +162,8 @@ const parseQueryMock = vi.fn();
 const dashboardFilterValuesMock = vi.hoisted(() => vi.fn());
 const exactAttributePropertiesMock = vi.hoisted(() => vi.fn());
 const propertyCatalogMock = vi.hoisted(() => vi.fn());
+// The Skills pickers' filter-values read (src/api/skills/runtime).
+const skillValuesReadMock = vi.hoisted(() => vi.fn());
 let intersectionObservers = [];
 
 const triggerPropertyPageIntersection = () => {
@@ -310,6 +312,13 @@ beforeEach(() => {
   exactAttributePropertiesMock.mockReturnValue(
     defaultExactAttributeProperties(),
   );
+  // Unless a test says otherwise, a Skills read has settled with no values.
+  skillValuesReadMock.mockReturnValue({
+    data: { values: [] },
+    isError: false,
+    isPending: false,
+    fetchStatus: "idle",
+  });
 });
 
 describe("JSON array picker value identity", () => {
@@ -444,6 +453,11 @@ vi.mock("../useExactTraceAttributeProperties", () => ({
   useExactTraceAttributeProperties: exactAttributePropertiesMock,
 }));
 
+vi.mock("src/api/skills/runtime", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, useRuntimeFilterValues: skillValuesReadMock };
+});
+
 function renderPanel({
   currentFilters = [],
   properties,
@@ -468,6 +482,8 @@ function renderPanel({
   loadNextCatalogPage,
   catalogCategoryCounts = null,
   catalogCategoryCountsExact = false,
+  // The panel's skillPickerWindow: the `{from, to}` of the filtered list.
+  pickerRange,
 }) {
   let panelProps = {
     currentFilters,
@@ -493,6 +509,7 @@ function renderPanel({
     loadNextCatalogPage,
     catalogCategoryCounts,
     catalogCategoryCountsExact,
+    pickerRange,
   };
   const anchorEl = document.createElement("button");
   document.body.appendChild(anchorEl);
@@ -526,6 +543,7 @@ function renderPanel({
         loadNextCatalogPage={panelProps.loadNextCatalogPage}
         catalogCategoryCounts={panelProps.catalogCategoryCounts}
         catalogCategoryCountsExact={panelProps.catalogCategoryCountsExact}
+        skillPickerWindow={panelProps.pickerRange}
       />
     </QueryClientProvider>
   );
@@ -541,6 +559,230 @@ function renderPanel({
     },
   };
 }
+
+describe("Skills pickers in an Observe filter panel", () => {
+  const SKILL_ID = "22222222-2222-4222-8222-222222222222";
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const CLIPPED_NOTE = "Showing values from the last 30 days of this range.";
+  const isoRange = (from, to) => ({ from, to });
+  // Ended long before the read's default window (the last seven days).
+  const PAST_RANGE = isoRange(
+    "2022-06-14T08:00:00.000Z",
+    "2022-06-15T17:45:30.250Z",
+  );
+  function daysFromNow(startDays, endDays) {
+    const now = Date.now();
+    return isoRange(
+      new Date(now + startDays * DAY_MS).toISOString(),
+      new Date(now + endDays * DAY_MS).toISOString(),
+    );
+  }
+  const skillsRow = (field, fieldName, value) => ({
+    field,
+    fieldName,
+    fieldCategory: "skills",
+    fieldType: "string",
+    apiColType: "SKILL",
+    operator: "in",
+    value,
+  });
+  const fileRow = () => skillsRow("skill.file", "File read", []);
+  const skillAndFileRows = () => [
+    skillsRow("skill.id", "Skill", [SKILL_ID]),
+    fileRow(),
+  ];
+  const valueList = () =>
+    document.querySelector("[data-filter-value-options-list]");
+  const pickerTrigger = (field) =>
+    document.querySelector(`[data-filter-value-trigger="${field}"]`);
+  const searchValues = (text) =>
+    fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+      target: { value: text },
+    });
+  const failedRead = (refetch = vi.fn()) => ({
+    data: undefined,
+    isError: true,
+    isPending: false,
+    fetchStatus: "idle",
+    refetch,
+  });
+
+  // Renders a trace-tab panel holding a Skill row and a File read row. With
+  // `openField`, opens that row's picker and hands `check` the arguments of
+  // the newest Skills read; the panel stays mounted until `check` returns.
+  function withPanel(options, check) {
+    const { range, openField, rows = skillAndFileRows() } = options;
+    const { anchorEl } = renderPanel({
+      tab: "trace",
+      projectId: "skills-project",
+      properties: mergeTraceFilterProperties({
+        tab: "trace",
+        skillTraces: true,
+      }),
+      currentFilters: rows,
+      pickerRange: range,
+    });
+    try {
+      if (!openField) {
+        check();
+        return;
+      }
+      skillValuesReadMock.mockClear();
+      fireEvent.click(pickerTrigger(openField));
+      expect(skillValuesReadMock).toHaveBeenCalled();
+      check(skillValuesReadMock.mock.calls.at(-1)[0]);
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  }
+
+  it("reads the chosen skill's files for a past range, unchanged", () => {
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, (read) => {
+      expect(read).toMatchObject({
+        projectId: "skills-project",
+        field: "skill.file",
+        skillId: SKILL_ID,
+        from: PAST_RANGE.from,
+        to: PAST_RANGE.to,
+        enabled: true,
+      });
+      expect(screen.queryByText(CLIPPED_NOTE)).not.toBeInTheDocument();
+    });
+  });
+
+  it("lists skills for that range too, so one loaded only then can be chosen", () => {
+    withPanel({ range: PAST_RANGE, openField: "skill.id" }, (read) => {
+      expect(read).toMatchObject({
+        field: "skill.name",
+        from: PAST_RANGE.from,
+        to: PAST_RANGE.to,
+        enabled: true,
+      });
+      expect(read).not.toHaveProperty("skillId");
+    });
+  });
+
+  it("ends a range that runs past now on a whole minute before now", () => {
+    const range = daysFromNow(-1, 1);
+    withPanel({ range, openField: "skill.file" }, (read) => {
+      const now = Date.now();
+      const end = Date.parse(read.to);
+      expect(read.from).toBe(range.from);
+      expect(end % (60 * 1000)).toBe(0);
+      expect(end).toBeLessThanOrEqual(now - 60 * 1000);
+      expect(end).toBeGreaterThan(now - 3 * 60 * 1000);
+      expect(screen.queryByText(CLIPPED_NOTE)).not.toBeInTheDocument();
+    });
+  });
+
+  it("reads the last 30 days of a longer range and says so above the list", () => {
+    const range = daysFromNow(-90, 0);
+    withPanel({ range, openField: "skill.file" }, (read) => {
+      expect(Date.parse(read.to) - Date.parse(read.from)).toBe(30 * DAY_MS);
+      expect(screen.getByText(CLIPPED_NOTE)).toBeInTheDocument();
+    });
+  });
+
+  it("reads nothing for a range that has not started, and says so", () => {
+    const range = daysFromNow(1, 2);
+    withPanel({ range, openField: "skill.file" }, (read) => {
+      const notStarted = "Nothing in this time range has happened yet.";
+      expect(read.enabled).toBe(false);
+      expect(within(valueList()).getByText(notStarted)).toBeInTheDocument();
+      searchValues("api.md");
+      expect(within(valueList()).getByText(notStarted)).toBeInTheDocument();
+      expect(valueList()).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("asks for a skill before it lists any files", () => {
+    const rows = [fileRow()];
+    withPanel({ range: PAST_RANGE, openField: "skill.file", rows }, (read) => {
+      expect(read.enabled).toBe(false);
+      expect(
+        within(valueList()).getByText(
+          "Choose a skill to list the files it read.",
+        ),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("says when the chosen skill read no files in the range", () => {
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, () => {
+      expect(
+        within(valueList()).getByText(
+          "This skill read no files in this time range.",
+        ),
+      ).toBeInTheDocument();
+      expect(valueList()).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("says no file matches a search, with no typed value to add", () => {
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, () => {
+      searchValues("missing.md");
+      const list = valueList();
+      expect(
+        within(list).getByText("No files match this search."),
+      ).toBeInTheDocument();
+      expect(list).not.toHaveTextContent(/exact value/i);
+      expect(
+        list.querySelector('[data-filter-value-option="missing.md"]'),
+      ).toBeNull();
+    });
+  });
+
+  it("names a failed read without offering an exact value", () => {
+    skillValuesReadMock.mockReturnValue(failedRead());
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, () => {
+      const list = within(valueList());
+      expect(
+        list.getByText("This list couldn't be loaded. Please retry."),
+      ).toBeInTheDocument();
+      expect(list.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(valueList()).not.toHaveTextContent(/exact value/i);
+      expect(pickerTrigger("skill.file")).toHaveTextContent(
+        "Couldn't load values",
+      );
+      expect(pickerTrigger("skill.file")).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("retries the Skills read from the picker, not the dashboard read", () => {
+    const refetch = vi.fn(() => Promise.resolve());
+    const dashboardRefetch = vi.fn();
+    dashboardFilterValuesMock.mockReturnValue({
+      ...defaultDashboardFilterValues(),
+      refetch: dashboardRefetch,
+    });
+    skillValuesReadMock.mockReturnValue(failedRead(refetch));
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, () => {
+      fireEvent.click(
+        within(valueList()).getByRole("button", { name: "Retry" }),
+      );
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(dashboardRefetch).not.toHaveBeenCalled();
+    });
+  });
+
+  it("never asks for an exact value on the File read trigger", () => {
+    withPanel({ range: PAST_RANGE }, () => {
+      const trigger = pickerTrigger("skill.file");
+      expect(trigger).toHaveTextContent("Select values...");
+      fireEvent.click(trigger);
+      expect(trigger).toHaveTextContent("Select values...");
+      expect(trigger).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("keeps the read's default window when the page gives no range", () => {
+    withPanel({ openField: "skill.file" }, (read) => {
+      expect(read).not.toHaveProperty("from");
+      expect(read).not.toHaveProperty("to");
+      expect(read).toMatchObject({ skillId: SKILL_ID, enabled: true });
+    });
+  });
+});
 
 describe("OBS007 Users frontend regressions", () => {
   const nativeMetrics = ["user", "user_id_type", "user_id_hash"].map(

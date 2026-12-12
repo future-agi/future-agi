@@ -853,10 +853,16 @@ export function buildWidgetCursorAttributeOptions(
 
 // Skill-trace breakdowns (SKILL-TRACES §6.6 Dashboards, lane ST9): system
 // dimensions resolved on the server from skill load rows, so a widget can
-// split requests by skill, skill version or the agent that loaded it.
-// Cohorts overlap, so these series are never stacked into a total.
+// split requests by skill, skill version, the agent that loaded it, or a
+// file from a published version that an agent read (each series is named
+// by the server from the stored version). Cohorts overlap, so these series
+// are never stacked into a total.
 // The breakdowns share their ids and names with the skill filter fields.
-export const SKILL_BREAKDOWN_OPTIONS = dashboardSkillFields.map((field) =>
+// Skill file read is a breakdown only, not a dashboard skill filter field.
+export const SKILL_BREAKDOWN_OPTIONS = [
+  ...dashboardSkillFields,
+  { id: "skill_file", name: OBSERVE_SKILL_COPY.widget.skillFile },
+].map((field) =>
   Object.freeze({
     id: field.id,
     name: field.name,

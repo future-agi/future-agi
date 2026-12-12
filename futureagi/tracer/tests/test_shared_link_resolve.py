@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import timedelta
 
@@ -1184,6 +1185,45 @@ def _share_trace(client, trace_id):
         },
         format="json",
     )
+
+
+@pytest.mark.django_db
+def test_historical_span_events_in_trace_detail_and_shared_link(
+    api_client, auth_client, project, trace
+):
+    from tracer.tests._ch_seed import _get_ch_client
+
+    event = {
+        "name": "read",
+        "attributes": {"fi.skill.files_read.path": "private.md", "cached": False},
+    }
+    # Insert the historical event as stored, without the current write sanitizer.
+    row = {
+        "project_id": str(project.id),
+        "trace_id": str(trace.id),
+        "id": f"span_{uuid.uuid4().hex[:16]}",
+        "observation_type": "tool",
+        "name": "skill.load",
+        "start_time": timezone.now(),
+        "span_events": json.dumps([event]),
+    }
+    client = _get_ch_client()
+    try:
+        client.insert("spans", [list(row.values())], column_names=list(row))
+    finally:
+        client.close()
+
+    detail = auth_client.get(f"/tracer/trace/{trace.id}/")
+    assert detail.status_code == status.HTTP_200_OK, detail.content
+    link = _share_trace(auth_client, str(trace.id))
+    assert link.status_code == status.HTTP_201_CREATED, link.content
+    shared = api_client.get(f"/tracer/shared/{link.json()['result']['token']}/")
+    assert shared.status_code == status.HTTP_200_OK, shared.content
+    expected = [{"name": "read", "attributes": {"cached": False}}]
+    for payload in (detail.json()["result"], shared.json()["data"]):
+        span = payload["observation_spans"][0]["observation_span"]
+        assert span["id"] == row["id"]
+        assert span["span_events"] == expected
 
 
 @pytest.mark.django_db

@@ -31641,6 +31641,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "skill.service",
                 "skill.requested_label",
                 "skill.context_id",
+                "skill.file",
               ],
             },
           },
@@ -33683,7 +33684,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              enum: ["skill", "version", "agent", "context"],
+              enum: ["skill", "version", "agent", "context", "file"],
               default: "version",
             },
           },
@@ -211733,6 +211734,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "agent",
         "agent_key",
         "evidence",
+        "root_file",
         "digest_status",
         "loads",
         "span_ids",
@@ -211783,6 +211785,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         evidence: {
           title: "Evidence",
           type: "string",
+        },
+        root_file: {
+          title: "Root file",
+          type: "boolean",
         },
         digest_status: {
           title: "Digest status",

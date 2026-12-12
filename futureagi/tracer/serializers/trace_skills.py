@@ -68,6 +68,7 @@ class TraceSkill(serializers.Serializer):
     agent = serializers.CharField(allow_blank=True)
     agent_key = serializers.ListField(child=serializers.CharField(allow_blank=True))
     evidence = serializers.CharField(allow_blank=True)
+    root_file = serializers.BooleanField()
     digest_status = serializers.ChoiceField(choices=("verified", "mismatch"))
     loads = serializers.IntegerField()
     span_ids = serializers.ListField(child=serializers.CharField())

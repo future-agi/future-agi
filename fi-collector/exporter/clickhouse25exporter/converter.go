@@ -1056,6 +1056,9 @@ func isTruthyAttr(v pcommon.Value) bool {
 func flattenAttrs(m pcommon.Map) map[string]any {
 	out := make(map[string]any, m.Len())
 	m.Range(func(k string, v pcommon.Value) bool {
+		if adapter.IsFileReadKey(k) {
+			return true
+		}
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
 			out[k] = v.Str()
@@ -1332,9 +1335,15 @@ func spanEventsJSON(events ptrace.SpanEventSlice) string {
 	values := make([]map[string]any, 0, events.Len())
 	for i := 0; i < events.Len(); i++ {
 		ev := events.At(i)
+		attrs := ev.Attributes().AsRaw()
+		for key := range attrs {
+			if adapter.IsFileReadKey(key) {
+				delete(attrs, key)
+			}
+		}
 		values = append(values, map[string]any{
 			"name": ev.Name(), "timestamp": formatDateTime64(ev.Timestamp().AsTime()),
-			"attributes": ev.Attributes().AsRaw(), "dropped_attributes_count": ev.DroppedAttributesCount(),
+			"attributes": attrs, "dropped_attributes_count": ev.DroppedAttributesCount(),
 		})
 	}
 	encoded, _ := json.Marshal(values) // only finite sanitized scalars
