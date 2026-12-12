@@ -192,11 +192,23 @@ def annotate_for_list(
         .annotate(n=Count("id", distinct=True))
         .values("n")
     )
+    sdk_runs = (
+        user_executions()
+        .filter(
+            run_test_id=OuterRef("run_test_id"),
+            hosted_harness_job__isnull=True,
+        )
+        .order_by()
+        .values("run_test_id")
+        .annotate(n=Count("id", distinct=True))
+        .values("n")
+    )
     return (
         annotate_design_phase(queryset)
         .annotate(
             registered_scenarios=Coalesce(Subquery(scenarios), 0),
-            simulation_run_count=Coalesce(Subquery(runs), 0),
+            simulation_run_count=Coalesce(Subquery(runs), 0)
+            + Coalesce(Subquery(sdk_runs), 0),
             approval_requested=Exists(
                 _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
@@ -806,6 +818,15 @@ def environment_row(
         runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
+        if job.run_test_id is not None:
+            runs_count += (
+                user_executions()
+                .filter(
+                    run_test_id=job.run_test_id,
+                    hosted_harness_job__isnull=True,
+                )
+                .count()
+            )
     if agent_versions is None:
         agent_versions = environment_agent_versions([job])
     return {
@@ -897,8 +918,20 @@ def environment_rows(
         if ids
         else {}
     )
-    run_count_ids = [job.id for job in jobs if not hasattr(job, "simulation_run_count")]
-    run_counts = environment_run_counts(run_count_ids) if run_count_ids else {}
+    run_count_jobs = [job for job in jobs if not hasattr(job, "simulation_run_count")]
+    run_count_ids = [job.id for job in run_count_jobs]
+    run_counts = (
+        environment_run_counts(
+            run_count_ids,
+            run_test_by_env={
+                job.id: job.run_test_id
+                for job in run_count_jobs
+                if job.run_test_id is not None
+            },
+        )
+        if run_count_ids
+        else {}
+    )
     unannotated_pickable = [job for job in jobs if not hasattr(job, "epoch_pickable")]
     if unannotated_pickable:
         from simulate.services.agent_fix_agents import epoch_pickable_ids
@@ -953,9 +986,13 @@ def environment_rows(
     ]
 
 
-def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
-    """Visible child runs per environment on this page; absent groups have no runs."""
-    return dict(
+def environment_run_counts(
+    ids: Sequence[uuid.UUID],
+    *,
+    run_test_by_env: Mapping[uuid.UUID, uuid.UUID] | None = None,
+) -> dict[uuid.UUID, int]:
+    """Visible runs per environment on this page (child hosted jobs + SDK executions)."""
+    counts = dict(
         HostedHarnessJob.no_workspace_objects.filter(
             user_runs(), execution_not_deleted(), environment_id__in=ids, deleted=False
         )
@@ -964,6 +1001,31 @@ def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
         .annotate(total=Count("pk"))
         .values_list("environment_id", "total")
     )
+    if run_test_by_env is None:
+        env_run_tests = dict(
+            HostedHarnessJob.no_workspace_objects.filter(
+                id__in=ids, run_test_id__isnull=False
+            ).values_list("id", "run_test_id")
+        )
+    else:
+        env_run_tests = dict(run_test_by_env)
+    if env_run_tests:
+        sdk_by_run_test = dict(
+            user_executions()
+            .filter(
+                run_test_id__in=set(env_run_tests.values()),
+                hosted_harness_job__isnull=True,
+            )
+            .order_by()
+            .values("run_test_id")
+            .annotate(total=Count("pk"))
+            .values_list("run_test_id", "total")
+        )
+        for env_id, rt_id in env_run_tests.items():
+            extra = sdk_by_run_test.get(rt_id, 0)
+            if extra:
+                counts[env_id] = counts.get(env_id, 0) + extra
+    return counts
 
 
 _RAW_SIMULATION_SLUG_RE = re.compile(r"^simulation-[0-9a-f]{6,}$", re.IGNORECASE)

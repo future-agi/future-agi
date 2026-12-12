@@ -52,8 +52,10 @@ CORE_TABLES = (
 USAGE = "usage_apicalllog"
 EE_TABLES = (*CORE_TABLES[:11], USAGE, *CORE_TABLES[11:])
 CDC001 = "cdc_001_catalog_target_fields.sql"
-CDC003 = "cdc_003_agent_definition_fields.sql"
 CDC002 = "cdc_002_usage_eval_fields.sql"
+CDC003 = "cdc_003_agent_definition_fields.sql"
+CDC004 = "cdc_004_call_execution_surface_measurement_status.sql"
+CDC005 = "cdc_005_eval_logger_retry_fields.sql"
 ENV = {"PG_DB": "source_db", "CH_DATABASE": "offline_native"}
 
 
@@ -282,7 +284,11 @@ def test_config_rejects_non_bool_selection(monkeypatch, value):
 @pytest.mark.parametrize("include_usage_schema", [False, True])
 def test_closed_table_and_migration_selectors_and_definitions(include_usage_schema):
     expected = selected_tables(include_usage_schema)
-    migrations = (CDC001, CDC002, CDC003) if include_usage_schema else (CDC001, CDC003)
+    migrations = (
+        (CDC001, CDC002, CDC003, CDC004, CDC005)
+        if include_usage_schema
+        else (CDC001, CDC003, CDC004, CDC005)
+    )
     assert core.landing_tables(include_usage_schema=include_usage_schema) == expected
     assert core.migration_names(include_usage_schema=include_usage_schema) == migrations
     declarations, native = core._definitions(
@@ -295,7 +301,7 @@ def test_closed_table_and_migration_selectors_and_definitions(include_usage_sche
         core._source_definitions(snapshot, include_usage_schema=include_usage_schema)
     ) == set(expected)
     assert core.landing_tables() == EE_TABLES
-    assert core.migration_names() == (CDC001, CDC002, CDC003)
+    assert core.migration_names() == (CDC001, CDC002, CDC003, CDC004, CDC005)
     assert tuple(core.LANDING) == EE_TABLES
 
 
@@ -417,10 +423,14 @@ def test_source_owned_oss_bootstrap_needs_no_usage_ddl_or_receipt_and_repeats_no
         ("CREATE", "schema_versions"),
         *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC003]],
         ("RECORD", CDC003),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC004]],
+        ("RECORD", CDC004),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC005]],
+        ("RECORD", CDC005),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
     assert USAGE not in client.tables and "schema_versions" in client.tables
-    assert set(client.versions) == {CDC003}
+    assert set(client.versions) == {CDC003, CDC004, CDC005}
     assert all(client.columns[name] == columns for name, columns in before.items())
     assert inspect(client, require_complete=True) == core.Inspection((), True, True)
     writes = list(client.writes)
@@ -753,6 +763,10 @@ def test_public_oss_installer_real_core_apply_readiness_and_repeat(monkeypatch):
         ("CREATE", "schema_versions"),
         *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC003]],
         ("RECORD", CDC003),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC004]],
+        ("RECORD", CDC004),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC005]],
+        ("RECORD", CDC005),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
     writes = list(client.writes)
@@ -770,7 +784,7 @@ def test_public_oss_installer_real_core_apply_readiness_and_repeat(monkeypatch):
     }
     assert client.writes == writes
     assert USAGE not in client.tables and "schema_versions" in client.tables
-    raw.insert.assert_called_once()
+    assert raw.insert.call_count == 3
     assert raw.close.call_count == pg.close.call_count == 4
 
 
@@ -793,9 +807,13 @@ def test_canonical_oss_bootstrap_selects_only_cdc001_and_repeat_is_noop():
         ("RECORD", CDC001),
         *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC003]],
         ("RECORD", CDC003),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC004]],
+        ("RECORD", CDC004),
+        *[("ADD", t, c) for t, c in upgrade.MIGRATIONS[CDC005]],
+        ("RECORD", CDC005),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
-    assert set(client.versions) == {CDC001, CDC003}
+    assert set(client.versions) == {CDC001, CDC003, CDC004, CDC005}
     assert USAGE not in client.tables
     writes = list(client.writes)
     assert core.inspect_bootstrap(
