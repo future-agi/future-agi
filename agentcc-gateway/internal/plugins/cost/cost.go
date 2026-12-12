@@ -20,7 +20,8 @@ import (
 const (
 	// CostSourceUnpriced is written to Metadata["cost_source"] when the request
 	// used something billable (tokens, seconds of audio, characters of text) but
-	// the model database has no price for the model. The request is recorded
+	// the model database has no price for the model, or when a token-billed
+	// provider response arrived without a usage object. The request is recorded
 	// without a cost. Budgets price requests from their own table, so this flag
 	// says nothing about whether a budget counted the request.
 	CostSourceUnpriced = "unpriced"
@@ -172,6 +173,8 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			if record {
 				rc.Metadata["cost"] = fmt.Sprintf("%.6f", orgCost)
 				rc.Metadata["cost_source"] = CostSourceOrgCustom
+			} else if responseMissingUsage(rc) {
+				rc.Metadata["cost_source"] = CostSourceUnpriced
 			}
 			return pipeline.ResultContinue()
 		}
@@ -203,12 +206,16 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	switch rc.EndpointType {
 	case "embedding":
-		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
-			billed = float64(rc.EmbeddingResponse.Usage.PromptTokens)
-			cost, ok = db.CalculateCost(model, rc.EmbeddingResponse.Usage.PromptTokens, 0, opts)
-			if !ok && billed > 0 {
-				statedFree = embeddingStatedFree(db, rc, orgPricing, served, table)
+		if rc.EmbeddingResponse == nil || rc.EmbeddingResponse.Usage == nil {
+			if responseMissingUsage(rc) {
+				rc.Metadata["cost_source"] = CostSourceUnpriced
 			}
+			return pipeline.ResultContinue()
+		}
+		billed = float64(rc.EmbeddingResponse.Usage.PromptTokens)
+		cost, ok = db.CalculateCost(model, rc.EmbeddingResponse.Usage.PromptTokens, 0, opts)
+		if !ok && billed > 0 {
+			statedFree = embeddingStatedFree(db, rc, orgPricing, served, table)
 		}
 	case "image":
 		priceHint = imagePriceHint
@@ -259,6 +266,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		// Decision prices live under their own "decision:" keys: a decision
 		// model can share a chat model's name at another price.
 		if rc.Response == nil || rc.Response.Usage == nil {
+			if responseMissingUsage(rc) {
+				rc.Metadata["cost_source"] = CostSourceUnpriced
+			}
 			return pipeline.ResultContinue()
 		}
 		priceHint = decisionPriceHint
@@ -272,6 +282,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	default: // "chat" or empty
 		var consultRequested bool
 		if rc.Response == nil || rc.Response.Usage == nil {
+			if responseMissingUsage(rc) {
+				rc.Metadata["cost_source"] = CostSourceUnpriced
+			}
 			return pipeline.ResultContinue()
 		}
 		usage := rc.Response.Usage
@@ -672,4 +685,23 @@ func decisionModelNames(rc *models.RequestContext) []string {
 // short-circuiting plugin rather than from a provider.
 func servedFromCache(rc *models.RequestContext) bool {
 	return rc.Flags.CacheHit || rc.Flags.ShortCircuited || strings.HasPrefix(rc.Metadata["cache_status"], "hit")
+}
+
+// responseMissingUsage reports whether rc holds a successful token-billed
+// provider response without a usage object. Requests that errored, timed out,
+// or never received a response return false so they are not labeled unpriced.
+func responseMissingUsage(rc *models.RequestContext) bool {
+	if len(rc.Errors) > 0 || rc.Flags.Timeout {
+		return false
+	}
+	switch rc.EndpointType {
+	case "embedding":
+		return rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage == nil
+	case "image", "transcription", "translation", "transcription_relay",
+		"speech", "speech_stream", "speech_relay", "rerank", "search",
+		"ocr", "genai_embed", "video":
+		return false
+	default:
+		return rc.Response != nil && rc.Response.Usage == nil
+	}
 }
