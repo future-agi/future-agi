@@ -64,6 +64,7 @@ from simulate.services.hosted_harness_diagnostics import cached_attempt_redactio
 from simulate.services.hosted_harness_gateway import (
     _ADJUSTMENTS_PATH,
     _SIMULATOR_SECRETS_PATH,
+    BUNDLE_SOURCE_STALE,
     HostedHarnessGateway,
     HostedSourceAcquirer,
     _authoring_archive_for,
@@ -80,6 +81,7 @@ from simulate.services.hosted_harness_gateway import (
     _resolved_egress_domains,
     _safe_source_member,
     _seed_contract_for,
+    _source_mismatch_retried,
     _source_object_key,
     _validate_resolved_egress_domains,
     _webrtc_egress_cidrs,
@@ -4732,6 +4734,203 @@ def test_reconcile_exit_78_chat_ingress_unsupported_is_non_retryable_and_ee_free
     assert "input()" not in coding_message
     assert f"(cause: {FailureCause.CHAT_INGRESS_UNSUPPORTED})" in person_message
     assert detail in person_message
+
+
+def _setup_source_mismatch_reconcile(
+    organization, monkeypatch, *, idempotency_key: str, mark_hit: bool = True
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(organization, payload, idempotency_key=idempotency_key)
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = ""
+    captured: dict[str, bool] = {}
+
+    def _fake_delete(attempt, *, retry_pending=False):
+        captured["retry_pending"] = retry_pending
+        return record_cleanup(
+            attempt.id,
+            provider_ref=str(attempt.provider_ref),
+            verified_absent=True,
+            retry_pending=retry_pending,
+            details={"provider": "test"},
+        )
+
+    monkeypatch.setattr(gateway, "_delete_and_record", _fake_delete)
+    with patch(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        return_value=(b"archive", ""),
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    if mark_hit:
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            payload={
+                **job.payload,
+                "metadata": {
+                    **job.payload.get("metadata", {}),
+                    "assembly": {"outcome": "hit", "key": "k"},
+                },
+            }
+        )
+        attempt.refresh_from_db()
+        attempt.job.refresh_from_db()
+
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: {
+            "exit_code": 78,
+            "logs": (
+                "bundle_source_mismatch: the cached environment bundle was built "
+                f"from other agent source (expected {'e' * 64}, found {'f' * 64})\n"
+            ),
+        },
+    )
+    monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: True)
+    return job, gateway, attempt, captured
+
+
+@pytest.mark.django_db
+def test_reconcile_source_mismatch_on_a_hit_is_retried_once(organization, monkeypatch):
+    from simulate.selectors.held_back import (
+        coding_agent_failure_message,
+        person_failure_message,
+    )
+    from simulate.tests.test_hosted_harness_runner_billing_guard import block_ee_usage
+
+    _job, gateway, attempt, captured = _setup_source_mismatch_reconcile(
+        organization, monkeypatch, idempotency_key="source-mismatch-hit"
+    )
+
+    with (
+        block_ee_usage(),
+        patch(
+            "simulate.services.harness_versioning.assembly.mark_failed"
+        ) as mark_failed,
+    ):
+        reconciled_job = gateway.reconcile_completed(attempt)
+
+    mark_failed.assert_called_once()
+    attempt.refresh_from_db()
+    terminal_failure = attempt.terminal_failure
+    assert captured["retry_pending"] is True
+    assert terminal_failure["code"] == "bundle_source_mismatch"
+    assert terminal_failure["domain"] == "environment"
+    assert terminal_failure["stage"] == "validating_environment"
+    assert terminal_failure["retryable"] is True
+    assert terminal_failure["message"] == BUNDLE_SOURCE_STALE
+    assert reconciled_job.state == HostedHarnessJob.State.RETRY_WAIT
+    assert coding_agent_failure_message(terminal_failure) == BUNDLE_SOURCE_STALE
+    assert person_failure_message(terminal_failure) == BUNDLE_SOURCE_STALE
+
+
+@pytest.mark.django_db
+def test_reconcile_source_mismatch_is_not_retried_a_second_time(
+    organization, monkeypatch
+):
+    from simulate.tests.test_hosted_harness_runner_billing_guard import block_ee_usage
+
+    job, gateway, attempt, captured = _setup_source_mismatch_reconcile(
+        organization, monkeypatch, idempotency_key="source-mismatch-second"
+    )
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=2,
+        token_hash=hashlib.sha256(b"t-prior-source-mismatch").hexdigest(),
+        fence_hash=hashlib.sha256(b"f-prior-source-mismatch").hexdigest(),
+        expires_at=timezone.now() + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.FAILED,
+        terminal_failure={"code": "bundle_source_mismatch"},
+    )
+
+    with (
+        block_ee_usage(),
+        patch("simulate.services.harness_versioning.assembly.mark_failed"),
+    ):
+        reconciled_job = gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    terminal_failure = attempt.terminal_failure
+    assert captured["retry_pending"] is False
+    assert terminal_failure["code"] == "bundle_source_mismatch"
+    assert terminal_failure["retryable"] is False
+    assert reconciled_job.state == HostedHarnessJob.State.FAILED
+
+
+@pytest.mark.django_db
+def test_source_mismatch_without_a_cached_hit_keeps_todays_classification(
+    organization, monkeypatch
+):
+    from simulate.tests.test_hosted_harness_runner_billing_guard import block_ee_usage
+
+    _job, gateway, attempt, captured = _setup_source_mismatch_reconcile(
+        organization,
+        monkeypatch,
+        idempotency_key="source-mismatch-no-hit",
+        mark_hit=False,
+    )
+
+    with (
+        block_ee_usage(),
+        patch("simulate.services.harness_versioning.assembly.mark_failed"),
+    ):
+        gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    terminal_failure = attempt.terminal_failure
+    assert terminal_failure["code"] == "authoring_runtime_validation_failed"
+    assert captured["retry_pending"] is False
+    assert "cause" in terminal_failure
+
+
+@pytest.mark.django_db
+def test_source_mismatch_retried_counts_only_other_attempts(organization):
+    now = timezone.now()
+    job_a, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="source-mismatch-retried-a"
+    )
+    job_b, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="source-mismatch-retried-b"
+    )
+    attempt_a1 = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_a,
+        attempt_number=1,
+        token_hash=hashlib.sha256(b"t-smr-a1").hexdigest(),
+        fence_hash=hashlib.sha256(b"f-smr-a1").hexdigest(),
+        expires_at=now + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.FAILED,
+        terminal_failure={"code": "bundle_source_mismatch"},
+    )
+    assert _source_mismatch_retried(attempt_a1) is False
+
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_b,
+        attempt_number=1,
+        token_hash=hashlib.sha256(b"t-smr-b1").hexdigest(),
+        fence_hash=hashlib.sha256(b"f-smr-b1").hexdigest(),
+        expires_at=now + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.FAILED,
+        terminal_failure={"code": "bundle_source_mismatch"},
+    )
+    assert _source_mismatch_retried(attempt_a1) is False
+
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_a,
+        attempt_number=2,
+        token_hash=hashlib.sha256(b"t-smr-a2").hexdigest(),
+        fence_hash=hashlib.sha256(b"f-smr-a2").hexdigest(),
+        expires_at=now + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.FAILED,
+        terminal_failure={"code": "bundle_source_mismatch"},
+    )
+    assert _source_mismatch_retried(attempt_a1) is True
 
 
 def _refusal(**overrides):
