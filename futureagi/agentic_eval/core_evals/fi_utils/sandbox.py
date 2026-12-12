@@ -1047,6 +1047,7 @@ def main():
         "_write_": write_guard,
         "_print_": print_factory,
         "_inplacevar_": safe_inplace,
+        "_unpack_sequence_": guarded_unpack_sequence,
         "_iter_unpack_sequence_": guarded_unpack_sequence,
     }}
 
