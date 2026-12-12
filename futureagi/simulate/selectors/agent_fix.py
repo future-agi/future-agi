@@ -628,8 +628,41 @@ def judged_sub_goals(receipt: Mapping[str, Any]) -> dict[str, bool | None]:
     }
 
 
+# The simulated customer contradicted a fact fixed for them and nothing the contradiction cannot
+# explain failed (ALK runs such a trial once more first): inconclusive, never counted.
+OFF_SCRIPT = "caller_off_script"
+
+
+def _off_script_failures(receipt: Mapping[str, Any]) -> dict[str, bool]:
+    """The task checks an off-script trial found failed, to show beside it; ``{}`` for any other receipt.
+
+    Shown, never counted: the record stays an error, so no pass rate or fix target reads them (TH-12811)."""
+    failure = receipt.get("failure")
+    if (
+        receipt.get("status") != "errored"
+        or not isinstance(failure, Mapping)
+        or failure.get("code") != OFF_SCRIPT
+    ):
+        return {}
+    return {
+        str(one["name"]): False
+        for one in receipt.get("sub_goals") or []
+        if isinstance(one, Mapping)
+        and one.get("name")
+        and one.get("held") is False
+        and not is_worker_subject(one.get("subject"))
+    }
+
+
 def _record_error(receipt: Mapping[str, Any], judged: Mapping[str, bool | None]) -> str:
     """Why a trial's receipt is unusable as a judged check record, else ``""``."""
+    failure = receipt.get("failure")
+    if (
+        not judged
+        and isinstance(failure, Mapping)
+        and failure.get("code") == OFF_SCRIPT
+    ):
+        return "the simulated customer went off script, so the trial is inconclusive"
     undecided = [name for name, held in judged.items() if not isinstance(held, bool)]
     if not judged:
         return f"the trial ended {receipt.get('status') or 'without a result'}"
@@ -663,7 +696,8 @@ def _record(
         failure=check_failure(failure) if error and not agent_broke_it else None,
         sub_goals={
             name: held for name, held in judged.items() if isinstance(held, bool)
-        },
+        }
+        or _off_script_failures(receipt),
         reasons={
             str(one["name"]): str(one.get("reason") or "")
             for one in checks
