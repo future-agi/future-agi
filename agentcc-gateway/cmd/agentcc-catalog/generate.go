@@ -246,7 +246,11 @@ func checkDjangoCopy(path string, want []byte) []string {
 	case err != nil:
 		problems = append(problems, err.Error())
 	case string(disk) != string(want):
-		problems = append(problems, path+" (the Django copy) differs from "+bundlePath)
+		msg := path + " (the Django copy) differs from " + bundlePath
+		if drift := describeDjangoDrift(disk, want); drift != "" {
+			msg += " (" + drift + ")"
+		}
+		problems = append(problems, msg)
 	}
 	dir := filepath.Dir(path)
 	entries, err := os.ReadDir(dir)

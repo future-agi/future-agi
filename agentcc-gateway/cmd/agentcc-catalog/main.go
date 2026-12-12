@@ -55,8 +55,10 @@ func main() {
 }
 
 const usage = `usage:
-  agentcc-catalog build [--catalog DIR] [--django-copy PATH] [--date YYYY-MM-DD] [--source-commit SHA] [--allow-test-apps]
-  agentcc-catalog check [--catalog DIR] [--django-copy PATH] [--sources-only] [--overlay DIR] [--allow-test-apps]
+  agentcc-catalog build [--catalog DIR] [--django-copy PATH] [--date YYYY-MM-DD] [--source-commit SHA] [--allow-test-apps] [--check-dns] [--probe-http]
+  agentcc-catalog check [--catalog DIR] [--django-copy PATH] [--sources-only] [--overlay DIR] [--allow-test-apps] [--check-dns] [--probe-http]
+  agentcc-catalog sync  [--catalog DIR] [--django-copy PATH]
+  agentcc-catalog audit [--catalog DIR] [--bundle PATH] [--json] [--strict] [--allow-test-apps] [--check-dns] [--probe-http]
   agentcc-catalog emit  --target TARGET --out DIR [--catalog DIR] [--bundle PATH]
 targets: ` + "gateway, ee-apps, ee-settings, oss-registry, server-json, docs" + "\n"
 
@@ -77,19 +79,49 @@ func run(args []string, stdout, stderr io.Writer) int {
 		date := fset.String("date", "", "the build date for a new version, YYYY-MM-DD (default today, UTC)")
 		commit := fset.String("source-commit", "", "the git commit the records come from (default git's HEAD)")
 		allowTest := fset.Bool("allow-test-apps", false, "admit test-only records (lifecycle status test): for a staging catalog directory only")
+		checkDNS := fset.Bool("check-dns", false, "verify every active provider's static upstream host resolves in DNS before publishing")
+		probeHTTP := fset.Bool("probe-http", false, "probe static vendor_mcp HTTP endpoints for 404/410 responses (implies --check-dns)")
+		dnsTimeout := fset.Duration("dns-timeout", 5*time.Second, "per-host timeout for --check-dns and --probe-http")
+		dnsConc := fset.Int("dns-concurrency", 16, "max concurrent DNS/HTTP liveness probes")
 		if fset.Parse(args) != nil || fset.NArg() > 0 {
 			return misused(stderr, fset)
 		}
-		err = runBuild(stdout, *catalogDir, *djangoCopy, *date, *commit, *allowTest)
+		live := livenessConfig{checkDNS: *checkDNS, probeHTTP: *probeHTTP, timeout: *dnsTimeout, concurrency: *dnsConc}
+		err = runBuild(stdout, *catalogDir, *djangoCopy, *date, *commit, *allowTest, live)
 	case "check":
 		djangoCopy := fset.String("django-copy", "auto", "the Django copy to compare (auto, a path, or empty for none)")
 		sourcesOnly := fset.Bool("sources-only", false, "check the records, their version bumps and the emitters' refusals, not dist/**")
 		overlayDir := fset.String("overlay", "", "an operator's price overlay directory to validate against the catalog")
 		allowTest := fset.Bool("allow-test-apps", false, "admit test-only records (lifecycle status test): for a staging catalog directory only")
+		checkDNS := fset.Bool("check-dns", false, "verify every active provider's static upstream host resolves in DNS")
+		probeHTTP := fset.Bool("probe-http", false, "probe static vendor_mcp HTTP endpoints for 404/410 responses (implies --check-dns)")
+		dnsTimeout := fset.Duration("dns-timeout", 5*time.Second, "per-host timeout for --check-dns and --probe-http")
+		dnsConc := fset.Int("dns-concurrency", 16, "max concurrent DNS/HTTP liveness probes")
 		if fset.Parse(args) != nil || fset.NArg() > 0 {
 			return misused(stderr, fset)
 		}
-		err = runCheck(stdout, *catalogDir, *djangoCopy, *sourcesOnly, *overlayDir, *allowTest)
+		live := livenessConfig{checkDNS: *checkDNS, probeHTTP: *probeHTTP, timeout: *dnsTimeout, concurrency: *dnsConc}
+		err = runCheck(stdout, *catalogDir, *djangoCopy, *sourcesOnly, *overlayDir, *allowTest, live)
+	case "sync":
+		djangoCopy := fset.String("django-copy", "auto", "where to copy the gateway bundle for Django (auto or a path)")
+		if fset.Parse(args) != nil || fset.NArg() > 0 {
+			return misused(stderr, fset)
+		}
+		err = runSync(stdout, *catalogDir, *djangoCopy)
+	case "audit":
+		bundleFile := fset.String("bundle", "", "audit a compiled bundle file instead of catalog source records")
+		asJSON := fset.Bool("json", false, "emit the audit report as JSON")
+		strict := fset.Bool("strict", false, "exit non-zero if duplicate apps, REST spec issues, or dead-host findings exist")
+		allowTest := fset.Bool("allow-test-apps", false, "admit test-only records (lifecycle status test)")
+		checkDNS := fset.Bool("check-dns", false, "verify every active provider's static upstream host resolves in DNS")
+		probeHTTP := fset.Bool("probe-http", false, "probe static vendor_mcp HTTP endpoints for 404/410 responses (implies --check-dns)")
+		dnsTimeout := fset.Duration("dns-timeout", 5*time.Second, "per-host timeout for --check-dns and --probe-http")
+		dnsConc := fset.Int("dns-concurrency", 16, "max concurrent DNS/HTTP liveness probes")
+		if fset.Parse(args) != nil || fset.NArg() > 0 {
+			return misused(stderr, fset)
+		}
+		live := livenessConfig{checkDNS: *checkDNS, probeHTTP: *probeHTTP, timeout: *dnsTimeout, concurrency: *dnsConc}
+		err = runAudit(stdout, *catalogDir, *bundleFile, *allowTest, *asJSON, *strict, live)
 	case "emit":
 		target := fset.String("target", "", "the target to write: "+strings.Join(emit.Targets, ", "))
 		out := fset.String("out", "", "the directory to write into")
@@ -124,7 +156,7 @@ func catalogDirOK(dir string) error {
 	return nil
 }
 
-func runBuild(stdout io.Writer, catalogDir, djangoCopy, date, commit string, allowTest bool) error {
+func runBuild(stdout io.Writer, catalogDir, djangoCopy, date, commit string, allowTest bool, live livenessConfig) error {
 	if err := catalogDirOK(catalogDir); err != nil {
 		return err
 	}
@@ -148,6 +180,20 @@ func runBuild(stdout io.Writer, catalogDir, djangoCopy, date, commit string, all
 	out, err := generate(os.DirFS(catalogDir), allowTest, when, source)
 	if err != nil {
 		return err
+	}
+	if live.enabled() {
+		cat, err := out.bundle.Catalog()
+		if err != nil {
+			return err
+		}
+		rep, err := live.run(cat)
+		if err != nil {
+			return err
+		}
+		if err := rep.Err(); err != nil {
+			return fmt.Errorf("upstream liveness check failed (%d hosts checked, %d endpoints probed):\n%w",
+				rep.CheckedHosts, rep.CheckedEndpoints, err)
+		}
 	}
 	if err := write(catalogDir, copyPath, out); err != nil {
 		return err
@@ -188,7 +234,7 @@ func reportOSSLeftOut(w io.Writer, left []emit.OSSLeftOut) {
 	}
 }
 
-func runCheck(stdout io.Writer, catalogDir, djangoCopy string, sourcesOnly bool, overlayDir string, allowTest bool) error {
+func runCheck(stdout io.Writer, catalogDir, djangoCopy string, sourcesOnly bool, overlayDir string, allowTest bool, live livenessConfig) error {
 	if err := catalogDirOK(catalogDir); err != nil {
 		return err
 	}
@@ -204,6 +250,20 @@ func runCheck(stdout io.Writer, catalogDir, djangoCopy string, sourcesOnly bool,
 		}
 		if err := check(catalogDir, copyPath, allowTest); err != nil {
 			return err
+		}
+	}
+	if live.enabled() {
+		cat, err := sourcesAllowing(fsys, allowTest)
+		if err != nil {
+			return err
+		}
+		rep, err := live.run(cat)
+		if err != nil {
+			return err
+		}
+		if err := rep.Err(); err != nil {
+			return fmt.Errorf("upstream liveness check failed (%d hosts checked, %d endpoints probed):\n%w",
+				rep.CheckedHosts, rep.CheckedEndpoints, err)
 		}
 	}
 	if overlayDir != "" {
