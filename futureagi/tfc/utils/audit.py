@@ -90,13 +90,17 @@ def mute_audit_signals():
 # ---------------------------------------------------------------------------
 
 
+_UNSET = object()
+
+
 def log_audit(
-    *, organization, action, scope, target_id, changes=None, metadata=None, actor=None
+    *, organization, action, scope, target_id, changes=None, metadata=None, actor=_UNSET
 ):
     """
     Create an AuditLog entry.
 
-    If `actor` is not supplied, falls back to the thread-local current user.
+    If `actor` is omitted, falls back to the thread-local current user.
+    Passing `actor=None` explicitly records a system/deleted-user entry.
     Import AuditLog lazily to avoid circular imports.
     """
     if is_audit_muted():
@@ -104,7 +108,7 @@ def log_audit(
 
     from accounts.models.audit_log import AuditLog
 
-    if actor is None:
+    if actor is _UNSET:
         actor = get_current_actor()
 
     try:

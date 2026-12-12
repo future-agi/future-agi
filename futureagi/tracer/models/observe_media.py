@@ -9,13 +9,13 @@ outright.
 import uuid
 
 import structlog
+from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from django.db import models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
-
-from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
 from tfc.utils.base_model import BaseModel
+
 from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
@@ -95,7 +95,7 @@ def _purge_media_of_a_redacting_project(sender, instance, **kwargs):
 
         try:
             purge_observe_media.delay(project_id)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best-effort async purge enqueue on commit; never fail model save
             logger.warning(
                 "media_purge_enqueue_failed",
                 project_id=project_id,

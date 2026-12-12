@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -145,8 +146,9 @@ func TestAuthenticatedAcceptedUsageTransportParity(t *testing.T) {
 					if values["event_type"] != "observe_add" || values["org_id"] != calOrg || values["amount"] != strconv.FormatInt(wantBytes, 10) {
 						t.Errorf("usage = %v, want accepted semantic protobuf bytes=%d", values, wantBytes)
 					}
-					if values["properties"] != `{"spans":1,"source":"fi-collector"}` {
-						t.Errorf("rejected span included in usage properties: %v", values["properties"])
+					wantProps := fmt.Sprintf(`{"spans":1,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, wantBytes, wantBytes, wantBytes)
+					if values["properties"] != wantProps {
+						t.Errorf("rejected span included in usage properties: got %v, want %v", values["properties"], wantProps)
 					}
 				} else if len(events) != 0 {
 					t.Fatalf("all-dropped batch emitted %d usage events", len(events))

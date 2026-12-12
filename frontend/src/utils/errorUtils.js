@@ -58,7 +58,7 @@ const SAFE_VALIDATION_STATUS_CODES = new Set([400, 404, 409, 422]);
 // the user may not do (a dataset access denial also names who can grant it).
 const USER_FACING_ERROR_CODES = new Set([
   ...Object.values(DatasetLimitCheckFailedErrorApiCode),
-  "permission_denied",
+  VIEWER_READ_ONLY_CODE,
 ]);
 // The internal-error and query-text markers live in safeMessage.js, shared
 // with the refusal reader (refusal.js).
@@ -85,7 +85,10 @@ const FIXED_USER_REFUSALS = new Set([
 export function getSafeActionErrorMessage(
   error,
   fallback,
-  { maxLength = SAFE_MESSAGE_MAX_LENGTH } = {},
+  {
+    maxLength = SAFE_MESSAGE_MAX_LENGTH,
+    allowPermissionDenied = false,
+  } = {},
 ) {
   const gatewayRemedy = getGatewayAuthenticationErrorMessage(error);
   if (gatewayRemedy) return gatewayRemedy;
@@ -135,7 +138,8 @@ export function getSafeActionErrorMessage(
     !showable ||
     !(
       SAFE_VALIDATION_STATUS_CODES.has(statusCode) ||
-      USER_FACING_ERROR_CODES.has(code)
+      USER_FACING_ERROR_CODES.has(code) ||
+      (allowPermissionDenied && code === "permission_denied")
     )
   ) {
     return fallback;
@@ -168,6 +172,9 @@ export function getThrottledMessage(error) {
     error?.detail,
   ).trim();
   if (!message || message.length > 240 || /[\r\n]/.test(message)) return null;
+  if (!hasNoInternalDetail(message)) {
+    return withRetryGuidance(DEFAULT_RATE_LIMIT_MESSAGE);
+  }
   return message;
 }
 

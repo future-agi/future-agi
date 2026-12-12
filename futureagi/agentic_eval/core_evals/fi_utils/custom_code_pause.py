@@ -45,21 +45,28 @@ _WITHHELD_CALLS = re.compile(
 
 _SYSTEM_CODE_TTL_SECONDS = 300
 # (when read, digests of built-in code that runs, {digest: name} of withheld built-ins)
-_system_code_cache: tuple[float, frozenset[str], dict[str, str]] | None = None
+_system_code_cache: dict[str, tuple[float, frozenset[str], dict[str, str]] | None] = {
+    "entry": None
+}
 
 
 def custom_code_paused() -> bool:
     """Whether this deployment pauses custom code evaluations."""
     try:
         from django.conf import settings
-
-        return bool(getattr(settings, "CUSTOM_CODE_EVALS_PAUSED", False))
-    except Exception:  # Django settings not configured (a script outside the app)
-        return os.getenv("CUSTOM_CODE_EVALS_PAUSED", "false").lower() in (
-            "true",
-            "1",
-            "yes",
-        )
+        from django.core.exceptions import ImproperlyConfigured
+    except ImportError:
+        pass
+    else:
+        try:
+            return bool(getattr(settings, "CUSTOM_CODE_EVALS_PAUSED", False))
+        except (ImportError, ImproperlyConfigured):
+            pass
+    return os.getenv("CUSTOM_CODE_EVALS_PAUSED", "false").lower() in (
+        "true",
+        "1",
+        "yes",
+    )
 
 
 def is_withheld_builtin_code(code: object) -> bool:
@@ -99,12 +106,9 @@ def _version_codes(templates):
 def _system_code_index() -> tuple[frozenset[str], dict[str, str]]:
     """Digests of stored built-in code that runs, and {digest: template name}
     of stored built-in code that is withheld."""
-    global _system_code_cache
     now = time.monotonic()
-    if (
-        _system_code_cache is None
-        or now - _system_code_cache[0] > _SYSTEM_CODE_TTL_SECONDS
-    ):
+    cached = _system_code_cache["entry"]
+    if cached is None or now - cached[0] > _SYSTEM_CODE_TTL_SECONDS:
         templates = _system_templates()
         names = {}
         codes = []
@@ -126,8 +130,9 @@ def _system_code_index() -> tuple[frozenset[str], dict[str, str]]:
                 withheld.setdefault(digest, name)
             else:
                 runs.add(digest)
-        _system_code_cache = (now, frozenset(runs), withheld)
-    return _system_code_cache[1], _system_code_cache[2]
+        cached = (now, frozenset(runs), withheld)
+        _system_code_cache["entry"] = cached
+    return cached[1], cached[2]
 
 
 def _stored_builtin(template, code: object) -> str | None:

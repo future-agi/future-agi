@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import axios from "src/utils/axios";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
@@ -22,7 +23,6 @@ const countsText = (name, counts) =>
   `${name}: A ${counts.a_wins} · B ${counts.b_wins} · Tie ${counts.ties}`;
 
 function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
-  const root = `/model-hub/experiments/v2/${experimentId}/pairwise/`;
   const [version, setVersion] = useState("");
   const [job, setJob] = useState(null);
   const [summary, setSummary] = useState(null);
@@ -57,9 +57,15 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     setSaved(null);
     const load = async () => {
       try {
-        const response = await axios.get(`${root}judges/`, {
-          params: { run_a: runA, run_b: runB, offset: savedOffset, limit: 20 },
-        });
+        const response = await axios.get(
+          uncontractedApiPath(
+            "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/",
+            { experiment_id: experimentId },
+          ),
+          {
+            params: { run_a: runA, run_b: runB, offset: savedOffset, limit: 20 },
+          },
+        );
         if (!stopped) setSaved(response.data);
       } catch (failure) {
         if (!stopped) {
@@ -74,7 +80,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     return () => {
       stopped = true;
     };
-  }, [root, runA, runB, savedOffset, savedRefresh]);
+  }, [experimentId, runA, runB, savedOffset, savedRefresh]);
 
   const openSaved = (savedJob) => {
     if (busy) return;
@@ -95,12 +101,24 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     const refresh = async () => {
       try {
         const [detail, totals] = await Promise.all([
-          axios.get(`${root}judges/${job.id}/`, {
-            params: { offset, limit: 50 },
-          }),
-          axios.get(`${root}summary/`, {
-            params: { run_a: runA, run_b: runB, judge_job: job.id },
-          }),
+          axios.get(
+            uncontractedApiPath(
+              "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/",
+              { experiment_id: experimentId, job_id: job.id },
+            ),
+            {
+              params: { offset, limit: 50 },
+            },
+          ),
+          axios.get(
+            uncontractedApiPath(
+              "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/",
+              { experiment_id: experimentId },
+            ),
+            {
+              params: { run_a: runA, run_b: runB, judge_job: job.id },
+            },
+          ),
         ]);
         if (stopped || current !== epoch.current) return;
         setJob(detail.data);
@@ -123,7 +141,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [root, job?.id, job?.status, offset, runA, runB, refreshVersion]);
+  }, [experimentId, job?.id, job?.status, offset, runA, runB, refreshVersion]);
 
   const start = async () => {
     if (busy || readOnly) return;
@@ -131,11 +149,17 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     setBusy(true);
     setError("");
     try {
-      const response = await axios.post(`${root}judges/`, {
-        run_a: runA,
-        run_b: runB,
-        judge_version: version.trim(),
-      });
+      const response = await axios.post(
+        uncontractedApiPath(
+          "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/",
+          { experiment_id: experimentId },
+        ),
+        {
+          run_a: runA,
+          run_b: runB,
+          judge_version: version.trim(),
+        },
+      );
       if (!mounted.current) return;
       setOffset(0);
       setSummary(null);
@@ -152,7 +176,13 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     epoch.current += 1;
     setBusy(true);
     try {
-      const response = await axios.post(`${root}judges/${job.id}/cancel/`, {});
+      const response = await axios.post(
+        uncontractedApiPath(
+          "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/",
+          { experiment_id: experimentId, job_id: job.id },
+        ),
+        {},
+      );
       if (mounted.current) {
         setJob((previous) => ({ ...previous, ...response.data }));
       }

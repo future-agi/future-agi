@@ -1,15 +1,20 @@
 """Value-free, organization-scoped views of automatic backfill progress."""
 
 from datetime import timedelta
+from typing import Any
 
 from django.utils import timezone
 
-from simulate.models import (
-    HarnessVersioningBackfillOutcome,
-    HarnessVersioningBackfillProgress,
-)
+import simulate.models as _simulate_models
 from simulate.models.harness_versioning_backfill import BackfillState
 from simulate.services.harness_versioning.versions import versioning_enabled
+
+HarnessVersioningBackfillOutcome: Any = getattr(
+    _simulate_models, "HarnessVersioningBackfillOutcome", None
+)
+HarnessVersioningBackfillProgress: Any = getattr(
+    _simulate_models, "HarnessVersioningBackfillProgress", None
+)
 
 HEARTBEAT_SECONDS = 30
 STALE_AFTER = timedelta(minutes=5)

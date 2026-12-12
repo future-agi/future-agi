@@ -163,7 +163,7 @@ class _RegistryView(APIView):
     gm = GeneralMethods()
 
     def get_permissions(self):
-        permissions = super().get_permissions()
+        permissions = list(super().get_permissions())
         if (
             self.request.method in self.write_methods
             and getattr(self.request, "organization", None) is not None

@@ -15,6 +15,7 @@ from inspect import unwrap
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Any
 
 from django.utils import timezone
 
@@ -54,6 +55,7 @@ def read_observe_page(job, cursor):
     Sorting is presentation only; use the list's stable default keyset ordering.
     """
     from tfc.middleware.workspace_context import workspace_context
+
     from tracer.serializers.bulk_export import validate_export_query
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.utils.workspace_scope import project_queryset_for_request
@@ -81,7 +83,7 @@ def read_observe_page(job, cursor):
     options.pop("sort_params", None)
     if cursor:
         options["cursor"] = cursor
-    request = SimpleNamespace(
+    request_obj: Any = SimpleNamespace(
         user=user,
         organization=project.organization,
         workspace=project.workspace,
@@ -91,7 +93,7 @@ def read_observe_page(job, cursor):
         method="GET",
         auth=None,
     )
-    if not project_queryset_for_request(request).filter(pk=project.pk).exists():
+    if not project_queryset_for_request(request_obj).filter(pk=project.pk).exists():
         raise ValueError("Export project is no longer available")
     view_class, method = {
         "traces": (TraceView, "list_traces_of_session"),
@@ -99,7 +101,7 @@ def read_observe_page(job, cursor):
         "sessions": (TraceSessionView, "list_sessions"),
     }[job.row_type]
     view = view_class()
-    view.request = request
+    view.request = request_obj
     view.action = method
     view.kwargs = {}
     with workspace_context(
@@ -114,7 +116,7 @@ def read_observe_page(job, cursor):
         )
         response = unwrap(getattr(view_class, method))(
             view,
-            request,
+            request_obj,
             **{deadline_key: ReadDeadline.start(60_000)},
         )
     if response.status_code != 200:
@@ -184,8 +186,8 @@ def _write_file(spool, output, fields, file_format, compression="none"):
 
         schema = pa.schema([(key, pa.string()) for key in fields])
         with (
-            open_output(output, "wb") as target,
-            pq.ParquetWriter(target, schema) as writer,
+            open_output(output, "wb") as parquet_target,
+            pq.ParquetWriter(parquet_target, schema) as writer,
         ):
             batch = []
             batch_bytes = 0
@@ -323,6 +325,6 @@ def run_export(job_id, *, destination=None, read_page=None):
             complete_scheduled_export(job, location=location, row_count=row_count)
     except ExportConfigurationError as exc:
         fail_export(job_id, str(exc))
-    except Exception:
+    except Exception:  # noqa: BLE001 - top-level export job boundary; mark failed without leaking vendor errors
         # Never persist vendor errors, filter values or credentials in status.
         fail_export(job_id)

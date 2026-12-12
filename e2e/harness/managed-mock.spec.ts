@@ -43,7 +43,7 @@ test('managed mock safety accepts the exact configured route and registration wi
   expect(model.id).toBe('model-id');
   expect(fake.calls).toEqual([{ path: '/model-hub/custom_models/create/', body: {
     model_provider: 'openai', model_name: 'gpt-4o', input_token_cost: 0, output_token_cost: 0,
-    config_json: { key: 'local-dev-only-shared-secret-replace-me', api_base: 'http://agentcc-gateway:8080/v1' },
+    config_json: { key: E2E.gatewayInternalKey, api_base: 'http://agentcc-gateway:8080/v1' },
   } }]);
   fake.row.key_config = 'changed-route';
   await expect(model.assertReady()).rejects.toThrow('custom-model identity, credentials or route changed');
@@ -202,8 +202,8 @@ test('managed mock rejects YAML aliases before registration', async () => {
 
 // Offline-only capability cases; deliberately use base test with no fixtures.
 const backgroundEnvironment = {
-  AGENTCC_INTERNAL_API_KEY: 'local-dev-only-shared-secret-replace-me',
-  AGENTCC_ADMIN_TOKEN: 'local-dev-only-admin-token-replace-me',
+  AGENTCC_INTERNAL_API_KEY: E2E.gatewayInternalKey,
+  AGENTCC_ADMIN_TOKEN: E2E.gatewayAdminToken,
   AGENTCC_INTERNAL_URL: 'http://agentcc-gateway:8080',
   AGENTCC_GATEWAY_INTERNAL_URL: 'http://agentcc-gateway:8080', MODEL_SERVING_URL: 'http://mock-llm:8080',
   ENV_TYPE: 'local', EE_LICENSE_KEY: '', NO_STARTUP_DB_MUTATIONS: 'true', OTEL_ENABLED: 'false',
@@ -393,9 +393,21 @@ for (const [name, mutate] of [
 }
 
 test('managed mock background never permits the gateway exception on the mock server', () => {
-  validateBackgroundMockMounts('mock-llm', [
+  const mockLlmMounts = [
     { Type: 'bind', Source: '/fixture/server.mjs', Destination: '/srv/server.mjs', RW: false },
-  ]);
+    { Type: 'bind', Source: '/fixture/wire.mjs', Destination: '/srv/wire.mjs', RW: false },
+  ];
+  validateBackgroundMockMounts('mock-llm', mockLlmMounts);
+  validateBackgroundMockMounts('mock-llm', [...mockLlmMounts].reverse());
+  expect(() => validateBackgroundMockMounts('mock-llm', [mockLlmMounts[0]])).toThrow('STOP: managed mock');
+  expect(() => validateBackgroundMockMounts('mock-llm', [
+    ...mockLlmMounts,
+    { Type: 'bind', Source: '/fixture/extra.mjs', Destination: '/srv/extra.mjs', RW: false },
+  ])).toThrow('STOP: managed mock');
+  expect(() => validateBackgroundMockMounts('mock-llm', [
+    mockLlmMounts[0],
+    { ...mockLlmMounts[1], RW: true },
+  ])).toThrow('STOP: managed mock');
   expect(() => validateBackgroundMockMounts('mock-llm', gatewayMounts)).toThrow('STOP: managed mock');
 });
 
@@ -572,7 +584,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
   const port = (url: string) => new URL(url).port;
   const gatewayConfig = repoFile('stack/gateway.e2e.yaml');
   const mock: FakeContainer = { service: 'mock-llm', cmd: ['node', '/srv/server.mjs'], entrypoint: ['docker-entrypoint.sh'],
-    mounts: [[repoFile('stack/mock-llm/server.mjs'), '/srv/server.mjs']] };
+    mounts: [[repoFile('stack/mock-llm/server.mjs'), '/srv/server.mjs'], [repoFile('stack/mock-llm/wire.mjs'), '/srv/wire.mjs']] };
   const mockSlack: FakeContainer = { service: 'mock-slack', cmd: ['node', '/srv/server.mjs'], entrypoint: ['docker-entrypoint.sh'],
     ports: { '8080/tcp': port(E2E.slackMockUrl) },
     mounts: [[repoFile('stack/mock-slack/server.mjs'), '/srv/server.mjs']] };

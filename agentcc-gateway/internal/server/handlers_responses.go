@@ -513,7 +513,10 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	// is not a response is the upstream's error: it is stored and served
 	// with its URL credentials removed.
 	respBody = redactResponsesBody(respBody)
-	h.rememberResponse(respBody, ownerOrgID, continuation, true, false)
+	if err := h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false); err != nil {
+		w.Header().Set("X-AgentCC-Response-Stored", "false")
+		respBody = markResponseNotStored(respBody)
+	}
 
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")

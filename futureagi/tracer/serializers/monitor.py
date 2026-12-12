@@ -1,4 +1,5 @@
 import json
+import math
 
 from rest_framework import serializers
 
@@ -903,3 +904,12 @@ class FetchGraphResponseSerializer(serializers.Serializer):
 
     status = serializers.BooleanField(default=True)
     result = FetchGraphResultField()
+
+
+def threshold_words(value):
+    """Return human-readable text for non-finite threshold floats, or None."""
+    if value is None or math.isfinite(value):
+        return None
+    if math.isnan(value):
+        return "Not a number"
+    return "Infinity" if value > 0 else "-Infinity"

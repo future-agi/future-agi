@@ -28,9 +28,10 @@ const listOf = (value) => (Array.isArray(value) ? value : []);
 /**
  * The ids that two or more providers the gateway has list (a provider not
  * pushed to the gateway is left out), sorted by id: { model, providerIds (in
- * byte order), reaches, pinnedBy: "order" | "model_map" | "model_map_other",
- * mapEntry }. `reaches` is null when a model map entry names a provider that
- * does not list the id: that case is stated, not resolved.
+ * byte order), unsortedProviderIds (in input order), reaches,
+ * pinnedBy: "order" | "model_map" | "model_map_other", mapEntry }. `reaches`
+ * is null when a model map entry names a provider that does not list the id:
+ * that case is stated, not resolved.
  */
 export function duplicateModelIds(providers, modelMap = {}) {
   const listers = new Map();
@@ -40,19 +41,23 @@ export function duplicateModelIds(providers, modelMap = {}) {
     new Set(listOf(p?.models)).forEach((model) => {
       if (typeof model !== "string" || !model) return;
       if (!listers.has(model)) listers.set(model, []);
-      listers.get(model).push(id);
+      if (!listers.get(model).includes(id)) {
+        listers.get(model).push(id);
+      }
     });
   });
   const map = modelMap && typeof modelMap === "object" ? modelMap : {};
   return [...listers]
     .filter(([, ids]) => ids.length > 1)
     .map(([model, ids]) => {
+      const unsortedProviderIds = [...ids];
       const providerIds = [...ids].sort(byteOrder);
       const mapped = typeof map[model] === "string" ? map[model] : null;
       if (mapped && providerIds.includes(mapped)) {
         return {
           model,
           providerIds,
+          unsortedProviderIds,
           reaches: mapped,
           pinnedBy: "model_map",
           mapEntry: mapped,
@@ -62,6 +67,7 @@ export function duplicateModelIds(providers, modelMap = {}) {
         return {
           model,
           providerIds,
+          unsortedProviderIds,
           reaches: null,
           pinnedBy: "model_map_other",
           mapEntry: mapped,
@@ -70,6 +76,7 @@ export function duplicateModelIds(providers, modelMap = {}) {
       return {
         model,
         providerIds,
+        unsortedProviderIds,
         reaches: providerIds[0],
         pinnedBy: "order",
         mapEntry: null,
@@ -101,9 +108,22 @@ export default function DuplicateModelNotice({ providers, modelMap }) {
   if (!entries.length) return null;
   const example = entries[0];
   const exampleId = `${example.providerIds.at(-1)}/${example.model}`;
+  const preview = entries
+    .slice(0, 3)
+    .map((d) => `${d.model} (${d.unsortedProviderIds.join(", ")})`)
+    .join("; ");
+  const extra = entries.length > 3 ? ` and ${entries.length - 3} more` : "";
   return (
     <Alert severity="info" data-testid="duplicate-model-notice">
-      <AlertTitle>Models listed by more than one provider</AlertTitle>
+      <AlertTitle>
+        {entries.length === 1
+          ? "1 model is served by multiple providers"
+          : `${entries.length} models are served by multiple providers`}
+      </AlertTitle>
+      <Box sx={{ mb: 0.5 }}>
+        {preview}
+        {extra}.
+      </Box>
       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
         {entries.map((entry) => (
           <Typography component="li" typography="s2" key={entry.model}>

@@ -100,6 +100,7 @@ type Server struct {
 	closeMCP               func()
 	a2aServer              *a2a.Server
 	redisClient            *redisstate.Client
+	stateRedisClient       *redisstate.Client
 	initialSyncDone        atomic.Bool
 	startupCtx             context.Context
 	pcaeGate               *pcae.Gate
@@ -201,6 +202,7 @@ func (s *Server) SetEnvelopeNonceStore(store auth.NonceStore) {
 // batch's owner is this node's cluster id.
 func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Processor {
 	opts := []batch.Option{batch.WithKeyStore(s.keyStore, s.cfg.Auth.Enabled)}
+	handler := batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler })
 	if redisClient != nil {
 		prefix := s.cfg.Redis.Prefix
 		if prefix == "" {
@@ -217,10 +219,18 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 				nodeID = "gateway-node"
 			}
 		}
+		// An unkeyed batch lives in the shared store, where every replica gets,
+		// lists and cancels it. A batch submitted with an idempotency key lives
+		// in the replicated store, which names it once across replicas. Either
+		// way each item runs as its submitter. The replicated store's keys are
+		// under batch:v2:, which a gateway that runs batches without their
+		// submitter never reads, so no replica of an earlier version claims
+		// these batches during a rolling update.
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
 		warnIfRedisEvicts(redisClient, "batch")
+		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v2:"), opts...)
 	}
-	return batch.NewProcessor(batch.RunAsChatRequest(func() http.Handler { return s.httpServer.Handler }), opts...)
+	return batch.NewProcessor(handler, opts...)
 }
 
 // PriceTableName is the name the price table keys a provider's models under,
@@ -283,9 +293,18 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if startup == nil {
 		startup = context.Background()
 	}
-	var redisClient *redisstate.Client
+	// redisClients[0] is the main client; redisClients[1], when given, is the
+	// client the state stores use (its own breaker on the same pool, shared
+	// with the MCP session store the caller wires). Without it the server
+	// makes one.
+	var redisClient, stateRedis *redisstate.Client
 	if len(redisClients) > 0 {
 		redisClient = redisClients[0]
+	}
+	if len(redisClients) > 1 {
+		stateRedis = redisClients[1]
+	} else {
+		stateRedis = redisClient.WithOwnBreaker()
 	}
 	authEnabled := false
 	if cfg != nil {
@@ -481,10 +500,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		redisPrefix = "agentcc:"
 	}
 
+	// The state stores trip a circuit breaker of their own on the same
+	// connection pool: an upload or a job payload that stalls Redis must not
+	// open the breaker that credits, budgets and rate limits depend on.
+	s.stateRedisClient = stateRedis
+
 	// Set up Files API store.
 	var fileStore *files.Store
-	if redisClient != nil {
-		fileStore = files.NewRedisStore(redisClient, redisPrefix+"files:v1:")
+	if stateRedis != nil {
+		fileStore = files.NewRedisStoreWithTTL(stateRedis, redisPrefix+"files:v1:", cfg.Redis.FileTTL)
 	} else {
 		fileStore = files.NewStore()
 	}
@@ -492,8 +516,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Set up Responses API store.
 	var responsesStore *responses.Store
-	if redisClient != nil {
-		responsesStore = responses.NewRedisStore(redisClient, redisPrefix+"responses:v1:", responses.DefaultResponseTTL)
+	if stateRedis != nil {
+		responsesStore = responses.NewRedisStore(stateRedis, redisPrefix+"responses:v1:", responses.DefaultResponseTTL)
 	} else {
 		responsesStore = responses.NewStore(responses.DefaultResponseTTL)
 	}
@@ -515,8 +539,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Set up async inference support.
 	var asyncStore *async.Store
-	if redisClient != nil {
-		asyncStore = async.NewRedisStore(redisClient, redisPrefix+"async:v1:")
+	if stateRedis != nil {
+		asyncStore = async.NewRedisStore(stateRedis, redisPrefix+"async:v1:")
 	} else {
 		asyncStore = async.NewStore()
 	}
@@ -1003,8 +1027,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			a2a.WithChatCompletionExecutor(a2aExecutor),
 			a2a.WithCaller(handlers.a2aCaller),
 		}
-		if redisClient != nil {
-			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(redisClient, redisPrefix+"a2a:v1:"))
+		if stateRedis != nil {
+			a2aOpts = append(a2aOpts, a2a.WithRedisTasks(stateRedis, redisPrefix+"a2a:v1:"))
 		}
 		a2aServer := a2a.NewServer(a2a.CardConfig{
 			Name:        cfg.A2A.Card.Name,
@@ -1378,15 +1402,19 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"status":"not_ready"}`))
 		return
 	}
+	// Redis is reported, not gated on. /readyz is the Kubernetes readiness probe
+	// (and the GKE Gateway health check when that is on), and every replica shares
+	// the same Redis, so answering 503 here would take every gateway pod out of
+	// service at once during a Redis blip, including requests that do not need
+	// Redis. The Redis-backed stores already answer 503 on their own routes while
+	// Redis is down. The Ping still goes through the circuit breaker so the probe
+	// keeps driving its half-open recovery; a failed Ping adds "redis":"degraded"
+	// to a ready answer and does not skip the not-ready checks below.
+	redisDegraded := false
 	if s.redisClient != nil && !s.hosted && !s.hasCapBudgetPlugin() {
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
-		err := s.redisClient.Ping(ctx)
+		redisDegraded = s.redisClient.Ping(ctx) != nil
 		cancel()
-		if err != nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"not_ready","reason":"redis_unavailable"}`))
-			return
-		}
 	}
 	switch {
 	case s.accountPoolInitErr != nil:
@@ -1406,12 +1434,16 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		w.Write([]byte(`{"status":"not_ready","reason":"waiting for the first key sync from the control plane"}`))
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(map[string]any{
+		body := map[string]any{
 			"status":               "ready",
 			"control_plane":        "pre-733",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
-		})
+		}
+		if redisDegraded {
+			body["redis"] = "degraded"
+		}
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(body)
 	default:
 		// A saturated provider entry (admission) does not make the replica
 		// unready: its other entries still serve, and every replica would
@@ -1433,6 +1465,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if hold := s.budgetHoldSummary(); hold != "" {
 			body["budgets"] = hold
+		}
+		if redisDegraded {
+			body["redis"] = "degraded"
 		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)
@@ -1771,12 +1806,10 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		b   *batch.Batch
 		err error
 	)
-	if s.batchProcessor.HasReplicatedStore() || idempotencyKey != "" {
-		owner := caller.OrgID
-		if owner == "" {
-			owner = caller.KeyID
-		}
-		b, err = s.batchProcessor.SubmitWithKey(r.Context(), owner, idempotencyKey, body.Requests, body.MaxConcurrency)
+	if idempotencyKey != "" || s.batchProcessor.KeepsUnkeyedInReplicatedStore() {
+		// Owned by the caller's org (or its key id when it has none); each item
+		// runs as the caller, as SubmitFor's do.
+		b, err = s.batchProcessor.SubmitWithKeyAs(r.Context(), caller, idempotencyKey, w.Header().Get("x-agentcc-trace-id"), body.Requests, body.MaxConcurrency)
 		if errors.Is(err, batch.ErrIdempotencyKeyReused) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnprocessableEntity)
@@ -1793,16 +1826,7 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		var unknown *batch.UnknownOutcomeError
-		if errors.As(err, &unknown) {
-			slog.Warn("batch submission outcome unknown")
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusAccepted)
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"batch_id": unknown.ID,
-				"status":   "outcome_unknown",
-				"error":    "the batch may have been accepted; read it with this batch_id before submitting again",
-			})
+		if writeBatchOutcomeUnknown(w, err) {
 			return
 		}
 		if err != nil {
@@ -1815,6 +1839,9 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		b, err = s.batchProcessor.SubmitFor(body.Requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller)
+		if writeBatchOutcomeUnknown(w, err) {
+			return
+		}
 		if err != nil {
 			writeBatchStateUnavailable(w, "the batch could not be stored, so none of it ran; submit it again shortly")
 			return
@@ -1921,6 +1948,26 @@ func writeBatchNotFound(w http.ResponseWriter) {
 // batchStateUnreadable is the answer to a lookup the shared batch state
 // could not serve.
 const batchStateUnreadable = "the batch state could not be read right now; ask again shortly"
+
+// writeBatchOutcomeUnknown answers a submit whose batch may have been accepted
+// (err is a *batch.UnknownOutcomeError) with 202 outcome_unknown and the batch
+// id, so the caller reads the batch before ever submitting it again. It
+// reports whether it answered.
+func writeBatchOutcomeUnknown(w http.ResponseWriter, err error) bool {
+	var unknown *batch.UnknownOutcomeError
+	if !errors.As(err, &unknown) {
+		return false
+	}
+	slog.Warn("batch submission outcome unknown")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"batch_id": unknown.ID,
+		"status":   "outcome_unknown",
+		"error":    "the batch may have been accepted; read it with this batch_id before submitting again",
+	})
+	return true
+}
 
 // writeBatchStateUnavailable answers 503 with message (batch_state_unavailable)
 // when the shared batch state cannot be read or written, never not found: a

@@ -1,3 +1,4 @@
+import inspect
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -28,6 +29,11 @@ def get_current_workspace():
     return _current_workspace.get()
 
 
+def workspace_scope_is_empty() -> bool:
+    """Whether the current context intentionally excludes workspace-scoped rows."""
+    return no_workspace_access_bound() and get_current_workspace() is None
+
+
 def no_workspace_access_bound():
     """Whether the current context carries the ``no_workspace_access`` mark.
 
@@ -56,6 +62,7 @@ def set_workspace_context(
     organization=_UNSET,
     user=_UNSET,
     no_workspace_access=_UNSET,
+    require_workspace=_UNSET,
 ):
     """Set the per-request context.
 
@@ -74,6 +81,8 @@ def set_workspace_context(
         _current_organization.set(organization)
     if user is not _UNSET:
         _current_user.set(user)
+    if no_workspace_access is _UNSET and require_workspace is not _UNSET:
+        no_workspace_access = require_workspace
     if no_workspace_access is not _UNSET:
         _no_workspace_access.set(no_workspace_access is True)
 
@@ -113,6 +122,18 @@ def restored_workspace_context(
 
 def restores_workspace_context(func):
     """Restore the caller's context after a synchronous function sets its own."""
+
+    # Calling these returns before the body runs, so the restore would happen
+    # first and the body would later run with the caller's context changed.
+    if (
+        inspect.iscoroutinefunction(func)
+        or inspect.isasyncgenfunction(func)
+        or inspect.isgeneratorfunction(func)
+    ):
+        raise TypeError(
+            "restores_workspace_context supports synchronous functions only; "
+            f"{getattr(func, '__qualname__', func)!r} is a coroutine or generator function"
+        )
 
     @wraps(func)
     def wrapper(*args, **kwargs):

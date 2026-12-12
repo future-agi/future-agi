@@ -43,6 +43,10 @@ from model_hub.models.evals_metric import (
     EvalTemplate,
     UserEvalMetric,
 )
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    FIX_CHECK_RUN_EVAL_SOURCE,
+)
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -1874,7 +1878,8 @@ class TestEditAndRunUserEvalView:
 
     def test_edit_user_eval_refused_kb_id_changes_nothing(
         self,
-        auth_client,
+        user,
+        workspace,
         dataset,
         user_eval_metric,
         eval_template,
@@ -1883,19 +1888,26 @@ class TestEditAndRunUserEvalView:
     ):
         """A refused knowledge base is answered before the template copy and
         swap that save_as_template asks for, so nothing is written."""
-        config_before = dict(user_eval_metric.config)
+        from conftest import WorkspaceAwareAPIClient
 
-        response = auth_client.post(
-            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
-            f"{user_eval_metric.id}/",
-            {
-                "name": "kb-refused-copy",
-                "config": {"mapping": {"output": "Output Column"}},
-                "kb_id": str(other_org_knowledge_base.id),
-                "save_as_template": True,
-            },
-            format="json",
-        )
+        config_before = dict(user_eval_metric.config)
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        try:
+            response = client.post(
+                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                f"{user_eval_metric.id}/",
+                {
+                    "name": "kb-refused-copy",
+                    "config": {"mapping": {"output": "Output Column"}},
+                    "kb_id": str(other_org_knowledge_base.id),
+                    "save_as_template": True,
+                },
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Knowledge base not found" in str(response.data)
@@ -1908,22 +1920,33 @@ class TestEditAndRunUserEvalView:
 
     def test_edit_user_eval_accepts_own_kb_id(
         self,
-        auth_client,
+        user,
+        workspace,
         dataset,
         user_eval_metric,
         output_column,
         own_knowledge_base,
     ):
-        with patch("model_hub.views.develop_dataset.run_evaluation_task.apply_async"):
-            response = auth_client.post(
-                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
-                f"{user_eval_metric.id}/",
-                {
-                    "config": {"mapping": {"output": "Output Column"}},
-                    "kb_id": str(own_knowledge_base.id),
-                },
-                format="json",
-            )
+        from conftest import WorkspaceAwareAPIClient
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        try:
+            with patch(
+                "model_hub.views.develop_dataset.run_evaluation_task.apply_async"
+            ):
+                response = client.post(
+                    f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                    f"{user_eval_metric.id}/",
+                    {
+                        "config": {"mapping": {"output": "Output Column"}},
+                        "kb_id": str(own_knowledge_base.id),
+                    },
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
 
         assert response.status_code == status.HTTP_200_OK, response.content
         user_eval_metric.refresh_from_db()
@@ -2066,6 +2089,66 @@ def evaluate(input, output, expected, context, **kwargs):
         preview = response.data["result"]["responses"][0]
         assert preview["output"] == "Passed"
         assert preview["reason"] == "count=3, min=2"
+
+    @pytest.mark.parametrize(
+        "request_source",
+        [FIX_CHECK_RUN_EVAL_SOURCE, "dataset_optimization", "", None],
+        ids=["fix-check-run", "other-source", "blank", "absent"],
+    )
+    def test_preview_records_the_server_usage_source(
+        self,
+        auth_client,
+        dataset,
+        row,
+        input_column,
+        input_cell,
+        organization,
+        workspace,
+        request_source,
+    ):
+        """The preview records its own usage source whatever source the request
+        names, so the call counts towards the organization's eval rate limits."""
+        template = EvalTemplate.objects.create(
+            name="preview_usage_source_test",
+            organization=organization,
+            workspace=workspace,
+            eval_type="code",
+            config={
+                "code": "def evaluate(text, **kwargs):\n    return 1.0\n",
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomCodeEval",
+                "required_keys": ["text"],
+            },
+        )
+        payload = {
+            "template_id": str(template.id),
+            "config": {"mapping": {"text": str(input_column.id)}},
+        }
+        if request_source is not None:
+            payload["source"] = request_source
+        evaluated_rows = []
+
+        def evaluate(runner, user, evaluated_row, *args):
+            evaluated_rows.append(evaluated_row.id)
+            return {"row_id": str(evaluated_row.id)}
+
+        with (
+            patch("model_hub.views.develop_dataset.EvaluationRunner") as runner_class,
+            patch(
+                "model_hub.views.develop_dataset.process_eval_for_single_row",
+                evaluate,
+            ),
+        ):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert evaluated_rows == [row.id]
+        assert runner_class.call_count == 1
+        assert runner_class.call_args.kwargs["source"] == DATASET_EVALUATION_SOURCE
 
     def test_preview_run_eval_unauthenticated(self, dataset):
         """Test that unauthenticated users cannot preview evaluations."""

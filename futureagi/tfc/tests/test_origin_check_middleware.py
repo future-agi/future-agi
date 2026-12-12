@@ -77,8 +77,17 @@ class TestOriginCheckMiddleware:
             "/accounts/user-info/",
             HTTP_HOST="api.example.com",
             HTTP_ORIGIN="https://api.example.com",
+            secure=True,
         )
         assert self.mw(same_origin).status_code == 200
+
+        scheme_mismatch = self.factory.post(
+            "/accounts/user-info/",
+            HTTP_HOST="api.example.com",
+            HTTP_ORIGIN="http://api.example.com",
+            secure=True,
+        )
+        assert self.mw(scheme_mismatch).status_code == 403
 
         no_origin = self.factory.post(
             "/accounts/user-info/",

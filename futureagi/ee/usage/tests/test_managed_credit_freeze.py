@@ -45,13 +45,6 @@ from ee.usage.tests.ledger_support import (
     with_catalog,
 )
 
-AUTO_RELOAD_CONSENT_VERSION = pytest.importorskip(
-    "agentcc.auto_reload_terms"
-).AUTO_RELOAD_CONSENT_VERSION
-has_current_auto_reload_consent = pytest.importorskip(
-    "agentcc.services.auto_reload_consent"
-).has_current_auto_reload_consent
-
 Kind = ManagedCreditEntry.Kind
 pytestmark = pytest.mark.integration
 
@@ -564,6 +557,17 @@ def test_a_freeze_reason_read_error_never_drops_a_balance_refusal(organization):
 CAPS = ("autoreload_daily_count_cap", "autoreload_daily_amount_cap_micros")
 
 
+def _auto_reload_consent_version():
+    pytest.importorskip("agentcc.services.auto_reload_consent")
+    return pytest.importorskip("agentcc.auto_reload_terms").AUTO_RELOAD_CONSENT_VERSION
+
+
+def _has_current_auto_reload_consent():
+    return pytest.importorskip(
+        "agentcc.services.auto_reload_consent"
+    ).has_current_auto_reload_consent
+
+
 def _enable_auto_topup(org, actor):
     return mc.configure_auto_topup(
         org,
@@ -573,7 +577,7 @@ def _enable_auto_topup(org, actor):
         daily_count_cap=2,
         daily_amount_cap_micros=20_000,
         payment_method_id="pm_card_visa",
-        consent_text_version=AUTO_RELOAD_CONSENT_VERSION,
+        consent_text_version=_auto_reload_consent_version(),
         actor=actor,
     )
 
@@ -591,7 +595,7 @@ class TestF2NullCaps:
             **{cap: None}
         )
         # The receipt binds threshold and amount, not the caps: consent is current.
-        assert has_current_auto_reload_consent(_account(organization))
+        assert _has_current_auto_reload_consent()(_account(organization))
         assert mc.claim_auto_topup(organization) is None
         account = _account(organization)
         assert (account.autoreload_seq, account.autoreload_in_flight_seq) == (0, None)

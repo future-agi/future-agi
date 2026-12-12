@@ -1,8 +1,6 @@
 """Ensure a deployment's or Console agent's Observe project, link and defaults (SPEC 5.3;
 learning-service PLAN P1-08)."""
 
-from tracer.services.omega_deployments.ensure.quota import AlertsDeferred
-
 from tracer.services.omega_deployments.ensure.agent_names import agent_project_name
 from tracer.services.omega_deployments.ensure.agents import (
     AgentObserveTarget,
@@ -25,6 +23,7 @@ from tracer.services.omega_deployments.ensure.mistakes import (
     AGENT_MISTAKES_SAMPLING_RATE,
     MistakeAnalysis,
 )
+from tracer.services.omega_deployments.ensure.quota import AlertsDeferred
 from tracer.services.omega_deployments.ensure.service import (
     ObserveTarget,
     ensure_observe_link,

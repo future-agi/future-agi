@@ -26,9 +26,14 @@ probe's 10 a minute per org. No response or log carries a credential value.
 The logic is the service's (agentcc.services.connector_catalog).
 """
 
-import json as _json
+import gzip
+import json
+import os
 import os as _os
+import threading
+from pathlib import Path
 from pathlib import Path as _Path
+from typing import Any
 
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
@@ -963,6 +968,118 @@ class ConnectorVirtualBundleView(_CatalogView):
         return self._written(result)
 
 
+
+_DEFAULT_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
+)
+_DEFAULT_GZ_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
+)
+_GATEWAY_FALLBACK_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "agentcc-gateway"
+    / "catalog"
+    / "connectors"
+    / "dist"
+    / "catalog.json.gz"
+)
+_CACHE_LOCK = threading.Lock()
+_CACHED_KEY: tuple[str, int, int] | None = None
+_CACHED_BUNDLE: dict[str, Any] | None = None
+
+_ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
+
+
+def _bundle_path() -> Path:
+    override = (os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
+    if override:
+        return Path(override)
+    if _DEFAULT_BUNDLE_PATH.exists():
+        return _DEFAULT_BUNDLE_PATH
+    if _DEFAULT_GZ_BUNDLE_PATH.exists():
+        return _DEFAULT_GZ_BUNDLE_PATH
+    if _GATEWAY_FALLBACK_BUNDLE_PATH.exists():
+        return _GATEWAY_FALLBACK_BUNDLE_PATH
+    return _DEFAULT_BUNDLE_PATH
+
+
+def _read_bundle_json(path: Path) -> dict[str, Any]:
+    raw_bytes = path.read_bytes()
+    if path.suffix == ".gz":
+        raw_bytes = gzip.decompress(raw_bytes)
+    data: dict[str, Any] = json.loads(raw_bytes.decode("utf-8"))
+    return data
+
+
+def _load_catalog_bundle() -> dict[str, Any]:
+    """Load and cache the connector catalog JSON bundle if present on disk."""
+    global _CACHED_BUNDLE, _CACHED_KEY  # noqa: PLW0603 - module cache vars monkeypatched directly by tests
+
+    path = _bundle_path()
+    try:
+        stat = path.stat()
+    except OSError:
+        return {
+            "version": "",
+            "sha256": "",
+            "source_commit": "",
+            "apps": [],
+        }
+
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    with _CACHE_LOCK:
+        if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
+            return _CACHED_BUNDLE
+
+    try:
+        raw = _read_bundle_json(path)
+    except (OSError, ValueError, TypeError):
+        return {
+            "version": "",
+            "sha256": "",
+            "source_commit": "",
+            "apps": [],
+        }
+
+    from agentcc.services.connector_catalog_filter import filter_app_providers
+
+    providers_by_app: dict[str, list[dict[str, Any]]] = {}
+    for provider in raw.get("providers") or []:
+        if not isinstance(provider, dict):
+            continue
+        app_id = provider.get("app")
+        if isinstance(app_id, str) and app_id:
+            providers_by_app.setdefault(app_id, []).append(provider)
+
+    apps: list[dict[str, Any]] = []
+    for app in raw.get("apps") or []:
+        if not isinstance(app, dict):
+            continue
+        app_id = app.get("id")
+        if not isinstance(app_id, str) or not app_id:
+            continue
+        providers = list(app.get("providers") or providers_by_app.get(app_id, []))
+        entry = filter_app_providers(
+            {
+                **app,
+                "id": app_id,
+                "providers": providers,
+            }
+        )
+        apps.append(entry)
+
+    bundle = {
+        "version": str(raw.get("version") or ""),
+        "sha256": str(raw.get("sha256") or ""),
+        "source_commit": str(raw.get("sourceCommit") or raw.get("source_commit") or ""),
+        "apps": apps,
+    }
+    with _CACHE_LOCK:
+        _CACHED_KEY = key
+        _CACHED_BUNDLE = bundle
+    return bundle
+
+
 def _connected_app_ids(organization) -> set[str]:
     from agentcc.models.org_config import AgentccOrgConfig
 
@@ -1002,7 +1119,7 @@ def _load_env_catalog_bundle() -> dict:
     override = (_os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
     path = _Path(override)
     try:
-        raw = _json.loads(path.read_text(encoding="utf-8"))
+        raw = _read_bundle_json(path)
     except (OSError, ValueError, TypeError):
         return {"version": "", "sha256": "", "source_commit": "", "apps": []}
     from agentcc.services.connector_catalog_filter import filter_app_providers

@@ -1,10 +1,11 @@
 // Signed URL for media offloaded at ingest (tracer.ObserveMedia).
 // GET /tracer/observe-media/<id>/url/ -> {status, result: {url, mime_type, size_bytes, expires_in}}
 import { useQuery } from "@tanstack/react-query";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 export const observeMediaUrl = (mediaId) =>
-  `/tracer/observe-media/${mediaId}/url/`;
+  apiPath("/tracer/observe-media/{media_id}/url/", { media_id: mediaId });
 
 // A signed URL is read again at 80% of its life (never sooner than 1 s), so a
 // drawer left open never shows an expired link. A URL with no known life is

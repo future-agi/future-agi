@@ -316,6 +316,8 @@ export default function DesignWorkspace({
   typeAsk = null,
   drafting,
   review,
+  reviewChatEmpty = null,
+  reviewChatFrozenReason = null,
   progress,
   requirements,
   modality,
@@ -348,7 +350,8 @@ export default function DesignWorkspace({
           <BuilderConsole
             emptyMessage={
               review
-                ? "The builder starts after source review. Check the status of your files beside this conversation."
+                ? reviewChatEmpty ||
+                  "The builder starts after source review. Check the status of your files beside this conversation."
                 : undefined
             }
             turns={turns}
@@ -361,7 +364,8 @@ export default function DesignWorkspace({
             frozen={Boolean(review) || !canEdit || chat.frozen}
             frozenReason={
               review
-                ? "Review the sources to start the builder."
+                ? reviewChatFrozenReason ||
+                  "Review the sources to start the builder."
                 : chat.frozenReason
             }
             unavailable={chat.unavailable}
@@ -420,6 +424,8 @@ DesignWorkspace.propTypes = {
   // The builder asking which kind of agent the environment tests.
   drafting: PropTypes.bool,
   review: PropTypes.node,
+  reviewChatEmpty: PropTypes.string,
+  reviewChatFrozenReason: PropTypes.string,
   progress: PropTypes.node,
   requirements: PropTypes.string,
   modality: PropTypes.string,
