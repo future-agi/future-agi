@@ -34,22 +34,48 @@ class TestDefaultRequestLogStorageMode:
         org = SimpleNamespace(id="org-fresh-1")
         fake_qs = MagicMock()
         fake_qs.only.return_value.first.return_value = None
+        fake_qs.values_list.return_value.first.return_value = None
         fake_model = MagicMock()
         fake_model.objects.filter.return_value = fake_qs
+        empty_org_cfg_qs = MagicMock()
+        empty_org_cfg_qs.values_list.return_value.first.return_value = None
 
-        with patch.dict(
-            "sys.modules",
-            {
-                "ee.usage.models.retention_policy": SimpleNamespace(
-                    OrganizationRetentionPolicy=fake_model
-                )
-            },
+        with (
+            patch.dict(
+                "sys.modules",
+                {
+                    "ee.usage.models.retention_policy": SimpleNamespace(
+                        OrganizationRetentionPolicy=fake_model
+                    ),
+                    "ee.usage.models.usage": SimpleNamespace(
+                        PlanEntitlement=fake_model
+                    ),
+                },
+            ),
+            patch(
+                "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects.filter",
+                return_value=empty_org_cfg_qs,
+            ),
         ):
             assert log_ingestion._gateway_log_storage_mode(org) == "raw_050"
 
     def test_oss_without_retention_model_defaults_to_raw_050(self):
         org = SimpleNamespace(id="org-oss-1")
-        with patch.dict("sys.modules", {"ee.usage.models.retention_policy": None}):
+        empty_org_cfg_qs = MagicMock()
+        empty_org_cfg_qs.values_list.return_value.first.return_value = None
+        with (
+            patch.dict(
+                "sys.modules",
+                {
+                    "ee.usage.models.retention_policy": None,
+                    "ee.usage.models.usage": None,
+                },
+            ),
+            patch(
+                "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects.filter",
+                return_value=empty_org_cfg_qs,
+            ),
+        ):
             assert log_ingestion._gateway_log_storage_mode(org) == "raw_050"
 
     @pytest.mark.parametrize("mode", ["off", "OFF", "zdr", "ZDR"])
@@ -90,6 +116,7 @@ class TestDefaultRequestLogStorageMode:
         org = Organization(id=uuid.uuid4(), name="Fresh Test Org")
         fake_qs = MagicMock()
         fake_qs.only.return_value.first.return_value = None
+        fake_qs.values_list.return_value.first.return_value = None
         fake_model = MagicMock()
         fake_model.objects.filter.return_value = fake_qs
 
@@ -103,14 +130,24 @@ class TestDefaultRequestLogStorageMode:
         filter_qs = MagicMock()
         filter_qs.values_list.return_value = ["log-1"]
 
+        empty_org_cfg_qs = MagicMock()
+        empty_org_cfg_qs.values_list.return_value.first.return_value = None
+
         with (
             patch.dict(
                 "sys.modules",
                 {
                     "ee.usage.models.retention_policy": SimpleNamespace(
                         OrganizationRetentionPolicy=fake_model
-                    )
+                    ),
+                    "ee.usage.models.usage": SimpleNamespace(
+                        PlanEntitlement=fake_model
+                    ),
                 },
+            ),
+            patch(
+                "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects.filter",
+                return_value=empty_org_cfg_qs,
             ),
             patch.object(log_ingestion, "_save_request_logs", side_effect=fake_save),
             patch.object(

@@ -96,7 +96,7 @@ class ObserveMediaCollectorRequestSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
     mime_type = serializers.ChoiceField(choices=sorted(ALLOWED_MIME_TYPES))
     # base64 of at most MAX_MEDIA_BYTES; the size rules are re-checked on use.
-    data = serializers.CharField(
+    data = serializers.CharField(  # type: ignore[assignment]  # shadows Serializer.data
         max_length=(MAX_MEDIA_BYTES // 3 + 1) * 4, trim_whitespace=False
     )
 

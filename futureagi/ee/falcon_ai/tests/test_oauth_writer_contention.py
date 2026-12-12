@@ -345,7 +345,7 @@ class WriterContentionTests(TransactionTestCase):
             str(connection.settings_dict["NAME"]).split("/")[-1].startswith("test_"),
             "contention teardown requires isolated test database",
         )
-        with transaction.atomic(using=alias), sql_authority(alias, "erase"):
+        with sql_authority(alias, "erase"):
             super()._fixture_teardown()
 
     def test_refresh_vs_disconnect(self):

@@ -63,7 +63,9 @@ from tfc.capabilities import service as _capability_service
 # (tfc/ee_gates.py insights_turing_denied), so a licence that includes
 # Insights includes turing_models too. EVAL-E2E-011 runs on an ordinary org
 # and still sees Turing models denied.
-E2E_LICENSED_FEATURES = frozenset({"instant_eval", "insights", "turing_models"})
+E2E_LICENSED_FEATURES = frozenset(
+    {"instant_eval", "insights", "turing_models", "fix_my_agent"}
+)
 E2E_LICENSED_EMAIL_PREFIX = "e2e-licensed-"
 _product_check_self_hosted_ee = _capability_service._check_self_hosted_ee
 

@@ -89,7 +89,10 @@ def historical_band(
     analytics = analytics or alert_worker.AnalyticsQueryService()
     builder = builder or alert_worker.build_monitor_ch_builder(monitor)
 
-    query, params = builder.build_earlier_band_query(
+    build_earlier_band_query = getattr(builder, "build_earlier_band_query", None)
+    if build_earlier_band_query is None:
+        return None, None
+    query, params = build_earlier_band_query(
         monitor.metric_type,
         start_time,
         end_time,
@@ -167,8 +170,9 @@ def check_percentage_band(
         threshold_val = warning_threshold
 
     if alert_type:
+        project_name = monitor.project.name if monitor.project else ""
         message = (
-            f"Metric '{monitor.name}' for project '{monitor.project.name}' "
+            f"Metric '{monitor.name}' for project '{project_name}' "
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val:.2f}) based on historical data "
             f"(mean: {historical_mean:.2f}, stddev: {historical_stddev:.2f})."
@@ -244,10 +248,12 @@ def _process_percentage_change_buckets(
     comparison_time_window_start = graphs._ensure_timezone_aware(time_window_start)
 
     for bucket in all_buckets:
-        current_timestamp = bucket["timestamp"]
+        raw_timestamp = bucket["timestamp"]
         current_value = bucket["value"] if bucket["value"] is not None else 0
 
-        current_timestamp = graphs._ensure_timezone_aware(current_timestamp)
+        current_timestamp = graphs._ensure_timezone_aware(raw_timestamp)
+        if current_timestamp is None:
+            continue
 
         if eval_band is not None:
             status = _bucket_status(
@@ -307,7 +313,12 @@ def get_percentage_band_graph_data(
 ) -> dict[str, Any]:
     """Graph + alert-bar data for a percentage-change monitor. Raises on CH errors."""
     deadline = deadline or graphs.start_monitor_graph_deadline()
-    frequency_seconds = alert_worker.get_period_seconds(monitor)
+    get_period_seconds = getattr(alert_worker, "get_period_seconds", None)
+    frequency_seconds = (
+        get_period_seconds(monitor)
+        if get_period_seconds is not None
+        else (monitor.alert_frequency or 0) * 60
+    )
     if not frequency_seconds:
         return {"graph_data": [], "alert_bar_data": []}
     analytics = graphs.AnalyticsQueryService()
@@ -360,7 +371,8 @@ def get_percentage_band_graph_data(
         # Use the evaluator's own band so preview and firing remain identical:
         # the history before the window ending now (or at the page end, if
         # earlier), never time that has not happened yet.
-        band_end = min(graphs._ensure_timezone_aware(effective_end), timezone.now())
+        resolved_end = graphs._ensure_timezone_aware(effective_end) or timezone.now()
+        band_end = min(resolved_end, timezone.now())
         eval_band = _evaluator_percentage_band(
             monitor,
             builder,

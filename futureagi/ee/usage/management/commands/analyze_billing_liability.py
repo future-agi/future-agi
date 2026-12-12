@@ -7,7 +7,9 @@ import csv
 import sys
 from datetime import datetime
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
+
+from ee.usage.management.cloud_only import cloud_only_error
 
 
 class Command(BaseCommand):
@@ -38,10 +40,7 @@ class Command(BaseCommand):
                 exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
             ):
                 raise
-            raise CommandError(
-                "analyze_billing_liability is a Cloud-only billing command and "
-                "requires the ee.cloud package."
-            ) from exc
+            raise cloud_only_error("analyze_billing_liability") from exc
         from ee.usage.models.usage import OrganizationSubscription
         from ee.usage.services.billing_engine import BillingEngine
 

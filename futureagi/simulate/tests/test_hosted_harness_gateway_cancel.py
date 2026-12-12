@@ -178,7 +178,7 @@ def test_the_seal_still_gets_its_wait_when_the_cache_is_down(monkeypatch, clock)
 
 @pytest.mark.django_db
 def test_stop_closes_a_run_whose_sandbox_never_started_with_no_sandbox_provider_configured(
-    organization, monkeypatch
+    organization, monkeypatch, caplog
 ):
     from simulate.models import HostedHarnessJob
     from simulate.services.hosted_harness import HostedHarnessError
@@ -193,8 +193,15 @@ def test_stop_closes_a_run_whose_sandbox_never_started_with_no_sandbox_provider_
     )
 
     # Anything that needs a sandbox still refuses up front.
-    with pytest.raises(HostedHarnessError, match="DAYTONA_API_KEY"):
+    with (
+        caplog.at_level("WARNING", logger="simulate.hosted_harness_gateway"),
+        pytest.raises(HostedHarnessError) as raised,
+    ):
         HostedHarnessGateway()
+    assert raised.value.code == "sandbox_provider_not_configured"
+    assert raised.value.status_code == 503
+    assert "configured sandbox provider" in raised.value.message
+    assert "DAYTONA_API_KEY is required" in caplog.text
 
     canceled = HostedHarnessGateway(require_provider=False).cancel(
         job, reason="user_canceled"

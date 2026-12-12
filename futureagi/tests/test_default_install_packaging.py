@@ -226,15 +226,29 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
     gateway = _programs()["gateway"]
-    assert f"--config {SECRETS_DIR}/agentcc.yaml" in gateway["command"]
+    assert gateway["user"] == "appuser"
+    assert _programs()["sandbox"]["user"] == "sandbox"
+    assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
-        f'GOOGLE_APPLICATION_CREDENTIALS="{SECRETS_DIR}/vertex.json"'
-        in (gateway["environment"])
+        'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
+        in gateway["environment"]
     )
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
     assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert "chmod 700 /data " in start
+    assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
+    assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert "install -d -m 0750 -o root -g appuser /run/futureagi/secrets" in start
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/agentcc.yaml "
+        "/run/futureagi/secrets/agentcc.yaml" in start
+    )
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/vertex.json "
+        "/run/futureagi/secrets/vertex.json" in start
+    )
 
 
 def _image_healthcheck() -> str:
@@ -342,6 +356,7 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "objects",
         "bootstrap",
         "api",
+        "billing_consumer",
         "collector",
         "gateway",
         "sandbox",
@@ -702,17 +717,101 @@ def test_start_points_google_credentials_at_the_mounted_key(
     """.env's GOOGLE_APPLICATION_CREDENTIALS is the key's path on the host;
     docker-compose.yml mounts the file at SECRETS_DIR/vertex.json."""
     key = tmp_path / "vertex.json"
+    staged_dir = tmp_path / "run-secrets"
+    staged_dir.mkdir()
     # Without a key, compose mounts /dev/null there.
     key.write_text('{"type": "service_account"}' if key_mounted else "")
-    section = _start_section(
-        f"if [ -s {SECRETS_DIR}/vertex.json ]; then", "fi\n"
-    ).replace(f"{SECRETS_DIR}/vertex.json", str(key))
+    section = (
+        _start_section(
+            f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json",
+            "\nfi\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(f"{SECRETS_DIR}/vertex.json", str(key))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
     out = _run_start_section(
         section,
         {"GOOGLE_APPLICATION_CREDENTIALS": "/Users/me/sa.json"},
-        'printf %s "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}"',
+        'printf "%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" "$STANDALONE_VERTEX_CREDENTIALS"',
     )
-    assert out == (str(key) if key_mounted else "<unset>")
+    gac, svc = out.split("|", 1)
+    staged_key = staged_dir / "vertex.json"
+    expected_key = str(staged_key if staged_key.exists() else key)
+    assert svc == expected_key
+    assert gac == (expected_key if key_mounted else "<unset>")
+
+
+@pytest.mark.parametrize("readable_by_appuser", [False, True])
+def test_start_stages_unreadable_gateway_secrets_for_appuser(
+    tmp_path, readable_by_appuser
+) -> None:
+    """When host permissions block appuser from reading bind-mounted secrets,
+    bin/start stages 0640 root:appuser copies under /run/futureagi/secrets."""
+    secrets_dir = tmp_path / "etc-secrets"
+    secrets_dir.mkdir()
+    agentcc = secrets_dir / "agentcc.yaml"
+    vertex = secrets_dir / "vertex.json"
+    agentcc.write_text("providers: {}\n", encoding="utf-8")
+    vertex.write_text('{"type": "service_account"}\n', encoding="utf-8")
+    staged_dir = tmp_path / "run-secrets"
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    install_log = tmp_path / "install.log"
+    (bin_dir / "id").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bin_dir / "su").write_text(
+        f"#!/bin/sh\nexit {0 if readable_by_appuser else 1}\n", encoding="utf-8"
+    )
+    (bin_dir / "install").write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{install_log}"\n'
+        'if [ "$1" = "-d" ]; then\n'
+        "  shift\n"
+        '  while [ "$#" -gt 1 ]; do shift; done\n'
+        '  mkdir -p "$1"\n'
+        "else\n"
+        '  src=""\n'
+        '  while [ "$#" -gt 1 ]; do src="$1"; shift; done\n'
+        '  cp "$src" "$1"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    for tool in ("id", "su", "install"):
+        (bin_dir / tool).chmod(0o755)
+
+    section = (
+        _start_section(
+            "install -d -m 0750 -o root -g appuser /run/futureagi/secrets",
+            "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(SECRETS_DIR, str(secrets_dir))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
+    out = _run_start_section(
+        section,
+        {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        'printf "%s|%s|%s" "$AGENTCC_CONFIG_FILE" "$STANDALONE_VERTEX_CREDENTIALS" "$GOOGLE_APPLICATION_CREDENTIALS"',
+    )
+    agentcc_env, vertex_env, gac_env = out.split("|")
+    calls = install_log.read_text(encoding="utf-8").splitlines()
+    assert f"-d -m 0750 -o root -g appuser {staged_dir}" in calls
+    if readable_by_appuser:
+        assert agentcc_env == str(agentcc)
+        assert vertex_env == str(vertex)
+        assert gac_env == str(vertex)
+        assert len(calls) == 1
+    else:
+        staged_agentcc = staged_dir / "agentcc.yaml"
+        staged_vertex = staged_dir / "vertex.json"
+        assert agentcc_env == str(staged_agentcc)
+        assert vertex_env == str(staged_vertex)
+        assert gac_env == str(staged_vertex)
+        assert staged_agentcc.read_text(encoding="utf-8") == "providers: {}\n"
+        assert (
+            staged_vertex.read_text(encoding="utf-8") == '{"type": "service_account"}\n'
+        )
+        assert f"-m 0640 -o root -g appuser {agentcc} {staged_agentcc}" in calls
+        assert f"-m 0640 -o root -g appuser {vertex} {staged_vertex}" in calls
 
 
 @pytest.mark.parametrize(

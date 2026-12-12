@@ -1,4 +1,4 @@
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from '../../lib/licensed-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedAgentEpochsJourney } from '../../lib/simulate-seed';
 import { exactPath } from '../../lib/url';

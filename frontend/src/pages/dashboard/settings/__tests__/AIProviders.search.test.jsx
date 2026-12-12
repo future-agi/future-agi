@@ -11,6 +11,7 @@ import {
   SERVER_PROVIDERS,
   providerStatusResponse,
 } from "src/utils/__tests__/serverProviderList";
+import { DEPRECATED_PROVIDERS } from "src/components/custom-model-dropdown/KeysHelper";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 
@@ -92,7 +93,9 @@ describe("Settings > AI Providers: search by card name or provider id", () => {
   ])("typing %s shows the %s card", async (search, name) => {
     renderPage();
     const cards = await screen.findAllByTestId("provider-card");
-    expect(cards).toHaveLength(SERVER_PROVIDERS.length);
+    expect(cards).toHaveLength(
+      SERVER_PROVIDERS.length - DEPRECATED_PROVIDERS.length,
+    );
 
     fireEvent.change(screen.getByPlaceholderText("Search AI Provider"), {
       target: { value: search },

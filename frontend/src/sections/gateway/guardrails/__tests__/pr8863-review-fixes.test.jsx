@@ -202,15 +202,19 @@ describe("OME-1857: P2 gateway UI fixes", () => {
 
   it("Item 9: GatewayGuard retry button stays disabled until real GatewayProvider refetch settles", async () => {
     let resolveSecond;
-    const getSpy = vi
-      .spyOn(axios, "get")
-      .mockResolvedValueOnce({ data: { result: [] } })
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveSecond = resolve;
-          }),
-      );
+    let gatewayListCalls = 0;
+    const getSpy = vi.spyOn(axios, "get").mockImplementation((url) => {
+      if (url === "/agentcc/gateways/") {
+        gatewayListCalls += 1;
+        if (gatewayListCalls === 1) {
+          return Promise.resolve({ data: { result: [] } });
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
 
     renderPage(
       <GatewayProvider>

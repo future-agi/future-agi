@@ -227,9 +227,11 @@ func TestRedisStore_SharedLimitsCapFileSizeAndOrgBytes(t *testing.T) {
 // filename with purpose "batch": its content and its metadata as stored.
 func storedSize(t *testing.T, n int, filename string) int64 {
 	t.Helper()
+	now := time.Now()
+	exp := now.Add(time.Hour).Unix()
 	meta, err := json.Marshal(models.FileObject{
 		ID: "file-" + strings.Repeat("0", 24), Object: "file", Bytes: n,
-		CreatedAt: time.Now().Unix(), Filename: filename, Purpose: "batch", Status: "uploaded",
+		CreatedAt: now.Unix(), ExpiresAt: &exp, Filename: filename, Purpose: "batch", Status: "uploaded",
 	})
 	if err != nil {
 		t.Fatal(err)

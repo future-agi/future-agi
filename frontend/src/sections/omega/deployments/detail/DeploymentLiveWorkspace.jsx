@@ -1405,7 +1405,7 @@ export function DeploymentEnvSecretsPane({ deployment }) {
           </Typography>
           <Typography typography="s3" color="text.secondary" sx={{ mb: 1.5 }}>
             Injected at container boot from the encrypted Workspace Vault (values never leave the
-            control plane).
+            deployment service).
           </Typography>
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
             {secrets.map((name) => (
