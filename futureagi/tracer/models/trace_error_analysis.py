@@ -1,4 +1,5 @@
 import uuid
+from typing import ClassVar
 
 from django.db import models
 
@@ -32,10 +33,12 @@ class Priority(models.TextChoices):
 class TraceErrorAnalysis(AttemptResultMixin, BaseModel):
     """Stores comprehensive error analysis results for traces"""
 
-    objects = CompletedAnalysisManager()
+    objects: ClassVar[CompletedAnalysisManager] = CompletedAnalysisManager()
     drafts = AttemptDraftManager()
-    all_objects = CompletedAllObjectsManager()
-    no_workspace_objects = CompletedUnscopedManager()
+    all_objects: ClassVar[CompletedAllObjectsManager] = CompletedAllObjectsManager()
+    no_workspace_objects: ClassVar[CompletedUnscopedManager] = (
+        CompletedUnscopedManager()
+    )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     trace = models.ForeignKey(
@@ -102,10 +105,12 @@ class TraceErrorAnalysis(AttemptResultMixin, BaseModel):
 class TraceErrorDetail(AttemptResultMixin, BaseModel):
     """Stores individual error details from analysis with new structure"""
 
-    objects = CompletedAnalysisManager()
+    objects: ClassVar[CompletedAnalysisManager] = CompletedAnalysisManager()
     drafts = AttemptDraftManager()
-    all_objects = CompletedAllObjectsManager()
-    no_workspace_objects = CompletedUnscopedManager()
+    all_objects: ClassVar[CompletedAllObjectsManager] = CompletedAllObjectsManager()
+    no_workspace_objects: ClassVar[CompletedUnscopedManager] = (
+        CompletedUnscopedManager()
+    )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     analysis = models.ForeignKey(
@@ -452,10 +457,12 @@ class AnalysisErrorGroup(AttemptResultMixin, BaseModel):
     trace analysis by the agent.
     """
 
-    objects = CompletedAnalysisManager()
+    objects: ClassVar[CompletedAnalysisManager] = CompletedAnalysisManager()
     drafts = AttemptDraftManager()
-    all_objects = CompletedAllObjectsManager()
-    no_workspace_objects = CompletedUnscopedManager()
+    all_objects: ClassVar[CompletedAllObjectsManager] = CompletedAllObjectsManager()
+    no_workspace_objects: ClassVar[CompletedUnscopedManager] = (
+        CompletedUnscopedManager()
+    )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     analysis = models.ForeignKey(

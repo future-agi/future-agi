@@ -5,6 +5,8 @@ generated and async Falcon dispatch entry calls it, including direct tool.run.
 Interactive callers (no background_analysis guard) retain their full toolset.
 """
 
+from typing import cast
+
 from ai_tools.base import ToolResult
 
 # Bind names to implementations: a connector or generated adapter cannot borrow
@@ -39,7 +41,12 @@ def background_tool_denial(tool, context):
         return None
     cls = type(tool)
     identity = f"{cls.__module__}.{cls.__name__}"
-    if BACKGROUND_TOOL_ALLOWLIST.get(getattr(tool, "name", None)) == identity:
+    if (
+        cast("dict[str | None, str]", BACKGROUND_TOOL_ALLOWLIST).get(
+            getattr(tool, "name", None)
+        )
+        == identity
+    ):
         return None
     return ToolResult.error(
         "This tool is not allowed for background trace analysis.",
