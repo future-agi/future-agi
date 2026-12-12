@@ -315,6 +315,7 @@ esac
 # checks still see what .env says. FRONTEND_CONFIG_ONLY skips the frontend
 # image's listener checks: nginx.conf here sets the listener.
 VITE_HOST_API="${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}" \
+  AGENTCC_GATEWAY_PORT="${AGENTCC_GATEWAY_PORT:-8090}" \
   CONFIG_PATH=/srv/frontend/config.js FRONTEND_CONFIG_ONLY=true \
   /opt/futureagi/bin/frontend-config true
 

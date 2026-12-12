@@ -452,6 +452,15 @@ redis.external.tls. */}}
 {{- if $g.gcpCredentials.existingSecret -}}
 {{- $_ := set $plain "GOOGLE_APPLICATION_CREDENTIALS" "/var/run/secrets/futureagi/gcp/credentials.json" -}}
 {{- end -}}
+{{- if $g.hostedMcpQualification -}}
+{{- $_ := set $plain "AGENTCC_HOSTED_MCP_QUALIFICATION" (toString $g.hostedMcpQualification) -}}
+{{- end -}}
+{{- if $g.hostedToolsQualification -}}
+{{- $_ := set $plain "AGENTCC_HOSTED_TOOLS_QUALIFICATION" (toString $g.hostedToolsQualification) -}}
+{{- end -}}
+{{- if $g.deploymentEnvironment -}}
+{{- $_ := set $plain "AGENTCC_DEPLOYMENT_ENVIRONMENT" (toString $g.deploymentEnvironment) -}}
+{{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "gateway") | fromYaml) $overrides -}}
 {{- if $g.tls.enabled -}}
 {{- $_ := set $plain "AGENTCC_HTTP_ENABLED" (toString $g.tls.httpEnabled) -}}
