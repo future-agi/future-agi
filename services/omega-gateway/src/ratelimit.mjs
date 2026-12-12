@@ -7,6 +7,7 @@
 //   write            5/s, burst 10, per (user, workspace)
 //   model-start     20/min per (user, workspace) AND 120/min per workspace
 //   sandbox-create  the write bucket of (user, workspace) AND 30/min per workspace
+//   sandbox-exec    50/s, burst 100, per (user, workspace) AND 150/s, burst 300, per workspace
 //   public-share    60/min per client IP (closed by default)
 //   channel         40/s, burst 120, per (user, workspace): the conversation computer's terminal
 //                   stream and input, which a shell sends about once per keystroke;
@@ -55,6 +56,12 @@ export const RATE_CLASSES = Object.freeze({
   "sandbox-create": Object.freeze([
     Object.freeze({ ...WRITE_USER, bucket: "write" }),
     { scope: "workspace", capacity: 30, perSecond: 30 / 60 },
+  ]),
+  // Agent sandbox command, code-interpreter, and file hot path: sized for concurrent
+  // agent tool loops so exec/code/files are not throttled by the 5/s interactive write cap.
+  "sandbox-exec": Object.freeze([
+    { scope: "user", capacity: 100, perSecond: 50 },
+    { scope: "workspace", capacity: 300, perSecond: 150 },
   ]),
   // Anonymous signed-event verification: keyed on derived client IP + trigger route path
   // so one noisy trigger or sender behind a proxy cannot exhaust another trigger's budget.
