@@ -44,11 +44,16 @@ from mcp_server.throttles import (
     MCPOAuthTokenIPThrottle,
     MCPOAuthTokenLockoutThrottle,
     MCPOAuthTokenThrottled,
+    alert_client_auth_failure_budget_exhausted,
     clear_invalid_token_attempts,
+    is_client_auth_failure_budget_alert_recent,
     is_known_client_source,
     log_token_warning,
+    mark_client_auth_failure_budget_alert_suppressed,
     mark_known_client_source,
+    oauth_token_context,
     record_invalid_token_attempt,
+    request_data_value,
 )
 from tfc.utils.api_contracts import validated_request
 
@@ -372,7 +377,51 @@ class MCPOAuthTokenView(APIView):
             return
         self._refuse_throttled(request, throttle)
 
-    def _client_auth_failed(self, request, *, reason, failure_reserved=False):
+    def _alert_client_failure_budget_exhausted(
+        self,
+        request,
+        throttle: MCPOAuthTokenClientAuthFailureGlobalThrottle,
+        *,
+        client: MCPOAuthClient | None = None,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        """Alert operators when a registered client's shared failure budget is full."""
+        if client is None:
+            client_id = request_data_value(request, "client_id")
+            if not client_id or is_client_auth_failure_budget_alert_recent(client_id):
+                return
+            try:
+                client = (
+                    MCPOAuthClient.objects.filter(client_id=client_id, is_active=True)
+                    .only("client_id", "name")
+                    .first()
+                )
+            except DatabaseError:
+                logger.warning(
+                    "mcp_oauth_client_alert_lookup_failed",
+                    **oauth_token_context(request),
+                    exc_info=True,
+                )
+                return
+            if client is None:
+                mark_client_auth_failure_budget_alert_suppressed(client_id, throttle)
+                return
+        alert_client_auth_failure_budget_exhausted(
+            request,
+            client_id=client.client_id,
+            client_name=client.name,
+            throttle=throttle,
+            retry_after_seconds=retry_after_seconds,
+        )
+
+    def _client_auth_failed(
+        self,
+        request,
+        *,
+        reason,
+        reserved_budget: MCPOAuthTokenClientAuthFailureGlobalThrottle | None = None,
+        client: MCPOAuthClient | None = None,
+    ):
         # Record the invalid attempt first, so a 429 below still counts
         # toward the lockout.
         response = self._invalid_token_response(
@@ -390,13 +439,28 @@ class MCPOAuthTokenView(APIView):
         failure_throttles: list[AtomicRateThrottle] = [
             MCPOAuthTokenClientAuthFailureThrottle()
         ]
-        if not failure_reserved:
-            failure_throttles.insert(0, MCPOAuthTokenClientAuthFailureGlobalThrottle())
+        global_throttle = reserved_budget
+        if global_throttle is None:
+            global_throttle = MCPOAuthTokenClientAuthFailureGlobalThrottle()
+            failure_throttles.insert(0, global_throttle)
         refused = [
             throttle
             for throttle in failure_throttles
             if not throttle.allow_request(request, self)
         ]
+        global_refused = global_throttle in refused
+        if client is not None and (
+            global_refused or global_throttle.is_budget_exhausted(request, self)
+        ):
+            retry_after = (
+                max(int(global_throttle.wait() or 1), 1) if global_refused else None
+            )
+            self._alert_client_failure_budget_exhausted(
+                request,
+                global_throttle,
+                client=client,
+                retry_after_seconds=retry_after,
+            )
         if refused:
             self._refuse_throttled(
                 request, max(refused, key=lambda throttle: throttle.wait() or 0)
@@ -414,8 +478,13 @@ class MCPOAuthTokenView(APIView):
         if not is_known_client_source(request):
             reserved_budget = MCPOAuthTokenClientAuthFailureGlobalThrottle()
             if not reserved_budget.reserve_request(request, self):
+                retry_after = max(int(reserved_budget.wait() or 1), 1)
+                self._alert_client_failure_budget_exhausted(
+                    request,
+                    reserved_budget,
+                    retry_after_seconds=retry_after,
+                )
                 self._refuse_throttled(request, reserved_budget)
-        failure_reserved = reserved_budget is not None
         client, error_response = _get_active_oauth_client(client_id, protocol="oauth")
         if error_response is not None:
             # No secret was checked, so this is not a failed sign-in.
@@ -424,13 +493,14 @@ class MCPOAuthTokenView(APIView):
             return None, error_response
         if client is None:
             return None, self._client_auth_failed(
-                request, reason="unknown_client", failure_reserved=failure_reserved
+                request, reason="unknown_client", reserved_budget=reserved_budget
             )
         if not verify_client_secret(client_secret, client.client_secret_hash):
             return None, self._client_auth_failed(
                 request,
                 reason="invalid_client_secret",
-                failure_reserved=failure_reserved,
+                reserved_budget=reserved_budget,
+                client=client,
             )
         if reserved_budget is not None:
             reserved_budget.release_reservation()
