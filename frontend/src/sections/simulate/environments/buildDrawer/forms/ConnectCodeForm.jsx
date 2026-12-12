@@ -18,6 +18,13 @@ import {
   mergeChoices,
 } from "src/sections/agent-playground/connect/envChoices";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import EntryPicker from "src/sections/agent-playground/connect/EntryPicker";
+import {
+  REPO_ENTRY_HELP,
+  UPLOAD_ENTRY_HELP,
+  entryError,
+  pickedEntry,
+} from "src/sections/agent-playground/connect/entryFile";
 import {
   kindOf,
   uploadTitleFor,
@@ -32,8 +39,15 @@ import { NAME_FIRST_REASON } from "../../panels/preflightCopy";
 import BrowserSurfaceFields from "./BrowserSurfaceFields";
 import { Field, FormCard, SourceLine, ToggleRow } from "./formBits";
 
-const connectedAgentOf = (kind, picked) =>
-  kind === "github" ? picked?.connectedAgentId || null : null;
+const entryOf = (picked, form) => pickedEntry(form?.entry, picked?.entry);
+
+const connectedAgentOf = (kind, picked, form) =>
+  kind === "github" && entryOf(picked, form) === (picked?.entry || "")
+    ? picked?.connectedAgentId || null
+    : null;
+
+const entryFolderOf = (kind, picked) =>
+  kind === "github" ? picked?.source?.subfolder || "" : "";
 
 const draftFor = (
   kind,
@@ -42,7 +56,8 @@ const draftFor = (
   requiredNames = [],
   shownChoiceNames = [],
 ) => {
-  const connected = !!connectedAgentOf(kind, picked);
+  const connected = !!connectedAgentOf(kind, picked, form);
+  const entry = entryOf(picked, form);
   const requiredChoices = choicesPayload(picked.requiredEnvChoices);
   const shared = {
     displayName: form.name.trim(),
@@ -66,7 +81,7 @@ const draftFor = (
       ...shared,
       kind: "upload",
       folderName: picked.folderName,
-      entry: picked.entry,
+      entry,
       archive_artifact_id: picked.source?.archive_artifact_id,
     };
   }
@@ -79,17 +94,19 @@ const draftFor = (
     ref: source.ref || "",
     subfolder: source.subfolder || "",
     commitSha: source.commitSha || "",
-    entry: picked.entry,
+    entry,
     visibility: source.visibility || "public",
     installationId: source.installation_id || null,
   };
 };
 
-const whereOf = (kind, picked) => {
-  if (kind === "upload") return picked.folderName || "Uploaded folder";
+const whereOf = (kind, picked, entry) => {
+  const file = entry ? ` · ${entry}` : "";
+  if (kind === "upload")
+    return `${picked.folderName || "Uploaded folder"}${file}`;
   const { source } = picked;
   const folder = source.subfolder ? ` · ${source.subfolder}/` : "";
-  return `${source.repository}${source.ref ? ` at ${source.ref}` : ""}${folder}`;
+  return `${source.repository}${source.ref ? ` at ${source.ref}` : ""}${folder}${file}`;
 };
 
 const formFor = (picked) => {
@@ -102,6 +119,7 @@ const formFor = (picked) => {
   const isVisual = kind === "browser" || isScreen;
   return {
     name: picked.name || "",
+    entry: picked.entry || "",
     values: {},
     extra: [],
     egress: "",
@@ -214,7 +232,12 @@ export default function ConnectCodeForm({
     );
   }
 
-  const connectedAgentId = connectedAgentOf(kind, picked);
+  const connectedAgentId = connectedAgentOf(kind, picked, form);
+  const typedEntry = form.entry ?? picked.entry ?? "";
+  const entryProblem = entryError(typedEntry, {
+    folder: entryFolderOf(kind, picked),
+    options: picked.entryOptions || [],
+  });
   const toFix = connectedAgentId ? [] : build.valuesToFix || [];
   const toFixNames = (reason, fileRows) =>
     toFix
@@ -292,8 +315,8 @@ export default function ConnectCodeForm({
       valuesInline={!connectedAgentId}
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
-      canRun={!!form.name.trim()}
-      blockedReason={NAME_FIRST_REASON}
+      canRun={!!form.name.trim() && !entryProblem}
+      blockedReason={entryProblem || NAME_FIRST_REASON}
       onRun={() =>
         build.runPreflight(
           draftFor(kind, picked, form, requiredNames, shownChoiceNames),
@@ -319,7 +342,7 @@ export default function ConnectCodeForm({
       onBusyChange={onBusyChange}
     >
       <SourceLine
-        where={whereOf(kind, picked)}
+        where={whereOf(kind, picked, entryOf(picked, form))}
         onChange={() => {
           build.resetPreflight();
           setPreflightRequired([]);
@@ -331,6 +354,13 @@ export default function ConnectCodeForm({
           setPicked(null);
           setForm(null);
         }}
+      />
+      <EntryPicker
+        value={typedEntry}
+        onChange={set("entry")}
+        options={picked.entryOptions || []}
+        error={entryProblem}
+        helper={kind === "upload" ? UPLOAD_ENTRY_HELP : REPO_ENTRY_HELP}
       />
       <Field
         label="Name"

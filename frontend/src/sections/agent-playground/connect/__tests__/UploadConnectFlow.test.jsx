@@ -866,4 +866,121 @@ describe("UploadConnectFlow", () => {
     expect(follows(tracing, preflight)).toBe(true);
     expect(follows(preflight, footer)).toBe(true);
   });
+
+  const SERVER_SCAN = {
+    status: "completed",
+    agents: [
+      {
+        name: "api",
+        subfolder: "",
+        entry: "src/main.ts",
+        entryOptions: [
+          { path: "src/main.ts", reason: "picked" },
+          { path: "src/server.ts", reason: "start_command" },
+          { path: "src/app.ts", reason: "serves" },
+        ],
+        envNames: [],
+      },
+    ],
+  };
+
+  const toEntry = () => {
+    pick("api");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+    return within(screen.getByTestId("entry-picker")).getByRole("combobox");
+  };
+
+  it("shows the scan's entry and lists the others it found, with why", () => {
+    startAt(SERVER_SCAN);
+    const input = toEntry();
+
+    expect(screen.getByTestId("form-source-line")).toHaveTextContent(
+      "support-agent · src/main.ts · Change",
+    );
+    expect(input).toHaveValue("src/main.ts");
+    fireEvent.mouseDown(input);
+    const options = screen.getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "src/main.tspicked by the scan",
+      "src/server.tsDockerfile start command",
+      "src/app.tsserves requests",
+    ]);
+  });
+
+  it("connects the entry file picked from the list", () => {
+    startAt(SERVER_SCAN);
+    const input = toEntry();
+    fireEvent.mouseDown(input);
+    fireEvent.click(screen.getByRole("option", { name: /src\/server\.ts/ }));
+
+    expect(screen.getByTestId("form-source-line")).toHaveTextContent(
+      "support-agent · src/server.ts · Change",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+    expect(mockConnect.mock.calls[0][0]).toMatchObject({
+      archive_artifact_id: "src-1",
+      entry: "src/server.ts",
+    });
+  });
+
+  it("connects a typed entry file and preflights it", () => {
+    startAt(SERVER_SCAN);
+    const input = toEntry();
+    fireEvent.change(input, { target: { value: "bin/run.ts" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
+    expect(checkState.run).toHaveBeenCalledWith(
+      expect.objectContaining({ entry: "bin/run.ts" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+    expect(mockConnect.mock.calls[0][0].entry).toBe("bin/run.ts");
+  });
+
+  it.each(["../server.ts", "/src/server.ts", "src/my server.ts"])(
+    "refuses the typed entry %s and keeps Connect off",
+    (typed) => {
+      startAt(SERVER_SCAN);
+      const input = toEntry();
+      fireEvent.change(input, { target: { value: typed } });
+
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(
+        screen.getAllByText(
+          "Enter a relative file path, like src/server.ts. Leave out a leading / and any .. folder.",
+        ).length,
+      ).toBeGreaterThan(0);
+      expect(
+        screen.getByRole("button", { name: /^Connect agent/ }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Run preflight" }),
+      ).toBeDisabled();
+    },
+  );
+
+  it("falls back to the scan's entry when the field is cleared", () => {
+    startAt(SERVER_SCAN);
+    const input = toEntry();
+    fireEvent.change(input, { target: { value: "" } });
+
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
+    expect(mockConnect.mock.calls[0][0].entry).toBe("src/main.ts");
+  });
+
+  it("hands the picked agent's entry options to the build form", () => {
+    const onComplete = vi.fn();
+    startAt(SERVER_SCAN, { onComplete });
+    pick("api");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(onComplete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entry: "src/main.ts",
+        entryOptions: SERVER_SCAN.agents[0].entryOptions,
+      }),
+    );
+  });
 });

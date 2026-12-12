@@ -137014,6 +137014,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           minLength: 1,
         },
+        entry_options: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FoundAgentEntryOption",
+          },
+          readOnly: true,
+          default: [],
+        },
         framework: {
           $ref: "#/definitions/FoundAgentFramework",
         },
@@ -156095,6 +156103,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         subfolder: {
           title: "Subfolder",
+          type: "string",
+          pattern:
+            "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+          maxLength: 512,
+          "x-nullable": true,
+        },
+        entry: {
+          title: "Entry",
           type: "string",
           pattern:
             "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
@@ -185450,6 +185466,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    FoundAgentEntryOption: {
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["start_command", "serves", "picked", "runnable"],
+          readOnly: true,
+        },
+      },
+      default: {},
     },
     FoundAgentEstimates: {
       type: "object",

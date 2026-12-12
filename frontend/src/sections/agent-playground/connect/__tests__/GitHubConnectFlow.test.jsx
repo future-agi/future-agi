@@ -1322,7 +1322,117 @@ describe("GitHubConnectFlow", () => {
       ),
     ).toBe(true);
     expect(screen.getByTestId("form-source-line")).toHaveTextContent(
-      "acme/one · Change",
+      "acme/one · x.py · Change",
     );
+  });
+
+  it("connects another entry file the scan offered for the agent picked", () => {
+    scanState.data = {
+      status: "found",
+      commitSha: null,
+      agents: [
+        {
+          name: "support_bot",
+          subfolder: "agents/support",
+          entry: "agents/support/main.py",
+          entryOptions: [
+            { path: "agents/support/main.py", reason: "picked" },
+            { path: "agents/support/server.py", reason: "start_command" },
+          ],
+          envNames: [],
+        },
+      ],
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("support_bot");
+    next();
+
+    const input = within(screen.getByTestId("entry-picker")).getByRole(
+      "combobox",
+    );
+    expect(input).toHaveValue("agents/support/main.py");
+    fireEvent.mouseDown(input);
+    const option = screen.getByRole("option", {
+      name: /agents\/support\/server\.py/,
+    });
+    expect(option).toHaveTextContent("Dockerfile start command");
+    fireEvent.click(option);
+
+    expect(screen.getByTestId("form-source-line")).toHaveTextContent(
+      "agents/support/server.py · Change",
+    );
+    expect(connectBody()).toMatchObject({
+      subfolder: "agents/support",
+      entry: "agents/support/server.py",
+    });
+  });
+
+  it("refuses a typed entry outside the agent's folder", () => {
+    scanState.data = WITH_FOLDER;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("support_bot");
+    next();
+
+    const input = within(screen.getByTestId("entry-picker")).getByRole(
+      "combobox",
+    );
+    fireEvent.change(input, { target: { value: "agents/billing/main.py" } });
+
+    expect(
+      screen.getAllByText(
+        "Pick a file inside agents/support/, the agent's folder.",
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "agents/support/app.py" } });
+    expect(connectBody().entry).toBe("agents/support/app.py");
+  });
+
+  it("connects an entry file typed for a folder named by hand", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+
+    fireEvent.click(screen.getByText("Not in the list? Name its folder"));
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "agents/support (empty for the repository root)",
+      ),
+      { target: { value: "agents/support" } },
+    );
+    const entryInput = screen.getByPlaceholderText("agents/support/main.py");
+    fireEvent.change(entryInput, { target: { value: "../server.py" } });
+    expect(continueButton()).toBeDisabled();
+
+    fireEvent.change(entryInput, {
+      target: { value: "agents/support/server.py" },
+    });
+    expect(continueButton()).toBeEnabled();
+    next();
+
+    expect(connectBody()).toMatchObject({
+      subfolder: "agents/support",
+      entry: "agents/support/server.py",
+    });
   });
 });
