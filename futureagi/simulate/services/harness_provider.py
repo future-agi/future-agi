@@ -4470,7 +4470,6 @@ class HostedHarnessProvider:
             and replay is None
             and admitted is not None
             and admitted.kind == MATCH_NAMED
-            and not review_pending
             and selection is None
             and not configured_runtime(connected_runtime)
             and waits_for_check(connected_runtime, payload.get("metadata") or {})
@@ -4708,7 +4707,7 @@ class HostedHarnessProvider:
                 payload, source_analysis[0] if source_analysis else ()
             )
         design_runtime = connected_runtime
-        if review_pending and replayed is None:
+        if review_pending and replayed is None and not held:
             from simulate.services.harness_design_review import refreshed_agent
 
             design_runtime = refreshed_agent(connected_runtime)
@@ -4790,7 +4789,7 @@ class HostedHarnessProvider:
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
-                if review_pending:
+                if review_pending and not held:
                     on_create = _with_design_review(
                         on_create,
                         design_runtime,
