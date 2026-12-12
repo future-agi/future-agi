@@ -231,17 +231,22 @@ func (w *Worker) Run(ctx context.Context, organizations func(context.Context) ([
 
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	// Rotate starting org index each poll tick so later orgs are never starved
+	// when len(orgs) > maxConc and earlier orgs saturate the semaphore.
+	startIdx := 0
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		if orgs, err := organizations(ctx); err == nil {
-			for _, org := range orgs {
+		if orgs, err := organizations(ctx); err == nil && len(orgs) > 0 {
+			offset := startIdx % len(orgs)
+			for i := 0; i < len(orgs); i++ {
 				if ctx.Err() != nil {
 					return
 				}
-				dispatch(org)
+				dispatch(orgs[(offset+i)%len(orgs)])
 			}
+			startIdx = (offset + 1) % len(orgs)
 		}
 		select {
 		case <-ctx.Done():

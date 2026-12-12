@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -352,7 +353,7 @@ func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) 
 	// so reattach RequestContext here as well.
 	ctx = models.WithRequestContext(ctx, rc)
 
-	isCacheHit := rc.Flags.ShortCircuited && rc.Metadata["cache_status"] == "hit_exact"
+	isCacheHit := rc.Flags.ShortCircuited && (rc.Flags.CacheHit || strings.HasPrefix(rc.Metadata["cache_status"], "hit"))
 	var blocked *models.APIError
 
 	// Phase 1: Sequential post-plugins (e.g., cost → credits dependency chain).

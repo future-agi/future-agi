@@ -511,6 +511,20 @@ func main() {
 	}
 	if budgetPlugin != nil {
 		orgInvalidators = append(orgInvalidators, budgetPlugin.InvalidateOrg)
+		if cfg.ControlPlane.URL != "" {
+			orgInvalidators = append(orgInvalidators, func(orgID string) {
+				budgetPlugin.ReseedOrg(orgID, "", func(period string) *tenant.SpendSummary {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+					if err != nil {
+						slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
+						return nil
+					}
+					return summary
+				})
+			})
+		}
 	}
 	if ipaclPlugin != nil {
 		orgInvalidators = append(orgInvalidators, ipaclPlugin.InvalidateOrg)

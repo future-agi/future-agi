@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -162,7 +163,28 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 						writeGateError(w, r, ErrGatewayStarting())
 						return
 					}
-					apiKey = keyStore.Authenticate(rawKey)
+					var authErr error
+					apiKey, authErr = keyStore.AuthenticateContext(r.Context(), rawKey)
+					if authErr != nil {
+						if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
+							writeGateError(w, r, &models.APIError{
+								Status:     http.StatusServiceUnavailable,
+								Type:       models.ErrTypeServer,
+								Code:       "auth_store_unavailable",
+								Message:    "Unable to verify API key state right now; please retry",
+								RetryAfter: "1",
+							})
+							return
+						}
+						writeGateError(w, r, &models.APIError{
+							Status:     http.StatusServiceUnavailable,
+							Type:       models.ErrTypeServer,
+							Code:       "auth_unavailable",
+							Message:    "Authentication service temporarily unavailable; please retry",
+							RetryAfter: "1",
+						})
+						return
+					}
 				}
 			}
 			if apiKey == nil {

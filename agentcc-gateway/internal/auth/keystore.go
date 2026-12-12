@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,11 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 )
+
+// ErrAuthStoreUnavailable indicates a transient backend error (such as a Redis
+// timeout or open circuit breaker) while verifying key revocation state. Callers
+// must fail closed with HTTP 503 + Retry-After rather than 401 invalid_api_key.
+var ErrAuthStoreUnavailable = errors.New("auth store unavailable")
 
 // USDToMicros converts a USD float to microdollars (millionths of a dollar).
 func USDToMicros(usd float64) int64 {
@@ -226,6 +232,20 @@ type KeyStore struct {
 	// legacyBalanceHeld reports whether a credit balance is still stored under
 	// one of those ids. Nil when there is no shared credit store.
 	legacyBalanceHeld func(id string) bool
+
+	// revocationCheck optionally checks a shared store (e.g. Redis) for live
+	// revocation state outside ks.mu. Returning a non-nil error causes
+	// AuthenticateContext to return ErrAuthStoreUnavailable (503), never a
+	// false 401 unknown_api_key.
+	revocationCheck func(ctx context.Context, key *APIKey) (revoked bool, err error)
+}
+
+// SetRevocationChecker registers an optional external revocation check invoked
+// by AuthenticateContext without holding ks.mu.
+func (ks *KeyStore) SetRevocationChecker(fn func(ctx context.Context, key *APIKey) (revoked bool, err error)) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.revocationCheck = fn
 }
 
 // NewKeyStore creates a KeyStore from config.
@@ -332,8 +352,18 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 // Uses direct map lookup on the SHA-256 hash — safe because SHA-256 is a
 // one-way function and timing on hash comparisons doesn't leak the raw key.
 func (ks *KeyStore) Authenticate(rawKey string) *APIKey {
-	key, _ := ks.activeWithRevocation(HashKey(rawKey), true)
+	key, err := ks.AuthenticateContext(context.Background(), rawKey)
+	if err != nil {
+		return nil
+	}
 	return key
+}
+
+// AuthenticateContext verifies rawKey against the store and any configured
+// revocation authority, returning ErrAuthStoreUnavailable on transient store errors.
+func (ks *KeyStore) AuthenticateContext(ctx context.Context, rawKey string) (*APIKey, error) {
+	key, _, err := ks.activeWithRevocationCtx(ctx, HashKey(rawKey), true)
+	return key, err
 }
 
 // Identity is what a request may rely on about the key it authenticated with:

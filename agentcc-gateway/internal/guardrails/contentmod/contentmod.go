@@ -194,7 +194,7 @@ func (g *ContentModerationGuardrail) ValidateSelectedThreshold(threshold float64
 	return nil
 }
 
-func (g *ContentModerationGuardrail) Name() string           { return "content-moderation" }
+func (g *ContentModerationGuardrail) Name() string            { return "content-moderation" }
 func (g *ContentModerationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // Check evaluates messages for harmful content.

@@ -22,7 +22,7 @@ func TestResponsesAnswer(t *testing.T) {
 		t.Fatalf("choices %+v, want one", answer.Choices)
 	}
 	var text string
-	if err := json.Unmarshal(answer.Choices[0].Message.Content, &text); err != nil || text != "You can run DROP " + "TABLE users;" {
+	if err := json.Unmarshal(answer.Choices[0].Message.Content, &text); err != nil || text != "You can run DROP "+"TABLE users;" {
 		t.Errorf("text %q (%v), want the output_text parts joined", text, err)
 	}
 	calls := answer.Choices[0].Message.ToolCalls

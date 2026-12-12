@@ -969,6 +969,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		)
 		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
 	}
+	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -981,6 +982,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	s.keyScopes = newKeyScopeState(cfg)
 	handler = s.trustedAccountPoolAdminMiddleware(handler)
 	handler = middleware.KeyAuthScoped(authKeyStore, authEnabled, keyGateIPACL(cfg, tenantStore), s.keyScopes.gate(), keyGatedRoots...)(handler)
+	handler = middleware.MaxInFlight(cfg.Server.MaxInFlight)(handler)
 	// Every IP rule (KeyAuth's and the pipeline's, through ClientIP) reads the
 	// client IP this resolves: the TCP peer, or with server.trusted_proxies
 	// the X-Forwarded-For entry its trusted proxies vouch for. With neither
@@ -1010,6 +1012,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
+	} else {
+		handler = rejectDisabledCORSPreflight(handler)
 	}
 	if serviceAuth != nil {
 		handler = serviceAuth.Observe(handler)

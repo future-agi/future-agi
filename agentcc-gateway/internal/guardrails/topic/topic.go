@@ -78,7 +78,7 @@ func validateConfig(cfg map[string]interface{}) error {
 	return nil
 }
 
-func (g *TopicGuardrail) Name() string           { return "topic-restriction" }
+func (g *TopicGuardrail) Name() string            { return "topic-restriction" }
 func (g *TopicGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // ChecksRequestTextOnly marks that Check reads only request messages.
@@ -179,4 +179,3 @@ func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	}
 	return strings.Join(parts, " ")
 }
-

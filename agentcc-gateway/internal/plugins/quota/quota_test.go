@@ -121,8 +121,8 @@ func TestQuotaPlugin_FloatQuotaValues(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const orgID = "org-float-quota"
 			store := fakeRedisHook{
-				"quota:" + orgID + ":gateway_requests":                tc.quotaVal,
-				"usage:" + orgID + ":gateway_requests:" + period:      tc.usageVal,
+				"quota:" + orgID + ":gateway_requests":           tc.quotaVal,
+				"usage:" + orgID + ":gateway_requests:" + period: tc.usageVal,
 			}
 			p := New(newFakeRedis(t, store), true)
 			rc := &models.RequestContext{

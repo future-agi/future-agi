@@ -243,11 +243,35 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Refuse background:true upfront when the routed provider does not support
+	// asynchronous background Responses execution (e.g., OpenRouter), rather
+	// than silently executing synchronously and dropping the flag.
+	if req.Background != nil && *req.Background && responsesBackgroundUnsupported(rc.Provider, provider) {
+		models.WriteError(w, models.ErrBadRequest(
+			"background_not_supported",
+			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", rc.Provider),
+		))
+		return
+	}
+
 	if req.Stream {
 		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved)
 	} else {
 		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved)
 	}
+}
+
+func responsesBackgroundUnsupported(providerID string, provider providers.Provider) bool {
+	if strings.EqualFold(providerID, "openrouter") {
+		return true
+	}
+	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
+		host := strings.ToLower(hoster.BaseURLHost())
+		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") {
+			return true
+		}
+	}
+	return false
 }
 
 // responsesFailover returns the active Failover handler for a Responses API

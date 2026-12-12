@@ -1143,6 +1143,14 @@ func (p *Provider) Close() error {
 	return nil
 }
 
+func parseProviderErrorWithHeaders(status int, header http.Header, body []byte) *models.APIError {
+	e := parseProviderError(status, body)
+	if e != nil && header != nil && (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) {
+		e.RetryAfter = strings.TrimSpace(header.Get("Retry-After"))
+	}
+	return e
+}
+
 func parseProviderError(status int, body []byte) (result *models.APIError) {
 	// HTTP failures can carry paid generation evidence too. Decode only the
 	// known fields; never keep the raw error body in billing records.
@@ -1157,15 +1165,34 @@ func parseProviderError(status int, body []byte) (result *models.APIError) {
 			}
 		}
 	}()
-	// Try to parse as OpenAI error format.
-	var errResp models.ErrorResponse
+	// Try to parse as OpenAI / OpenRouter error format (accepting string or numeric code).
+	var errResp struct {
+		Error struct {
+			Message string          `json:"message"`
+			Type    string          `json:"type"`
+			Code    json.RawMessage `json:"code"`
+			Param   *string         `json:"param"`
+		} `json:"error"`
+	}
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		rawCode := strings.TrimSpace(string(errResp.Error.Code))
+		var codeStr string
+		if rawCode != "" && rawCode != "null" {
+			if err := json.Unmarshal(errResp.Error.Code, &codeStr); err != nil {
+				var n int64
+				if err2 := json.Unmarshal(errResp.Error.Code, &n); err2 == nil {
+					codeStr = fmt.Sprintf("%d", n)
+				} else {
+					codeStr = rawCode
+				}
+			}
+		}
 		// Status is what the client gets (an upstream 5xx is a 502);
 		// UpstreamStatus keeps the provider's own for the status lists.
 		e := &models.APIError{
 			Status:         mapProviderStatus(status),
 			Type:           privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted),
-			Code:           privacy.RedactCredentials(errResp.Error.Code, common.ProviderRedacted),
+			Code:           privacy.RedactCredentials(codeStr, common.ProviderRedacted),
 			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
 			UpstreamStatus: status,
 			ProviderStatus: status,

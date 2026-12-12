@@ -173,7 +173,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             {
                 "error": "Invalid credentials",
                 "error_code": "LOGIN_INVALID_CREDENTIALS",
-                "remaining_attempts": remaining,
             }
         )
 

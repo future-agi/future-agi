@@ -122,7 +122,7 @@ type converseToolSpec struct {
 	Description string         `json:"description,omitempty"`
 	InputSchema converseSchema `json:"inputSchema"`
 	// Strict is the Converse ToolSpecification's optional strict flag.
-	Strict      *bool          `json:"strict,omitempty"`
+	Strict *bool `json:"strict,omitempty"`
 }
 
 type converseSchema struct {

@@ -349,10 +349,10 @@ func mcpServerSettings(id string, s *MCPServerOrgConfig) MCPServerSettings {
 		Enabled:              boolOr(s.Enabled, true),
 		OAuthAdapter:         stringOr(adapter, "auto"),
 		Labels:               s.Labels,
-		CatalogRef:        s.CatalogRef,
-		PartValues:        s.PartValues,
-		ManagedByPlatform: boolOr(s.ManagedByPlatform, false),
-		BillingMode:       s.BillingMode,
+		CatalogRef:           s.CatalogRef,
+		PartValues:           s.PartValues,
+		ManagedByPlatform:    boolOr(s.ManagedByPlatform, false),
+		BillingMode:          s.BillingMode,
 	}
 }
 

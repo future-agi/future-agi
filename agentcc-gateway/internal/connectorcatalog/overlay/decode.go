@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"slices"
 	"strings"
@@ -157,6 +158,8 @@ func get(o canonjson.Object, key string) any {
 // top-level schema member is connector-price-overlay/v1, whatever the
 // file's name. A file that does not parse is not one; the loader that owns
 // the file reports it.
+const maxOverlayFileBytes = 16 << 20
+
 func FindDocuments(fsys fs.FS) ([]string, error) {
 	var found []string
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
@@ -166,9 +169,30 @@ func FindDocuments(fsys fs.FS) ([]string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		data, err := fs.ReadFile(fsys, p)
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s: symlinks are not allowed", p)
+		}
+		info, err := d.Info()
 		if err != nil {
 			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s: must be a regular file", p)
+		}
+		if info.Size() > maxOverlayFileBytes {
+			return fmt.Errorf("%s: exceeds maximum size of %d bytes", p, maxOverlayFileBytes)
+		}
+		f, err := fsys.Open(p)
+		if err != nil {
+			return err
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxOverlayFileBytes+1))
+		_ = f.Close()
+		if err != nil {
+			return err
+		}
+		if len(data) > maxOverlayFileBytes {
+			return fmt.Errorf("%s: exceeds maximum size of %d bytes", p, maxOverlayFileBytes)
 		}
 		if holdsOverlay(data) {
 			found = append(found, p)

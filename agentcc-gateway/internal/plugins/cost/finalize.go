@@ -48,7 +48,7 @@ func isZeroCostCacheHit(rc *models.RequestContext) bool {
 	}
 	// OME-1525: BYOK exact/conditional cache hits made no upstream call and cost $0.
 	status := rc.Metadata["cache_status"]
-	return status == "" || status == "hit_exact" || status == "hit_conditional"
+	return status == "" || status == "hit_exact" || status == "hit_semantic" || status == "hit_conditional"
 }
 
 func (p *Plugin) FinalizeRequest(rc *models.RequestContext) {

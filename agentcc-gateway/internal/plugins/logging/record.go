@@ -273,7 +273,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 			// A provider's parsed error body is built without a constructor,
 			// so its text and its code, which can be the provider's own, are
 			// redacted here.
-			rec.ErrorMessage = models.RedactCredentials(apiErr.Message)
+			rec.ErrorMessage = rc.RedactForLog(models.RedactCredentials(apiErr.Message))
 			rec.ErrorCode = models.RedactCredentials(apiErr.Code)
 			rec.ErrorFromUpstream = apiErr.UpstreamStatus > 0
 			if rc.EndpointType == "decision" {
@@ -281,6 +281,10 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 				// the code and status say what happened.
 				rec.ErrorMessage = http.StatusText(apiErr.Status)
 			}
+		} else if errors.Is(lastErr, context.Canceled) {
+			rec.StatusCode = 499
+			rec.ErrorCode = "client_cancelled"
+			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
 		} else {
 			if rec.StatusCode == 0 {
 				rec.StatusCode = 500
@@ -288,7 +292,14 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 			// Not an APIError, so not redacted by its constructor: a
 			// transport failure names the URL it called, which can carry
 			// the provider's key.
-			rec.ErrorMessage = models.RedactCredentials(lastErr.Error())
+			rec.ErrorMessage = rc.RedactForLog(models.RedactCredentials(lastErr.Error()))
+		}
+	}
+
+	if rc.Metadata["outcome"] == "cancelled" && (rec.StatusCode == 0 || rec.StatusCode == http.StatusOK) {
+		rec.StatusCode = 499
+		if rec.ErrorCode == "" {
+			rec.ErrorCode = "client_cancelled"
 		}
 	}
 

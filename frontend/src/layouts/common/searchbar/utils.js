@@ -2,6 +2,28 @@ import { flattenArray } from "src/utils/flatten-array";
 
 // ----------------------------------------------------------------------
 
+const SEARCH_ALIASES_BY_PATH = Object.freeze({
+  "/dashboard/simulate/environments": [
+    "RL Environments",
+    "RL",
+    "Reinforcement Learning",
+    "Environments",
+  ],
+  "/dashboard/simulate/improvements": [
+    "RL Environments",
+    "RL",
+    "Reinforcement Learning",
+    "Epochs",
+    "Improvements",
+  ],
+});
+
+function collectKeywords(option) {
+  const fromOption = Array.isArray(option.keywords) ? option.keywords : [];
+  const fromPath = SEARCH_ALIASES_BY_PATH[option.path] ?? [];
+  return [...fromOption, ...fromPath];
+}
+
 export function getAllItems({ data }) {
   const reduceItems = data
     .map((list) => handleLoop(list.items, list.subheader))
@@ -9,11 +31,13 @@ export function getAllItems({ data }) {
 
   const items = flattenArray(reduceItems).map((option) => {
     const group = splitPath(reduceItems, option.path);
+    const keywords = collectKeywords(option);
 
     return {
       group: group && group.length > 1 ? group[0] : option.subheader,
       title: option.title,
       path: option.path,
+      ...(keywords.length ? { keywords } : {}),
     };
   });
 
@@ -23,15 +47,25 @@ export function getAllItems({ data }) {
 // ----------------------------------------------------------------------
 
 export function applyFilter({ inputData, query }) {
-  if (query) {
-    inputData = inputData.filter(
-      (item) =>
-        item.title.toLowerCase().indexOf(query.toLowerCase()) !== -1 ||
-        item.path.toLowerCase().indexOf(query.toLowerCase()) !== -1,
-    );
+  const normalized = typeof query === "string" ? query.trim().toLowerCase() : "";
+  if (!normalized) {
+    return inputData;
   }
 
-  return inputData;
+  const tokens = normalized.split(/\s+/).filter(Boolean);
+  return inputData.filter((item) => {
+    const haystack = [
+      item.title,
+      item.group,
+      item.path,
+      ...(Array.isArray(item.keywords) ? item.keywords : []),
+    ]
+      .filter((value) => typeof value === "string" && value.length > 0)
+      .join(" ")
+      .toLowerCase();
+
+    return tokens.every((token) => haystack.includes(token));
+  });
 }
 
 // ----------------------------------------------------------------------

@@ -21,7 +21,10 @@ import (
 // request even when nothing is left of it (effectiveFallbackPlan), and is
 // never forwarded upstream (reqopts.Parse took it out of the body).
 
-func init() { reqopts.MarkSupported(reqopts.FieldModels) }
+func init() {
+	reqopts.MarkSupported(reqopts.FieldModels)
+	reqopts.MarkSupported(reqopts.FieldFallbacks)
+}
 
 // requestFallbacksEnabled preserves the historical unset-switch default.
 func requestFallbacksEnabled(orgCfg *tenant.OrgConfig) bool {
@@ -37,7 +40,7 @@ func requestFallbackErr(rc *models.RequestContext, orgCfg *tenant.OrgConfig, err
 		return false
 	}
 	var apiErr *models.APIError
-	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusTooManyRequests || apiErr.Status >= 500)
+	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusTooManyRequests || (apiErr.Status == http.StatusForbidden && apiErr.Code != "content_blocked") || apiErr.Status >= 500)
 }
 
 // requestFallbackDecision evaluates a per-request fallback policy from

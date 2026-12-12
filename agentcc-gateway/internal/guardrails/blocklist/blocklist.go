@@ -105,7 +105,7 @@ func validateConfig(cfg map[string]interface{}) error {
 	return nil
 }
 
-func (g *BlocklistGuardrail) Name() string           { return "keyword-blocklist" }
+func (g *BlocklistGuardrail) Name() string            { return "keyword-blocklist" }
 func (g *BlocklistGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // Check scans messages for blocklisted words/phrases.

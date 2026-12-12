@@ -312,6 +312,27 @@ func (h *Handlers) resolveProviderWithOrgFallback(ctx context.Context, rc *model
 // keeps the model the caller asked for. The registered id is recorded on rc
 // when it differs (metaOrgUpstreamModel).
 func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	if p, upstreamModel, err := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, model); err == nil {
+		return p, upstreamModel, nil
+	} else {
+		// Retry with the base model when the caller supplied a routing variant
+		// suffix such as `:nitro` or `:floor` and no provider registered the
+		// suffixed ID verbatim.
+		if base, variant, hasVariant := stripModelVariantSuffix(model); hasVariant {
+			if p, upstreamModel, baseErr := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, base); baseErr == nil {
+				rc.Metadata["routing_variant"] = variant
+				rc.ResolvedModel = upstreamModel
+				if rc.Request != nil {
+					rc.Request.Model = upstreamModel
+				}
+				return p, upstreamModel, nil
+			}
+		}
+		return nil, "", err
+	}
+}
+
+func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
 	if orgID != "" {
 		p, providerID, upstream, host, err := h.orgRouteFor(orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil)
 		if p != nil {
@@ -1288,6 +1309,23 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		setFailedChargeEvidenceHeaders(w, rc)
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 		return
+	}
+
+	// Allow OpenRouter-style requests that omit top-level `model` and supply
+	// `models: [...]` instead; leave `models` and `fallbacks` in req.Extra for
+	// applyRoutingOptions (reqopts.Parse) to validate and populate rc.Routing.Models.
+	if req.Model == "" && len(req.Extra) > 0 {
+		if rawModels, ok := req.Extra["models"]; ok {
+			var list []string
+			if json.Unmarshal(rawModels, &list) == nil {
+				for _, m := range list {
+					if m = strings.TrimSpace(m); m != "" {
+						req.Model = m
+						break
+					}
+				}
+			}
+		}
 	}
 
 	// Validate required fields.

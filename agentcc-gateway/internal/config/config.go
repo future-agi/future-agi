@@ -986,6 +986,7 @@ type ServerConfig struct {
 	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
@@ -1139,11 +1140,12 @@ type LoggingConfig struct {
 
 // RequestLoggingConfig controls per-request trace logging.
 type RequestLoggingConfig struct {
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	IncludeBodies bool     `yaml:"include_bodies" json:"include_bodies"`
-	BufferSize    int      `yaml:"buffer_size" json:"buffer_size"`
-	Workers       int      `yaml:"workers" json:"workers"`
-	ExcludePaths  []string `yaml:"exclude_paths" json:"exclude_paths"`
+	Enabled       bool          `yaml:"enabled" json:"enabled"`
+	IncludeBodies bool          `yaml:"include_bodies" json:"include_bodies"`
+	BufferSize    int           `yaml:"buffer_size" json:"buffer_size"`
+	Workers       int           `yaml:"workers" json:"workers"`
+	ExcludePaths  []string      `yaml:"exclude_paths" json:"exclude_paths"`
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
 }
 
 // CostTrackingConfig controls per-request cost calculation.
@@ -1843,7 +1845,17 @@ type IPACLConfig struct {
 }
 
 // DefaultConfig returns sensible defaults.
+// DefaultConfig starts a new configuration. Persist these settings when authoring
+// one; a file without them must keep its original admission policy on reload.
 func DefaultConfig() *Config {
+	cfg := loadDefaults()
+	cfg.Routing.CircuitBreaker.HalfOpenMaxProbes = 1
+	cfg.Routing.CircuitBreaker.GateDirectCalls = true
+	return cfg
+}
+
+// loadDefaults contains only defaults compatible with an existing deployment.
+func loadDefaults() *Config {
 	return &Config{
 		Video: defaultVideoConfig(),
 		Server: ServerConfig{
@@ -1874,12 +1886,6 @@ func DefaultConfig() *Config {
 		},
 		Providers: make(map[string]ProviderConfig),
 		ModelMap:  make(map[string]string),
-		Routing: RoutingConfig{
-			CircuitBreaker: CircuitBreakerConfig{
-				HalfOpenMaxProbes: 1,
-				GateDirectCalls:   true,
-			},
-		},
 		LicenseAuth: LicenseAuthConfig{
 			Issuer:               "https://licenses.futureagi.com",
 			Audience:             "futureagi-agentcc-gateway",
@@ -2008,7 +2014,7 @@ func DefaultConfig() *Config {
 
 // Load reads config from a YAML/JSON file and overrides with env vars.
 func Load(path string) (*Config, error) {
-	cfg := DefaultConfig()
+	cfg := loadDefaults()
 	if err := cfg.loadDeploymentProfile(); err != nil {
 		return nil, err
 	}
@@ -2076,6 +2082,26 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+func expandEnvWithDefaults(s string) string {
+	return os.Expand(s, func(expr string) string {
+		if idx := strings.Index(expr, ":-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+2:]
+			if val := os.Getenv(name); val != "" {
+				return val
+			}
+			return fallback
+		}
+		if idx := strings.Index(expr, "-"); idx > 0 {
+			name, fallback := expr[:idx], expr[idx+1:]
+			if val, ok := os.LookupEnv(name); ok {
+				return val
+			}
+			return fallback
+		}
+		return os.Getenv(expr)
+	})
+}
+
 func loadFromFile(cfg *Config, path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -2091,8 +2117,8 @@ func loadFromFile(cfg *Config, path string) error {
 		return fmt.Errorf("config file %s holds a NUL byte", path)
 	}
 	warnUnreadKeys(data)
-	// Expand ${VAR} and $VAR references from environment variables, leaving
-	// the conditional-routing operators as written (expandEnv).
+	// Expand ${VAR}, $VAR, ${VAR:-default}, and ${VAR-default} references from
+	// environment variables, leaving conditional-routing operators as written.
 	expanded := expandEnv(string(data))
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
@@ -2154,7 +2180,7 @@ func expandEnv(s string) string {
 	for i := 0; i < 2; i++ {
 		protected = bareConditionName.ReplaceAllString(protected, conditionNameMark+"${1}${2}")
 	}
-	return strings.ReplaceAll(os.ExpandEnv(protected), conditionNameMark, "$")
+	return strings.ReplaceAll(expandEnvWithDefaults(protected), conditionNameMark, "$")
 }
 
 // validateConditionalRoutes refuses, at load, a condition whose op is empty
@@ -2408,6 +2434,7 @@ func loadFromEnv(cfg *Config) {
 		cfg.ControlPlane.SyncOnStartup = v == "true" || v == "1"
 	}
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
+	envDuration("AGENTCC_LOG_FLUSH_INTERVAL", &cfg.Logging.RequestLogging.FlushInterval)
 	envDuration("AGENTCC_OTLP_FLUSH_INTERVAL", &cfg.OTel.FlushInterval)
 	if v := os.Getenv("AGENTCC_KEY_SYNC_GRACE"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {

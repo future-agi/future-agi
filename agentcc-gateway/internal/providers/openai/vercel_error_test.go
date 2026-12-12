@@ -72,8 +72,8 @@ func TestVercelTeamBalance402MapsToFailClosed503(t *testing.T) {
 		wantSec    int
 	}{
 		{
-			name: "zero team balance default retry-after",
-			body: `{"error":{"message":"Insufficient team credits","type":"payment_required","code":"insufficient_balance"}}`,
+			name:    "zero team balance default retry-after",
+			body:    `{"error":{"message":"Insufficient team credits","type":"payment_required","code":"insufficient_balance"}}`,
 			wantSec: 30,
 		},
 		{

@@ -95,10 +95,10 @@ type mockCloudServer struct {
 	failStatus atomic.Int32
 }
 
-func (m *mockCloudServer) Close()            { m.server.Close() }
-func (m *mockCloudServer) URL() string       { return m.server.URL }
-func (m *mockCloudServer) Hits() int64       { return m.hits.Load() }
-func (m *mockCloudServer) ResetHits()        { m.hits.Store(0) }
+func (m *mockCloudServer) Close()              { m.server.Close() }
+func (m *mockCloudServer) URL() string         { return m.server.URL }
+func (m *mockCloudServer) Hits() int64         { return m.hits.Load() }
+func (m *mockCloudServer) ResetHits()          { m.hits.Store(0) }
 func (m *mockCloudServer) SetFailStatus(s int) { m.failStatus.Store(int32(s)) }
 
 // dialToServer returns a DialContext that routes any TCP dial directly to srv.
@@ -1383,22 +1383,22 @@ func TestDirectCloudExampleConfig_ValidatesZeroErrorsAndCoversAll39Models(t *tes
 
 	// Stub DNS so validateBaseURL stays 100% offline and deterministic.
 	stubHosts := map[string][]string{
-		"api.openai.com":                        {"93.184.216.34"},
-		"futureagi-foundry.openai.azure.com":    {"93.184.216.34"},
-		"api.anthropic.com":                     {"93.184.216.34"},
+		"api.openai.com":                          {"93.184.216.34"},
+		"futureagi-foundry.openai.azure.com":      {"93.184.216.34"},
+		"api.anthropic.com":                       {"93.184.216.34"},
 		"bedrock-runtime.us-east-1.amazonaws.com": {"93.184.216.34"},
-		"generativelanguage.googleapis.com":     {"93.184.216.34"},
-		"us-central1-aiplatform.googleapis.com": {"93.184.216.34"},
-		"api.deepseek.com":                      {"93.184.216.34"},
-		"api.x.ai":                              {"93.184.216.34"},
-		"api.groq.com":                          {"93.184.216.34"},
-		"api.mistral.ai":                        {"93.184.216.34"},
-		"api.together.xyz":                      {"93.184.216.34"},
-		"api.fireworks.ai":                      {"93.184.216.34"},
-		"api.cohere.com":                        {"93.184.216.34"},
-		"api.perplexity.ai":                     {"93.184.216.34"},
-		"openrouter.ai":                         {"93.184.216.34"},
-		"ai-gateway.vercel.sh":                  {"93.184.216.34"},
+		"generativelanguage.googleapis.com":       {"93.184.216.34"},
+		"us-central1-aiplatform.googleapis.com":   {"93.184.216.34"},
+		"api.deepseek.com":                        {"93.184.216.34"},
+		"api.x.ai":                                {"93.184.216.34"},
+		"api.groq.com":                            {"93.184.216.34"},
+		"api.mistral.ai":                          {"93.184.216.34"},
+		"api.together.xyz":                        {"93.184.216.34"},
+		"api.fireworks.ai":                        {"93.184.216.34"},
+		"api.cohere.com":                          {"93.184.216.34"},
+		"api.perplexity.ai":                       {"93.184.216.34"},
+		"openrouter.ai":                           {"93.184.216.34"},
+		"ai-gateway.vercel.sh":                    {"93.184.216.34"},
 	}
 	stubLookupIP(t, stubHosts)
 

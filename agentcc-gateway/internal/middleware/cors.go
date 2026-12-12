@@ -129,6 +129,10 @@ func CORS(cfg config.CORSConfig) func(http.Handler) http.Handler {
 			// Check if origin is allowed.
 			allowed := allowAll || originSet[origin]
 			if !allowed {
+				if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
 				// Origin not in allow list — pass through without CORS headers.
 				next.ServeHTTP(w, r)
 				return

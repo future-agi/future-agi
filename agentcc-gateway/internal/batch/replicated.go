@@ -2,9 +2,9 @@ package batch
 
 import (
 	"context"
-	"encoding/json"
-	"encoding/hex"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strconv"
@@ -24,9 +24,9 @@ var (
 const (
 	IdempotencyKeyMaxLen = 255
 	defaultLeaseTTL      = 30 * time.Second
-	defaultHeartbeat   = 2 * time.Second
-	defaultReapEvery   = 10 * time.Second
-	defaultBatchMaxAge = 24 * time.Hour
+	defaultHeartbeat     = 2 * time.Second
+	defaultReapEvery     = 10 * time.Second
+	defaultBatchMaxAge   = 24 * time.Hour
 
 	// interruptedMessage is the result of an item that was sent upstream by a
 	// replica that then stopped. The item is never sent again: a second call
@@ -116,17 +116,17 @@ func NewSharedProcessor(handler BatchHandler, store ReplicatedStore, opts ...Opt
 // newSharedProcessor lets tests shorten the lease, heartbeat and reaper timings.
 func newSharedProcessor(handler BatchHandler, store ReplicatedStore, leaseTTL, heartbeat, reapEvery time.Duration) *Processor {
 	p := &Processor{
-		handler:   handler,
-		retention: defaultBatchRetention,
+		handler:    handler,
+		retention:  defaultBatchRetention,
 		stopCh:     make(chan struct{}),
 		done:       make(chan struct{}),
 		drained:    make(chan struct{}),
-		replicated:    store,
-		replicaID: "replica-" + strings.TrimPrefix(generateBatchID(), "batch-"),
-		leaseTTL:  leaseTTL,
-		heartbeat: heartbeat,
-		reapEvery: reapEvery,
-		maxAge:    defaultBatchMaxAge,
+		replicated: store,
+		replicaID:  "replica-" + strings.TrimPrefix(generateBatchID(), "batch-"),
+		leaseTTL:   leaseTTL,
+		heartbeat:  heartbeat,
+		reapEvery:  reapEvery,
+		maxAge:     defaultBatchMaxAge,
 	}
 	go p.cleanupLoop()
 	go p.reapLoop()
@@ -505,11 +505,13 @@ func (p *Processor) snapshot(m *Meta, results map[int]*Result) *Batch {
 		case "success":
 			completed++
 		case "error":
-			completed++
 			failed++
 		case "cancelled":
 			cancelled++
 		}
+	}
+	if b.Status == "completed" && m.Total > 0 && int(failed) == m.Total {
+		b.Status = "failed"
 	}
 	b.completed.Store(completed)
 	b.failed.Store(failed)
@@ -631,7 +633,7 @@ func (p *Processor) runShared(l Lease) {
 			case <-stopHB:
 				return
 			case <-shutdown:
-				halt()        // shutdown: start nothing new, let what is in flight finish
+				halt()         // shutdown: start nothing new, let what is in flight finish
 				shutdown = nil // a closed channel is always ready; act once
 			case <-ticker.C:
 				if err := p.replicated.Renew(bg, l, p.leaseTTL, p.maxAge); errors.Is(err, ErrLeaseLost) {

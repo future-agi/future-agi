@@ -205,9 +205,9 @@ type PipelineResult struct {
 	// Unavailable marks a blocking execution failure, never a content verdict.
 	Unavailable    bool
 	UnavailableErr error
-	Blocked     bool
-	Warnings    []string
-	Triggered   []TriggeredGuardrail
+	Blocked        bool
+	Warnings       []string
+	Triggered      []TriggeredGuardrail
 	// Unapplied names the rule that rewrites the request and did not
 	// finish, so its rewrite was not applied: the block is its refusal
 	// (remediation_unavailable), and its Triggered entry says why.

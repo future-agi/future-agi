@@ -246,7 +246,11 @@ func checkDjangoCopy(path string, want []byte) []string {
 	case err != nil:
 		problems = append(problems, err.Error())
 	case string(disk) != string(want):
-		problems = append(problems, path+" (the Django copy) differs from "+bundlePath)
+		msg := path + " (the Django copy) differs from " + bundlePath
+		if drift := describeDjangoDrift(disk, want); drift != "" {
+			msg += " (" + drift + ")"
+		}
+		problems = append(problems, msg)
 	}
 	dir := filepath.Dir(path)
 	entries, err := os.ReadDir(dir)
@@ -265,7 +269,11 @@ func checkDjangoCopy(path string, want []byte) []string {
 // writes the Django copy.
 func write(catalogDir, djangoCopy string, out *outputs) error {
 	for _, p := range sortedKeys(out.files) {
-		if err := writeFile(filepath.Join(catalogDir, filepath.FromSlash(p)), out.files[p]); err != nil {
+		target := filepath.Join(catalogDir, filepath.FromSlash(p))
+		if err := ensureNoSymlinkPath(catalogDir, target); err != nil {
+			return err
+		}
+		if err := writeFile(target, out.files[p]); err != nil {
 			return err
 		}
 	}
@@ -289,11 +297,63 @@ func write(catalogDir, djangoCopy string, out *outputs) error {
 	return nil
 }
 
+func ensureNoSymlinkPath(root, target string) error {
+	cleanRoot := filepath.Clean(root)
+	cleanTarget := filepath.Clean(target)
+	rel, err := filepath.Rel(cleanRoot, cleanTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s escapes root %s", target, root)
+	}
+	cur := cleanRoot
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symlink; refusing to follow symlinks", cur)
+		}
+	}
+	return nil
+}
+
 func writeFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; refusing to write through symlink", dir)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file; refusing to overwrite", path)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(filepath.Base(path), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 // filesUnder lists the regular files under root/dir as slash paths

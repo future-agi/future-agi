@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers
 
 from agentcc.models import AgentccAPIKey
@@ -19,6 +20,16 @@ def _validate_key_metadata(value):
 
 
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if (
+            data.get("status") == "active"
+            and instance.expires_at is not None
+            and instance.expires_at <= timezone.now()
+        ):
+            data["status"] = "expired"
+        return data
+
     class Meta:
         model = AgentccAPIKey
         fields = [

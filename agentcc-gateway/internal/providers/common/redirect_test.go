@@ -33,9 +33,9 @@ func TestP1_4_ProviderCheckRedirectBlocksSSRFAndStripsCrossOriginCredentials(t *
 		"https://localhost:8080/internal",
 		"https://10.0.0.5/internal",
 		"https://192.168.1.1/admin",
-		"http://api.anthropic.com/v1/messages",          // HTTPS -> HTTP downgrade
-		"https://user:pass@evil.example/v1/messages",    // embedded userinfo
-		"file:///etc/passwd",                            // non-HTTP scheme
+		"http://api.anthropic.com/v1/messages",       // HTTPS -> HTTP downgrade
+		"https://user:pass@evil.example/v1/messages", // embedded userinfo
+		"file:///etc/passwd",                         // non-HTTP scheme
 	}
 	for _, target := range blockedTargets {
 		req := &http.Request{URL: mustURL(target), Header: http.Header{}}

@@ -544,7 +544,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>MCP</b></td>
 <td><code>POST</code> · <code>GET</code> · <code>DELETE /mcp</code> · <code>/mcp/v/{vs_id}</code><br><code>GET /-/mcp/status</code> · tools · resources · prompts · <code>POST /-/mcp/test</code> (each names its <code>org_id</code>)</td>
-<td>One MCP endpoint for your agents: each organization's own upstream servers, virtual servers, one record per tool call · per-key tool filters · MCP security guardrail</td>
+<td>One MCP endpoint for your agents: each organization's own upstream servers, virtual servers, one record per tool call · per-key tool filters · MCP security guardrail (wire names use <code>&lt;server&gt;__&lt;tool&gt;</code>; Omega CLI local specs use <code>&lt;server&gt;_&lt;tool&gt;</code>)</td>
 </tr>
 <tr>
 <td><b>Scheduled jobs</b></td>

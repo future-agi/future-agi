@@ -39,6 +39,10 @@ const (
 	// source, modeldb (models.PublicCostSource maps one to the other).
 	CostSourceCatalogue = string(models.CostSourceCatalogue)
 
+	// CostSourceCacheHit marks a response served from the gateway cache with
+	// no upstream call and zero incurred cost.
+	CostSourceCacheHit = "cache_hit"
+
 	// maxUnpricedWarnings bounds the warn-once set so a caller cycling through
 	// model names cannot grow it without limit.
 	maxUnpricedWarnings = 1024

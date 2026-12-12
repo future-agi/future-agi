@@ -71,12 +71,12 @@ type counter struct {
 // Reservation represents an active in-flight pre-flight hold across one or more
 // hard budget levels. Call Release once the request settles, errors, or cancels.
 type Reservation struct {
-	once          sync.Once
-	holds         []heldLevel
-	durable       GlobalBudgetHoldBackend
-	durableHolds  []durableHoldSpec
-	amount        float64
-	model         string
+	once         sync.Once
+	holds        []heldLevel
+	durable      GlobalBudgetHoldBackend
+	durableHolds []durableHoldSpec
+	amount       float64
+	model        string
 }
 
 type heldLevel struct {

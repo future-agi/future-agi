@@ -15,13 +15,13 @@ import (
 // fakeTTLKeyRedis simulates Redis managed-key TTL holds with controllable clock
 // and injectable write failures.
 type fakeTTLKeyRedis struct {
-	mu          sync.Mutex
-	now         time.Time
-	balances    map[string]int64
-	holds       map[string]map[string]ttlHoldEntry
-	settled     map[string]map[string]bool
-	failWrites  bool
-	available   bool
+	mu         sync.Mutex
+	now        time.Time
+	balances   map[string]int64
+	holds      map[string]map[string]ttlHoldEntry
+	settled    map[string]map[string]bool
+	failWrites bool
+	available  bool
 }
 
 type ttlHoldEntry struct {

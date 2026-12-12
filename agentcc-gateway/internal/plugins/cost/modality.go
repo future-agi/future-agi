@@ -38,6 +38,22 @@ func (p *Plugin) priceModality(rc *models.RequestContext, a *models.Attempt) (us
 // card's per-image price when it comes from the catalog or a price card, else
 // the model database's price for the requested size and quality.
 func (p *Plugin) imageCost(rc *models.RequestContext, a *models.Attempt) (float64, models.CostSource, bool) {
+	if vendor := p.reportedVendor(rc); vendor != "" && rc.ImageResponse != nil {
+		if extra := rc.ImageResponse.ReportedCostExtra(); len(extra) > 0 {
+			reported, unit, byok, reportedOK := readReportedCost(vendor, extra)
+			if reportedOK && reported > MaxReportedCostUSD {
+				p.warnReportedCeiling(rc, a.Model, vendor, reported)
+				reportedOK = false
+			}
+			if byok {
+				rc.Metadata[MetadataIsBYOK] = "true"
+			}
+			if reportedOK {
+				rc.Metadata[MetadataReportedUnit] = unit
+				return reported, models.CostSourceProviderReported, true
+			}
+		}
+	}
 	n := len(rc.ImageResponse.Data)
 	var size, quality string
 	if req := rc.ImageRequest; req != nil {

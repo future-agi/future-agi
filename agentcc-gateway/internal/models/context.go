@@ -275,6 +275,10 @@ type RequestContext struct {
 	// until then.
 	fallbackRoute FallbackRoute
 
+	// CallerFallbacks holds ordered per-request fallback models supplied by the
+	// caller via OpenRouter-compatible `models` or `fallbacks` fields.
+	CallerFallbacks []string
+
 	// CustomMetadataKeys lists the Metadata keys that came from the caller's
 	// x-agentcc-metadata header. Metadata also holds ~120 internal keys written
 	// by plugins, so this is the only reliable way to tell caller-supplied
@@ -596,6 +600,12 @@ func (rc *RequestContext) Release() {
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
 	rc.fallbackRoute = FallbackRoute{}
+	rc.CallerFallbacks = nil
+	rc.FallbackModel = ""
+	rc.FallbackCandidates = nil
+	rc.FallbackRefusal = nil
+	rc.FallbackUnbound = false
+	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
 	rc.GuardrailSnapshot = nil

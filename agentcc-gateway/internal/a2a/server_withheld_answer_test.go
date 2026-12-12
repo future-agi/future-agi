@@ -69,7 +69,7 @@ func TestPipelineTaskWhoseAnswerACheckWithholdsFailsWithTheGuardrailError(t *tes
 	}
 	for _, a := range task.Artifacts {
 		for _, p := range a.Parts {
-			if strings.Contains(p.Text, "DROP " + "TABLE") {
+			if strings.Contains(p.Text, "DROP "+"TABLE") {
 				t.Errorf("the withheld answer is in the task's artifacts: %q", p.Text)
 			}
 		}

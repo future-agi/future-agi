@@ -168,6 +168,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			if p.edgeHandler.CheckConditional(rc, ifNoneMatch) {
 				setStatus(rc, "hit_conditional")
 				rc.Metadata["edge_cache"] = "HIT"
+				rc.Metadata["cost"] = "0.000000"
+				rc.Metadata["cost_source"] = "cache_hit"
 				// Return 304 via short-circuit with nil response (handler checks for 304).
 				rc.Flags.CacheHit = true
 				return pipeline.ResultShortCircuit(nil)
@@ -193,6 +195,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		rc.Response = resp
 		rc.Flags.CacheHit = true
 		setStatus(rc, "hit_exact")
+		rc.Metadata["cost"] = "0.000000"
+		rc.Metadata["cost_source"] = "cache_hit"
 
 		// Edge cache headers.
 		if p.edgeHandler != nil {
@@ -213,6 +217,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 				rc.Response = resp
 				rc.Flags.CacheHit = true
 				setStatus(rc, "hit_semantic")
+				rc.Metadata["cost"] = "0.000000"
+				rc.Metadata["cost_source"] = "cache_hit"
 				rc.Metadata["cache_similarity"] = strconv.FormatFloat(result.Similarity, 'f', 4, 64)
 
 				if p.edgeHandler != nil {
@@ -454,6 +460,7 @@ func namespaceWithKeyPolicies(ns, fp string) string {
 	// x-agentcc-cache-namespace can name a key-policy partition.
 	return ns + "\x00key_policies=" + fp
 }
+
 // semanticPartition scopes semantic cache entries. Only the last user
 // message's text is compared by similarity, so everything else must match
 // exactly. The partition is the exact-match cache key (namespace, model, every

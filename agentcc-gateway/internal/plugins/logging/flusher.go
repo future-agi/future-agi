@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,7 +26,17 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-const maxFlushRetries = 3 // drop records after this many consecutive failures
+const (
+	maxFlushRetries = 3 // drop records after this many consecutive failures
+
+	// maxWebhookBatchSize caps each webhook HTTP POST so Django ingestion never
+	// times out on 5k-10k record payloads under high concurrency (OME-1912).
+	defaultMaxWebhookBatch    = 1000
+	defaultMaxConcurrentPosts = 4
+	minBatchTimeout           = 15 * time.Second
+	maxBatchTimeout           = 60 * time.Second
+	timeoutPerRecord          = 15 * time.Millisecond
+)
 
 // Enqueue refuses records while the buffer holds twice maxBuffer, and warns
 // about it at most this often.
@@ -57,8 +68,11 @@ type LogFlusher struct {
 	webhookSecret    string
 	interval         time.Duration
 	maxBuffer        int
+	maxBatchSize     int
+	maxConcurrent    int
 	client           *http.Client
 	consecutiveFails int
+	droppedRecords   atomic.Int64
 
 	// kick asks Run for a flush once the buffer reaches maxBuffer. It holds
 	// one request, so the records that arrive during a slow send wait for
@@ -269,7 +283,9 @@ func NewLogFlusher(webhookURL, webhookSecret string, interval time.Duration, max
 		webhookSecret: webhookSecret,
 		interval:      interval,
 		maxBuffer:     maxBuffer,
-		client:        &http.Client{Timeout: 15 * time.Second},
+		maxBatchSize:  defaultMaxWebhookBatch,
+		maxConcurrent: defaultMaxConcurrentPosts,
+		client:        &http.Client{Timeout: minBatchTimeout},
 	}
 }
 
@@ -285,6 +301,13 @@ func (f *LogFlusher) SetSpool(store *logspool.Store, key []byte) {
 
 // Spool is the flusher's spool, nil when off.
 func (f *LogFlusher) Spool() *logspool.Store { return f.spool }
+
+// Dropped returns the total number of log records dropped over the flusher's
+// lifetime due to buffer overflow, marshaling failures, 4xx errors, or
+// exhausting retries.
+func (f *LogFlusher) Dropped() int64 {
+	return f.droppedRecords.Load()
+}
 
 func (f *LogFlusher) Run(ctx context.Context) {
 	ticker := time.NewTicker(f.interval)
@@ -439,6 +462,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 		// The webhook is not keeping up: refuse the record rather than let
 		// the buffer grow without bound.
 		f.overflow++
+		f.droppedRecords.Add(1)
 		overflow := f.overflow
 		warn := time.Since(f.overflowWarned) >= overflowWarnInterval
 		if warn {
@@ -483,6 +507,11 @@ func (f *LogFlusher) requestFlush() {
 
 // encodeLogs builds the webhook payload for records, with their captured v2
 // state, followed by events.
+// encodeLogs is a package-level helper for encoding v1 TraceRecords without events.
+func encodeLogs(records []TraceRecord) ([]byte, error) {
+	return (&LogFlusher{}).encodeLogs(records, nil)
+}
+
 func (f *LogFlusher) encodeLogs(records []TraceRecord, events []json.RawMessage) ([]byte, error) {
 	f.mu.Lock()
 	states := make([]*requestState, len(records))
@@ -742,8 +771,20 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		errorCode = ""
 	}
 	// Extract cost from metadata to promote as top-level field.
+	// Gateway cache hits incur zero upstream cost and record cost_source="cache_hit".
 	var cost float64
-	if costStr, ok := rec.Metadata["cost"]; ok {
+	meta := rec.Metadata
+	if rec.CacheHit {
+		cost = 0
+		if meta == nil || meta["cost_source"] == "" {
+			copied := make(map[string]string, len(meta)+1)
+			for k, v := range meta {
+				copied[k] = v
+			}
+			copied["cost_source"] = "cache_hit"
+			meta = copied
+		}
+	} else if costStr, ok := rec.Metadata["cost"]; ok {
 		cost, _ = strconv.ParseFloat(costStr, 64)
 	}
 	return logEntry{
@@ -773,11 +814,25 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		UserID:             rec.UserID,
 		SessionID:          rec.SessionID,
 		RoutingStrategy:    rec.Metadata["routing_strategy"],
-		Metadata:           rec.Metadata,
+		Metadata:           meta,
 		RequestBody:        reqBody,
 		ResponseBody:       respBody,
 		RequestHeaders:     reqHeaders,
 	}
+}
+
+func splitRecordChunks(records []TraceRecord, maxChunk int) [][]TraceRecord {
+	if len(records) == 0 {
+		return nil
+	}
+	if maxChunk <= 0 || len(records) <= maxChunk {
+		return [][]TraceRecord{records}
+	}
+	chunks := make([][]TraceRecord, 0, (len(records)+maxChunk-1)/maxChunk)
+	for start := 0; start < len(records); start += maxChunk {
+		chunks = append(chunks, records[start:min(start+maxChunk, len(records))])
+	}
+	return chunks
 }
 
 func (f *LogFlusher) flush() {
@@ -791,15 +846,38 @@ func (f *LogFlusher) flush() {
 		return
 	}
 
+	batchSize := f.maxBatchSize
+	if batchSize <= 0 {
+		batchSize = defaultMaxWebhookBatch
+	}
+	chunks := splitRecordChunks(records, batchSize)
+	if len(chunks) == 0 {
+		// Events only.
+		f.flushBatch(nil, events)
+		return
+	}
+	for i, chunk := range chunks {
+		var chunkEvents []json.RawMessage
+		if i == 0 {
+			chunkEvents = events
+		}
+		f.flushBatch(chunk, chunkEvents)
+	}
+}
+
+func (f *LogFlusher) flushBatch(records []TraceRecord, events []json.RawMessage) {
 	body, err := f.encodeLogs(records, events)
 	if err != nil {
 		slog.Error("log flusher: marshal failed", "error", err, "count", len(records), "events", len(events))
+		f.droppedRecords.Add(int64(len(records)))
 		f.drop(records)
 		f.countLostEvents(len(events))
 		return
 	}
 
-	status, code, err := f.post(f.sendCtx, body)
+	postCtx, cancel := f.batchContext(f.sendCtx, len(records)+len(events))
+	defer cancel()
+	status, code, err := f.post(postCtx, body)
 	if err != nil && f.sendCtx.Err() != nil {
 		// Close's deadline passed during the send; Close counts these.
 		f.reEnqueue(records)
@@ -825,6 +903,7 @@ func (f *LogFlusher) flush() {
 				"consecutive_failures", f.consecutiveFails,
 			)
 			f.consecutiveFails = 0
+			f.droppedRecords.Add(int64(len(records)))
 			f.drop(records)
 			f.countLostEvents(len(events))
 			return
@@ -853,6 +932,7 @@ func (f *LogFlusher) flush() {
 			"count", len(records),
 		)
 		f.consecutiveFails = 0
+		f.droppedRecords.Add(int64(len(records)))
 		f.drop(records)
 		f.countLostEvents(len(events))
 		return
@@ -863,11 +943,20 @@ func (f *LogFlusher) flush() {
 	f.forget(records)
 	// The webhook takes batches again: deliver any the spool holds.
 	f.requestDrain()
+}
 
-	slog.Debug("log flusher: sent records",
-		"count", len(records),
-		"status", status,
-	)
+// batchContext derives a timeout proportional to batch size while respecting
+// any stricter deadline on parent or custom test HTTP clients.
+func (f *LogFlusher) batchContext(parent context.Context, count int) (context.Context, context.CancelFunc) {
+	d := minBatchTimeout + time.Duration(count)*timeoutPerRecord
+	if d > maxBatchTimeout {
+		d = maxBatchTimeout
+	}
+	if f.client != nil && f.client.Timeout > 0 && f.client.Timeout < d {
+		// Preserve custom short client timeouts (e.g. unit tests).
+		return parent, func() {}
+	}
+	return context.WithTimeout(parent, d)
 }
 
 // Close stops accepting records and makes a last attempt to deliver the

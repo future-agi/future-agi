@@ -63,14 +63,14 @@ type vercelModelsResponse struct {
 }
 
 type vercelModelEntry struct {
-	ID                  string         `json:"id"`
-	Name                string         `json:"name"`
-	Description         string         `json:"description"`
-	Created             int64          `json:"created"`
-	ContextWindow       int            `json:"context_window"`
-	ContextLength       int            `json:"context_length"`
-	MaxTokens           int            `json:"max_tokens"`
-	MaxCompletionTokens int            `json:"max_completion_tokens"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Description         string `json:"description"`
+	Created             int64  `json:"created"`
+	ContextWindow       int    `json:"context_window"`
+	ContextLength       int    `json:"context_length"`
+	MaxTokens           int    `json:"max_tokens"`
+	MaxCompletionTokens int    `json:"max_completion_tokens"`
 	Modalities          *struct {
 		Input  []string `json:"input"`
 		Output []string `json:"output"`

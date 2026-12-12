@@ -194,7 +194,9 @@ func TestRedisStoreFailureErrorsCarryNoContent(t *testing.T) {
 			res := &Result{Index: 0, Status: "error", Error: resultMarker}
 
 			calls := map[string]func() error{
-				"Create":      func() error { return s.Create(ctx, Meta{ID: keyMarker, Owner: "org-SECRET", Status: "processing"}, reqs, time.Hour) },
+				"Create": func() error {
+					return s.Create(ctx, Meta{ID: keyMarker, Owner: "org-SECRET", Status: "processing"}, reqs, time.Hour)
+				},
 				"Meta":        func() error { _, err := s.Meta(ctx, keyMarker); return err },
 				"Results":     func() error { _, err := s.Results(ctx, keyMarker); return err },
 				"Started":     func() error { _, err := s.Started(ctx, keyMarker); return err },

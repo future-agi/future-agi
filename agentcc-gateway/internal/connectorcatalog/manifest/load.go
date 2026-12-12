@@ -3,6 +3,7 @@ package manifest
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"runtime"
 	"slices"
@@ -28,7 +29,7 @@ const maxFileBytes = 16 << 20
 // none quoting a secret.
 func LoadDir(fsys fs.FS) (*Catalog, error) {
 	l := &loader{fsys: fsys, apps: map[string]*App{}, appDirSeen: map[string]bool{},
-		generated: map[string]*ToolsGenerated{},
+		generated:     map[string]*ToolsGenerated{},
 		generatedSeen: map[string]bool{}, providerDirs: map[string]string{}}
 	var files []walkedFile
 	for _, root := range []string{"apps", "platforms"} {
@@ -167,9 +168,19 @@ func loadOneFile(fsys fs.FS, path string) fileResult {
 	fail := func(format string, args ...any) {
 		res.errs = append(res.errs, fmt.Errorf(format, args...))
 	}
-	data, err := fs.ReadFile(fsys, path)
+	f, err := fsys.Open(path)
 	if err != nil {
 		fail("%s: %v", path, err)
+		return res
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	_ = f.Close()
+	if err != nil {
+		fail("%s: %v", path, err)
+		return res
+	}
+	if len(data) > maxFileBytes {
+		fail("%s: is larger than %d bytes", path, maxFileBytes)
 		return res
 	}
 	secrets := scanFile(path, data)

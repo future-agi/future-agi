@@ -63,6 +63,7 @@ func (h *Handler) WithStateRootResolver(
 	h.stateRootResolver = resolver
 	return h
 }
+
 type request struct {
 	Method  string            `json:"method"`
 	Path    string            `json:"path"`

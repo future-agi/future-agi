@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -41,24 +42,44 @@ func (ks *KeyStore) SetRevocationIdentityCheck(check func(context.Context, strin
 // Never hold the store lock over network IO: local revoke/sync must proceed.
 // An expired/error result refuses without permanently revoking unrelated keys.
 func (ks *KeyStore) activeWithRevocation(hash string, markUsed bool) (*APIKey, map[string]string) {
+	key, meta, _ := ks.activeWithRevocationCtx(context.Background(), hash, markUsed)
+	return key, meta
+}
+
+func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, markUsed bool) (*APIKey, map[string]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ks.mu.RLock()
 	key := ks.byHash[hash]
 	if key == nil || !key.IsActive() || ks.configPending(key) {
 		ks.mu.RUnlock()
-		return nil, nil
+		return nil, nil, nil
 	}
-	binding, id, identity := ks.revocation, key.ID, key.KeyHash
+	binding, checkFn, id, identity := ks.revocation, ks.revocationCheck, key.ID, key.KeyHash
 	ks.mu.RUnlock()
 
 	var freshUntil time.Time
 	if binding != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		freshUntil, _ = ctx.Deadline()
-		revoked, err := binding.check(ctx, id, identity)
-		expired := ctx.Err() != nil
+		checkCtx, cancel := context.WithTimeout(ctx, time.Second)
+		freshUntil, _ = checkCtx.Deadline()
+		revoked, err := binding.check(checkCtx, id, identity)
+		expired := checkCtx.Err() != nil
 		cancel()
-		if revoked || err != nil || expired {
-			return nil, nil
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrAuthStoreUnavailable, err)
+		}
+		if revoked || expired {
+			return nil, nil, nil
+		}
+	}
+	if checkFn != nil {
+		revoked, err := checkFn(ctx, key)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %v", ErrAuthStoreUnavailable, err)
+		}
+		if revoked {
+			return nil, nil, nil
 		}
 	}
 
@@ -66,15 +87,18 @@ func (ks *KeyStore) activeWithRevocation(hash string, markUsed bool) (*APIKey, m
 	defer ks.mu.RUnlock()
 	// Waiting for a local writer must not extend the authority's validity.
 	if !freshUntil.IsZero() && !time.Now().Before(freshUntil) {
-		return nil, nil
+		return nil, nil, nil
 	}
-	// The list, status or binding may have changed while authority was read.
-	if ks.byHash[hash] != key || ks.revocation != binding || key.ID != id || key.KeyHash != identity || !key.IsActive() || ks.configPending(key) {
-		return nil, nil
+	// Re-check identity (ID + hash + active status), not pointer equality, so
+	// a concurrent periodic sync that replaces map entries does not reject an
+	// active key with 401.
+	cur := ks.byHash[hash]
+	if cur == nil || ks.revocation != binding || cur.ID != id || cur.KeyHash != identity || !cur.IsActive() || ks.configPending(cur) {
+		return nil, nil, nil
 	}
 	if markUsed {
 		now := time.Now()
-		key.lastUsedAt.Store(&now)
+		cur.lastUsedAt.Store(&now)
 	}
-	return key, key.Metadata
+	return cur, cur.Metadata, nil
 }
