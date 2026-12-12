@@ -519,21 +519,19 @@ def test_a_hosted_sandbox_never_gets_the_internal_gateway_key(monkeypatch):
 
 
 @pytest.mark.parametrize("deployment", [""], ids=_deployment_id)
-def test_a_self_hosted_sandbox_still_falls_back_to_the_internal_key(
+def test_a_self_hosted_sandbox_refuses_to_fall_back_to_the_internal_key(
     settings, monkeypatch, deployment
 ):
-    # INTERIM: with CLOUD_DEPLOYMENT unset and no harness key, a sandbox still gets
-    # the internal key as its gateway key. The fallback is removed together with
-    # per-attempt gateway keys; this test then flips to a refusal, as on a hosted
-    # deployment.
+    # Even when CLOUD_DEPLOYMENT is unset, a sandbox must never receive
+    # AGENTCC_INTERNAL_API_KEY; without AGENTCC_HARNESS_API_KEY it refuses.
     settings.CLOUD_DEPLOYMENT = deployment
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
 
-    values = _platform_simulator_material()
+    with pytest.raises(HostedHarnessError) as refused:
+        _platform_simulator_material()
 
-    internal = SENTINELS["AGENTCC_INTERNAL_API_KEY"]
-    assert values["AGENTCC_API_KEY"] == internal
-    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == internal
+    assert refused.value.code == "agentcc_not_configured"
+    assert SENTINELS["AGENTCC_INTERNAL_API_KEY"] not in str(refused.value)
 
 
 @pytest.mark.parametrize("kind", sorted(_AGENTS))
