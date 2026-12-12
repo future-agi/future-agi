@@ -54,6 +54,54 @@ export const PROVIDER_TO_CONNECTOR = {
   other: PREFLIGHT_CONNECTOR.PHONE,
 };
 
+export const PROVIDER_EXECUTION_MODE = {
+  CONNECT_ONLY: "connect_only",
+  PROVIDER_IMPORT: "provider_import",
+  ENVIRONMENT_BACKED: "environment_backed",
+};
+
+// Modes each hosted platform connector supports in backend + ALK:
+// - Vapi & Retell voice: connect_only, provider_import (repo webhooks), environment_backed (repo lifecycle)
+// - Retell chat: connect_only, provider_import (repo webhooks); environment_backed is voice-only
+// - LiveKit & Phone: connect_only only
+export const SUPPORTED_PROVIDER_MODES = {
+  [PREFLIGHT_CONNECTOR.VAPI]: [
+    PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+    PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT,
+    PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED,
+  ],
+  [PREFLIGHT_CONNECTOR.RETELL]: [
+    PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+    PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT,
+    PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED,
+  ],
+  [PREFLIGHT_CONNECTOR.RETELL_CHAT]: [
+    PROVIDER_EXECUTION_MODE.CONNECT_ONLY,
+    PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT,
+  ],
+  [PREFLIGHT_CONNECTOR.LIVEKIT]: [PROVIDER_EXECUTION_MODE.CONNECT_ONLY],
+  [PREFLIGHT_CONNECTOR.PHONE]: [PROVIDER_EXECUTION_MODE.CONNECT_ONLY],
+};
+
+const PUBLIC_CAPABILITY_PATTERN = /^[a-z][a-z0-9_]*$/;
+
+export const isValidWebhookPath = (value) => {
+  const path = String(value || "").trim();
+  if (!path) return true;
+  return path.startsWith("/") && !path.startsWith("//") && !path.split("/").includes("..");
+};
+
+export const isValidPublicCapability = (value) => {
+  const capability = String(value || "").trim();
+  return !capability || PUBLIC_CAPABILITY_PATTERN.test(capability);
+};
+
+export const isValidLifecycleManifest = (value) => {
+  const manifest = String(value || "").trim();
+  if (!manifest) return true;
+  return !manifest.startsWith("/") && !manifest.split("/").includes("..");
+};
+
 // The contact panel keeps the dial code and the local number apart; the
 // backend wants one E.164 string. Empty when the draft has no usable number.
 //
@@ -103,7 +151,15 @@ export function environmentNameFor(draft) {
     return lastSegment(repository) || "agent";
   }
   if (draft.kind === "platform") {
-    return draft.agentId || (draft.agentMode === "prompt" ? "phone-agent" : "agent");
+    if (draft.agentId) return draft.agentId;
+    if (
+      draft.executionMode === PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED &&
+      draft.repoUrl
+    ) {
+      const repository = parseGitHubInput(draft.repoUrl)?.repository || draft.repoUrl;
+      return lastSegment(repository) || "agent";
+    }
+    return draft.agentMode === "prompt" ? "phone-agent" : "agent";
   }
   // An upload is a folder, so name it after the folder — not the entry path or
   // some file inside it (which produced names like "requirements.txt").
@@ -256,8 +312,22 @@ function platformPayload(draft, name) {
   const connector = PROVIDER_TO_CONNECTOR[draft.provider];
   if (!connector) return { skipped: `\`${draft.provider}\` is not a preflight connector yet` };
 
+  const supportedModes =
+    SUPPORTED_PROVIDER_MODES[connector] || [PROVIDER_EXECUTION_MODE.CONNECT_ONLY];
+  const executionMode = draft.executionMode || PROVIDER_EXECUTION_MODE.CONNECT_ONLY;
+  if (!supportedModes.includes(executionMode)) {
+    return { skipped: `${connector} does not support ${executionMode} mode` };
+  }
+  const needsRepo =
+    executionMode === PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT ||
+    executionMode === PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED;
+
   const contact = draft.contact;
-  const usesPhone = connector === PREFLIGHT_CONNECTOR.PHONE || contact?.mode === "phone";
+  if (needsRepo && contact?.mode === "phone") {
+    return { skipped: "Phone simulation is supported only in Connect only mode" };
+  }
+  const usesPhone =
+    connector === PREFLIGHT_CONNECTOR.PHONE || (!needsRepo && contact?.mode === "phone");
   const phoneNumber = usesPhone ? e164(contact) : "";
   if (usesPhone && !phoneNumber) {
     return { skipped: "A phone call needs the agent's number" };
@@ -269,6 +339,29 @@ function platformPayload(draft, name) {
     (draft.callDirection === "outbound" || contact.inboundCalls === false)
   ) {
     return { skipped: OUTBOUND_PHONE_UNSUPPORTED };
+  }
+
+  let source;
+  if (needsRepo) {
+    const parsed = parseGitHubInput(draft.repoUrl);
+    if (!parsed) {
+      return { skipped: "Repository must be owner/repo or a GitHub URL" };
+    }
+    if (!isValidSubfolder(draft.repoSubfolder)) {
+      return { skipped: "Enter a path inside the repository, like agents/support" };
+    }
+    source = {
+      kind: "github",
+      repository: parsed.repository,
+      visibility: draft.repoVisibility || "public",
+    };
+    const ref = resolveRef(parsed.ref, draft.repoRef);
+    if (ref) source.ref = ref;
+    const subfolder = normalizeSubfolder(draft.repoSubfolder);
+    if (subfolder) source.subfolder = subfolder;
+    if (source.visibility === "private" && String(draft.repoInstallationId || "").trim()) {
+      source.installation_id = String(draft.repoInstallationId).trim();
+    }
   }
 
   let config;
@@ -292,6 +385,38 @@ function platformPayload(draft, name) {
           livekit_url: String(draft.livekitUrl || "").trim(),
           target_system_prompt: prompt,
         };
+  } else if (executionMode === PROVIDER_EXECUTION_MODE.ENVIRONMENT_BACKED) {
+    const manifest = String(draft.lifecycleManifest || "").trim();
+    if (!isValidLifecycleManifest(manifest)) {
+      return { skipped: "Lifecycle manifest must be repository-relative" };
+    }
+    config = {
+      ...(manifest ? { lifecycle_manifest: manifest } : {}),
+    };
+  } else if (executionMode === PROVIDER_EXECUTION_MODE.PROVIDER_IMPORT) {
+    const idKey = connector === PREFLIGHT_CONNECTOR.VAPI ? "assistant_id" : "agent_id";
+    const targetId = String(draft.agentId || "").trim();
+    if (!targetId) {
+      return { skipped: `${idKey} is required for Clone & rewire` };
+    }
+    const toolPath = String(draft.toolPath || "").trim();
+    if (!isValidWebhookPath(toolPath)) {
+      return { skipped: "tool_path must be an absolute safe URL path" };
+    }
+    const eventPath = String(draft.eventPath || "").trim();
+    if (!isValidWebhookPath(eventPath)) {
+      return { skipped: "event_path must be an absolute safe URL path" };
+    }
+    const publicCapability = String(draft.publicCapability || "").trim();
+    if (!isValidPublicCapability(publicCapability)) {
+      return { skipped: "public_capability must be a lowercase identifier" };
+    }
+    config = {
+      [idKey]: targetId,
+      ...(toolPath ? { tool_path: toolPath } : {}),
+      ...(eventPath ? { event_path: eventPath } : {}),
+      ...(publicCapability ? { public_capability: publicCapability } : {}),
+    };
   } else {
     const idKey = connector === PREFLIGHT_CONNECTOR.VAPI ? "assistant_id" : "agent_id";
     config = {
@@ -308,9 +433,10 @@ function platformPayload(draft, name) {
   return {
     payload: {
       ...base,
+      ...(source ? { source } : {}),
       agent: {
         connector,
-        mode: "connect_only",
+        mode: executionMode,
         config: { ...config, ...callBehaviour(contact, usesPhone) },
         // The plaintext key never reaches here — the handoff exchanges it for an
         // opaque `{alias: reference}` map before the draft is persisted. Absent

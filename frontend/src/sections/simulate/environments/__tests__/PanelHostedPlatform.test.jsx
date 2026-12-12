@@ -705,4 +705,178 @@ describe("PanelHostedPlatform", () => {
     expect(buildBtn()).toBeDisabled();
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeInTheDocument();
   });
+
+  it("Vapi voice supports Clone & rewire (provider_import) with a required repo, webhook paths, and web-only contact", async () => {
+    preflightHarnessJob.mockResolvedValue(PASS);
+    createHarnessJob.mockResolvedValue({ job: { job_id: "job-vapi-import" } });
+    render(<PanelHostedPlatform platformByType={{ voice: "vapi" }} />);
+
+    expect(screen.getByRole("tab", { name: "Connect only" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Clone & rewire" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Environment backed" })).toBeInTheDocument();
+    // Connect only does not show a dead GitHub repo field.
+    expect(screen.queryByPlaceholderText("https://github.com/your-org/your-agent")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Clone & rewire" }));
+    // Phone simulation is disabled in Clone & rewire mode.
+    expect(screen.queryByRole("tab", { name: "Phone" })).toBeNull();
+    expect(screen.getByText("Web simulation (WebRTC)")).toBeInTheDocument();
+
+    fillCreds();
+    // Gated until a valid repository link is entered.
+    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
+    type("https://github.com/your-org/your-agent", "https://github.com/acme/vapi-tools");
+    type("/provider/tools", "/hooks/tools");
+    type("/provider/events", "/hooks/events");
+    type("tools", "tools_api");
+    expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
+
+    runPreflight();
+    await waitFor(() =>
+      expect(preflightHarnessJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: {
+            kind: "github",
+            repository: "acme/vapi-tools",
+            ref: "main",
+            visibility: "public",
+          },
+          agent: expect.objectContaining({
+            connector: "vapi",
+            mode: "provider_import",
+            config: {
+              assistant_id: "asst_x",
+              tool_path: "/hooks/tools",
+              event_path: "/hooks/events",
+              public_capability: "tools_api",
+              inbound: true,
+              target_speaks_first: false,
+            },
+          }),
+          credential_values: { VAPI_API_KEY: "sk-x" },
+        }),
+      ),
+    );
+
+    await waitFor(() => expect(buildBtn()).toBeEnabled());
+    fireEvent.click(buildBtn());
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/job-vapi-import",
+      ),
+    );
+  });
+
+  it("Retell voice supports Environment backed without an agent ID, and keeps .env secrets write-only", async () => {
+    preflightHarnessJob.mockResolvedValue(PASS);
+    createHarnessJob.mockResolvedValue({ job: { job_id: "job-retell-env" } });
+    render(
+      <PanelHostedPlatform
+        platformByType={{ voice: "retell" }}
+        draftKey="retell-env-backed-draft"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Environment backed" }));
+    expect(screen.queryByPlaceholderText("agent_9f2c…")).toBeNull();
+    type("sk-…", "retell-secret");
+    type("https://github.com/your-org/your-agent", "acme/retell-lifecycle");
+    type("alk.yaml", "deploy/alk.yaml");
+    fireEvent.change(screen.getByPlaceholderText(/OPENAI_API_KEY=/), {
+      target: { value: "DATABASE_SEED_KEY=top-secret-env" },
+    });
+
+    runPreflight();
+    await waitFor(() =>
+      expect(preflightHarnessJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: {
+            kind: "github",
+            repository: "acme/retell-lifecycle",
+            ref: "main",
+            visibility: "public",
+          },
+          agent: expect.objectContaining({
+            connector: "retell",
+            mode: "environment_backed",
+            config: {
+              lifecycle_manifest: "deploy/alk.yaml",
+              inbound: true,
+              target_speaks_first: false,
+            },
+          }),
+          credential_values: {
+            RETELL_API_KEY: "retell-secret",
+            DATABASE_SEED_KEY: "top-secret-env",
+          },
+        }),
+      ),
+    );
+
+    expect(sessionStorage.getItem("retell-env-backed-draft")).not.toContain(
+      "top-secret-env",
+    );
+    await waitFor(() => expect(buildBtn()).toBeEnabled());
+    fireEvent.click(buildBtn());
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/job-retell-env",
+      ),
+    );
+    expect(JSON.stringify(useEnvironmentsStore.getState())).not.toContain(
+      "top-secret-env",
+    );
+  });
+
+  it("Retell chat exposes Connect only and Clone & rewire (no Environment backed)", async () => {
+    preflightHarnessJob.mockResolvedValue(PASS);
+    render(<PanelHostedPlatform platformByType={{ text: "retell_chat" }} />);
+
+    expect(screen.getByRole("tab", { name: "Connect only" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Clone & rewire" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Environment backed" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Clone & rewire" }));
+    type("agent_9f2c…", "chat_agent_1");
+    type("sk-…", "retell-chat-key");
+    type("https://github.com/your-org/your-agent", "acme/retell-chat-tools");
+
+    runPreflight();
+    await waitFor(() =>
+      expect(preflightHarnessJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: {
+            kind: "github",
+            repository: "acme/retell-chat-tools",
+            ref: "main",
+            visibility: "public",
+          },
+          agent: expect.objectContaining({
+            connector: "retell_chat",
+            mode: "provider_import",
+            config: { agent_id: "chat_agent_1" },
+          }),
+          credential_values: { RETELL_API_KEY: "retell-chat-key" },
+        }),
+      ),
+    );
+  });
+
+  it("LiveKit and Phone (Others) stay Connect only with no mode selector and no dead GitHub repo field", () => {
+    render(<PanelHostedPlatform />);
+
+    fireEvent.click(screen.getByText("LiveKit"));
+    expect(screen.queryByRole("tab", { name: "Clone & rewire" })).toBeNull();
+    expect(screen.queryByPlaceholderText("https://github.com/your-org/your-agent")).toBeNull();
+    expect(
+      screen.getByText(/Hosted LiveKit runs in Connect only mode/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Others"));
+    expect(screen.queryByRole("tab", { name: "Clone & rewire" })).toBeNull();
+    expect(screen.queryByPlaceholderText("https://github.com/your-org/your-agent")).toBeNull();
+    expect(
+      screen.getByText(/Phone runs in Connect only mode/),
+    ).toBeInTheDocument();
+  });
 });
