@@ -4870,7 +4870,7 @@ def test_an_unprobed_model_key_groups_with_model_keys_and_waives_no_vertex_file(
         payload, optional_source_api_keys=[name, "OPENAI_API_KEY"]
     )
 
-    assert lone["missing"] == [name]
+    assert lone["missing"] == []
     assert lone["report"]["credential_choices"] == []
     assert either["report"]["credential_choices"] == [
         {
@@ -4961,3 +4961,191 @@ def test_the_entry_check_is_skipped_when_the_source_cannot_be_read(monkeypatch):
         )
         is None
     )
+
+
+def _auto_readiness_payload(*, environment_values=None, secret_refs=None):
+    return {
+        "source": {
+            "kind": "github",
+            "repository": "acme/agent",
+            **(
+                {"environment_values": environment_values} if environment_values else {}
+            ),
+        },
+        "agent": {"connector": "auto", "config": {}, "secret_refs": secret_refs or {}},
+    }
+
+
+def _readiness_rows(readiness, names):
+    return {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] in names
+    }
+
+
+@pytest.mark.parametrize("vertex_file", [False, True])
+def test_a_lone_model_key_read_with_a_fallback_stays_optional(vertex_file):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    adc = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(
+            secret_refs={adc: agent_version_secret_ref(adc)} if vertex_file else None
+        ),
+        required_credential_files=[adc] if vertex_file else [],
+        optional_source_api_keys=["OPENAI_API_KEY"],
+    )
+
+    assert readiness["missing"] == []
+    assert readiness["report"]["credential_choices"] == []
+    assert _readiness_rows(readiness, ["OPENAI_API_KEY"]) == {
+        "OPENAI_API_KEY": (False, "optional")
+    }
+
+
+def test_nullable_model_keys_beside_a_scan_choice_join_that_one_choice():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    keys = ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(environment_values={"OPENAI_API_KEY": "sk-test"}),
+        source_api_keys=keys,
+        nullable_source_api_keys=keys,
+        scan_required_choices=[["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]],
+    )
+
+    assert readiness["missing"] == []
+    assert readiness["report"]["credential_choices"] == [
+        {
+            **_MODEL_PROVIDER_CHOICE,
+            "satisfied": True,
+            "options": [[name] for name in keys],
+        }
+    ]
+    assert _readiness_rows(readiness, keys) == {
+        "ANTHROPIC_API_KEY": (False, "optional"),
+        "GEMINI_API_KEY": (False, "optional"),
+        "OPENAI_API_KEY": (True, "configured"),
+    }
+
+
+@pytest.mark.parametrize("waived", [False, True])
+def test_a_scan_choice_naming_the_vertex_file_makes_no_one_key_choice(waived):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    adc = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(
+            environment_values={"OPENAI_API_KEY": "sk-test"} if waived else None
+        ),
+        required_credential_files=[adc],
+        scan_required_choices=[[adc, "OPENAI_API_KEY"]],
+    )
+
+    assert readiness["report"]["credential_choices"] == []
+    assert [
+        item["environment_name"] for item in readiness["report"]["requirements"]
+    ].count(adc) == 1
+    assert readiness["missing"] == ([] if waived else [adc])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("raw_names", "raw_choices", "expected"),
+    [
+        pytest.param(
+            "OPENAI_API_KEY",
+            [["ANTHROPIC_API_KEY", "GEMINI_API_KEY"]],
+            ([], [["ANTHROPIC_API_KEY", "GEMINI_API_KEY"]]),
+            id="string-names",
+        ),
+        pytest.param(
+            ["OPENAI_API_KEY"], 123, (["OPENAI_API_KEY"], []), id="number-choices"
+        ),
+        pytest.param(
+            123,
+            [["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]],
+            ([], [["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]]),
+            id="number-names",
+        ),
+    ],
+)
+def test_scan_required_env_spec_reads_only_list_fields(
+    organization, raw_names, raw_choices, expected
+):
+    AgentScan.no_workspace_objects.create(
+        organization=organization,
+        status=AgentScan.Status.FOUND,
+        source=_ARCHIVE_SOURCE,
+        report={
+            "agents": [
+                {
+                    "subfolder": "",
+                    "entry": "agent.py",
+                    "required_env_names": raw_names,
+                    "required_env_choices": raw_choices,
+                }
+            ]
+        },
+    )
+    payload = {
+        "source": _ARCHIVE_SOURCE,
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+
+    assert harness_provider._scan_required_env_spec(organization, payload) == expected
+
+
+@pytest.mark.parametrize(
+    ("optional_keys", "scan_choices"),
+    [
+        pytest.param(
+            ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"],
+            [],
+            id="three-fallback-keys",
+        ),
+        pytest.param(
+            [],
+            [["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]],
+            id="three-way-scan-choice",
+        ),
+    ],
+)
+def test_the_creation_check_keeps_no_choice_its_given_key_satisfies(
+    optional_keys, scan_choices
+):
+    from simulate.services.harness_agent_versions import (
+        CredentialSet,
+        SubmittedCredentials,
+        check_creation_credentials,
+    )
+
+    payload = _creation_payload(
+        {"ANTHROPIC_API_KEY": agent_version_secret_ref("ANTHROPIC_API_KEY")}
+    )
+    submitted = SubmittedCredentials(
+        secret_set=CredentialSet(env={"ANTHROPIC_API_KEY": "test-anthropic-key"}),
+        provider_secrets={},
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=([], scan_choices),
+        ),
+    ):
+        result = check_creation_credentials(
+            SimpleNamespace(id="org-1"),
+            payload,
+            submitted,
+            ([], [], 4, [], optional_keys, []),
+            workspace=SimpleNamespace(id="ws-1"),
+        )
+
+    assert result.required_variable_names == ["ANTHROPIC_API_KEY"]
+    assert result.required_variable_choices is None

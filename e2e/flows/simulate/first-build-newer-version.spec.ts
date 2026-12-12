@@ -46,11 +46,11 @@ const postOf = (path: string) => (response: Response) =>
   response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith(path);
 
 test(
-  'SIM-E2E-100: a person makes a passed newer agent version the default of a first build that stopped, and the build follows it',
+  'SIM-E2E-101: a person makes a passed newer agent version the default of a first build that stopped, and the build follows it',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-100',
+      id: 'SIM-E2E-101',
       area: 'simulate',
       userGoal:
         'A person whose first build stopped on v1 opens the environment after the fixed v2 passed its check and makes v2 the default agent: the move is accepted, and the stopped build is now pinned to v2, so trying it again builds the fix. Not claimed: the Try again on v2 card (nudges are off on this stack; backend and frontend unit tests cover it).',

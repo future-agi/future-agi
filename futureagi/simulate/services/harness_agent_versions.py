@@ -4398,12 +4398,13 @@ def check_creation_credentials(
         }
         - met_by_config
     )
+    model_choices = [
+        [name for option in choice.get("options") or () for name in option]
+        for choice in readiness["report"].get("credential_choices") or ()
+        if choice.get("id") == "model_provider"
+    ]
     choices = user_env_choices(
-        [
-            [name for option in choice.get("options") or () for name in option]
-            for choice in readiness["report"].get("credential_choices") or ()
-            if choice.get("id") == "model_provider"
-        ],
+        [names for names in model_choices if not set(names) & set(required)],
         required,
     )
     return CreationCheck(

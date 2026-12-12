@@ -1683,35 +1683,26 @@ def _connector_credential_readiness(
         - required_files
     )
     strict_model_keys = (
-        (hard_keys & verifiable) | (safe_scan_required - family_aliases)
+        ((hard_keys & verifiable) | (safe_scan_required - family_aliases))
+        - conditional_keys
     ) & MODEL_PROVIDER_API_KEYS
     llm_options: list[str] = []
     if not remote and not strict_model_keys:
-        scan_model_choices = [
-            choice
+        scan_choice_names = {
+            name
             for choice in safe_scan_choices
-            if any(name in MODEL_PROVIDER_API_KEYS for name in choice)
-        ]
-        if scan_model_choices:
-            llm_options = sorted(
-                {
-                    name
-                    for choice in scan_model_choices
-                    for name in choice
-                    if name not in required_files
-                }
-            )
+            if any(option in MODEL_PROVIDER_API_KEYS for option in choice)
+            for name in choice
+        }
+        candidates = sorted(
+            (scan_choice_names | (conditional_keys & MODEL_PROVIDER_API_KEYS))
+            - required_files
+            - file_aliases
+            - family_aliases
+        )
+        if len(candidates) > 1:
+            llm_options = candidates
             required_api_keys -= set(llm_options)
-        else:
-            cond_llm = sorted(
-                name
-                for name in (required_api_keys | (conditional_keys - required_files))
-                if name in MODEL_PROVIDER_API_KEYS and name in conditional_keys
-            )
-            if len(cond_llm) == 1:
-                required_api_keys.add(cond_llm[0])
-            elif len(cond_llm) >= 2:
-                llm_options = cond_llm
     api_keys = (
         []
         if remote
@@ -2671,15 +2662,14 @@ def _scan_required_env_spec(
             )
         else:
             matched = in_folder[0] if len(in_folder) == 1 else None
-        if matched is not None and (
-            isinstance(matched.get("required_env_names"), list)
-            or isinstance(matched.get("required_env_choices"), list)
-        ):
+        raw_names = matched.get("required_env_names") if matched else None
+        raw_choices = matched.get("required_env_choices") if matched else None
+        if isinstance(raw_names, list) or isinstance(raw_choices, list):
             req_names = filter_user_environment_names(
-                matched.get("required_env_names") or []
+                raw_names if isinstance(raw_names, list) else []
             )
             req_choices = user_env_choices(
-                matched.get("required_env_choices") or [], req_names
+                raw_choices if isinstance(raw_choices, list) else [], req_names
             )
             return req_names, req_choices
     return [], []
@@ -3648,7 +3638,9 @@ class HostedHarnessProvider:
                 return Response(
                     serialize_job(composition), status=status.HTTP_202_ACCEPTED
                 )
-            from simulate.services.ready_agent_reading import ensure_ready_agent_contract
+            from simulate.services.ready_agent_reading import (
+                ensure_ready_agent_contract,
+            )
 
             ensure_ready_agent_contract(agent_version)
             resolved_secrets = resolve_adaptation_agent(
