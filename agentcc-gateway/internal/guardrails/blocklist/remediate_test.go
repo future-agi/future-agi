@@ -10,6 +10,42 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+func TestBlocklistGuardrail_PostStageScansResponseWithoutRewriting(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		action guardrails.Action
+	}{
+		{"redact", guardrails.ActionRedact},
+		{"configured_mask", guardrails.ActionBlock},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			action := tc.action
+			cfg := map[string]interface{}{"words": []interface{}{"bluebird"}}
+			if action == guardrails.ActionBlock {
+				cfg["remediation"] = "mask"
+			}
+			g := New(cfg)
+			input := makeInput("Describe the garden")
+			input.Action = action
+			reply := `"A bluebird landed nearby"`
+			input.Response = &models.ChatCompletionResponse{
+				Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: json.RawMessage(reply)}}},
+			}
+			if result := g.Check(context.Background(), input); result.Pass || result.Score <= 0 {
+				t.Fatal("expected the response to match")
+			}
+			if string(input.Response.Choices[0].Message.Content) != reply {
+				t.Fatal("post-stage scan changed the response")
+			}
+			input.Request = makeInput("Describe the bluebird").Request
+			g.Check(context.Background(), input)
+			if string(input.Request.Messages[0].Content) != `"Describe the bluebird"` {
+				t.Fatal("post-stage scan changed the sent request")
+			}
+		})
+	}
+}
+
 func TestBlocklistGuardrail_ImplementsInputRemediator(t *testing.T) {
 	defaultG := New(map[string]interface{}{"words": []interface{}{"forbidden"}})
 	var rem guardrails.InputRemediator = defaultG

@@ -295,7 +295,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	if res.err != nil {
 		return e.handleError(rule, res.err)
 	}
-	if mutates && owned != nil && res.cr != nil && res.cr.Err == nil && shouldTrigger(res.cr, effectiveThreshold) {
+	if mutates && owned != nil && shouldPublishRewrite(rule.guardrail, res.cr, true, effectiveThreshold) {
 		if input != nil && input.Request != nil && owned.Request != nil {
 			after, _ := json.Marshal(owned.Request.Messages)
 			res.cr.InputRewritten = res.cr.InputRewritten || !bytes.Equal(beforeRequest, after)

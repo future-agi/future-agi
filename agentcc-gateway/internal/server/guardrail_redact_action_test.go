@@ -182,6 +182,64 @@ func (h *redactActionHarness) upstreamBodies() [][]byte {
 	return append([][]byte(nil), h.bodies...)
 }
 
+func TestGatewayGuardrails_ConfiguredPIIMaskIndependentOfThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		maxEntities int
+		threshold   float64
+	}{
+		{"below", 3, 0.8},
+		{"equal-one", 1, 1.0},
+	} {
+		for _, path := range []string{"sequential", "parallel", "static"} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				cfg := map[string]interface{}{
+					"entities":     []interface{}{"email"},
+					"remediation":  "mask",
+					"max_entities": tc.maxEntities,
+				}
+				var org *tenant.GuardrailConfig
+				var rules []config.GuardrailRuleConfig
+				if path == "static" {
+					rules = []config.GuardrailRuleConfig{{
+						Name:      "pii-detection",
+						Stage:     "pre",
+						Mode:      "sync",
+						Action:    "block",
+						Threshold: tc.threshold,
+						Config:    cfg,
+					}}
+				} else {
+					org = &tenant.GuardrailConfig{
+						PipelineMode: path,
+						Checks: map[string]*tenant.GuardrailCheck{
+							"pii-detection": {
+								Enabled:             true,
+								Action:              "block",
+								ConfidenceThreshold: tc.threshold,
+								Config:              cfg,
+							},
+						},
+					}
+				}
+				h := newRedactActionHarness(t, org, rules)
+				w := h.sendChat(t, "Email alex@example.com for help")
+				bodies := h.upstreamBodies()
+				if w.Code != http.StatusOK || len(bodies) != 1 {
+					t.Fatalf("status=%d upstream calls=%d, want 200 and one call", w.Code, len(bodies))
+				}
+				var upstream models.ChatCompletionRequest
+				if err := json.Unmarshal(bodies[0], &upstream); err != nil {
+					t.Fatal(err)
+				}
+				if len(upstream.Messages) != 1 || string(upstream.Messages[0].Content) != `"Email *** for help"` {
+					t.Fatal("expected the upstream user message to contain the masked email")
+				}
+			})
+		}
+	}
+}
+
 func TestGatewayGuardrails_SecretsAndBlocklistRedactUpstreamWire(t *testing.T) {
 	rawSecret := "sk-proj-" + strings.Repeat("Synthetic9", 3)
 	rawAccount := "CUST-482910"

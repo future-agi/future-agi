@@ -171,7 +171,8 @@ func (g *BlocklistGuardrail) Check(ctx context.Context, input *guardrails.CheckI
 	}
 
 	rem := g.effectiveRemediation(input)
-	if rem != RemediationBlock && input.Request != nil {
+	// Post-stage checks inspect both sides without changing an already sent request.
+	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		matched, spans := g.remediateRequestMessages(ctx, input.Request.Messages, rem)
 		return buildRedactedResult(matched, spans, g.maxMatches)
 	}

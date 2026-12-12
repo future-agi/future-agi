@@ -111,7 +111,8 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 
 	rem := g.effectiveRemediation(input)
 	var detections []secretMatch
-	if rem != RemediationBlock && input.Request != nil {
+	// Post-stage checks inspect both sides without changing an already sent request.
+	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		detections = g.remediateRequestMessages(ctx, input.Request.Messages, rem)
 	} else {
 		text := extractAllText(input)

@@ -24,6 +24,16 @@ func willMutateInput(g Guardrail, action Action) bool {
 	return m.MutatesInput() || action == ActionRedact
 }
 
+// A configured remediator always publishes a completed rewrite. The threshold
+// still controls the rule outcome and rewrites requested only by ActionRedact.
+func shouldPublishRewrite(g Guardrail, cr *CheckResult, applyThreshold bool, threshold float64) bool {
+	if cr == nil || cr.Err != nil {
+		return false
+	}
+	m, ok := g.(InputRemediator)
+	return ok && (m.MutatesInput() || !applyThreshold || shouldTrigger(cr, threshold))
+}
+
 func orgCheckAction(c orgCheck) Action {
 	if c.check == nil {
 		return ActionLog
@@ -86,7 +96,7 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 		}
 	}
 	cr := p.runGuardrailSafe(ctx, g, owned, timeout, failOpen)
-	if mutates && cr != nil && cr.Err == nil && (!applyThreshold || shouldTrigger(cr, threshold)) {
+	if mutates && shouldPublishRewrite(g, cr, applyThreshold, threshold) {
 		// Only wire-backed content is remediated. Projections still report the
 		// attempted rewrite, but subsequent checks must see the original bytes.
 		if input.Request != nil && owned.Request != nil {
