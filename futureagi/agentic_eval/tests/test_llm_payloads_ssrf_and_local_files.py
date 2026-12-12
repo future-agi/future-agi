@@ -117,3 +117,42 @@ def test_ssrf_302_redirect_to_loopback_blocked_for_bedrock_pdf_and_file_ref():
             provider=LiteLlmProvider.AWS_BEDROCK_ANTHROPIC,
             file_id="http://169.254.169.254/latest/meta-data/",
         )
+
+
+@pytest.mark.unit
+def test_detect_and_build_media_blocks_does_not_swallow_media_not_accessible():
+    """Stage-2 untyped URL detection must propagate MediaNotAccessibleError."""
+    from agentic_eval.core.utils.llm_payloads import detect_and_build_media_blocks
+
+    with patch(
+        "agentic_eval.core.utils.functions.detect_input_type",
+        side_effect=MediaNotAccessibleError(key="input"),
+    ):
+        with pytest.raises(MediaNotAccessibleError):
+            detect_and_build_media_blocks(
+                inputs={"input": "http://169.254.169.254/latest/meta-data/"},
+                required_keys=["input"],
+                input_data_types={},
+            )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "gs://private-bucket/secret.png",
+        "GS://private-bucket/secret.pdf",
+        "s3://internal-bucket/secret.mp3",
+        "S3://internal-bucket/secret.pdf",
+    ],
+)
+def test_cloud_storage_uris_gs_and_s3_are_rejected_in_llm_payloads(uri):
+    """gs:// and s3:// URIs must never pass through standardize_to_data_uri or media blocks."""
+    from agentic_eval.core.utils.llm_payloads import is_url_like
+
+    assert is_url_like(uri) is False
+    with pytest.raises(MediaNotAccessibleError):
+        standardize_to_data_uri(uri, "application/pdf")
+    for media_type in ("image", "audio", "pdf"):
+        with pytest.raises(MediaNotAccessibleError):
+            build_media_content_block(uri, media_type, "media_input")

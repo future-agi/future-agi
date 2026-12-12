@@ -136,11 +136,16 @@ def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
     if isinstance(input_value, str):
         s = input_value.strip()
 
-        # 2. Return as-is if it's already a remote URL or encoded data URI
-        if s.startswith(("http://", "https://", "data:", "gs://", "s3://")):
+        # 2. Explicitly reject cloud-storage bucket URIs (gs://, s3://) and local paths
+        lower_s = s.lower()
+        if lower_s.startswith(("gs://", "s3://")):
+            raise MediaNotAccessibleError(key="disallowed_uri_scheme")
+
+        # 3. Return as-is if it's already an HTTP(S) URL or encoded data URI
+        if lower_s.startswith(("http://", "https://", "data:")):
             return s
 
-        # 3. Explicitly reject local filesystem paths and file:// URIs
+        # 4. Explicitly reject local filesystem paths and file:// URIs
         if _is_local_filesystem_path(s):
             raise MediaNotAccessibleError(key="local_file_path")
 
@@ -416,15 +421,13 @@ _IMAGE_EXT_PAT = re.compile(
 
 
 def is_url_like(value: Any) -> bool:
-    """Check if value is a remote reference or data URI."""
+    """Check if value is a remote HTTP(S) URL or data URI (never gs:// or s3://)."""
     if not isinstance(value, str):
         return False
     text = value.strip().lower()
     return (
         text.startswith("http://")
         or text.startswith("https://")
-        or text.startswith("s3://")
-        or text.startswith("gs://")
         or text.startswith("data:")
     )
 
@@ -623,6 +626,8 @@ def detect_and_build_media_blocks(
 
         try:
             detected = detect_input_type(remaining) or {}
+        except MediaNotAccessibleError:
+            raise
         except Exception:
             detected = {}
 
