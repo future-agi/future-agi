@@ -1,0 +1,640 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.daytona.io/docs/api/",
+    "sha256": "32d49defcd6d22c3de61d2848d3e217d75c22d45243099a66c403b7e0c3ef4de"
+  },
+  "tools": [
+    {
+      "name": "list_daytona_sandboxes",
+      "title": "List Daytona daytona sandboxes",
+      "description": "Retrieve a paginated list of daytona sandboxes from Daytona.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sandbox"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daytona sandboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daytona_sandbox",
+      "title": "Get Daytona daytona sandbox",
+      "description": "Fetch full details for one Daytona daytona sandbox by sandbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sandbox/{sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Daytona daytona sandbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_daytona_sandbox",
+      "title": "Create Daytona daytona sandbox",
+      "description": "Create a new daytona sandbox record in Daytona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sandbox"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "OCI container image"
+          },
+          "language": {
+            "type": "string",
+            "description": "python, typescript, or go"
+          },
+          "cpu": {
+            "type": "integer",
+            "description": "vCPU cores"
+          },
+          "memory": {
+            "type": "integer",
+            "description": "RAM GiB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "image"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_daytona_sandbox",
+      "title": "Delete Daytona daytona sandbox",
+      "description": "Permanently delete a daytona sandbox from Daytona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sandbox/{sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Daytona daytona sandbox identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_daytona_snapshots",
+      "title": "List Daytona daytona snapshots",
+      "description": "Retrieve a paginated list of daytona snapshots from Daytona.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daytona snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daytona_snapshot",
+      "title": "Get Daytona daytona snapshot",
+      "description": "Fetch full details for one Daytona daytona snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Daytona daytona snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_daytona_snapshot",
+      "title": "Create Daytona daytona snapshot",
+      "description": "Create a new daytona snapshot record in Daytona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Snapshot name"
+          },
+          "imageName": {
+            "type": "string",
+            "description": "Base image URI"
+          },
+          "cpu": {
+            "type": "integer",
+            "description": "vCPU cores"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "name",
+          "imageName",
+          "cpu"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_daytona_snapshot",
+      "title": "Delete Daytona daytona snapshot",
+      "description": "Permanently delete a daytona snapshot from Daytona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Daytona daytona snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_daytona_volumes",
+      "title": "List Daytona daytona volumes",
+      "description": "Retrieve a paginated list of daytona volumes from Daytona.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daytona volumes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daytona_volume",
+      "title": "Get Daytona daytona volume",
+      "description": "Fetch full details for one Daytona daytona volume by volume_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "Daytona daytona volume identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_daytona_volume",
+      "title": "Create Daytona daytona volume",
+      "description": "Create a new daytona volume record in Daytona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/volumes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Persistent volume name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_daytona_volume",
+      "title": "Delete Daytona daytona volume",
+      "description": "Permanently delete a daytona volume from Daytona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/volumes/{volume_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "volume_id": {
+            "type": "string",
+            "description": "Daytona daytona volume identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "volume_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_daytona_registries",
+      "title": "List Daytona daytona registries",
+      "description": "Retrieve a paginated list of daytona registries from Daytona.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docker-registry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum daytona registries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_daytona_registry",
+      "title": "Get Daytona daytona registry",
+      "description": "Fetch full details for one Daytona daytona registry by registry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/docker-registry/{registry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "registry_id": {
+            "type": "string",
+            "description": "Daytona daytona registry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "registry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_daytona_registry",
+      "title": "Create Daytona daytona registry",
+      "description": "Create a new daytona registry record in Daytona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/docker-registry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Private registry label"
+          },
+          "url": {
+            "type": "string",
+            "description": "Registry URL"
+          },
+          "username": {
+            "type": "string",
+            "description": "Registry username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "name",
+          "url",
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_daytona_registry",
+      "title": "Delete Daytona daytona registry",
+      "description": "Permanently delete a daytona registry from Daytona.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/docker-registry/{registry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "registry_id": {
+            "type": "string",
+            "description": "Daytona daytona registry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "registry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "exec_daytona_cmd",
+      "title": "Execute command in Daytona sandbox",
+      "description": "Run a shell command inside a running Daytona sandbox container.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/toolbox/{sandbox_id}/toolbox/process/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Sandbox UUID"
+          },
+          "command": {
+            "type": "string",
+            "description": "Shell command string"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Working directory"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "sandbox_id",
+          "command"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_daytona_sandbox",
+      "title": "Archive Daytona sandbox",
+      "description": "Snapshot filesystem state and release compute for a Daytona sandbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sandbox/{sandbox_id}/archive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sandbox_id": {
+            "type": "string",
+            "description": "Sandbox UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.daytona.io",
+        "required": [
+          "sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

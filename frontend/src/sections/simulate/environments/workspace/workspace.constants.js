@@ -1123,6 +1123,16 @@ export const AGENT_MOVE_COPY = {
   dismiss: "Dismiss",
 };
 
+export const SUPPORTED_AGENTS_DOCS_HREF =
+  "https://docs.futureagi.com/docs/environments/reference/supported-agents";
+export const TOOL_SHAPES_DOCS_HREF = `${SUPPORTED_AGENTS_DOCS_HREF}#tool-shapes`;
+
+export const HELD_END_COPY = {
+  canceled:
+    "Stopped before it started, while the agent version was being checked",
+  failed: "Never started: the agent version failed its check",
+};
+
 export const FAILURE_ATTRIBUTION_COPY = {
   badge: "Build stopped",
   needsInputBadge: "Needs input",
@@ -1144,8 +1154,9 @@ export const FAILURE_ATTRIBUTION_COPY = {
     canceled: "You stopped the build before it finished.",
   },
   whatWeSupport: "What we support",
-  whatWeSupportHref:
-    "https://docs.futureagi.com/docs/environments/supported-agents",
+  whatWeSupportHref: SUPPORTED_AGENTS_DOCS_HREF,
+  toolShapes: "Supported tool shapes",
+  toolShapesHref: TOOL_SHAPES_DOCS_HREF,
   answerQuestion: "Answer question",
   copyRef: "Copy reference",
   copiedRef: "Copied",
@@ -1160,6 +1171,8 @@ export const FAILURE_ATTRIBUTION_COPY = {
       "A tool didn't answer truthfully, so the world wasn't finished.",
     toolUntruthful: (tool) =>
       `${tool} didn't answer truthfully, so the world wasn't finished.`,
+    toolNotBound:
+      "We couldn't connect your agent's tools to the test world. Change the unbindable tools to a shape the world can bind, then build again.",
     world: "The world couldn't be written for every use case.",
     scenarios: "Some use cases got no scenario that passed all three checks.",
     checks: "Couldn't reach your agent.",
@@ -1169,6 +1182,33 @@ export const FAILURE_ATTRIBUTION_COPY = {
     canceled: "You stopped the build before it finished.",
   },
   checkConnection: "Check the connection",
+  newerVersion: {
+    available: (label) => `A newer agent version (${label}) is available`,
+    tryOn: (label) => `Try again on ${label}`,
+    checking: (label) => `Checking ${label}`,
+    checkingTip: (label) =>
+      `Reading ${label} to see what the build can keep. This takes a minute.`,
+    keepTip: (steps) => `Keeps your approved design and runs ${steps} again.`,
+    startOverNote: "Its tools or rules changed, so the build starts over.",
+    confirmTitle: (label) => `Try again on ${label}?`,
+    confirmContent: (steps, redesign) =>
+      `These steps run again: ${steps}.${
+        redesign
+          ? " The new design waits for your approval before the world is written."
+          : ""
+      }`,
+    confirm: "Try again",
+    failed: "Couldn't start the build again. Try again in a moment.",
+    unnamed: "the newer version",
+    steps: {
+      reading: "reading the agent",
+      design: "the design",
+      world: "the world",
+      scenarios: "the scenarios",
+      validation: "validation",
+      checks: "the release checks",
+    },
+  },
   startOver: "Start over from step 1",
   retry: {
     default: "Try again",
@@ -1312,6 +1352,7 @@ export const TAB_WAITING_COPY = {
 
 export const STOPPED_NOTE_COPY = {
   text: (step) => `Not written. The build stopped at ${step}.`,
+  neverStarted: "Not written. The build never started.",
   tip: (reason) => `${reason} The strip at the top says what to do next.`,
   why: "Why it stopped",
 };

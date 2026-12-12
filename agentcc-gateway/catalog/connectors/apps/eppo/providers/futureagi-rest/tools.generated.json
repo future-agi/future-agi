@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.geteppo.com",
+    "sha256": "45ca13f7d333ce5e744fdece5b66f8b25fb92f67a2935a3c83cc085711ed63b6"
+  },
+  "tools": [
+    {
+      "name": "list_eppo_experiments",
+      "title": "List Eppo eppo experiments",
+      "description": "Retrieve a paginated list of eppo experiments from Eppo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eppo experiments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eppo_experiment",
+      "title": "Get Eppo eppo experiment",
+      "description": "Fetch full details for one Eppo eppo experiment by eppo_experiment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/experiments/{eppo_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eppo_experiment_id": {
+            "type": "string",
+            "description": "Eppo eppo experiment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "eppo_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eppo_experiment",
+      "title": "Create Eppo eppo experiment",
+      "description": "Create a new eppo experiment record in Eppo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Experiment name"
+          },
+          "entity_id": {
+            "type": "integer",
+            "description": "Randomization entity ID"
+          },
+          "assignment_sql_id": {
+            "type": "integer",
+            "description": "Assignment SQL ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "name",
+          "entity_id",
+          "assignment_sql_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eppo_experiment",
+      "title": "Update Eppo eppo experiment",
+      "description": "Update fields on an existing Eppo eppo experiment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/experiments/{eppo_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eppo_experiment_id": {
+            "type": "string",
+            "description": "Eppo eppo experiment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Experiment name"
+          },
+          "entity_id": {
+            "type": "integer",
+            "description": "Randomization entity ID"
+          },
+          "assignment_sql_id": {
+            "type": "integer",
+            "description": "Assignment SQL ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "eppo_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eppo_experiment",
+      "title": "Delete Eppo eppo experiment",
+      "description": "Permanently delete a eppo experiment from Eppo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/experiments/{eppo_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eppo_experiment_id": {
+            "type": "string",
+            "description": "Eppo eppo experiment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "eppo_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eppo_metrics",
+      "title": "List Eppo eppo metrics",
+      "description": "Retrieve a paginated list of eppo metrics from Eppo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eppo metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eppo_metric",
+      "title": "Get Eppo eppo metric",
+      "description": "Fetch full details for one Eppo eppo metric by eppo_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics/{eppo_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eppo_metric_id": {
+            "type": "string",
+            "description": "Eppo eppo metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "eppo_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eppo_metric",
+      "title": "Create Eppo eppo metric",
+      "description": "Create a new eppo metric record in Eppo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Metric name"
+          },
+          "fact_id": {
+            "type": "integer",
+            "description": "Warehouse fact ID"
+          },
+          "aggregation_type": {
+            "type": "string",
+            "description": "SUM, COUNT, or RATIO"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "name",
+          "fact_id",
+          "aggregation_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eppo_metric",
+      "title": "Update Eppo eppo metric",
+      "description": "Update fields on an existing Eppo eppo metric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/metrics/{eppo_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eppo_metric_id": {
+            "type": "string",
+            "description": "Eppo eppo metric identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Metric name"
+          },
+          "fact_id": {
+            "type": "integer",
+            "description": "Warehouse fact ID"
+          },
+          "aggregation_type": {
+            "type": "string",
+            "description": "SUM, COUNT, or RATIO"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "eppo_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eppo_flags",
+      "title": "List Eppo eppo flags",
+      "description": "Retrieve a paginated list of eppo flags from Eppo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/feature-flags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eppo flags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eppo_flag",
+      "title": "Get Eppo eppo flag",
+      "description": "Fetch full details for one Eppo eppo flag by eppo_flag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/feature-flags/{eppo_flag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eppo_flag_id": {
+            "type": "string",
+            "description": "Eppo eppo flag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "eppo_flag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eppo_flag",
+      "title": "Create Eppo eppo flag",
+      "description": "Create a new eppo flag record in Eppo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/feature-flags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Flag key"
+          },
+          "variation_type": {
+            "type": "string",
+            "description": "STRING, BOOLEAN, or JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "key",
+          "variation_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eppo_flag",
+      "title": "Update Eppo eppo flag",
+      "description": "Update fields on an existing Eppo eppo flag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/feature-flags/{eppo_flag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "eppo_flag_id": {
+            "type": "string",
+            "description": "Eppo eppo flag identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Flag key"
+          },
+          "variation_type": {
+            "type": "string",
+            "description": "STRING, BOOLEAN, or JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "eppo_flag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_assignment_sqls",
+      "title": "List Eppo assignment sqls",
+      "description": "Retrieve a paginated list of assignment sqls from Eppo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assignment-sqls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum assignment sqls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_assignment_sql",
+      "title": "Get Eppo assignment sql",
+      "description": "Fetch full details for one Eppo assignment sql by assignment_sql_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/assignment-sqls/{assignment_sql_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assignment_sql_id": {
+            "type": "string",
+            "description": "Eppo assignment sql identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "assignment_sql_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_assignment_sql",
+      "title": "Create Eppo assignment sql",
+      "description": "Create a new assignment sql record in Eppo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/assignment-sqls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Assignment table name"
+          },
+          "sql": {
+            "type": "string",
+            "description": "Warehouse assignment SQL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "name",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_experiment_analysis",
+      "title": "Refresh Eppo experiment stats",
+      "description": "Recompute CUPED confidence intervals from the data warehouse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/experiments/{experiment_id}/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "integer",
+            "description": "Experiment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "conclude_eppo_experiment",
+      "title": "Conclude Eppo experiment",
+      "description": "Mark an experiment complete and record the winning variation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/experiments/{experiment_id}/conclude"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "integer",
+            "description": "Experiment ID"
+          },
+          "winning_variation": {
+            "type": "string",
+            "description": "Winning variation key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eppo.cloud",
+        "required": [
+          "experiment_id",
+          "winning_variation"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

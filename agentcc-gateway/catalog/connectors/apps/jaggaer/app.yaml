@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jaggaer"
+version: "1.0.0"
+name: "JAGGAER"
+description: "Source-to-Pay procurement platform for manufacturing, higher-ed, and enterprise sourcing."
+vendor:
+  name: "JAGGAER"
+  domains:
+    - "jaggaer.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "sourcing"
+  - "enterprise"
+tags:
+  - "jaggaer"
+  - "autonomous-commerce"
+  - "rfx"
+  - "s2p"
+docsUrl: "https://developer.jaggaer.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.jaggaer.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,179 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/Welcome.html",
+    "sha256": "79ebbb6a30c8509c58181fc5225abb8407c4c78a022cf00772472952e943e683"
+  },
+  "tools": [
+    {
+      "name": "list_metrics",
+      "title": "List AWS CloudWatch metrics",
+      "description": "List published CloudWatch metrics filtered by namespace or metric name (Action=ListMetrics).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Namespace": {
+            "type": "string",
+            "description": "AWS namespace (e.g. AWS/EC2)"
+          },
+          "MetricName": {
+            "type": "string",
+            "description": "Metric name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://monitoring.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_metric_statistics",
+      "title": "Get CloudWatch metric statistics",
+      "description": "Retrieve Average, Sum, Minimum, Maximum, or SampleCount statistics (Action=GetMetricStatistics).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "MetricName": {
+            "type": "string",
+            "description": "Metric name"
+          },
+          "StartTime": {
+            "type": "string",
+            "description": "ISO-8601 start time"
+          },
+          "EndTime": {
+            "type": "string",
+            "description": "ISO-8601 end time"
+          },
+          "Period": {
+            "type": "integer",
+            "description": "Period seconds",
+            "minimum": 60
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "Namespace",
+          "MetricName",
+          "StartTime",
+          "EndTime",
+          "Period"
+        ],
+        "x-origin": "https://monitoring.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "describe_alarms",
+      "title": "Describe CloudWatch alarms",
+      "description": "List CloudWatch alarms and their OK/ALARM/INSUFFICIENT_DATA state (Action=DescribeAlarms).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "StateValue": {
+            "type": "string",
+            "description": "Alarm state",
+            "enum": [
+              "OK",
+              "ALARM",
+              "INSUFFICIENT_DATA"
+            ]
+          },
+          "MaxRecords": {
+            "type": "integer",
+            "description": "Max alarms",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://monitoring.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "put_metric_data",
+      "title": "Publish CloudWatch metric data",
+      "description": "Push custom metric datapoints into an AWS CloudWatch namespace (Action=PutMetricData).",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Namespace": {
+            "type": "string",
+            "description": "Custom metric namespace"
+          },
+          "MetricData": {
+            "type": "array",
+            "description": "MetricDatum objects",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "Namespace",
+          "MetricData"
+        ],
+        "x-origin": "https://monitoring.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

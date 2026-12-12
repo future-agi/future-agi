@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: typesense
+version: 1.0.0
+name: Typesense Cloud
+description: "Manage Typesense Cloud clusters, build collections, index data, tune search and read metrics."
+vendor:
+  name: Typesense
+  domains: [typesense.org]
+eeCategory: developer
+group: other
+categories: [developer, search]
+tags: [search, clusters, indexing]
+docsUrl: https://typesense.org/docs/guide/typesense-cloud/mcp-server.md
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://typesense.org/docs/guide/typesense-cloud/mcp-server.md
+    fetchedAt: 2026-11-21

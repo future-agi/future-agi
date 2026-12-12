@@ -1,0 +1,568 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.bls.gov/developers/",
+    "sha256": "a092485d535f49afbcc9d2b65513c56243791890e28abb3bac0b414755a78835"
+  },
+  "tools": [
+    {
+      "name": "list_bls_series",
+      "title": "List Bureau of Labor Statistics bls series",
+      "description": "Retrieve a paginated list of bls series from Bureau of Labor Statistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bls series per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bls_series_item",
+      "title": "Get Bureau of Labor Statistics bls series item",
+      "description": "Fetch full details for one Bureau of Labor Statistics bls series item by series_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/data/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "Bureau of Labor Statistics bls series item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bls_series",
+      "title": "Search Bureau of Labor Statistics bls series",
+      "description": "Search and filter Bureau of Labor Statistics bls series by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/data/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bls series"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bls_surveys",
+      "title": "List Bureau of Labor Statistics bls surveys",
+      "description": "Retrieve a paginated list of bls surveys from Bureau of Labor Statistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bls surveys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bls_survey",
+      "title": "Get Bureau of Labor Statistics bls survey",
+      "description": "Fetch full details for one Bureau of Labor Statistics bls survey by survey_abbr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/surveys/{survey_abbr}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_abbr": {
+            "type": "string",
+            "description": "Bureau of Labor Statistics bls survey identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "survey_abbr"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bls_surveys",
+      "title": "Search Bureau of Labor Statistics bls surveys",
+      "description": "Search and filter Bureau of Labor Statistics bls surveys by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/surveys/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bls surveys"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_popular_series",
+      "title": "List Bureau of Labor Statistics popular series",
+      "description": "Retrieve a paginated list of popular series from Bureau of Labor Statistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/popular"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum popular series per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_popular_series_item",
+      "title": "Get Bureau of Labor Statistics popular series item",
+      "description": "Fetch full details for one Bureau of Labor Statistics popular series item by series_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/popular/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "Bureau of Labor Statistics popular series item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_popular_series",
+      "title": "Search Bureau of Labor Statistics popular series",
+      "description": "Search and filter Bureau of Labor Statistics popular series by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/popular/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for popular series"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cpi_baskets",
+      "title": "List Bureau of Labor Statistics cpi baskets",
+      "description": "Retrieve a paginated list of cpi baskets from Bureau of Labor Statistics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/cpi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cpi baskets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cpi_basket",
+      "title": "Get Bureau of Labor Statistics cpi basket",
+      "description": "Fetch full details for one Bureau of Labor Statistics cpi basket by basket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/cpi/{basket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "basket_id": {
+            "type": "string",
+            "description": "Bureau of Labor Statistics cpi basket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "basket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cpi_baskets",
+      "title": "Search Bureau of Labor Statistics cpi baskets",
+      "description": "Search and filter Bureau of Labor Statistics cpi baskets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/cpi/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for cpi baskets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "batch_fetch_bls_series",
+      "title": "Batch query multiple BLS series",
+      "description": "Fetch up to 50 BLS time series with annual averages and 12-month % changes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/publicAPI/v2/timeseries/data/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seriesid": {
+            "type": "array",
+            "description": "List of BLS series IDs e.g. CUUR0000SA0",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startyear": {
+            "type": "string",
+            "description": "YYYY start"
+          },
+          "endyear": {
+            "type": "string",
+            "description": "YYYY end"
+          },
+          "calculations": {
+            "type": "boolean",
+            "description": "Include 1/3/6/12-month percent changes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "seriesid",
+          "startyear",
+          "endyear"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_latest_bls_point",
+      "title": "Fetch latest BLS data release",
+      "description": "Retrieve the single most recently published monthly value for a BLS series.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/data/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "BLS series identifier"
+          },
+          "latest": {
+            "type": "boolean",
+            "description": "Return only most recent observation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "series_id",
+          "latest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_oews_wages",
+      "title": "Fetch BLS occupation wage stats",
+      "description": "Query median and percentile wages by SOC occupation and metro area.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/publicAPI/v2/timeseries/data/{series_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "description": "OEWS occupation series ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "series_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compare_ppi_commodities",
+      "title": "Compare BLS producer price index",
+      "description": "Fetch PPI wholesale inflation series for industrial materials and freight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/publicAPI/v2/timeseries/data/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "seriesid": {
+            "type": "array",
+            "description": "PPI WPU/PCU series codes",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startyear": {
+            "type": "string",
+            "description": "YYYY start"
+          },
+          "endyear": {
+            "type": "string",
+            "description": "YYYY end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bls.gov",
+        "required": [
+          "seriesid",
+          "startyear",
+          "endyear"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

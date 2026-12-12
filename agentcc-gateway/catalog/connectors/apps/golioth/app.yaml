@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "golioth"
+version: "1.0.0"
+name: "Golioth"
+description: "Operate Zephyr RTOS microcontroller fleets, LightDB State, firmware blueprints, and logs in Golioth."
+vendor:
+  name: "Golioth"
+  domains:
+    - "golioth.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iot"
+  - "embedded"
+  - "zephyr-rtos"
+tags:
+  - "golioth"
+  - "zephyr"
+  - "lightdb"
+  - "ota"
+docsUrl: "https://docs.golioth.io/reference/cloud-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.golioth.io/reference/cloud-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

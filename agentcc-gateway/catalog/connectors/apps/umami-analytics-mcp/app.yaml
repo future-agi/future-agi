@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "umami-analytics-mcp"
+version: "1.0.0"
+name: "Umami Analytics MCP"
+description: "Stdio MCP server querying self-hosted Umami privacy-first web analytics metrics."
+vendor:
+  name: "Umami Software"
+  domains:
+    - "umami.is"
+eeCategory: "data"
+group: "other"
+categories:
+  - "web-analytics"
+  - "privacy-analytics"
+  - "open-source"
+tags:
+  - "umami"
+  - "web-analytics"
+  - "events"
+  - "privacy"
+docsUrl: "https://umami.is/docs"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://umami.is/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

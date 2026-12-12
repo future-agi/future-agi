@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "jedox"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/jedox/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Jedox EPM API key"
+      help: "API credential from your Jedox EPM developer settings."
+      helpUrl: "https://knowledgebase.jedox.com/"
+  verify:
+    tool: "list_jedox_databases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://knowledgebase.jedox.com/"
+    format: "openapi-3"
+    sha256: "2bbf81c4e166a42399e588fc968dc218a7869a395e6496b942c39f6e0e7a35e2"
+    licence: "Vendor API specification at jedox.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://knowledgebase.jedox.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

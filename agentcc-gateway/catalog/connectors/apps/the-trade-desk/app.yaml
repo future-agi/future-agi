@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "the-trade-desk"
+version: "1.0.0"
+name: "The Trade Desk"
+description: "Enterprise demand-side platform (DSP) for programmatic display, CTV, audio, and bid lists."
+vendor:
+  name: "The Trade Desk"
+  domains:
+    - "thetradedesk.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "programmatic-ads"
+  - "dsp"
+  - "ctv"
+tags:
+  - "dsp"
+  - "programmatic"
+  - "ctv"
+  - "bid-lists"
+docsUrl: "https://partner.thetradedesk.com/v3/portal/api/doc/ApiUseCases"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://partner.thetradedesk.com/v3/portal/api/doc/ApiUseCases"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

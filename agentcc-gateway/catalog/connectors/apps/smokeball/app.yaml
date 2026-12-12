@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "smokeball"
+version: "1.0.0"
+name: "Smokeball"
+description: "Legal practice software featuring automatic time tracking, legal forms, and matter billing."
+vendor:
+  name: "Smokeball"
+  domains:
+    - "smokeball.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-practice"
+  - "matters"
+  - "legal-billing"
+tags:
+  - "smokeball"
+  - "autotime"
+  - "forms"
+  - "law-firms"
+docsUrl: "https://developer.smokeball.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.smokeball.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

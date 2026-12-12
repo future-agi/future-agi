@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "optinmonster"
+version: "1.0.0"
+name: "OptinMonster"
+description: "Lead generation and conversion popup toolkit using exit-intent targeting to grow subscriber lists."
+vendor:
+  name: "Awesome Motive"
+  domains:
+    - "optinmonster.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "lead-generation"
+  - "popups"
+  - "conversion"
+tags:
+  - "exit-intent"
+  - "popups"
+  - "opt-ins"
+  - "leads"
+docsUrl: "https://optinmonster.com/docs/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://optinmonster.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

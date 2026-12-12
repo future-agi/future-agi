@@ -31,7 +31,7 @@ func TestSyncKeysFromControlPlane_RestoresKeysAfterRestart(t *testing.T) {
 	}))
 	defer controlPlane.Close()
 
-	// Fresh process: only the env-seeded internal key, which takes cfg_1.
+	// Fresh process: only the env-seeded internal key, which takes key_1.
 	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "internal-backend", Key: "sk-agentcc-internal", KeyType: "internal"}))
 
 	if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "shared-admin-token", ks); err != nil {

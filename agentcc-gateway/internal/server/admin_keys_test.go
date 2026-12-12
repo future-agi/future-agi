@@ -16,14 +16,14 @@ import (
 func newTestHandlers(adminToken string) *KeyHandlers {
 	cfg := config.AuthConfig{Keys: []config.AuthKeyConfig{}}
 	ks := auth.NewKeyStore(cfg)
-	return NewKeyHandlers(ks, testAdminBearerCheck(adminToken))
+	return NewKeyHandlers(ks, adminToken)
 }
 
 // helper: create keystore pre-loaded with keys
 func newTestHandlersWithKeys(adminToken string, keys []config.AuthKeyConfig) *KeyHandlers {
 	cfg := config.AuthConfig{Keys: keys}
 	ks := auth.NewKeyStore(cfg)
-	return NewKeyHandlers(ks, testAdminBearerCheck(adminToken))
+	return NewKeyHandlers(ks, adminToken)
 }
 
 // helper: set admin auth header
@@ -463,7 +463,7 @@ func TestUpdateKey_Success(t *testing.T) {
 	keyID := created["id"].(string)
 
 	// Update the name and add models
-	updatePayload := `{"name":"updated-name","models":["gpt-4","claude-3"],"metadata":{"team":"backend"}}`
+	updatePayload := `{"name":"updated-name","models":["gpt-4","claude-3"],"metadata":{"service":"backend"}}`
 	updateReq := httptest.NewRequest(http.MethodPut, "/-/keys/"+keyID, strings.NewReader(updatePayload))
 	updateReq.URL.RawQuery = "key_id=" + keyID
 	updateReq.Header.Set("Content-Type", "application/json")
@@ -516,8 +516,8 @@ func TestUpdateKey_Success(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected metadata to be a map, got %T", getBody["metadata"])
 	}
-	if meta["team"] != "backend" {
-		t.Errorf("expected metadata.team=backend, got %v", meta["team"])
+	if meta["service"] != "backend" {
+		t.Errorf("expected metadata.service=backend, got %v", meta["service"])
 	}
 }
 
@@ -543,7 +543,7 @@ func TestUpdateKey_NotFound(t *testing.T) {
 func TestCreateAndAuthenticate(t *testing.T) {
 	cfg := config.AuthConfig{Keys: []config.AuthKeyConfig{}}
 	ks := auth.NewKeyStore(cfg)
-	h := NewKeyHandlers(ks, testAdminBearerCheck("admin-secret"))
+	h := NewKeyHandlers(ks, "admin-secret")
 
 	// Create a key via the handler
 	payload := `{"name":"auth-test","owner":"tester","models":["gpt-4"]}`

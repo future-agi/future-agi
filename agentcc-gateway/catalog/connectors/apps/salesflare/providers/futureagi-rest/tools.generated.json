@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.salesflare.com/docs",
+    "sha256": "d15d2df6f3d23e4f01b03912be8b19cea2cdb52e033f4ee79617304edcb1a62b"
+  },
+  "tools": [
+    {
+      "name": "list_smart_accounts",
+      "title": "List Salesflare smart accounts",
+      "description": "Retrieve a paginated list of smart accounts from Salesflare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_account",
+      "title": "Get Salesflare smart account",
+      "description": "Fetch full details for one Salesflare smart account by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Salesflare smart account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_account",
+      "title": "Create Salesflare smart account",
+      "description": "Create a new smart account record in Salesflare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Company account name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          },
+          "owner": {
+            "type": "integer",
+            "description": "Account owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smart_account",
+      "title": "Update Salesflare smart account",
+      "description": "Update fields on an existing Salesflare smart account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Salesflare smart account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Company account name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Company domain"
+          },
+          "owner": {
+            "type": "integer",
+            "description": "Account owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smart_account",
+      "title": "Delete Salesflare smart account",
+      "description": "Permanently delete a smart account from Salesflare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Salesflare smart account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_stages",
+      "title": "List Salesflare pipeline stages",
+      "description": "Retrieve a paginated list of pipeline stages from Salesflare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline stages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_stage",
+      "title": "Get Salesflare pipeline stage",
+      "description": "Fetch full details for one Salesflare pipeline stage by stage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stages/{stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage_id": {
+            "type": "string",
+            "description": "Salesflare pipeline stage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipeline_stage",
+      "title": "Create Salesflare pipeline stage",
+      "description": "Create a new pipeline stage record in Salesflare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Stage title"
+          },
+          "probability": {
+            "type": "number",
+            "description": "Win probability 0-1"
+          },
+          "pipeline": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pipeline_stage",
+      "title": "Update Salesflare pipeline stage",
+      "description": "Update fields on an existing Salesflare pipeline stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/stages/{stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage_id": {
+            "type": "string",
+            "description": "Salesflare pipeline stage identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Stage title"
+          },
+          "probability": {
+            "type": "number",
+            "description": "Win probability 0-1"
+          },
+          "pipeline": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_email_workflows",
+      "title": "List Salesflare email workflows",
+      "description": "Retrieve a paginated list of email workflows from Salesflare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum email workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_email_workflow",
+      "title": "Get Salesflare email workflow",
+      "description": "Fetch full details for one Salesflare email workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Salesflare email workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_email_workflow",
+      "title": "Create Salesflare email workflow",
+      "description": "Create a new email workflow record in Salesflare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject line"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Workflow active status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_email_workflow",
+      "title": "Update Salesflare email workflow",
+      "description": "Update fields on an existing Salesflare email workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Salesflare email workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workflow name"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject line"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Workflow active status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_meeting_touchpoints",
+      "title": "List Salesflare meeting touchpoints",
+      "description": "Retrieve a paginated list of meeting touchpoints from Salesflare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum meeting touchpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_meeting_touchpoint",
+      "title": "Get Salesflare meeting touchpoint",
+      "description": "Fetch full details for one Salesflare meeting touchpoint by meeting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Salesflare meeting touchpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_meeting_touchpoint",
+      "title": "Create Salesflare meeting touchpoint",
+      "description": "Create a new meeting touchpoint record in Salesflare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/meetings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Meeting subject"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start ISO timestamp"
+          },
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "subject",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_meeting_touchpoint",
+      "title": "Delete Salesflare meeting touchpoint",
+      "description": "Permanently delete a meeting touchpoint from Salesflare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/meetings/{meeting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "meeting_id": {
+            "type": "string",
+            "description": "Salesflare meeting touchpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "meeting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enroll_salesflare_workflow",
+      "title": "Enroll in Salesflare workflow",
+      "description": "Enroll a contact into an automated Salesflare email sequence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/workflows/{workflow_id}/enroll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "integer",
+            "description": "Workflow ID"
+          },
+          "contact_id": {
+            "type": "integer",
+            "description": "Contact ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "workflow_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salesflare_timeline",
+      "title": "Get Salesflare account timeline",
+      "description": "Retrieve chronologically ordered emails, meetings, and calls for an account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts/{account_id}/timeline"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "integer",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max items",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salesflare.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

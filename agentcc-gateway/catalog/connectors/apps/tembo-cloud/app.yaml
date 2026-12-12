@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tembo-cloud"
+version: "1.0.0"
+name: "Tembo Cloud"
+description: "Deploy Tembo Cloud Postgres workload stacks, extensions, Trunk packages, and database instances."
+vendor:
+  name: "Tembo"
+  domains:
+    - "tembo.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "postgresql"
+  - "extensions"
+  - "databases"
+tags:
+  - "tembo"
+  - "postgres"
+  - "stacks"
+  - "extensions"
+docsUrl: "https://tembo.io/docs/tembo-cloud/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://tembo.io/docs/tembo-cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

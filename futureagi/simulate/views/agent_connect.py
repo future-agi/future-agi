@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from accounts.authentication import viewer_denied
 from simulate.credential_validation import user_agent_env_names, user_env_choices
 from simulate.models import AgentDefinition, AgentScan
+from simulate.serializers.agent_reading import clean_entry_options
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
     AgentSourceRequestSerializer,
@@ -100,6 +101,7 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
                 "required_env_choices": user_env_choices(
                     found.get("required_env_choices") or (), required_env_names
                 ),
+                "entry_options": clean_entry_options(found.get("entry_options")),
                 "connected_agent_id": (
                     connected[0].id if connected is not None else None
                 ),

@@ -61,6 +61,20 @@ describe("checkFix", () => {
     });
   });
 
+  it("waits on a version another environment is still reading", () => {
+    const fix = checkFix(
+      { name: "version", status: "in_progress", message: "x" },
+      ctx({
+        check: "passed",
+        readingEnvironment: { id: "env-1", name: "Checkout read" },
+      }),
+    );
+    expect(fix).toEqual({
+      text: 'v2 is still being read for the environment "Checkout read". This updates on its own.',
+      action: null,
+    });
+  });
+
   it("only points below when the keys form is shown", () => {
     const failure = {
       code: "credentials_missing",

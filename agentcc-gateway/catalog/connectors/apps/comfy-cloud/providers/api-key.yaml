@@ -1,0 +1,43 @@
+# Comfy Cloud's hosted MCP server with a Comfy Cloud API key in the X-API-Key
+# header. The server also supports MCP OAuth, but clients without it (and
+# headless or CI use) pass a key created in the Comfy platform profile instead.
+# The key goes in X-API-Key, not Authorization, so OSS leaves it out. Usage
+# runs against the account's credits.
+schema: "connector-manifest/v1#provider"
+app: comfy-cloud
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://cloud.comfy.org/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: X-API-Key
+      secret: true
+      label: API key
+      help: "A Comfy Cloud API key, sent in the X-API-Key header. Generations use your account's credits."
+      helpUrl: https://docs.comfy.org/agent-tools/cloud
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.comfy.org/agent-tools/cloud
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.comfy.org/agent-tools/cloud
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.comfy.org/agent-tools/cloud
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }
