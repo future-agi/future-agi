@@ -34,6 +34,18 @@ var yaml11Bool = regexp.MustCompile(`^(?i:y|n|yes|no|on|off)$`)
 // keys or explicit tags, decimal integers and finite floats. An unquoted
 // date stays the text it is.
 func decodeYAML(data []byte) (any, error) {
+	// Strict JSON objects (such as records emitted by bundle.Bundle.Catalog)
+	// are valid YAML 1.2 mappings with quoted keys, no anchors/tags, and no
+	// YAML 1.1 plain scalars. Decoding them with encoding/json preserves every
+	// duplicate-key, trailing-token, and trigger-filter number rule while
+	// avoiding yaml.v3 AST overhead on large embedded bundles.
+	if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '{' {
+		if v, err := decodeJSON(trimmed); err == nil {
+			if m, ok := v.(map[string]any); ok {
+				return m, nil
+			}
+		}
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "inflection-ai"
+version: "1.0.0"
+name: "Inflection AI"
+description: "Emotionally intelligent enterprise LLMs tuned for brand-aligned assistant tasks."
+vendor:
+  name: "Inflection AI"
+  domains:
+    - "inflection.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "enterprise-llm"
+  - "conversational-ai"
+  - "generative-ai"
+tags:
+  - "inflection"
+  - "pi"
+  - "enterprise-ai"
+  - "llm"
+docsUrl: "https://developers.inflection.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.inflection.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

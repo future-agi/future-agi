@@ -1,0 +1,22 @@
+schema: "connector-manifest/v1#app"
+id: mailjet
+version: 1.0.0
+name: Mailjet
+description: "Send email and manage contacts, lists, campaigns and senders; read delivery statistics."
+vendor:
+  name: Mailjet
+  domains: [mailjet.com]
+eeCategory: communication
+group: other
+categories: [communication, email]
+tags: [email, marketing, statistics]
+docsUrl: https://dev.mailjet.com/docs/api-reference
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://dev.mailjet.com/docs/api-reference
+    fetchedAt: 2026-11-22
+  - fact: description
+    url: https://dev.mailjet.com/docs/api-reference
+    fetchedAt: 2026-11-22

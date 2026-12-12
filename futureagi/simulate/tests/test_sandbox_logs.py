@@ -3097,3 +3097,32 @@ class TestPR5700ReviewAndCIRegressions:
             ("try-candidate-102", "Try candidate 2"),
             ("try-candidate-104", "Try candidate 3"),
         ]
+
+
+class TestHeldBuildLogs:
+    def test_a_build_that_failed_while_held_names_the_check_step(
+        self, organization, workspace
+    ):
+        job, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"held-fail-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        job.state = HostedHarnessJob.State.FAILED
+        job.terminal_at = timezone.now()
+        job.failure = {
+            "stage": "waiting_for_agent_check",
+            "code": "credentials_rejected",
+            "message": "This version failed its check: Rejected by the provider:"
+            " VAPI_API_KEY",
+        }
+        job.save(update_fields=["state", "terminal_at", "failure", "updated_at"])
+
+        logs = build_job_sandbox_logs(job, scope="build")
+
+        assert logs["available"] is True
+        failed = [step for step in logs["steps"] if step["status"] == "failed"]
+        assert [step["name"] for step in failed] == [
+            "Wait for the agent version's check"
+        ]

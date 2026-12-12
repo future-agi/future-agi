@@ -1,0 +1,638 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.codat.io/platform-api",
+    "sha256": "a8ceebd23a30ec073731392be61cfc6673d4acc35edaddbb98c8069019de9af4"
+  },
+  "tools": [
+    {
+      "name": "list_codat_companies",
+      "title": "List Codat codat companies",
+      "description": "Retrieve a paginated list of codat companies from Codat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum codat companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_codat_company",
+      "title": "Get Codat codat company",
+      "description": "Fetch full details for one Codat codat company by codat_company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{codat_company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "codat_company_id": {
+            "type": "string",
+            "description": "Codat codat company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "codat_company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_codat_company",
+      "title": "Create Codat codat company",
+      "description": "Create a new codat company record in Codat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SMB company name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Underwriting note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_codat_company",
+      "title": "Delete Codat codat company",
+      "description": "Permanently delete a codat company from Codat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/companies/{codat_company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "codat_company_id": {
+            "type": "string",
+            "description": "Codat codat company identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "codat_company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_codat_connections",
+      "title": "List Codat codat connections",
+      "description": "Retrieve a paginated list of codat connections from Codat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dataConnections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Linked/Deauthorized/PendingAuth"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum codat connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_codat_connection",
+      "title": "Get Codat codat connection",
+      "description": "Fetch full details for one Codat codat connection by codat_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dataConnections/{codat_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Linked/Deauthorized/PendingAuth"
+          },
+          "codat_connection_id": {
+            "type": "string",
+            "description": "Codat codat connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "codat_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_codat_connection",
+      "title": "Create Codat codat connection",
+      "description": "Create a new codat connection record in Codat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dataConnections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Linked/Deauthorized/PendingAuth"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Codat company UUID"
+          },
+          "platform_key": {
+            "type": "string",
+            "description": "Target ERP platform key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "company_id",
+          "platform_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_codat_connection",
+      "title": "Delete Codat codat connection",
+      "description": "Permanently delete a codat connection from Codat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/dataConnections/{codat_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Linked/Deauthorized/PendingAuth"
+          },
+          "codat_connection_id": {
+            "type": "string",
+            "description": "Codat codat connection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "codat_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_codat_sync_datasets",
+      "title": "List Codat codat sync datasets",
+      "description": "Retrieve a paginated list of codat sync datasets from Codat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Complete/Queued/Error"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum codat sync datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_codat_sync_dataset",
+      "title": "Get Codat codat sync dataset",
+      "description": "Fetch full details for one Codat codat sync dataset by codat_sync_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/history/{codat_sync_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Complete/Queued/Error"
+          },
+          "codat_sync_dataset_id": {
+            "type": "string",
+            "description": "Codat codat sync dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "codat_sync_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_codat_sync_datasets",
+      "title": "Search Codat codat sync datasets",
+      "description": "Search and filter Codat codat sync datasets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/history/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Complete/Queued/Error"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for codat sync datasets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_codat_push_ops",
+      "title": "List Codat codat push ops",
+      "description": "Retrieve a paginated list of codat push ops from Codat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/push"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Success/Failed/Pending"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum codat push ops per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_codat_push_op",
+      "title": "Get Codat codat push op",
+      "description": "Fetch full details for one Codat codat push op by codat_push_op_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/push/{codat_push_op_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Success/Failed/Pending"
+          },
+          "codat_push_op_id": {
+            "type": "string",
+            "description": "Codat codat push op identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "codat_push_op_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_codat_push_ops",
+      "title": "Search Codat codat push ops",
+      "description": "Search and filter Codat codat push ops by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/push/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Success/Failed/Pending"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for codat push ops"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_codat_datatype",
+      "title": "Queue Codat Accounting Refresh",
+      "description": "Trigger live data pull from an SMB's linked accounting software.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/companies/{company_id}/data/queue/{data_type}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Codat company UUID"
+          },
+          "data_type": {
+            "type": "string",
+            "description": "invoices/profitAndLoss/balanceSheet"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "company_id",
+          "data_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_codat_fin_ratios",
+      "title": "Fetch Codat Credit Ratios",
+      "description": "Retrieve normalized liquidity, leverage, and debt-service ratios.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/companies/{company_id}/assess/accountingMetrics/financialMetrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Codat company UUID"
+          },
+          "period_length": {
+            "type": "integer",
+            "description": "Months per period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "company_id",
+          "period_length"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "push_codat_journal",
+      "title": "Push Journal Entry via Codat",
+      "description": "Write a balanced journal entry into a connected ERP via Codat.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/companies/{company_id}/connections/{connection_id}/push/journalEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Codat company UUID"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "ERP connection UUID"
+          },
+          "journal_lines": {
+            "type": "array",
+            "description": "Balanced lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codat.io",
+        "required": [
+          "company_id",
+          "connection_id",
+          "journal_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

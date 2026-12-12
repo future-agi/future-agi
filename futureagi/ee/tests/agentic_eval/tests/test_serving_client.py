@@ -286,10 +286,20 @@ class TestModelServingClient:
             )
 
     def test_process_image_input_string(self):
-        """Test image input processing with string"""
+        """Test image input processing with URL and pre-encoded string"""
         url = "http://example.com/image.jpg"
-        result = self.client._process_image_input(url)
-        assert result == url
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.headers = {"content-type": "image/jpeg"}
+        mock_response.content = b"fake_jpeg_bytes"
+        with patch(
+            "tfc.utils.ssrf_guard.safe_fetch", return_value=mock_response
+        ) as mock_fetch:
+            result = self.client._process_image_input(url)
+        mock_fetch.assert_called_once()
+        assert result.startswith("data:image/jpeg;base64,")
+        data_uri = "data:image/png;base64,abc123"
+        assert self.client._process_image_input(data_uri) == data_uri
 
     def test_process_image_input_pil_image(self):
         """Test image input processing with PIL Image"""
@@ -419,7 +429,7 @@ class TestModelServingClient:
         """Test model status retrieval failure"""
         mock_get.side_effect = requests.exceptions.ConnectionError()
 
-        with pytest.raises(Exception):
+        with pytest.raises(requests.exceptions.ConnectionError):
             self.client.get_model_status()
 
     def test_close_session(self):

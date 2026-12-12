@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nimble"
+version: "1.0.0"
+name: "Nimble"
+description: "Relationship-focused CRM unifying social profiles, email history, and sales deals."
+vendor:
+  name: "Nimble"
+  domains:
+    - "nimble.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "relationship-crm"
+  - "social-selling"
+tags:
+  - "crm"
+  - "relationships"
+  - "reminders"
+  - "deals"
+docsUrl: "https://www.nimble.com/developers/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.nimble.com/developers/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

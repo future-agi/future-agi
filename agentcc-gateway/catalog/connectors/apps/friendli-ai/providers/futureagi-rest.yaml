@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "friendli-ai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/friendli-ai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "FriendliAI API key"
+      help: "API credential from your FriendliAI developer settings."
+      helpUrl: "https://docs.friendli.ai"
+  verify:
+    tool: "list_friendli_endpoints"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.friendli.ai"
+    format: "openapi-3"
+    sha256: "1107b05601473f7b5e9a6ef1d46118fec7995199c106237863f0929a68649274"
+    licence: "Vendor API specification at friendli.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.friendli.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

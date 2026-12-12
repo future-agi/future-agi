@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/",
+    "sha256": "410b0d223a63d624dfd988ef71057b987eb4a15d06903012d4d0f800735842a0"
+  },
+  "tools": [
+    {
+      "name": "list_rds_db_instances",
+      "title": "List Amazon RDS rds db instances",
+      "description": "Retrieve a paginated list of rds db instances from Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rds db instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rds_db_instance",
+      "title": "Get Amazon RDS rds db instance",
+      "description": "Fetch full details for one Amazon RDS rds db instance by db_instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-instances/{db_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_instance_id": {
+            "type": "string",
+            "description": "Amazon RDS rds db instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "db_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rds_db_instance",
+      "title": "Create Amazon RDS rds db instance",
+      "description": "Create a new rds db instance record in Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBInstanceIdentifier": {
+            "type": "string",
+            "description": "DB instance ID"
+          },
+          "DBInstanceClass": {
+            "type": "string",
+            "description": "Instance class (e.g. db.r6g.large)"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "postgres, mysql, or mariadb"
+          },
+          "AllocatedStorage": {
+            "type": "integer",
+            "description": "Storage GiB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBInstanceIdentifier",
+          "DBInstanceClass",
+          "Engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rds_db_instance",
+      "title": "Update Amazon RDS rds db instance",
+      "description": "Update fields on an existing Amazon RDS rds db instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/db-instances/{db_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_instance_id": {
+            "type": "string",
+            "description": "Amazon RDS rds db instance identifier"
+          },
+          "DBInstanceIdentifier": {
+            "type": "string",
+            "description": "DB instance ID"
+          },
+          "DBInstanceClass": {
+            "type": "string",
+            "description": "Instance class (e.g. db.r6g.large)"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "postgres, mysql, or mariadb"
+          },
+          "AllocatedStorage": {
+            "type": "integer",
+            "description": "Storage GiB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "db_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rds_db_instance",
+      "title": "Delete Amazon RDS rds db instance",
+      "description": "Permanently delete a rds db instance from Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/db-instances/{db_instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_instance_id": {
+            "type": "string",
+            "description": "Amazon RDS rds db instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "db_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rds_db_snapshots",
+      "title": "List Amazon RDS rds db snapshots",
+      "description": "Retrieve a paginated list of rds db snapshots from Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rds db snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rds_db_snapshot",
+      "title": "Get Amazon RDS rds db snapshot",
+      "description": "Fetch full details for one Amazon RDS rds db snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Amazon RDS rds db snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rds_db_snapshot",
+      "title": "Create Amazon RDS rds db snapshot",
+      "description": "Create a new rds db snapshot record in Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBSnapshotIdentifier": {
+            "type": "string",
+            "description": "Snapshot ID"
+          },
+          "DBInstanceIdentifier": {
+            "type": "string",
+            "description": "Source DB instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBSnapshotIdentifier",
+          "DBInstanceIdentifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rds_db_snapshot",
+      "title": "Delete Amazon RDS rds db snapshot",
+      "description": "Permanently delete a rds db snapshot from Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/db-snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Amazon RDS rds db snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rds_param_groups",
+      "title": "List Amazon RDS rds param groups",
+      "description": "Retrieve a paginated list of rds param groups from Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-parameter-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rds param groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rds_param_group",
+      "title": "Get Amazon RDS rds param group",
+      "description": "Fetch full details for one Amazon RDS rds param group by param_group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-parameter-groups/{param_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "param_group_name": {
+            "type": "string",
+            "description": "Amazon RDS rds param group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "param_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rds_param_group",
+      "title": "Create Amazon RDS rds param group",
+      "description": "Create a new rds param group record in Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-parameter-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBParameterGroupName": {
+            "type": "string",
+            "description": "Parameter group name"
+          },
+          "DBParameterGroupFamily": {
+            "type": "string",
+            "description": "Engine family (e.g. postgres16)"
+          },
+          "Description": {
+            "type": "string",
+            "description": "Group notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBParameterGroupName",
+          "DBParameterGroupFamily",
+          "Description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rds_param_group",
+      "title": "Delete Amazon RDS rds param group",
+      "description": "Permanently delete a rds param group from Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/db-parameter-groups/{param_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "param_group_name": {
+            "type": "string",
+            "description": "Amazon RDS rds param group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "param_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rds_proxies",
+      "title": "List Amazon RDS rds proxies",
+      "description": "Retrieve a paginated list of rds proxies from Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-proxies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rds proxies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rds_proxy",
+      "title": "Get Amazon RDS rds proxy",
+      "description": "Fetch full details for one Amazon RDS rds proxy by proxy_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/db-proxies/{proxy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proxy_name": {
+            "type": "string",
+            "description": "Amazon RDS rds proxy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "proxy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rds_proxy",
+      "title": "Create Amazon RDS rds proxy",
+      "description": "Create a new rds proxy record in Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-proxies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBProxyName": {
+            "type": "string",
+            "description": "RDS Proxy name"
+          },
+          "EngineFamily": {
+            "type": "string",
+            "description": "POSTGRESQL or MYSQL"
+          },
+          "RoleArn": {
+            "type": "string",
+            "description": "IAM role ARN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBProxyName",
+          "EngineFamily",
+          "RoleArn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rds_proxy",
+      "title": "Delete Amazon RDS rds proxy",
+      "description": "Permanently delete a rds proxy from Amazon RDS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/db-proxies/{proxy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "proxy_name": {
+            "type": "string",
+            "description": "Amazon RDS rds proxy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "proxy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_rds_instance",
+      "title": "Reboot Amazon RDS instance",
+      "description": "Reboot an Amazon RDS DB instance with optional Multi-AZ failover.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-instances/{db_instance_id}/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_instance_id": {
+            "type": "string",
+            "description": "DB instance identifier"
+          },
+          "ForceFailover": {
+            "type": "boolean",
+            "description": "Force Multi-AZ failover"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "db_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "promote_rds_read_replica",
+      "title": "Promote RDS read replica",
+      "description": "Promote an Amazon RDS read replica into a standalone primary instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/db-instances/{db_instance_id}/promote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "db_instance_id": {
+            "type": "string",
+            "description": "Replica instance ID"
+          },
+          "BackupRetentionPeriod": {
+            "type": "integer",
+            "description": "Backup retention days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "db_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

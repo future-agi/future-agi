@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://surrealdb.com/docs/cloud",
+    "sha256": "246e0c8533ab2bb0cf8b7b2a6aa20daf60bba31d962dbacbadde462c8fdbf4a7"
+  },
+  "tools": [
+    {
+      "name": "list_surreal_instances",
+      "title": "List SurrealDB Cloud surreal instances",
+      "description": "Retrieve a paginated list of surreal instances from SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum surreal instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_surreal_instance",
+      "title": "Get SurrealDB Cloud surreal instance",
+      "description": "Fetch full details for one SurrealDB Cloud surreal instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "SurrealDB Cloud surreal instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_surreal_instance",
+      "title": "Create SurrealDB Cloud surreal instance",
+      "description": "Create a new surreal instance record in SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "type": {
+            "type": "string",
+            "description": "Compute SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "name",
+          "organization_id",
+          "region",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_surreal_instance",
+      "title": "Update SurrealDB Cloud surreal instance",
+      "description": "Update fields on an existing SurrealDB Cloud surreal instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "SurrealDB Cloud surreal instance identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "region": {
+            "type": "string",
+            "description": "Region slug"
+          },
+          "type": {
+            "type": "string",
+            "description": "Compute SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_surreal_instance",
+      "title": "Delete SurrealDB Cloud surreal instance",
+      "description": "Permanently delete a surreal instance from SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "SurrealDB Cloud surreal instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_surreal_backups",
+      "title": "List SurrealDB Cloud surreal backups",
+      "description": "Retrieve a paginated list of surreal backups from SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances/{instance_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum surreal backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_surreal_backup",
+      "title": "Get SurrealDB Cloud surreal backup",
+      "description": "Fetch full details for one SurrealDB Cloud surreal backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances/{instance_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "SurrealDB Cloud surreal backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_surreal_backup",
+      "title": "Create SurrealDB Cloud surreal backup",
+      "description": "Create a new surreal backup record in SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instances/{instance_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Snapshot label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_surreal_backup",
+      "title": "Delete SurrealDB Cloud surreal backup",
+      "description": "Permanently delete a surreal backup from SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/instances/{instance_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "SurrealDB Cloud surreal backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_surreal_orgs",
+      "title": "List SurrealDB Cloud surreal orgs",
+      "description": "Retrieve a paginated list of surreal orgs from SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum surreal orgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_surreal_org",
+      "title": "Get SurrealDB Cloud surreal org",
+      "description": "Fetch full details for one SurrealDB Cloud surreal org by org_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/organizations/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "SurrealDB Cloud surreal org identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_surreal_org",
+      "title": "Create SurrealDB Cloud surreal org",
+      "description": "Create a new surreal org record in SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Organization name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_surreal_org",
+      "title": "Update SurrealDB Cloud surreal org",
+      "description": "Update fields on an existing SurrealDB Cloud surreal org.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/organizations/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "SurrealDB Cloud surreal org identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Organization name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_surreal_namespaces",
+      "title": "List SurrealDB Cloud surreal namespaces",
+      "description": "Retrieve a paginated list of surreal namespaces from SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/instances/{instance_id}/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum surreal namespaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_surreal_namespace",
+      "title": "Create SurrealDB Cloud surreal namespace",
+      "description": "Create a new surreal namespace record in SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instances/{instance_id}/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "SurrealDB namespace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id",
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_surreal_namespace",
+      "title": "Delete SurrealDB Cloud surreal namespace",
+      "description": "Permanently delete a surreal namespace from SurrealDB Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/instances/{instance_id}/namespaces/{namespace}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "SurrealDB Cloud surreal namespace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id",
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_surrealql",
+      "title": "Execute SurrealQL statement",
+      "description": "Run a SurrealQL query or schema statement on a SurrealDB Cloud instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instances/{instance_id}/sql"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "Target namespace"
+          },
+          "database": {
+            "type": "string",
+            "description": "Target database"
+          },
+          "query": {
+            "type": "string",
+            "description": "SurrealQL text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id",
+          "namespace",
+          "database",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_surreal_instance",
+      "title": "Pause SurrealDB Cloud instance",
+      "description": "Hibernate an idle SurrealDB Cloud instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/instances/{instance_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloud.surrealdb.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

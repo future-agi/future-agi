@@ -2,21 +2,37 @@ package anthropicfmt
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // ExtractMinimalRequest extracts model, stream flag, and max_tokens presence from an Anthropic request body.
+// It uses exact-key lookup for "model" and rejects case-folded duplicates (e.g. "Model" alongside "model")
+// so ACL checks and upstream dispatch can never disagree on the model name.
 func ExtractMinimalRequest(reqBody []byte) (model string, stream bool, hasMaxTokens bool, err error) {
-	var m struct {
-		Model     string           `json:"model"`
-		Stream    bool             `json:"stream"`
-		MaxTokens *json.RawMessage `json:"max_tokens"`
-	}
-	if err := json.Unmarshal(reqBody, &m); err != nil {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(reqBody, &top); err != nil {
 		return "", false, false, err
 	}
-	return m.Model, m.Stream, m.MaxTokens != nil, nil
+	for k := range top {
+		if k != "model" && strings.EqualFold(k, "model") {
+			return "", false, false, errors.New("ambiguous model field")
+		}
+	}
+	if rawModel, ok := top["model"]; ok {
+		if err := json.Unmarshal(rawModel, &model); err != nil {
+			return "", false, false, err
+		}
+	}
+	if rawStream, ok := top["stream"]; ok {
+		if err := json.Unmarshal(rawStream, &stream); err != nil {
+			return "", false, false, err
+		}
+	}
+	_, hasMaxTokens = top["max_tokens"]
+	return model, stream, hasMaxTokens, nil
 }
 
 // ExtractTextFromMessages extracts text content from an Anthropic messages request for guardrail inspection.
@@ -69,41 +85,13 @@ func ExtractTextFromResponse(respBody []byte) string {
 	return joinParts(parts)
 }
 
-// Usage holds the disjoint token counts of an Anthropic Messages response.
-// CacheCreation breaks down writes already included in CacheCreationInputTokens.
-type Usage struct {
-	InputTokens              int                     `json:"input_tokens"`
-	OutputTokens             int                     `json:"output_tokens"`
-	CacheReadInputTokens     int                     `json:"cache_read_input_tokens,omitempty"`
-	CacheCreationInputTokens int                     `json:"cache_creation_input_tokens,omitempty"`
-	CacheCreation            *models.CacheCreation   `json:"cache_creation,omitempty"`
-	ServerToolUse            *models.ServerToolUsage `json:"server_tool_use,omitempty"`
-}
-
-func (u Usage) Canonical() *models.Usage {
-	if u.ServerToolUse != nil && u.ServerToolUse.WebSearchRequests == 0 {
-		u.ServerToolUse = nil
-	}
-	prompt := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
-	return &models.Usage{
-		PromptTokens:             prompt,
-		CompletionTokens:         u.OutputTokens,
-		TotalTokens:              prompt + u.OutputTokens,
-		PromptTokensDetails:      models.CachedTokensDetails(u.CacheReadInputTokens),
-		CacheCreationInputTokens: u.CacheCreationInputTokens,
-		CacheCreation:            u.CacheCreation,
-		ServerToolUse:            u.ServerToolUse,
-	}
-}
-
+// ExtractUsage extracts canonical token counts (including cache read and write
+// tokens) from an Anthropic response body.
 func ExtractUsage(respBody []byte) *models.Usage {
-	var m struct {
-		Usage Usage `json:"usage"`
+	if u := ExtractUsageEvidence(respBody); u != nil {
+		return u
 	}
-	if json.Unmarshal(respBody, &m) != nil {
-		return &models.Usage{}
-	}
-	return m.Usage.Canonical()
+	return &models.Usage{}
 }
 
 // ExtractModel extracts the model name from an Anthropic response body.

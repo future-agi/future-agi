@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "checkmarx"
+version: "1.0.0"
+name: "Checkmarx One"
+description: "Unified application security testing platform for SAST, SCA, IaC, API security, and supply chain."
+vendor:
+  name: "Checkmarx"
+  domains:
+    - "checkmarx.com"
+    - "checkmarx.net"
+    - "stoplight.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "appsec"
+  - "sast"
+  - "security"
+tags:
+  - "checkmarx"
+  - "sca"
+  - "iac"
+  - "api-security"
+docsUrl: "https://checkmarx.stoplight.io/docs/checkmarx-one-api-reference-guide/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://checkmarx.stoplight.io/docs/checkmarx-one-api-reference-guide/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

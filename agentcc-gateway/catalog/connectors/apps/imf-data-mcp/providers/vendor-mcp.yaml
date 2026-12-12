@@ -1,0 +1,42 @@
+schema: "connector-manifest/v1#provider"
+app: "imf-data-mcp"
+id: "vendor-mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://mcp.data.imf.org/mcp"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "IMF Data Portal MCP MCP token"
+      help: "MCP access token from your IMF Data Portal MCP workspace."
+      helpUrl: "https://datahelp.imf.org/knowledgebase/articles/667681"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://datahelp.imf.org/knowledgebase/articles/667681"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "canvas-medical"
+version: "1.0.0"
+name: "Canvas Medical"
+description: "Program clinical decision protocols, charting commands, and FHIR records on Canvas Medical."
+vendor:
+  name: "Canvas Medical"
+  domains:
+    - "canvasmedical.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "healthcare"
+  - "ehr"
+  - "clinical-sdk"
+tags:
+  - "canvas-medical"
+  - "protocols"
+  - "fhir"
+  - "commands"
+docsUrl: "https://docs.canvasmedical.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.canvasmedical.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

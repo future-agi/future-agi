@@ -505,6 +505,19 @@ class Command(BaseCommand):
 
             await start_dispatchers_if_polled(client, queues_to_poll)
 
+            if "default" in queues_to_poll:
+                try:
+                    from ee.usage.services.consumer_startup import (
+                        ensure_usage_consumer_started_async,
+                    )
+
+                    await ensure_usage_consumer_started_async(client)
+                except Exception as exc:
+                    log.warning(
+                        "billing_consumer_worker_auto_start_failed",
+                        error=str(exc),
+                    )
+
             def create_worker_kwargs(queue_name: str) -> dict:
                 """Create worker configuration for a specific queue."""
                 kwargs = {

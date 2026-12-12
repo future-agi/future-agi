@@ -528,6 +528,17 @@ class EmbeddedTemporalWorker:
         self._set_state(connected=True)
         registered = await self._register_temporal_state(client)
         await _reload_dispatchers(client)
+        try:
+            from ee.usage.services.consumer_startup import (
+                ensure_usage_consumer_started_async,
+            )
+
+            await ensure_usage_consumer_started_async(client)
+        except Exception as exc:
+            logger.warning(
+                "billing_consumer_embedded_auto_start_failed",
+                error=str(exc),
+            )
         if self._shutdown.is_set():
             return
 

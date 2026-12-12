@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "growave"
+version: "1.0.0"
+name: "Growave"
+description: "All-in-one Shopify retention app unifying wishlists, loyalty points, referrals, and reviews."
+vendor:
+  name: "Growave"
+  domains:
+    - "growave.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce-retention"
+  - "wishlists"
+  - "loyalty"
+tags:
+  - "wishlists"
+  - "loyalty"
+  - "reviews"
+  - "shopify"
+docsUrl: "https://developers.growave.io/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.growave.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

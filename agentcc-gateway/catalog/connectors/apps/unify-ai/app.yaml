@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "unify-ai"
+version: "1.0.0"
+name: "Unify"
+description: "Live LLM latency/quality router and structured evaluation interface via MCP."
+vendor:
+  name: "Unify AI"
+  domains:
+    - "unify.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-gateway"
+  - "llm-benchmarks"
+  - "model-routing"
+tags:
+  - "unify"
+  - "routing"
+  - "benchmarks"
+  - "evals"
+docsUrl: "https://unify.ai/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://unify.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

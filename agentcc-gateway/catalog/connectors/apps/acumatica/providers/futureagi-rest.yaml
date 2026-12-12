@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "acumatica"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/acumatica/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Acumatica Cloud ERP API key"
+      help: "API credential from your Acumatica Cloud ERP developer settings."
+      helpUrl: "https://help.acumatica.com/Help?ScreenId=ShowWiki&pageid=c5e2f30f-6034-43c5-a5d5-1d687b59e6a0"
+  verify:
+    tool: "list_acumatica_bills"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.acumatica.com/Help?ScreenId=ShowWiki&pageid=c5e2f30f-6034-43c5-a5d5-1d687b59e6a0"
+    format: "openapi-3"
+    sha256: "cce1d1160bd88fb5e163431a2c4dfbb9656500b9dac4a4551512b03a9d2e6186"
+    licence: "Vendor API specification at acumatica.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.acumatica.com/Help?ScreenId=ShowWiki&pageid=c5e2f30f-6034-43c5-a5d5-1d687b59e6a0"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

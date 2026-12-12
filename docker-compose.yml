@@ -206,6 +206,7 @@ services:
       # Billing usage events (collector and Django): only Future AGI Cloud
       # drains the usage:events stream; here it would only fill Redis.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
+      AUTO_START_BILLING_CONSUMER: ${AUTO_START_BILLING_CONSUMER:-true}
       # Blank restricts no organization, so "-" and not ":-". The date is the
       # settings.py default.
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: ${RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF-2026-10-28T00:00:00Z}
@@ -294,10 +295,10 @@ services:
       ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
       ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
       ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
-      # Empty lets the settings derive these from ALK_E2B_MAX_TTL_SECONDS when it is set.
-      ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
-      ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-      ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
+      # Omitted when unset so settings derive these from ALK_E2B_MAX_TTL_SECONDS and older standalone images stay bootable.
+      ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:
+      ALK_HOSTED_AUTHORING_TIMEOUT:
+      ALK_HOSTED_SANDBOX_TTL_SECONDS:
       # Long-running guests can remain healthy during a transient provider control-plane outage.
       ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
       ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}

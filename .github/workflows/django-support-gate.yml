@@ -40,7 +40,7 @@ permissions:
 
 concurrency:
   group: django-support-gate-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 jobs:
   django-eol-check:

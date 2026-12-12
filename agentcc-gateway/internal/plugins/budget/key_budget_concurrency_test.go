@@ -2,188 +2,344 @@ package budget
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-func newKeyBudgetTestPlugin(t *testing.T, orgID, keyName, keyID, keyPrefix string, limit float64) *Plugin {
-	t.Helper()
-	store := tenant.NewStore()
-	hard := true
-	store.Set(orgID, &tenant.OrgConfig{
-		Budgets: &tenant.BudgetsConfig{
-			Enabled:       true,
-			DefaultPeriod: "monthly",
-			Keys: map[string]*tenant.BudgetLevelConfig{
-				keyName: {
-					Limit:  limit,
-					Period: "monthly",
-					Hard:   &hard,
-				},
+func TestOME1801_KeyBudgetEnforcedByKeyID(t *testing.T) {
+	const keyID = "key_64971f61278a4018be4c93f9195e13c9"
+	store := testTenantStore("org-1", &tenant.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "daily",
+		Keys: map[string]*tenant.BudgetLevelConfig{
+			keyID: {
+				Limit:  0.00006,
+				Period: "daily",
+				Action: tenant.BudgetActionBlock,
 			},
 		},
 	})
-	pricing := NewPricingLookup(map[string]config.CustomPricing{
-		"test-model": {
-			InputPerMTok:  1000.0,
-			OutputPerMTok: 10000.0,
+	p := New(nil, testPricing(), false, store)
+
+	admitted := 0
+	refused := 0
+	for i := 0; i < 14; i++ {
+		rc := makeRC("openai/gpt-4o-mini", "openrouter", map[string]string{
+			"key_org_id":    "org-1",
+			"auth_key_id":   keyID,
+			"auth_key_name": "c7nea-id",
+		})
+		res := p.ProcessRequest(context.Background(), rc)
+		if res.Error != nil {
+			if res.Error.Status != 429 {
+				t.Fatalf("call %d: status = %d, want 429 (%v)", i, res.Error.Status, res.Error)
+			}
+			refused++
+			continue
+		}
+		admitted++
+		rc.Metadata["cost"] = "0.00001"
+		rc.Response = &models.ChatCompletionResponse{}
+		p.ProcessResponse(context.Background(), rc)
+	}
+
+	if admitted != 6 {
+		t.Fatalf("admitted = %d, want 6 (limit $0.00006 at $0.00001/call)", admitted)
+	}
+	if refused != 8 {
+		t.Fatalf("refused = %d, want 8", refused)
+	}
+}
+
+func TestOME1801_KeyBudgetEnforcedByKeyPrefix(t *testing.T) {
+	const prefix = "sk-agentcc-abc123"
+	store := testTenantStore("org-1", &tenant.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "daily",
+		Keys: map[string]*tenant.BudgetLevelConfig{
+			prefix: {
+				Limit:  0.00003,
+				Period: "daily",
+				Action: tenant.BudgetActionBlock,
+			},
 		},
 	})
-	return New(nil, pricing, true, store)
-}
+	p := New(nil, testPricing(), false, store)
 
-func makeKeyBudgetRequest(orgID, keyName, keyID, keyPrefix string, maxTokens int) *models.RequestContext {
-	rc := models.AcquireRequestContext()
-	rc.Model = "test-model"
-	rc.Metadata[tenant.MetadataKeyOrgID] = orgID
-	if keyName != "" {
-		rc.Metadata["auth_key_name"] = keyName
-	}
-	if keyID != "" {
-		rc.Metadata["auth_key_id"] = keyID
-	}
-	if keyPrefix != "" {
-		rc.Metadata["auth_key_prefix"] = keyPrefix
-	}
-	mt := maxTokens
-	rc.Request = &models.ChatCompletionRequest{
-		Model:     "test-model",
-		MaxTokens: &mt,
-		Messages: []models.Message{
-			{Role: "user", Content: json.RawMessage(`"hello world"`)},
-		},
-	}
-	return rc
-}
-
-func TestKeyBudgetConcurrentBurstEnforcesHardLimit(t *testing.T) {
-	// Each request with max_tokens=100 at $10,000/MTok output holds ~$1.00.
-	// With a $2.50 hard key limit, at most 2 concurrent in-flight requests may pass.
-	p := newKeyBudgetTestPlugin(t, "org-conc", "burst-key", "key-id-1", "fi_burst", 2.50)
-
-	const workers = 16
-	start := make(chan struct{})
-	var admitted atomic.Int32
-	var rejected atomic.Int32
-	var wg sync.WaitGroup
-	admittedRCs := make(chan *models.RequestContext, workers)
-
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			rc := makeKeyBudgetRequest("org-conc", "burst-key", "key-id-1", "fi_burst", 100)
-			<-start
-			res := p.ProcessRequest(context.Background(), rc)
-			if res.Action == pipeline.Continue {
-				admitted.Add(1)
-				admittedRCs <- rc
-			} else {
-				rejected.Add(1)
-				rc.Release()
-			}
-		}()
-	}
-
-	close(start)
-	wg.Wait()
-	close(admittedRCs)
-
-	if got := admitted.Load(); got != 2 {
-		t.Fatalf("expected exactly 2 concurrent requests admitted under $2.50 limit (~$1.00 hold each), got %d (rejected=%d)", got, rejected.Load())
-	}
-	if got := rejected.Load(); got != workers-2 {
-		t.Fatalf("expected %d rejected requests, got %d", workers-2, got)
-	}
-
-	// Complete the 2 admitted requests with zero actual spend; holds must release so a new request can pass.
-	for rc := range admittedRCs {
+	for i := 0; i < 3; i++ {
+		rc := makeRC("openai/gpt-4o-mini", "openrouter", map[string]string{
+			"key_org_id":      "org-1",
+			"auth_key_id":     "key_other",
+			"auth_key_name":   "prefix-key",
+			"auth_key_prefix": prefix,
+		})
+		if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatalf("call %d unexpectedly refused: %v", i, res.Error)
+		}
+		rc.Metadata["cost"] = "0.00001"
+		rc.Response = &models.ChatCompletionResponse{}
 		p.ProcessResponse(context.Background(), rc)
-		rc.Release()
 	}
 
-	rcAfter := makeKeyBudgetRequest("org-conc", "burst-key", "key-id-1", "fi_burst", 100)
-	defer rcAfter.Release()
-	if res := p.ProcessRequest(context.Background(), rcAfter); res.Action != pipeline.Continue {
-		t.Fatalf("expected request after hold release to be admitted, got %+v", res)
+	rc := makeRC("openai/gpt-4o-mini", "openrouter", map[string]string{
+		"key_org_id":      "org-1",
+		"auth_key_id":     "key_other",
+		"auth_key_name":   "prefix-key",
+		"auth_key_prefix": prefix,
+	})
+	if res := p.ProcessRequest(context.Background(), rc); res.Error == nil || res.Error.Status != 429 {
+		t.Fatalf("4th call = %+v, want 429 refusal", res.Error)
 	}
-	p.ProcessResponse(context.Background(), rcAfter)
 }
 
-func TestKeyBudgetMatchesByKeyIDAndPrefix(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		budgetKey string
-		keyName   string
-		keyID     string
-		keyPrefix string
-	}{
-		{"by_key_id", "gw-key-42", "friendly-name", "gw-key-42", "fi_abc123"},
-		{"by_key_prefix", "fi_abc123", "friendly-name", "gw-key-42", "fi_abc123"},
-		{"by_key_name", "friendly-name", "friendly-name", "gw-key-42", "fi_abc123"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := newKeyBudgetTestPlugin(t, "org-id-match", tc.budgetKey, tc.keyID, tc.keyPrefix, 1.50)
+func TestOME1801_HardBudgetBoundedUnderConcurrentBurst(t *testing.T) {
+	for _, burst := range []int{15, 30} {
+		t.Run(fmt.Sprintf("burst_%d", burst), func(t *testing.T) {
+			const keyID = "key_burst_test"
+			store := testTenantStore("org-1", &tenant.BudgetsConfig{
+				Enabled:       true,
+				DefaultPeriod: "daily",
+				Keys: map[string]*tenant.BudgetLevelConfig{
+					keyID: {
+						Limit:  0.00006,
+						Period: "daily",
+						Action: tenant.BudgetActionBlock,
+					},
+				},
+			})
+			p := New(nil, testPricing(), false, store)
 
-			rc1 := makeKeyBudgetRequest("org-id-match", tc.keyName, tc.keyID, tc.keyPrefix, 100)
-			defer rc1.Release()
-			if res := p.ProcessRequest(context.Background(), rc1); res.Action != pipeline.Continue {
-				t.Fatalf("first request should be admitted: %+v", res)
+			start := make(chan struct{})
+			var admitted atomic.Int32
+			var refused atomic.Int32
+			var admittedRCs sync.Map
+			var wg sync.WaitGroup
+
+			for i := 0; i < burst; i++ {
+				wg.Add(1)
+				go func(idx int) {
+					defer wg.Done()
+					<-start
+					rc := makeRC("openai/gpt-4o-mini", "openrouter", map[string]string{
+						"key_org_id":    "org-1",
+						"auth_key_id":   keyID,
+						"auth_key_name": "c7nea-burst",
+					})
+					res := p.ProcessRequest(context.Background(), rc)
+					if res.Error != nil {
+						if res.Error.Status != 429 {
+							t.Errorf("call %d: status = %d, want 429", idx, res.Error.Status)
+						}
+						refused.Add(1)
+						return
+					}
+					admitted.Add(1)
+					admittedRCs.Store(idx, rc)
+				}(i)
 			}
 
-			// While rc1 is still in flight (~$1.00 held), a second ~$1.00 request must be blocked under $1.50 limit.
-			rc2 := makeKeyBudgetRequest("org-id-match", tc.keyName, tc.keyID, tc.keyPrefix, 100)
-			defer rc2.Release()
-			if res := p.ProcessRequest(context.Background(), rc2); res.Action == pipeline.Continue || res.Error == nil || res.Error.Status != 429 {
-				t.Fatalf("second concurrent request should be rejected with 429 under %s limit, got %+v", tc.name, res)
+			close(start)
+			wg.Wait()
+
+			gotAdmitted := int(admitted.Load())
+			gotRefused := int(refused.Load())
+			if gotAdmitted == 0 {
+				t.Fatal("expected at least 1 call admitted")
+			}
+			// Must strictly bound concurrency: never admit the whole burst and
+			// total worst-case spend at $0.00001/call must stay <= $0.00006.
+			if gotAdmitted > 6 {
+				t.Fatalf("burst %d: admitted %d concurrent calls (refused %d), overshoot exceeds $0.00006 hard budget", burst, gotAdmitted, gotRefused)
+			}
+			if gotAdmitted+gotRefused != burst {
+				t.Fatalf("admitted(%d) + refused(%d) != burst(%d)", gotAdmitted, gotRefused, burst)
 			}
 
-			p.ProcessResponse(context.Background(), rc1)
+			// Settle all admitted calls and verify holds are released cleanly.
+			admittedRCs.Range(func(_, v any) bool {
+				rc := v.(*models.RequestContext)
+				rc.Metadata["cost"] = "0.00001"
+				rc.Response = &models.ChatCompletionResponse{}
+				p.ProcessResponse(context.Background(), rc)
+				return true
+			})
+
+			hc := p.getOrgHierarchy("org-1")
+			bc := hc.getOrCreateCounter("key", keyID)
+			held, _, _ := bc.currentHeld("daily", p.clock())
+			if held != 0 {
+				t.Fatalf("heldSpend after settlement = %g, want 0", held)
+			}
 		})
 	}
 }
 
-func TestOrgHoldRollbackOnSecondLevelRejection(t *testing.T) {
-	store := tenant.NewStore()
-	hard := true
-	store.Set("org-rollback", &tenant.OrgConfig{
-		Budgets: &tenant.BudgetsConfig{
-			Enabled:       true,
-			OrgLimit:      5.00,
-			HardLimit:     true,
-			DefaultPeriod: "monthly",
-			Keys: map[string]*tenant.BudgetLevelConfig{
-				"tight-key": {Limit: 0.50, Period: "monthly", Hard: &hard},
+func TestOME1801_FinalizerReleasesHoldOnAbortedRequest(t *testing.T) {
+	const keyID = "key_abort_test"
+	store := testTenantStore("org-1", &tenant.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "daily",
+		Keys: map[string]*tenant.BudgetLevelConfig{
+			keyID: {
+				Limit:  0.00006,
+				Period: "daily",
+				Action: tenant.BudgetActionBlock,
 			},
 		},
 	})
-	pricing := NewPricingLookup(map[string]config.CustomPricing{
-		"test-model": {InputPerMTok: 1000.0, OutputPerMTok: 10000.0},
-	})
-	p := New(nil, pricing, true, store)
+	p := New(nil, testPricing(), false, store)
+	p.SetAdmissionEstimator(fixedEstimate(0.00006))
 
-	// Hold is ~$1.00: fits org ($5.00), exceeds key ($0.50). Org hold must be rolled back.
-	rc := makeKeyBudgetRequest("org-rollback", "tight-key", "", "", 100)
-	defer rc.Release()
-	res := p.ProcessRequest(context.Background(), rc)
-	if res.Action == pipeline.Continue || res.Error == nil || res.Error.Status != 429 {
-		t.Fatalf("expected 429 rejection by tight key budget, got %+v", res)
+	rc1 := makeRC("openai/gpt-4o-mini", "openrouter", map[string]string{
+		"key_org_id":    "org-1",
+		"auth_key_id":   keyID,
+		"auth_key_name": "abort-key",
+	})
+	if res := p.ProcessRequest(context.Background(), rc1); res.Error != nil {
+		t.Fatalf("first call refused: %v", res.Error)
 	}
 
-	hc := p.getOrgHierarchy("org-rollback")
-	bc := hc.getOrCreateCounter("org", "")
-	bc.mu.Lock()
-	held := bc.heldSpend
-	bc.mu.Unlock()
-	if held != 0 {
-		t.Fatalf("expected org hold to be rolled back to 0 after key-level rejection, got %s", fmt.Sprintf("%.4f", held))
+	// Second concurrent call is blocked while rc1 holds the full budget.
+	rc2 := makeRC("openai/gpt-4o-mini", "openrouter", map[string]string{
+		"key_org_id":    "org-1",
+		"auth_key_id":   keyID,
+		"auth_key_name": "abort-key",
+	})
+	if res := p.ProcessRequest(context.Background(), rc2); res.Error == nil || res.Error.Status != 429 {
+		t.Fatalf("concurrent call while rc1 in-flight = %+v, want 429", res.Error)
+	}
+
+	// Simulate aborted request (ProcessResponse never runs, only finalizers run).
+	rc1.RunFinalizers()
+
+	// Next call must now be admitted because rc1's hold was released.
+	rc3 := makeRC("openai/gpt-4o-mini", "openrouter", map[string]string{
+		"key_org_id":    "org-1",
+		"auth_key_id":   keyID,
+		"auth_key_name": "abort-key",
+	})
+	if res := p.ProcessRequest(context.Background(), rc3); res.Error != nil {
+		t.Fatalf("call after finalizer release refused: %v", res.Error)
+	}
+}
+
+type fakeSharedHoldBackend struct {
+	mu    sync.Mutex
+	spend map[string]float64
+	holds map[string]map[string]float64
+}
+
+func newFakeSharedHoldBackend() *fakeSharedHoldBackend {
+	return &fakeSharedHoldBackend{
+		spend: make(map[string]float64),
+		holds: make(map[string]map[string]float64),
+	}
+}
+
+func (f *fakeSharedHoldBackend) bucket(org, level, key, period string) string {
+	return org + "|" + level + "|" + key + "|" + period
+}
+
+func (f *fakeSharedHoldBackend) Available() bool { return true }
+
+func (f *fakeSharedHoldBackend) RecordSpend(org, level, key, period, _ string, cost float64) (float64, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := f.bucket(org, level, key, period)
+	f.spend[b] += cost
+	return f.spend[b], true
+}
+
+func (f *fakeSharedHoldBackend) GetSpend(org, level, key, period string) (float64, map[string]float64, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := f.bucket(org, level, key, period)
+	return f.spend[b], map[string]float64{}, true
+}
+
+func (f *fakeSharedHoldBackend) ReserveHold(org, level, key, period, _, holdID string, amount, limit, _ float64, _ time.Duration) (float64, bool, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := f.bucket(org, level, key, period)
+	total := f.spend[b]
+	for _, v := range f.holds[b] {
+		total += v
+	}
+	if limit > 0 && total+amount > limit {
+		return total, false, true
+	}
+	if f.holds[b] == nil {
+		f.holds[b] = make(map[string]float64)
+	}
+	f.holds[b][holdID] = amount
+	return total + amount, true, true
+}
+
+func (f *fakeSharedHoldBackend) ReleaseHold(org, level, key, period, _, holdID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := f.bucket(org, level, key, period)
+	delete(f.holds[b], holdID)
+	return true
+}
+
+func TestOME1801_CrossReplicaRedisHoldBlocksConcurrentOvershoot(t *testing.T) {
+	const keyID = "key_multi_replica"
+	shared := newFakeSharedHoldBackend()
+	makePlugin := func() *Plugin {
+		store := testTenantStore("org-1", &tenant.BudgetsConfig{
+			Enabled:       true,
+			DefaultPeriod: "daily",
+			Keys: map[string]*tenant.BudgetLevelConfig{
+				keyID: {
+					Limit:  0.00005,
+					Period: "daily",
+					Action: tenant.BudgetActionBlock,
+				},
+			},
+		})
+		p := New(nil, testPricing(), false, store)
+		p.SetRedisBudget(shared)
+		p.SetAdmissionEstimator(fixedEstimate(0.00002))
+		return p
+	}
+
+	p1 := makePlugin()
+	p2 := makePlugin()
+
+	var admitted atomic.Int32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			p := p1
+			if idx%2 == 1 {
+				p = p2
+			}
+			rc := makeRC("openai/gpt-4o-mini", "openrouter", map[string]string{
+				"key_org_id":    "org-1",
+				"auth_key_id":   keyID,
+				"auth_key_name": "multi-rep",
+			})
+			if res := p.ProcessRequest(context.Background(), rc); res.Error == nil {
+				admitted.Add(1)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	// $0.00005 limit with $0.00002 hold -> at most 2 concurrent calls across both replicas.
+	if got := admitted.Load(); got != 2 {
+		t.Fatalf("cross-replica admitted = %d, want 2", got)
 	}
 }

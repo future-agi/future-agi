@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dash0-mcp"
+version: "1.0.0"
+name: "Dash0 OpenTelemetry MCP"
+description: "Remote MCP server for querying Dash0 OpenTelemetry logs, traces, metrics, and check rules."
+vendor:
+  name: "Dash0"
+  domains:
+    - "dash0.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "opentelemetry"
+  - "observability"
+  - "mcp"
+tags:
+  - "dash0"
+  - "otel"
+  - "spans"
+  - "mcp"
+docsUrl: "https://www.dash0.com/documentation/dash0/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.dash0.com/documentation/dash0/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

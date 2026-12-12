@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "teamtailor"
+version: "1.0.0"
+name: "Teamtailor"
+description: "Employer branding ATS managing jobs, candidates, stages, and hiring triggers."
+vendor:
+  name: "Teamtailor"
+  domains:
+    - "teamtailor.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ats"
+  - "employer-branding"
+  - "recruiting"
+tags:
+  - "teamtailor"
+  - "ats"
+  - "candidates"
+  - "stages"
+docsUrl: "https://docs.teamtailor.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.teamtailor.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

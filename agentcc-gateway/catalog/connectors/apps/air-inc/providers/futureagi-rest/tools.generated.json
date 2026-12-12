@@ -1,0 +1,759 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.air.inc/",
+    "sha256": "af4252a7d2b9e440097c056b12dec7996b69daf5eea794067ba9f155e75a097e"
+  },
+  "tools": [
+    {
+      "name": "list_creative_boards",
+      "title": "List Air creative boards",
+      "description": "Retrieve a paginated list of creative boards from Air.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum creative boards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_creative_board",
+      "title": "Get Air creative board",
+      "description": "Fetch full details for one Air creative board by board_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Air creative board identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_creative_board",
+      "title": "Create Air creative board",
+      "description": "Create a new creative board record in Air.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Creative board title"
+          },
+          "parent_board_id": {
+            "type": "string",
+            "description": "Optional parent board ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_creative_board",
+      "title": "Update Air creative board",
+      "description": "Update fields on an existing Air creative board.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Air creative board identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Creative board title"
+          },
+          "parent_board_id": {
+            "type": "string",
+            "description": "Optional parent board ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_creative_board",
+      "title": "Delete Air creative board",
+      "description": "Permanently delete a creative board from Air.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/boards/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Air creative board identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_board_clips",
+      "title": "List Air board clips",
+      "description": "Retrieve a paginated list of board clips from Air.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/boards/{board_id}/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Target board ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum board clips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_board_clip",
+      "title": "Get Air board clip",
+      "description": "Fetch full details for one Air board clip by clip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/boards/{board_id}/assets/{clip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Target board ID"
+          },
+          "clip_id": {
+            "type": "string",
+            "description": "Air board clip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id",
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_board_clips",
+      "title": "Search Air board clips",
+      "description": "Search and filter Air board clips by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/boards/{board_id}/assets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Target board ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for board clips"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_board_clip",
+      "title": "Create Air board clip",
+      "description": "Create a new board clip record in Air.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/boards/{board_id}/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Target board ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Creative asset title"
+          },
+          "source_url": {
+            "type": "string",
+            "description": "Media upload URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id",
+          "title",
+          "source_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_board_clip",
+      "title": "Delete Air board clip",
+      "description": "Permanently delete a board clip from Air.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/boards/{board_id}/assets/{clip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Target board ID"
+          },
+          "clip_id": {
+            "type": "string",
+            "description": "Air board clip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id",
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_approval_fields",
+      "title": "List Air approval fields",
+      "description": "Retrieve a paginated list of approval fields from Air.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom-fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum approval fields per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_approval_field",
+      "title": "Get Air approval field",
+      "description": "Fetch full details for one Air approval field by field_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom-fields/{field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "description": "Air approval field identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_approval_field",
+      "title": "Create Air approval field",
+      "description": "Create a new approval field record in Air.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/custom-fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Status or campaign field name"
+          },
+          "options": {
+            "type": "array",
+            "description": "Select option values",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "name",
+          "options"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_approval_field",
+      "title": "Update Air approval field",
+      "description": "Update fields on an existing Air approval field.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/custom-fields/{field_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "field_id": {
+            "type": "string",
+            "description": "Air approval field identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Status or campaign field name"
+          },
+          "options": {
+            "type": "array",
+            "description": "Select option values",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "field_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_review_threads",
+      "title": "List Air review threads",
+      "description": "Retrieve a paginated list of review threads from Air.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assets/{clip_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "Target board clip ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum review threads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_review_thread",
+      "title": "Get Air review thread",
+      "description": "Fetch full details for one Air review thread by thread_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assets/{clip_id}/comments/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "Target board clip ID"
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "Air review thread identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "clip_id",
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_review_thread",
+      "title": "Create Air review thread",
+      "description": "Create a new review thread record in Air.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assets/{clip_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "Target board clip ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Creative feedback comment"
+          },
+          "annotation_xy": {
+            "type": "object",
+            "description": "Normalized pin coordinates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "clip_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_review_thread",
+      "title": "Delete Air review thread",
+      "description": "Permanently delete a review thread from Air.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/assets/{clip_id}/comments/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "Target board clip ID"
+          },
+          "thread_id": {
+            "type": "string",
+            "description": "Air review thread identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "clip_id",
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "move_board_clip",
+      "title": "Move Air asset between boards",
+      "description": "Relocate a creative asset into an approved campaign board.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assets/{clip_id}/move"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "Asset ID"
+          },
+          "destination_board_id": {
+            "type": "string",
+            "description": "Target board ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "clip_id",
+          "destination_board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_board_manifest",
+      "title": "Export Air board manifest",
+      "description": "Download structured asset metadata and CDN links for a creative board.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/boards/{board_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Board ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.air.inc",
+        "required": [
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

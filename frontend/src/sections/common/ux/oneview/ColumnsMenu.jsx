@@ -153,7 +153,7 @@ function ColumnRow({
           "&:active": { cursor: "grabbing" },
         }}
       >
-        <Iconify icon="mdi:drag-vertical" width={16} />
+        <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
       </Box>
       <Checkbox
         size="small"
@@ -191,7 +191,7 @@ function ColumnRow({
             aria-label="Always shown"
             sx={{ display: "flex", color: "text.disabled", mr: 0.5 }}
           >
-            <Iconify icon="mdi:lock-outline" width={14} />
+            <Iconify icon="solar:lock-linear" width={14} />
           </Box>,
         )}
       {col.pinnable ? (
@@ -209,7 +209,7 @@ function ColumnRow({
               "&:hover": { color: pinned ? "primary.main" : "text.secondary" },
             }}
           >
-            <Iconify icon={pinned ? "mdi:pin" : "mdi:pin-outline"} width={16} />
+            <Iconify icon={pinned ? "solar:pin-bold" : "solar:pin-linear"} width={16} />
           </IconButton>,
         )
       ) : (
@@ -353,7 +353,7 @@ export function ColumnsPanel({
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
-                <Iconify icon="mdi:magnify" width={16} />
+                <Iconify icon="solar:magnifer-linear" width={16} />
               </InputAdornment>
             ),
             sx: { typography: "s2" },
@@ -375,7 +375,7 @@ export function ColumnsPanel({
             onDelete={() => onHiddenOnlyChange?.(false)}
             deleteIcon={
               <Iconify
-                icon="mdi:close"
+                icon="solar:close-linear"
                 width={14}
                 aria-label="Show all columns"
               />
@@ -456,7 +456,7 @@ export function ColumnsPanel({
             size="small"
             color="primary"
             startIcon={
-              <Iconify icon="mdi:table-column-plus-after" width={16} />
+              <Iconify icon="solar:columns-2-linear" width={16} />
             }
             onClick={() => {
               onRequestClose?.();
@@ -492,7 +492,7 @@ export function ColumnsPanel({
             resync.current = true;
             layout.reset();
           }}
-          startIcon={<Iconify icon="mdi:restore" width={16} />}
+          startIcon={<Iconify icon="solar:restart-linear" width={16} />}
           sx={{ typography: "s2" }}
         >
           Reset to default
@@ -582,7 +582,7 @@ export default function ColumnsMenu({
                 setHiddenOnly(false);
                 setOpen(true);
               }}
-              startIcon={<Iconify icon="mdi:view-column-outline" width={16} />}
+              startIcon={<Iconify icon="solar:columns-3-linear" width={16} />}
               sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
             >
               Columns
@@ -599,7 +599,7 @@ export default function ColumnsMenu({
               }}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="mdi:view-column-outline" width={18} />
+              <Iconify icon="solar:columns-3-linear" width={18} />
             </IconButton>
           )}
         </KeyHintTooltip>
@@ -616,7 +616,6 @@ export default function ColumnsMenu({
               sx={{
                 typography: "s3",
                 color: "text.secondary",
-                height: 22,
                 cursor: "pointer",
               }}
             />

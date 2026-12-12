@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "argocd"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/argocd/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Argo CD API key"
+      help: "API credential from your Argo CD developer settings."
+      helpUrl: "https://argo-cd.readthedocs.io/en/stable/developer-guide/api-docs/"
+    - in: "header"
+      name: "X-ArgoCD-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "argoproj.io"
+      hostMatch: "self_hosted"
+      placeholder: "https://argocd.your-company.com"
+      label: "Argo CD server URL"
+      help: "Your self-hosted Argo CD server URL, e.g. https://argocd.your-company.com."
+      helpUrl: "https://argo-cd.readthedocs.io/en/stable/developer-guide/api-docs/"
+  verify:
+    tool: "list_argo_applications"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://argo-cd.readthedocs.io/en/stable/developer-guide/api-docs/"
+    format: "openapi-3"
+    sha256: "0fa140925c763952aba5a04ea6ddae86704bb736c8ca6d20b5dee9239ab8d371"
+    licence: "Vendor API specification at argo-cd.readthedocs.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://argo-cd.readthedocs.io/en/stable/developer-guide/api-docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

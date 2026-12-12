@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "human-api"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/human-api/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Human API API key"
+      help: "API credential from your Human API developer settings."
+      helpUrl: "https://reference.humanapi.co/"
+  verify:
+    tool: "list_medical_encounters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://reference.humanapi.co/"
+    format: "openapi-3"
+    sha256: "b206342b49121891ec9d0ecaf93a0f42e09f8c7054b3e5d4e2bf11b3d67bcebb"
+    licence: "Vendor API specification at humanapi.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://reference.humanapi.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

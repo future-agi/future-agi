@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: supermemory
+version: 1.0.0
+name: Supermemory
+description: "Save, search and recall long-term memories and documents in Supermemory, the memory layer for AI."
+vendor:
+  name: Supermemory
+  domains: [supermemory.ai]
+eeCategory: productivity
+group: other
+categories: [productivity, knowledge-base]
+tags: [memory, knowledge, search]
+docsUrl: https://supermemory.ai/docs/supermemory-mcp/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://supermemory.ai/docs/supermemory-mcp/mcp
+    fetchedAt: 2026-11-21

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "leapsome"
+version: "1.0.0"
+name: "Leapsome"
+description: "People enablement platform uniting review cycles, OKRs, praise, and learning."
+vendor:
+  name: "Leapsome"
+  domains:
+    - "leapsome.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "people-enablement"
+  - "performance"
+  - "learning"
+tags:
+  - "leapsome"
+  - "reviews"
+  - "okrs"
+  - "learning"
+docsUrl: "https://docs.leapsome.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.leapsome.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

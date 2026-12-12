@@ -542,6 +542,11 @@ def test_receipt_for_a_call_that_never_connected_is_failed_and_unscored():
             "HostedHarnessArtifact.no_workspace_objects"
         ) as artifacts,
         patch(
+            "simulate.services.hosted_harness_ingestion."
+            "_select_and_read_hosted_tool_trace",
+            return_value=(None, None),
+        ),
+        patch(
             "simulate.services.hosted_harness_ingestion.transaction.on_commit"
         ) as on_commit,
     ):
@@ -613,6 +618,11 @@ def test_receipt_projects_actual_call_end_time_and_duration():
             "simulate.services.hosted_harness_ingestion."
             "HostedHarnessArtifact.no_workspace_objects"
         ) as artifacts,
+        patch(
+            "simulate.services.hosted_harness_ingestion."
+            "_select_and_read_hosted_tool_trace",
+            return_value=(None, None),
+        ),
         patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
     ):
         artifacts.filter.return_value.order_by.return_value.last.return_value = None

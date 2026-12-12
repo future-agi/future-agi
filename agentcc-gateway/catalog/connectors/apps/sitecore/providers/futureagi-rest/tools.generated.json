@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://doc.sitecore.com/xmc/en/developers/xm-cloud/",
+    "sha256": "2de7ac85612e67cba6271f401446ac814a35488897f6c7cc7e6a5d85b94a0143"
+  },
+  "tools": [
+    {
+      "name": "list_xm_projects",
+      "title": "List Sitecore XM Cloud xm projects",
+      "description": "Retrieve a paginated list of xm projects from Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_project",
+      "title": "Get Sitecore XM Cloud xm project",
+      "description": "Fetch full details for one Sitecore XM Cloud xm project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/v1/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_project",
+      "title": "Create Sitecore XM Cloud xm project",
+      "description": "Create a new xm project record in Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/projects/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "XM Cloud project title"
+          },
+          "repository_url": {
+            "type": "string",
+            "description": "Source repository URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xm_project",
+      "title": "Update Sitecore XM Cloud xm project",
+      "description": "Update fields on an existing Sitecore XM Cloud xm project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/projects/v1/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "XM Cloud project title"
+          },
+          "repository_url": {
+            "type": "string",
+            "description": "Source repository URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_project",
+      "title": "Delete Sitecore XM Cloud xm project",
+      "description": "Permanently delete a xm project from Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/projects/v1/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xm_environments",
+      "title": "List Sitecore XM Cloud xm environments",
+      "description": "Retrieve a paginated list of xm environments from Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/v1/{project_id}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud project id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_environment",
+      "title": "Get Sitecore XM Cloud xm environment",
+      "description": "Fetch full details for one Sitecore XM Cloud xm environment by environment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/v1/{project_id}/environments/{environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud project id parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "project_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_environment",
+      "title": "Create Sitecore XM Cloud xm environment",
+      "description": "Create a new xm environment record in Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/projects/v1/{project_id}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud project id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "is_production": {
+            "type": "boolean",
+            "description": "Production flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_environment",
+      "title": "Delete Sitecore XM Cloud xm environment",
+      "description": "Permanently delete a xm environment from Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/projects/v1/{project_id}/environments/{environment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud project id parameter"
+          },
+          "environment_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "project_id",
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xm_sites",
+      "title": "List Sitecore XM Cloud xm sites",
+      "description": "Retrieve a paginated list of xm sites from Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_site",
+      "title": "Get Sitecore XM Cloud xm site",
+      "description": "Fetch full details for one Sitecore XM Cloud xm site by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sites/v1/sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_site",
+      "title": "Create Sitecore XM Cloud xm site",
+      "description": "Create a new xm site record in Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sites/v1/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Brand website name"
+          },
+          "host_name": {
+            "type": "string",
+            "description": "Site hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "name",
+          "host_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xm_site",
+      "title": "Update Sitecore XM Cloud xm site",
+      "description": "Update fields on an existing Sitecore XM Cloud xm site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sites/v1/sites/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm site identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brand website name"
+          },
+          "host_name": {
+            "type": "string",
+            "description": "Site hostname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xm_deployments",
+      "title": "List Sitecore XM Cloud xm deployments",
+      "description": "Retrieve a paginated list of xm deployments from Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/deployments/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_deployment",
+      "title": "Get Sitecore XM Cloud xm deployment",
+      "description": "Fetch full details for one Sitecore XM Cloud xm deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/deployments/v1/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_deployment",
+      "title": "Create Sitecore XM Cloud xm deployment",
+      "description": "Create a new xm deployment record in Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/deployments/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment_id": {
+            "type": "string",
+            "description": "Target environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "environment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_deployment",
+      "title": "Delete Sitecore XM Cloud xm deployment",
+      "description": "Permanently delete a xm deployment from Sitecore XM Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/deployments/v1/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Sitecore XM Cloud xm deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_sitecore_edge",
+      "title": "Publish Sitecore site to Experience Edge",
+      "description": "Trigger a full or incremental publish to Sitecore Experience Edge CDN.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sites/v1/sites/{site_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site ID"
+          },
+          "languages": {
+            "type": "array",
+            "description": "ISO language codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "site_id",
+          "languages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sitecore_deploy_logs",
+      "title": "Get Sitecore deployment logs",
+      "description": "Fetch build and provisioning status logs for an XM Cloud deployment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/deployments/v1/{deployment_id}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://xmclouddeploy-api.sitecorecloud.io",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

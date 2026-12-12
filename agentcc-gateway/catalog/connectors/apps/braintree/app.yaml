@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "braintree"
+version: "1.0.0"
+name: "Braintree"
+description: "Full-stack payment gateway for card vaulting, PayPal, Venmo, and marketplace settlements."
+vendor:
+  name: "PayPal"
+  domains:
+    - "braintreepayments.com"
+    - "braintree-api.com"
+    - "paypal.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "gateway"
+  - "billing"
+tags:
+  - "braintree"
+  - "cards"
+  - "vault"
+  - "settlement"
+docsUrl: "https://developer.paypal.com/braintree/docs/reference/overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.paypal.com/braintree/docs/reference/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

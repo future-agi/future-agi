@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "outreach"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/outreach/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Outreach OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://api.outreach.io/oauth/authorize"
+    tokenUrl: "https://api.outreach.io/oauth/token"
+    scopes:
+      - "prospects.all"
+      - "sequences.read"
+      - "sequenceStates.all"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "list_prospects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.outreach.io/api/"
+    format: "openapi-3"
+    sha256: "cdd00145828aa0a72c99428d34237ad86e156d94665966a9d44714bf0acce40c"
+    licence: "Vendor API specification at outreach.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.outreach.io/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://developers.outreach.io/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://developers.outreach.io/api/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://developers.outreach.io/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

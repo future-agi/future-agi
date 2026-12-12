@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://portal.payrix.com/docs/api",
+    "sha256": "17b1f2fd847eb17914d1b259be19fee59bd6d93ef0fa8c990b8484f05340676a"
+  },
+  "tools": [
+    {
+      "name": "list_payrix_merchants",
+      "title": "List Payrix payrix merchants",
+      "description": "Retrieve a paginated list of payrix merchants from Payrix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/merchants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Onboarding status code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payrix merchants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payrix_merchant",
+      "title": "Get Payrix payrix merchant",
+      "description": "Fetch full details for one Payrix payrix merchant by payrix_merchant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/merchants/{payrix_merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Onboarding status code"
+          },
+          "payrix_merchant_id": {
+            "type": "string",
+            "description": "Payrix payrix merchant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "payrix_merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payrix_merchant",
+      "title": "Create Payrix payrix merchant",
+      "description": "Create a new payrix merchant record in Payrix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/merchants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Onboarding status code"
+          },
+          "entity": {
+            "type": "string",
+            "description": "Parent legal entity ID"
+          },
+          "mcc": {
+            "type": "string",
+            "description": "4-digit MCC code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "entity",
+          "mcc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_payrix_merchant",
+      "title": "Update Payrix payrix merchant",
+      "description": "Update fields on an existing Payrix payrix merchant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/merchants/{payrix_merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Onboarding status code"
+          },
+          "payrix_merchant_id": {
+            "type": "string",
+            "description": "Payrix payrix merchant identifier"
+          },
+          "entity": {
+            "type": "string",
+            "description": "Parent legal entity ID"
+          },
+          "mcc": {
+            "type": "string",
+            "description": "4-digit MCC code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "payrix_merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payrix_txns",
+      "title": "List Payrix payrix txns",
+      "description": "Retrieve a paginated list of payrix txns from Payrix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/txns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Approved/Captured/Settled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payrix txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payrix_txn",
+      "title": "Get Payrix payrix txn",
+      "description": "Fetch full details for one Payrix payrix txn by payrix_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/txns/{payrix_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Approved/Captured/Settled"
+          },
+          "payrix_txn_id": {
+            "type": "string",
+            "description": "Payrix payrix txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "payrix_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_payrix_txns",
+      "title": "Search Payrix payrix txns",
+      "description": "Search and filter Payrix payrix txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/txns/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Approved/Captured/Settled"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for payrix txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payrix_txn",
+      "title": "Create Payrix payrix txn",
+      "description": "Create a new payrix txn record in Payrix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/txns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Approved/Captured/Settled"
+          },
+          "merchant": {
+            "type": "string",
+            "description": "Merchant ID"
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total in cents"
+          },
+          "type": {
+            "type": "integer",
+            "description": "Sale or Auth type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "merchant",
+          "total",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_payrix_txn",
+      "title": "Update Payrix payrix txn",
+      "description": "Update fields on an existing Payrix payrix txn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/txns/{payrix_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Approved/Captured/Settled"
+          },
+          "payrix_txn_id": {
+            "type": "string",
+            "description": "Payrix payrix txn identifier"
+          },
+          "merchant": {
+            "type": "string",
+            "description": "Merchant ID"
+          },
+          "total": {
+            "type": "integer",
+            "description": "Total in cents"
+          },
+          "type": {
+            "type": "integer",
+            "description": "Sale or Auth type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "payrix_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payrix_disbursements",
+      "title": "List Payrix payrix disbursements",
+      "description": "Retrieve a paginated list of payrix disbursements from Payrix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disbursements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Requested/Processed/Denied"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payrix disbursements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payrix_disbursement",
+      "title": "Get Payrix payrix disbursement",
+      "description": "Fetch full details for one Payrix payrix disbursement by payrix_disbursement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disbursements/{payrix_disbursement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Requested/Processed/Denied"
+          },
+          "payrix_disbursement_id": {
+            "type": "string",
+            "description": "Payrix payrix disbursement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "payrix_disbursement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_payrix_disbursements",
+      "title": "Search Payrix payrix disbursements",
+      "description": "Search and filter Payrix payrix disbursements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disbursements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Requested/Processed/Denied"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for payrix disbursements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payrix_fee_rules",
+      "title": "List Payrix payrix fee rules",
+      "description": "Retrieve a paginated list of payrix fee rules from Payrix.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "integer",
+            "description": "Filter active fees"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payrix fee rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payrix_fee_rule",
+      "title": "Get Payrix payrix fee rule",
+      "description": "Fetch full details for one Payrix payrix fee rule by payrix_fee_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fees/{payrix_fee_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "integer",
+            "description": "Filter active fees"
+          },
+          "payrix_fee_rule_id": {
+            "type": "string",
+            "description": "Payrix payrix fee rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "payrix_fee_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payrix_fee_rule",
+      "title": "Create Payrix payrix fee rule",
+      "description": "Create a new payrix fee rule record in Payrix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/fees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "integer",
+            "description": "Filter active fees"
+          },
+          "entity": {
+            "type": "string",
+            "description": "Receiving platform entity ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Basis points or cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "entity",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_payrix_fee_rule",
+      "title": "Delete Payrix payrix fee rule",
+      "description": "Permanently delete a payrix fee rule from Payrix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/fees/{payrix_fee_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "integer",
+            "description": "Filter active fees"
+          },
+          "payrix_fee_rule_id": {
+            "type": "string",
+            "description": "Payrix payrix fee rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "payrix_fee_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "capture_payrix_txn",
+      "title": "Capture Payrix Pre-Auth",
+      "description": "Capture funds for an authorized Payrix card transaction.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/txns/{txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "txn_id": {
+            "type": "string",
+            "description": "Payrix transaction ID"
+          },
+          "status": {
+            "type": "integer",
+            "description": "Captured status code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "txn_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_payrix_payout",
+      "title": "Trigger Payrix Instant Payout",
+      "description": "Initiate an immediate disbursement from an entity reserve balance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity": {
+            "type": "string",
+            "description": "Target entity ID"
+          },
+          "account": {
+            "type": "string",
+            "description": "Bank account token"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.payrix.com",
+        "required": [
+          "entity",
+          "account",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

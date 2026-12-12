@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "aws-cloudformation"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/aws-cloudformation/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "AWS4-HMAC-SHA256 "
+      secret: true
+      label: "AWS CloudFormation API key"
+      help: "API credential from your AWS CloudFormation developer settings."
+      helpUrl: "https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/"
+  verify:
+    tool: "list_cfn_stacks"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/"
+    format: "openapi-3"
+    sha256: "3da4301716fd1e9c04f88a760c1d19f31802ab2b6c19f468b32ffad913410255"
+    licence: "Vendor API specification at aws.amazon.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

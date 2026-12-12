@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "usps-webtools"
+version: "1.0.0"
+name: "USPS"
+description: "Standardize US postal addresses, quote Priority Mail postage, generate labels, and track mailpieces."
+vendor:
+  name: "U.S. Postal Service"
+  domains:
+    - "usps.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shipping"
+  - "postal"
+  - "address-validation"
+tags:
+  - "usps"
+  - "priority-mail"
+  - "zip4"
+  - "labels"
+docsUrl: "https://developers.usps.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.usps.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -112,9 +112,9 @@ export default function CopyId({
             {showValue ? `${label} ${shortId(id, short)}` : `Copy ${label}`}
           </Typography>
           <Iconify
-            icon={copied ? "mdi:check" : "mdi:content-copy"}
+            icon={copied ? "solar:check-linear" : "solar:copy-linear"}
             width={12}
-            sx={{ color: copied ? "green.600" : "inherit" }}
+            sx={{ color: copied ? "status.success.fg" : "inherit" }}
           />
         </Box>
       </CustomTooltip>
@@ -131,7 +131,7 @@ export default function CopyId({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:identifier" width={18} />
+            <Iconify icon="solar:hashtag-linear" width={18} />
           </ListItemIcon>
           Copy id
         </MenuItem>
@@ -143,7 +143,7 @@ export default function CopyId({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="mdi:api" width={18} />
+              <Iconify icon="solar:programming-linear" width={18} />
             </ListItemIcon>
             Copy API path
           </MenuItem>
@@ -156,7 +156,7 @@ export default function CopyId({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="mdi:console" width={18} />
+              <Iconify icon="solar:code-square-linear" width={18} />
             </ListItemIcon>
             Copy as API call
           </MenuItem>
@@ -168,7 +168,7 @@ export default function CopyId({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:link-variant" width={18} />
+            <Iconify icon="solar:link-linear" width={18} />
           </ListItemIcon>
           Copy link
         </MenuItem>

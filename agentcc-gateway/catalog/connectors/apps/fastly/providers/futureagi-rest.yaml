@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "fastly"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/fastly/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Fastly-Key"
+      secret: true
+      label: "Fastly API credential"
+      help: "Credential from your Fastly developer dashboard."
+      helpUrl: "https://www.fastly.com/documentation/reference/api/"
+  verify:
+    tool: "list_services"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.fastly.com/documentation/reference/api/"
+    format: "openapi-3"
+    sha256: "16a2e2a9f15227189194303ee2527c325014e01f0bb8eb94e0f1d0ae69fbf678"
+    licence: "Vendor API specification at fastly.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.fastly.com/documentation/reference/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

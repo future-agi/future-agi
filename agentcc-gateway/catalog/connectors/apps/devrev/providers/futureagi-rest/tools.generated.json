@@ -1,0 +1,711 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.devrev.ai/",
+    "sha256": "3e4e6033b0f0113682462d3ae5b0bd0d075e4a8ed3d2c08036f3b73a913367a8"
+  },
+  "tools": [
+    {
+      "name": "list_rev_orgs",
+      "title": "List DevRev rev orgs",
+      "description": "Retrieve a paginated list of rev orgs from DevRev.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rev-orgs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rev orgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rev_org",
+      "title": "Get DevRev rev org",
+      "description": "Fetch full details for one DevRev rev org by rev_org_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rev-orgs/{rev_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_org_id": {
+            "type": "string",
+            "description": "DevRev rev org identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "rev_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rev_org",
+      "title": "Create DevRev rev org",
+      "description": "Create a new rev org record in DevRev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rev-orgs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Customer organization name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Customer domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rev_org",
+      "title": "Update DevRev rev org",
+      "description": "Update fields on an existing DevRev rev org.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rev-orgs/{rev_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_org_id": {
+            "type": "string",
+            "description": "DevRev rev org identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Customer organization name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Customer domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "rev_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rev_org",
+      "title": "Delete DevRev rev org",
+      "description": "Permanently delete a rev org from DevRev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rev-orgs/{rev_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_org_id": {
+            "type": "string",
+            "description": "DevRev rev org identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "rev_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_support_works",
+      "title": "List DevRev support works",
+      "description": "Retrieve a paginated list of support works from DevRev.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum support works per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_support_work",
+      "title": "Get DevRev support work",
+      "description": "Fetch full details for one DevRev support work by work_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/works/{work_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "description": "DevRev support work identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "work_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_support_work",
+      "title": "Create DevRev support work",
+      "description": "Create a new support work record in DevRev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/works"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "ticket or issue"
+          },
+          "title": {
+            "type": "string",
+            "description": "Work item title"
+          },
+          "applies_to_part": {
+            "type": "string",
+            "description": "Product part ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "type",
+          "title",
+          "applies_to_part"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_support_work",
+      "title": "Update DevRev support work",
+      "description": "Update fields on an existing DevRev support work.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/works/{work_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "description": "DevRev support work identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "ticket or issue"
+          },
+          "title": {
+            "type": "string",
+            "description": "Work item title"
+          },
+          "applies_to_part": {
+            "type": "string",
+            "description": "Product part ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "work_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rev_users",
+      "title": "List DevRev rev users",
+      "description": "Retrieve a paginated list of rev users from DevRev.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rev-users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rev users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rev_user",
+      "title": "Get DevRev rev user",
+      "description": "Fetch full details for one DevRev rev user by rev_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rev-users/{rev_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_user_id": {
+            "type": "string",
+            "description": "DevRev rev user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "rev_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rev_user",
+      "title": "Create DevRev rev user",
+      "description": "Create a new rev user record in DevRev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rev-users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_org": {
+            "type": "string",
+            "description": "Customer org ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer user email"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "User display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "rev_org",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rev_user",
+      "title": "Update DevRev rev user",
+      "description": "Update fields on an existing DevRev rev user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rev-users/{rev_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rev_user_id": {
+            "type": "string",
+            "description": "DevRev rev user identifier"
+          },
+          "rev_org": {
+            "type": "string",
+            "description": "Customer org ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer user email"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "User display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "rev_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sla_trackers",
+      "title": "List DevRev sla trackers",
+      "description": "Retrieve a paginated list of sla trackers from DevRev.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sla-trackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sla trackers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sla_tracker",
+      "title": "Get DevRev sla tracker",
+      "description": "Fetch full details for one DevRev sla tracker by tracker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sla-trackers/{tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracker_id": {
+            "type": "string",
+            "description": "DevRev sla tracker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sla_tracker",
+      "title": "Create DevRev sla tracker",
+      "description": "Create a new sla tracker record in DevRev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sla-trackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_id": {
+            "type": "string",
+            "description": "Ticket ID"
+          },
+          "sla_policy_id": {
+            "type": "string",
+            "description": "SLA policy ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "work_id",
+          "sla_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sla_tracker",
+      "title": "Delete DevRev sla tracker",
+      "description": "Permanently delete a sla tracker from DevRev.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sla-trackers/{tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracker_id": {
+            "type": "string",
+            "description": "DevRev sla tracker identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_devrev_timeline_comment",
+      "title": "Post DevRev timeline comment",
+      "description": "Add a customer-visible reply or internal engineering note on a ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/timeline-entries.create"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "description": "Ticket work ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Comment body"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "external or internal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "object",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "link_devrev_ticket_issue",
+      "title": "Link DevRev ticket to issue",
+      "description": "Escalate and link a customer support ticket to an engineering bug issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/links.create"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Support ticket ID"
+          },
+          "target": {
+            "type": "string",
+            "description": "Engineering issue ID"
+          },
+          "link_type": {
+            "type": "string",
+            "description": "is_dependent_on"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.devrev.ai",
+        "required": [
+          "source",
+          "target",
+          "link_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -38,6 +38,7 @@ import {
 } from "src/api/simulate-environments/containerImageWorlds";
 import { useAgentDetail } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { HostedAgentDialog } from "src/pages/dashboard/harness/ReleaseGallery";
 import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
@@ -57,7 +58,7 @@ import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
 import AdaptProgress from "./AdaptProgress";
 import { adaptSteps } from "./adaptSteps";
-import { useAdaptedVersion, useFit } from "./useAgentFit";
+import { useAdaptedVersion, useFit, versionNotReadyText } from "./useAgentFit";
 import BuildSourceFields from "../forms/shared/BuildSourceFields";
 import useBuildSources from "../forms/shared/useBuildSources";
 import { fitVerdict, pairedRows, pairingOf } from "./worldFit";
@@ -353,6 +354,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       ? [{ ...connected, modality: connected.agentType }, ...listedAgents]
       : listedAgents;
   const [agentId, setAgentId] = useState(null);
+  const [hostedDialogOpen, setHostedDialogOpen] = useState(false);
   const [linkedByAgent, setLinkedByAgent] = useState({});
   const agent = agents.find((a) => a.id === agentId) || null;
   const agentDetailQuery = useAgentDetail(agentId, {
@@ -397,10 +399,11 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   // The pairing the person changed for this version (null: the suggestion).
   const [edited, setEdited] = useState({ versionId: null, pairing: null });
   const versionId = agent ? version?.id || null : null;
+  const notReady = agent ? versionNotReadyText(version) : null;
   const pairing = edited.versionId === versionId ? edited.pairing : null;
   const fitQuery = useFit({
     suiteId: suite.id,
-    agentVersionId: versionId,
+    agentVersionId: notReady ? null : versionId,
     pairing,
   });
   // The rows show the person's pairing at once; the count follows it.
@@ -501,11 +504,13 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         ? { adapting: true }
         : !version
           ? { text: "This agent has no version to use yet" }
-          : fitQuery.reading || !fit
-            ? { adapting: true }
-            : fitQuery.error
-              ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
-              : null;
+          : notReady
+            ? { text: notReady }
+            : fitQuery.reading || !fit
+              ? { adapting: true }
+              : fitQuery.error
+                ? { error: errorMessage(fitQuery.error), retry: fitQuery.retry }
+                : null;
   // While the environment is adapted to the agent: each step as it goes, and the one that
   // failed and why.
   const adaptStepsShown = blocked?.adapting
@@ -582,6 +587,48 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
               }
               subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent, or connect one here.`}
             />
+            {modality !== "voice" && suites.length > 0 && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                spacing={1}
+                sx={{
+                  px: 1.5,
+                  py: 1,
+                  borderRadius: 1,
+                  border: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Typography sx={{ ...T12, color: "text.secondary" }}>
+                  No external endpoint? Run a Playground / hosted chat agent
+                  directly against this environment.
+                </Typography>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={submitting || !canEdit}
+                  onClick={() => setHostedDialogOpen(true)}
+                  sx={{ ...BTN_SX, flexShrink: 0 }}
+                >
+                  Run Playground agent
+                </Button>
+              </Stack>
+            )}
+            {hostedDialogOpen && (
+              <HostedAgentDialog
+                release={
+                  world.release || {
+                    name: displayWorldName,
+                    suites,
+                  }
+                }
+                open={hostedDialogOpen}
+                onClose={() => setHostedDialogOpen(false)}
+              />
+            )}
             {connectedId === agentId &&
               connected &&
               connected.agentType !== modality && (

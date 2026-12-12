@@ -52,6 +52,7 @@ from ee.usage.tests.ledger_support import (
 AUTO_RELOAD_CONSENT_VERSION = pytest.importorskip(
     "agentcc.auto_reload_terms"
 ).AUTO_RELOAD_CONSENT_VERSION
+pytest.importorskip("agentcc.services.auto_reload_consent")
 
 Kind = ManagedCreditEntry.Kind
 EXPECTED_ERRORS = (mc.RefundExceedsSpend, mc.DoubleMeteredCall)

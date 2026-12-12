@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zulip"
+version: "1.0.0"
+name: "Zulip"
+description: "Open-source topic-threaded team chat server organizing async streams and bot notifications."
+vendor:
+  name: "Kandra Labs"
+  domains:
+    - "zulip.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "team-messaging"
+  - "threaded-chat"
+  - "open-source-chat"
+tags:
+  - "zulip"
+  - "streams"
+  - "topics"
+  - "async-chat"
+docsUrl: "https://zulip.com/api/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://zulip.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

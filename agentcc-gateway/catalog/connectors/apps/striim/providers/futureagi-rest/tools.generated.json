@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.striim.com/docs",
+    "sha256": "9fd8350ba626ae679557724035a79f05ee74b08f929c922289c749a30cb9677d"
+  },
+  "tools": [
+    {
+      "name": "list_striim_apps",
+      "title": "List Striim striim apps",
+      "description": "Retrieve a paginated list of striim apps from Striim.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum striim apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_striim_app",
+      "title": "Get Striim striim app",
+      "description": "Fetch full details for one Striim striim app by striim_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/applications/{striim_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "striim_app_id": {
+            "type": "string",
+            "description": "Striim striim app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "striim_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_striim_app",
+      "title": "Create Striim striim app",
+      "description": "Create a new striim app record in Striim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "TQL application name"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "Striim namespace"
+          },
+          "tql_source": {
+            "type": "string",
+            "description": "TQL definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "name",
+          "namespace",
+          "tql_source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_striim_app",
+      "title": "Update Striim striim app",
+      "description": "Update fields on an existing Striim striim app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/applications/{striim_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "striim_app_id": {
+            "type": "string",
+            "description": "Striim striim app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "TQL application name"
+          },
+          "namespace": {
+            "type": "string",
+            "description": "Striim namespace"
+          },
+          "tql_source": {
+            "type": "string",
+            "description": "TQL definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "striim_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_striim_app",
+      "title": "Delete Striim striim app",
+      "description": "Permanently delete a striim app from Striim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/applications/{striim_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "striim_app_id": {
+            "type": "string",
+            "description": "Striim striim app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "striim_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cdc_readers",
+      "title": "List Striim cdc readers",
+      "description": "Retrieve a paginated list of cdc readers from Striim.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cdc readers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cdc_reader",
+      "title": "Get Striim cdc reader",
+      "description": "Fetch full details for one Striim cdc reader by cdc_reader_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sources/{cdc_reader_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cdc_reader_id": {
+            "type": "string",
+            "description": "Striim cdc reader identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "cdc_reader_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cdc_reader",
+      "title": "Create Striim cdc reader",
+      "description": "Create a new cdc reader record in Striim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "CDC reader name"
+          },
+          "adapter_type": {
+            "type": "string",
+            "description": "OracleReader, PostgresReader, or SQLServer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "name",
+          "adapter_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cdc_reader",
+      "title": "Update Striim cdc reader",
+      "description": "Update fields on an existing Striim cdc reader.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/sources/{cdc_reader_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cdc_reader_id": {
+            "type": "string",
+            "description": "Striim cdc reader identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "CDC reader name"
+          },
+          "adapter_type": {
+            "type": "string",
+            "description": "OracleReader, PostgresReader, or SQLServer"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "cdc_reader_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_striim_targets",
+      "title": "List Striim striim targets",
+      "description": "Retrieve a paginated list of striim targets from Striim.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum striim targets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_striim_target",
+      "title": "Get Striim striim target",
+      "description": "Fetch full details for one Striim striim target by striim_target_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/targets/{striim_target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "striim_target_id": {
+            "type": "string",
+            "description": "Striim striim target identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "striim_target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_striim_target",
+      "title": "Create Striim striim target",
+      "description": "Create a new striim target record in Striim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Target writer name"
+          },
+          "writer_type": {
+            "type": "string",
+            "description": "SnowflakeWriter or BigQueryWriter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "name",
+          "writer_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_striim_target",
+      "title": "Update Striim striim target",
+      "description": "Update fields on an existing Striim striim target.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/targets/{striim_target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "striim_target_id": {
+            "type": "string",
+            "description": "Striim striim target identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Target writer name"
+          },
+          "writer_type": {
+            "type": "string",
+            "description": "SnowflakeWriter or BigQueryWriter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "striim_target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lag_snapshots",
+      "title": "List Striim lag snapshots",
+      "description": "Retrieve a paginated list of lag snapshots from Striim.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/monitoring/lag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lag snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lag_snapshot",
+      "title": "Get Striim lag snapshot",
+      "description": "Fetch full details for one Striim lag snapshot by lag_snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/monitoring/lag/{lag_snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "lag_snapshot_id": {
+            "type": "string",
+            "description": "Striim lag snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "lag_snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lag_snapshots",
+      "title": "Search Striim lag snapshots",
+      "description": "Search and filter Striim lag snapshots by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/monitoring/lag/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lag snapshots"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_striim_app",
+      "title": "Deploy Striim application",
+      "description": "Deploy and start a real-time CDC streaming application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/applications/{app_name}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "recovery_enabled": {
+            "type": "boolean",
+            "description": "Enable checkpoint recovery"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quiesce_striim_app",
+      "title": "Quiesce Striim application",
+      "description": "Drain in-flight CDC events and cleanly stop the app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/applications/{app_name}/quiesce"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "Application name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.striim.com",
+        "required": [
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

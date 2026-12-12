@@ -19,6 +19,8 @@ from simulate.services.run_dashboard_v3 import END_REASONS
         ("session_closed", "Session closed"),
         ("session-closed", "Session closed"),
         ("close_on_disconnect", "Session closed"),
+        ("provider_media_lost", "Media lost"),
+        ("provider-media-lost", "Media lost"),
         ("participant_disconnected", "Disconnected"),
         ("participant-disconnected", "Disconnected"),
         ("room_disconnected", "Disconnected"),

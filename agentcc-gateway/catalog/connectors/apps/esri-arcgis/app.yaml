@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "esri-arcgis"
+version: "1.0.0"
+name: "Esri ArcGIS"
+description: "Query hosted GIS feature layers, geocoding, spatial analytics, and web maps on Esri ArcGIS Online."
+vendor:
+  name: "Esri"
+  domains:
+    - "arcgis.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "geospatial"
+  - "gis"
+  - "mapping"
+tags:
+  - "arcgis"
+  - "esri"
+  - "feature-layers"
+  - "spatial-analysis"
+docsUrl: "https://developers.arcgis.com/rest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.arcgis.com/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
