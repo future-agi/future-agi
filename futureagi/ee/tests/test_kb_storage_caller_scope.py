@@ -229,9 +229,7 @@ def test_eval_text_llm_skips_storage_and_indexer_for_foreign_org_kb(org_kbs):
     indexer.get_data_subset_kb_id.assert_not_called()
 
     warnings = [
-        entry
-        for entry in logs
-        if entry["event"] == "knowledge_base_scope_unresolved"
+        entry for entry in logs if entry["event"] == "knowledge_base_scope_unresolved"
     ]
     assert warnings == [
         {

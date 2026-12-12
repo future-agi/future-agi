@@ -460,9 +460,7 @@ def test_get_file_from_s3_logs_unresolved_kb_ids_only(kb_tenants):
         assert owned_urls == [expected_url]
 
     warnings = [
-        entry
-        for entry in logs
-        if entry["event"] == "knowledge_base_scope_unresolved"
+        entry for entry in logs if entry["event"] == "knowledge_base_scope_unresolved"
     ]
     assert warnings == [
         {
