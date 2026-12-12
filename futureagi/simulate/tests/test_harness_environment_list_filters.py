@@ -912,3 +912,134 @@ def test_a_bulk_delete_waits_for_a_run_still_finishing(
     assert (newer_run.test_execution_id, newer_run.deleted) == (newer.id, False)
     assert environment_run_counts([environment.id]) == {environment.id: 2}
     assert _run_link(environment)["test_execution_id"] == str(newer.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "state, result, expected",
+    [
+        (State.QUEUED, {}, "building"),
+        (State.PROVISIONING, {}, "building"),
+        (State.RUNNING, {}, "building"),
+        (State.COMPLETED, {}, "building"),
+        (State.FAILED, {}, "failed"),
+        (State.CANCELED, {}, "failed"),
+        (State.COMPLETED, {"run_failure": {"message": "No capacity"}}, "failed"),
+        (
+            State.COMPLETED,
+            {"compose": {"message": "No measurable scenarios"}},
+            "failed",
+        ),
+    ],
+)
+def test_automatic_adaptation_is_listed_until_run_dispatch(
+    auth_client, organization, workspace, state, result, expected
+):
+    agent = _agent(organization, workspace, "Automatic")
+    job = _payload(
+        _set(_environment(agent, 1), state=state),
+        metadata={"adaptation": {"mode": "run"}, "adaptation_result": result},
+    )
+    body = _get(auth_client, workspace)
+    row = next(row for row in body["results"] if row["id"] == str(job.id))
+    assert row["status"] == expected
+    assert row["source_kind"] == "adaptation_run"
+    assert row["runs_count"] == 1
+    assert body["status_counts"][expected] == 1
+    assert _ids(_get(auth_client, workspace, status=expected)) == {str(job.id)}
+    for other in {
+        "building",
+        "completed",
+        "running",
+        "failed",
+        "awaiting_approval",
+        "reading",
+    } - {expected}:
+        assert body["status_counts"][other] == 0
+        assert not _ids(_get(auth_client, workspace, status=other))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("existing_environment", [False, True])
+def test_automatic_adaptation_is_replaced_by_composition_only_after_dispatch(
+    auth_client, organization, workspace, existing_environment
+):
+    from simulate.tests.test_agent_overview_api import _detail, _register, _rows
+
+    agent = _agent(organization, workspace, "Automatic")
+    composition = _set(_environment(agent, 2), state=State.COMPLETED)
+    _register(composition, "leave-balance", minutes=3)
+    adaptation = {"mode": "run"}
+    if existing_environment:
+        adaptation["environment_id"] = str(composition.id)
+    job = _payload(
+        _set(_environment(agent, 1), state=State.COMPLETED),
+        metadata={
+            "adaptation": adaptation,
+            "adaptation_result": {"composition_id": str(composition.id)},
+        },
+    )
+    assert _ids(_get(auth_client, workspace)) == {str(job.id)}
+
+    def assert_run_plan_accessible():
+        response = auth_client.get(
+            f"{ENVIRONMENTS}{composition.id}/run-plan/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert response.status_code == 200, response.data
+        assert response.data["calls"] == 1
+
+    assert_run_plan_accessible()
+
+    assert _detail(auth_client, agent)["environment_count"] == 1
+    assert _rows(auth_client)["Automatic"]["environment_count"] == 1
+    # Dispatch may fail after a composition is sealed; don't display a second
+    # apparently-ready environment that hides the failed selected run.
+    metadata = job.payload["metadata"]
+    metadata["adaptation_result"]["run_failure"] = {"message": "No capacity"}
+    _payload(job, metadata=metadata)
+    body = _get(auth_client, workspace)
+    assert _ids(body) == {str(job.id)}
+    assert body["status_counts"]["failed"] == 1
+    assert_run_plan_accessible()
+    metadata["adaptation_result"].pop("run_failure")
+    metadata["adaptation_result"]["run"] = {
+        "job_id": "child",
+        "run_test_id": "rt",
+        "test_execution_id": "execution",
+    }
+    _payload(job, metadata=metadata)
+    assert _ids(_get(auth_client, workspace)) == {str(composition.id)}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("same_scope", [True, False])
+def test_pending_parent_handoff_respects_nullable_workspace_scope(
+    organization, workspace, same_scope
+):
+    from simulate.selectors.agent_environments import (
+        deduplicate_environment_rows,
+        listed_environment_jobs,
+    )
+
+    agent = _agent(organization, workspace, "Scoped automatic")
+    composition = _set(_environment(agent, 2), state=State.COMPLETED, workspace=None)
+    job = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.COMPLETED,
+            workspace=None if same_scope else workspace,
+        ),
+        metadata={
+            "adaptation": {"mode": "run"},
+            "adaptation_result": {"composition_id": str(composition.id)},
+        },
+    )
+    listed = set(
+        deduplicate_environment_rows(listed_environment_jobs())
+        .filter(organization=organization)
+        .values_list("id", flat=True)
+    )
+    assert job.id in listed
+    assert (composition.id in listed) is not same_scope
+    assert listed_environment_jobs().filter(id=composition.id).exists()

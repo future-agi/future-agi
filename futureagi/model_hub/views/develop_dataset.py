@@ -3508,10 +3508,21 @@ class GetDatasetTableView(APIView):
                 # advisory fields are irrelevant to the GT importer.
                 task_manager = SyntheticTaskManager()
                 task_info = task_manager.get_task_info(str(dataset.id))
-                synthetic_progress = task_manager.get_progress(
-                    dataset_id=str(dataset.id), request_uuid=None
-                )
-                response_data["synthetic_dataset_percentage"] = synthetic_progress
+                if getattr(dataset, "status", None) == StatusType.FAILED.value or (
+                    isinstance(task_info, dict) and task_info.get("status") == "failed"
+                ):
+                    response_data["synthetic_dataset_percentage"] = 100.0
+                    task_error = (
+                        task_info.get("error") if isinstance(task_info, dict) else None
+                    )
+                    if task_error and task_error not in error_messages:
+                        error_messages.append(task_error)
+                else:
+                    response_data["synthetic_dataset_percentage"] = (
+                        task_manager.get_progress(
+                            dataset_id=str(dataset.id), request_uuid=None
+                        )
+                    )
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
                         op="get", dataset_id=str(dataset.id)
@@ -4378,8 +4389,16 @@ class GetColumnDetailView(APIView):
             # Get column configuration
             if dataset:
                 column_order = dataset.column_order or []
-                if source and getattr(SourceChoices, source, None):
-                    sources = [source]
+                resolved_source = None
+                if source:
+                    try:
+                        resolved_source = SourceChoices(source).value
+                    except ValueError:
+                        member = getattr(SourceChoices, source, None)
+                        if isinstance(member, SourceChoices):
+                            resolved_source = member.value
+                if resolved_source:
+                    sources = [resolved_source]
                 else:
                     if not include_prompt or include_prompt.lower() == "false":
                         sources = [SourceChoices.OTHERS.value]

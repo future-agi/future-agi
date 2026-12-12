@@ -290,6 +290,7 @@ INSTALLED_APPS = [
     "tfc.deployment_telemetry",
     "tfc.licensing",
     "tfc.capabilities",
+    "omega_rollout.apps.OmegaRolloutConfig",
     # gRPC framework
     "django_socio_grpc",
     # "djstripe"
@@ -2373,6 +2374,7 @@ def _normalize_webauthn_origin(raw_url: str) -> str:
 def _resolve_webauthn_settings():
     primary_raw = (
         os.getenv("WEBAUTHN_ORIGIN", "").strip()
+        or os.getenv("FRONTEND_BASE_URL", "").strip()
         or os.getenv("FRONTEND_URL", "").strip()
         or os.getenv("APP_URL", "").strip()
         or "http://localhost:3000"
@@ -2385,6 +2387,7 @@ def _resolve_webauthn_settings():
     allowed: list[str] = []
     for candidate in [
         primary_origin,
+        _normalize_webauthn_origin(os.getenv("FRONTEND_BASE_URL", "")),
         _normalize_webauthn_origin(os.getenv("FRONTEND_URL", "")),
         _normalize_webauthn_origin(os.getenv("APP_URL", "")),
         *(

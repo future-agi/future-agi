@@ -90,6 +90,12 @@ export default function AutoReloadSettingsCard() {
   const minAmount = data.min_amount_usd ?? 25;
   const minThreshold = data.min_threshold_usd ?? 5;
   const hasPaymentMethod = data.has_payment_method !== false;
+  const isManagedModelsDisabled =
+    data.gateway_warning === "managed_models_disabled";
+  const isAutoReloadUnavailable =
+    data.available === false ||
+    data.auto_reload_available === false ||
+    isManagedModelsDisabled;
 
   const handleSave = () => {
     setErrorMessage("");
@@ -165,16 +171,35 @@ export default function AutoReloadSettingsCard() {
           control={
             <Switch
               checked={enabled}
+              disabled={isAutoReloadUnavailable}
               onChange={(e) => {
                 setEnabled(e.target.checked);
                 setErrorMessage("");
               }}
-              inputProps={{ "aria-label": "Enable automatic credit reload" }}
+              inputProps={{
+                "aria-label": isAutoReloadUnavailable
+                  ? "Enable automatic credit reload (unavailable)"
+                  : "Enable automatic credit reload",
+              }}
             />
           }
-          label={enabled ? "On" : "Off"}
+          label={
+            isAutoReloadUnavailable
+              ? "Unavailable"
+              : enabled
+                ? "On"
+                : "Off"
+          }
         />
       </Stack>
+
+      {isAutoReloadUnavailable && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          {isManagedModelsDisabled
+            ? "Automatic credit reload is unavailable while no Future AGI models are served."
+            : "Automatic credit reload is unavailable in this deployment."}
+        </Alert>
+      )}
 
       {errorMessage && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -234,7 +259,11 @@ export default function AutoReloadSettingsCard() {
           variant="contained"
           size="small"
           onClick={handleSave}
-          disabled={saveMutation.isPending || (enabled && !hasPaymentMethod)}
+          disabled={
+            isAutoReloadUnavailable ||
+            saveMutation.isPending ||
+            (enabled && !hasPaymentMethod)
+          }
         >
           {saveMutation.isPending ? "Saving..." : "Save auto-reload settings"}
         </Button>
