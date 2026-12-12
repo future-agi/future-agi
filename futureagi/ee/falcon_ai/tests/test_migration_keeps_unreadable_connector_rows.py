@@ -79,6 +79,15 @@ def observed(operation, seen):
         operation()
 
 
+def asks_only_existence(sql):
+    """A connector query that returns no column, only whether a row exists."""
+    return (
+        sql.startswith("SELECT 1 AS ")
+        and 'FROM "FALCON_AI_MCPCONNECTOR"' in sql
+        and sql.rstrip().endswith("LIMIT 1")
+    )
+
+
 @pytest.mark.parametrize("field", FIELDS)
 @pytest.mark.parametrize("representation", ["wrong_key", "raw_marker", "bad_envelope"])
 def test_unreadable_row_is_kept_as_saved_and_counted(
@@ -149,8 +158,12 @@ def test_key_preflight_still_stops_before_reading_connectors(
         str(error) == "Connector credential migration failed",
         "migration error not static",
     )
+    # Whether any credentials are stored is the one question asked first, so an
+    # installation that never stored one migrates without a key. No connector
+    # row is selected or rewritten before the key check.
+    reads = [sql for sql in seen if "FALCON_AI_MCPCONNECTOR" in sql]
     check(
-        not any("FALCON_AI_MCPCONNECTOR" in sql for sql in seen),
+        len(reads) <= 1 and all(asks_only_existence(sql) for sql in reads),
         "connectors read before the key check",
     )
     check(snapshot(connector) == before, "unsafe key changed persistent credentials")
