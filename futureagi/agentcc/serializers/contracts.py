@@ -549,6 +549,7 @@ class WebhookIngestResponseSerializer(serializers.Serializer):
 
 
 class APIKeyBulkItemSerializer(serializers.Serializer):
+    key_type = serializers.ChoiceField(choices=["byok", "internal"], required=False)
     id = serializers.CharField()
     name = serializers.CharField()
     owner = serializers.CharField(allow_blank=True)

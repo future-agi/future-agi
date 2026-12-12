@@ -18,6 +18,7 @@ import (
 type Plugin struct {
 	emitter     *TraceEmitter
 	flusher     *LogFlusher
+	authoring   *AuthoringOutbox
 	cfg         config.RequestLoggingConfig
 	redactor    *privacy.Redactor
 	tenantStore *tenant.Store
@@ -42,6 +43,10 @@ func (p *Plugin) SetFlusher(f *LogFlusher) {
 	p.flusher = f
 }
 
+func (p *Plugin) SetAuthoringOutbox(o *AuthoringOutbox) { p.authoring = o }
+
+func (p *Plugin) IsAccessGate() bool { return true }
+
 func (p *Plugin) SetRedactor(r *privacy.Redactor) {
 	p.redactor = r
 }
@@ -51,29 +56,39 @@ func (p *Plugin) Priority() int        { return 900 }
 func (p *Plugin) IsPostParallel() bool { return true } // Read-only observer, safe to parallelize.
 
 // ProcessRequest is a no-op for the logging plugin.
-func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if isAuthoring(rc) {
+		if p.authoring == nil || p.authoring.Ready(ctx) != nil {
+			return pipeline.ResultError(models.ErrServiceUnavailable("Authoring usage meter is unavailable"))
+		}
+	}
 	return pipeline.ResultContinue()
 }
 
 // ProcessResponse builds a trace record from the request context and emits it asynchronously.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	if !p.cfg.Enabled || p.emitter == nil {
+	if isAuthoring(rc) {
+		if p.authoring != nil && rc.Response != nil && rc.Response.Usage != nil && !rc.Flags.CacheHit {
+			// Construct only accounting fields: never serialize guest content or metadata.
+			rec := TraceRecord{RequestID: rc.RequestID, Timestamp: rc.StartTime,
+				AuthKeyID: rc.Metadata["auth_key_id"], Model: rc.Model,
+				ResolvedModel: rc.ResolvedModel, Provider: rc.Provider,
+				PromptTokens:       rc.Response.Usage.PromptTokens,
+				CompletionTokens:   rc.Response.Usage.CompletionTokens,
+				CachedPromptTokens: rc.Response.Usage.CachedTokens(),
+				TotalTokens:        rc.Response.Usage.TotalTokens}
+			if err := p.authoring.Put(rec); err != nil {
+				return pipeline.ResultError(models.ErrServiceUnavailable("Authoring usage could not be persisted"))
+			}
+		}
 		return pipeline.ResultContinue()
 	}
-
-	// Skip logging for requests without a model (e.g., health checks that somehow enter the pipeline).
-	// An endpoint's own calls always name it, a vector-store write or a run on
-	// the assistant's model among them.
+	if !p.cfg.Enabled || p.emitter == nil || rc.Metadata["key_type"] == "internal" {
+		return pipeline.ResultContinue()
+	}
 	if rc.Model == "" && rc.Request == nil && rc.EndpointType == "" {
 		return pipeline.ResultContinue()
 	}
-
-	// Skip logging/webhook for internal service keys — billing is handled
-	// at the Django activity level, not via gateway webhook.
-	if rc.Metadata["key_type"] == "internal" {
-		return pipeline.ResultContinue()
-	}
-
 	record := buildRecord(rc, p.cfg)
 
 	// Determine effective privacy mode: per-org > per-key > global.
@@ -139,6 +154,11 @@ const shutdownFlushTimeout = 4 * time.Second
 // last, bounded attempt to deliver the request logs still buffered for the
 // webhook.
 func (p *Plugin) Close() {
+	if p.authoring != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushTimeout)
+		p.authoring.Flush(ctx)
+		cancel()
+	}
 	var wg sync.WaitGroup
 	if p.flusher != nil {
 		wg.Add(1)

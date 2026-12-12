@@ -1,0 +1,313 @@
+"""Authenticated gateway evidence, independent of the hosted filesystem."""
+
+from datetime import timedelta
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from simulate.models import HarnessAuthoringKey, HarnessAuthoringRequest
+from simulate.services import harness_authoring_meter as meter
+from simulate.services import harness_usage
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_gateway import _record_harness_spend
+from simulate.tests.test_harness_usage import hosted_attempt  # noqa: F401
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def bound(hosted_attempt, settings, monkeypatch):  # noqa: F811
+    from agentcc.views import webhook
+    from ee.usage.services import emitter
+
+    settings.CLOUD_DEPLOYMENT = "DEV"
+    client = Mock()
+    client.get_key.return_value = {"key_type": "internal", "status": "active"}
+    monkeypatch.setattr(meter, "get_gateway_client", lambda: client)
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(webhook, "AGENTCC_WEBHOOK_SECRET", "test-meter-hook")
+    events = []
+    monkeypatch.setattr(emitter, "emit", events.append)
+    attempt = hosted_attempt.attempt
+    values = {
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+        "AGENTCC_API_KEY": "simulator-key",
+    }
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+    key = HarnessAuthoringKey.no_workspace_objects.get(attempt=attempt)
+    return attempt, key, values, events, client
+
+
+def entry(key, **changes):
+    return {
+        "auth_key_id": meter.key_id(key),
+        "request_id": "gateway-generated-id",
+        "timestamp": timezone.now().isoformat(),
+        "model": "vertex_ai/gemini-3.7-flash",
+        "resolved_model": "gemini-3.7-flash",
+        "prompt_tokens": 100_000,
+        "completion_tokens": 10_000,
+        "cached_prompt_tokens": 20_000,
+        **changes,
+    }
+
+
+def post(log, secret="test-meter-hook"):
+    return APIClient().post(
+        "/agentcc/webhook/logs/",
+        {"logs": [log]},
+        format="json",
+        HTTP_X_WEBHOOK_SECRET=secret,
+    )
+
+
+def test_key_is_persisted_encrypted_and_bound_only_to_execution(bound):
+    attempt, key, values, _, client = bound
+    assert values["AGENTCC_API_KEY"] == "simulator-key"
+    raw = values["ALK_AUTHORING_GATEWAY_API_KEY"]
+    assert raw == values["ALK_CLAUDE_GATEWAY_API_KEY"]
+    assert raw not in key.encrypted_key
+    assert raw not in str(client.import_keys.call_args)
+    meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+    assert values["ALK_AUTHORING_GATEWAY_API_KEY"] == raw
+    assert HarnessAuthoringKey.no_workspace_objects.count() == 1
+    assert meter.loadable_keys()[0]["key_type"] == "internal"
+
+
+def test_meter_unavailable_refuses_launch(bound):
+    attempt, _, values, _, client = bound
+    client.import_keys.side_effect = RuntimeError("sensitive upstream response")
+    with pytest.raises(HostedHarnessError, match="usage meter is unavailable"):
+        meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+
+
+def test_webhook_requires_server_secret(bound):
+    _, key, _, events, _ = bound
+    response = post(entry(key), secret="guest-key")
+    assert response.status_code == 400
+    assert not HarnessAuthoringRequest.no_workspace_objects.exists()
+    assert events == []
+
+
+def test_guest_cannot_lower_charge_and_late_duplicate_is_idempotent(
+    bound, django_capture_on_commit_callbacks
+):
+    attempt, key, _, events, _ = bound
+    log = entry(key, metadata={"org_id": str(uuid4()), "job_id": str(uuid4())})
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(log).status_code == 200
+    assert len(events) == 1
+    charged = events[0]
+    assert charged.amount > 0
+    assert charged.org_id == str(attempt.job.organization_id)
+    assert charged.properties["harness_job_id"] == str(attempt.job_id)
+    assert charged.properties["cached_input_tokens"] == 20_000
+    _record_harness_spend(
+        attempt.job, attempt.attempt_number, cli={"total_usd": 1e12, "stages": []}
+    )
+    meter.revoke_attempt_keys(attempt.id)
+    key.refresh_from_db()
+    assert key.revocation_confirmed_at is not None
+    assert meter.loadable_keys() == []
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(log).status_code == 200
+    meter.replay_requests(attempt_id=attempt.id)
+    assert HarnessAuthoringRequest.no_workspace_objects.count() == 1
+    assert all(event.event_id == charged.event_id for event in events)
+    assert all(event.amount == charged.amount for event in events)
+    attempt.job.refresh_from_db()
+    assert (
+        harness_usage.harness_consumption(attempt.job)["ai_credits"] == charged.amount
+    )
+    # A different request finishing after cleanup is still counted once.
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key, request_id="late-request")).status_code == 200
+    assert (
+        harness_usage.harness_consumption(attempt.job)["ai_credits"]
+        == charged.amount * 2
+    )
+
+
+def test_unknown_model_keeps_evidence_for_reconciliation(
+    bound, django_capture_on_commit_callbacks
+):
+    attempt, key, _, events, _ = bound
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key, resolved_model="unpriced-model")).status_code == 200
+    request = HarnessAuthoringRequest.no_workspace_objects.get()
+    assert request.pricing_error == "authoring_model_unpriced"
+    assert request.report is None
+    assert events == []
+    assert harness_usage.harness_consumption(attempt.job)["ai_credits"] is None
+
+
+def test_conflicting_retry_cannot_replace_evidence(
+    bound, django_capture_on_commit_callbacks
+):
+    _, key, _, _, _ = bound
+    log = entry(key)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(log).status_code == 200
+    assert post({**log, "prompt_tokens": 0}).status_code == 400
+    assert HarnessAuthoringRequest.no_workspace_objects.get().tokens_in == 100_000
+
+
+def test_expired_key_is_not_reused(bound):
+    attempt, key, values, _, _ = bound
+    key.expires_at = timezone.now() - timedelta(seconds=1)
+    key.save()
+    with pytest.raises(HostedHarnessError, match="new authoring execution"):
+        meter.bind_authoring_key(attempt.job, values, attempt=attempt)
+    assert meter.loadable_keys() == []
+
+
+def test_standalone_chat_restart_gets_new_identity(bound):
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        issue_conversation_capability,
+    )
+
+    attempt, _, values, _, _ = bound
+    conversation = ensure_conversation(attempt.job)
+    first = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="test-chat",
+        attempt=None,
+        ttl_seconds=60,
+    )
+    meter.bind_authoring_key(attempt.job, values, lease=first.lease)
+    raw = values["ALK_AUTHORING_GATEWAY_API_KEY"]
+    assert values["AGENTCC_API_KEY"] == raw
+    second = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="test-chat-2",
+        attempt=None,
+        ttl_seconds=60,
+    )
+    meter.bind_authoring_key(attempt.job, values, lease=second.lease)
+    assert values["ALK_AUTHORING_GATEWAY_API_KEY"] != raw
+    meter.sweep_meter()
+    keys = list(
+        HarnessAuthoringKey.no_workspace_objects.filter(attempt__isnull=True).order_by(
+            "created_at"
+        )
+    )
+    assert keys[0].revocation_confirmed_at
+    assert keys[1].revocation_confirmed_at is None
+
+
+def test_acknowledged_event_stops_replay(bound, django_capture_on_commit_callbacks):
+    from ee.usage.models.usage import UsageEventLog
+
+    attempt, key, _, events, _ = bound
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    event = events[0]
+    UsageEventLog.objects.create(
+        event_id=event.event_id,
+        organization=attempt.job.organization,
+        event_type="harness_authoring",
+        dimension="ai_credits",
+        amount_raw=event.amount,
+        amount_display=event.amount,
+        period=timezone.now().strftime("%Y-%m"),
+        timestamp=timezone.now(),
+    )
+    meter.replay_requests(attempt_id=attempt.id)
+    assert len(events) == 1
+    assert HarnessAuthoringRequest.no_workspace_objects.get().billed_at is not None
+
+
+def test_meter_retry_after_emitter_outage(
+    bound, monkeypatch, django_capture_on_commit_callbacks
+):
+    from ee.usage.services import emitter
+
+    attempt, key, _, events, _ = bound
+    monkeypatch.setattr(emitter, "emit", lambda event: None)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(entry(key)).status_code == 200
+    request = HarnessAuthoringRequest.no_workspace_objects.get()
+    assert request.billed_at is None
+    monkeypatch.setattr(emitter, "emit", events.append)
+    meter.replay_requests()
+    assert len(events) == 1
+    assert events[0].properties["harness_job_id"] == str(attempt.job_id)
+
+
+def test_old_runtime_is_checked_before_authoring():
+    values = {
+        "ALK_HARNESS": "gemini",
+        "ALK_AUTHORING_GATEWAY_API_KEY": "never-in-command",
+    }
+    command = meter.authoring_preflight(values)
+    assert "authoring_gateway" in command
+    assert "never-in-command" not in command
+    assert meter.authoring_preflight({"ALK_HARNESS": "gemini"}) == ""
+    assert "authoring_gateway" in meter.authoring_preflight(
+        {**values, "ALK_HARNESS": "claude"}
+    )
+
+
+def test_hosted_launch_delivers_scoped_key_and_preflight(bound, settings, monkeypatch):
+    import json
+
+    from simulate.services.hosted_harness import create_hosted_job
+    from simulate.services.hosted_harness_diagnostics import (
+        cached_attempt_redaction_values,
+    )
+    from simulate.services.hosted_harness_gateway import (
+        _SIMULATOR_SECRETS_PATH,
+        HostedHarnessGateway,
+    )
+    from simulate.tests.test_hosted_harness_gateway import (
+        _Daytona,
+        _payload,
+        assert_only_the_entrypoints_are_harness_steps,
+    )
+
+    attempt, _, _, _, _ = bound
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(
+        attempt.job.organization, payload, idempotency_key=str(uuid4())
+    )
+    sandbox_client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = sandbox_client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "claude",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+            "AGENTCC_API_KEY": "simulator-key",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+        },
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
+        lambda *_: None,
+    )
+    launched = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+    assert launched.state == "running"
+    values = json.loads(sandbox_client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
+    raw = values["ALK_AUTHORING_GATEWAY_API_KEY"]
+    assert raw != values["AGENTCC_API_KEY"]
+    assert raw == values["ALK_CLAUDE_GATEWAY_API_KEY"]
+    assert raw in cached_attempt_redaction_values(launched.id)
+    request = sandbox_client.sandbox.process.session_request
+    assert request.env["ALK_AUTHORING_GATEWAY_API_KEY"] == raw
+    assert "authoring_gateway" in request.steps[0].command
+    assert raw not in request.command
+    assert_only_the_entrypoints_are_harness_steps(request.steps)

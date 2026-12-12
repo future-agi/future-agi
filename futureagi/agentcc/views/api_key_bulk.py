@@ -37,6 +37,9 @@ class APIKeyBulkView(APIView):
     def get(self, request):
         try:
             result = [gateway_key_payload(key) for key in gateway_loadable_keys()]
+            from simulate.services.harness_authoring_meter import loadable_keys
+
+            result.extend(loadable_keys())
             return self._gm.success_response(result)
         except Exception as e:
             logger.exception("api_key_bulk_error", error=str(e))

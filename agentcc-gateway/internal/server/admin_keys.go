@@ -23,6 +23,7 @@ type KeyHandlers struct {
 	keyStore            *auth.KeyStore
 	checkBearer         adminBearerCheck
 	revocationPublisher KeyRevocationPublisher // nil = single-instance mode
+	authoringMeterReady bool
 }
 
 // NewKeyHandlers creates key admin handlers.
@@ -131,6 +132,10 @@ func (h *KeyHandlers) ImportKeys(w http.ResponseWriter, r *http.Request) {
 		key, err := auth.SyncedKeyFromContract(k)
 		if err != nil {
 			models.WriteError(w, models.ErrBadRequest("invalid_key", fmt.Sprintf("keys[%d]: %v", i, err)))
+			return
+		}
+		if key.KeyType == "internal" && !h.authoringMeterReady {
+			models.WriteError(w, models.ErrBadRequest("authoring_meter_unavailable", "Authoring keys require authenticated request-log delivery"))
 			return
 		}
 		keys[i] = key

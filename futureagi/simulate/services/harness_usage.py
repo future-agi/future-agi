@@ -1325,7 +1325,18 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
         report = (metadata.get(_REPORT_KEY) or {}).get(str(current.id))
     if report is not None:
         emit_harness_usage(current, report)
-    if not metadata.get("simulation_only"):
+    from simulate.models import HarnessAuthoringKey
+    from simulate.services.harness_authoring_meter import (
+        audit_guest_spend,
+        replay_requests,
+    )
+
+    metered = HarnessAuthoringKey.no_workspace_objects.filter(attempt=current).exists()
+    if metered:
+        replay_requests(attempt_id=current.id)
+        if current.cleanup_verified_at is not None:
+            audit_guest_spend(current)
+    if not metered and not metadata.get("simulation_only"):
         authoring = current.authoring_usage_report
         if authoring is None:
             authoring = (metadata.get(_AUTHORING_REPORT_KEY) or {}).get(str(current.id))
@@ -1383,6 +1394,12 @@ def bill_builder_turn(conversation_id: str, payload: dict) -> None:
         if not entry:
             return
         job = command.conversation.job
+        from simulate.models import HarnessAuthoringKey
+
+        if HarnessAuthoringKey.no_workspace_objects.filter(
+            job=job, scope__startswith="lease:"
+        ).exists():
+            return
         with transaction.atomic():
             turn, created = (
                 HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create(
@@ -1762,6 +1779,17 @@ def harness_consumption(
         str(attempt.id): attempt
         for attempt in job.attempts.prefetch_related("result_receipts__scenario")
     }
+    from simulate.services.harness_authoring_meter import consumption_for
+
+    metered_ids, meter_credits = consumption_for(job.id)
+    authoring_spend = {
+        number: spend
+        for number, spend in authoring_spend.items()
+        if not any(
+            str(attempt.attempt_number) == number and attempt_id in metered_ids
+            for attempt_id, attempt in attempts.items()
+        )
+    }
     reports = {
         attempt_id: (
             attempt.usage_report
@@ -1778,7 +1806,8 @@ def harness_consumption(
             else legacy_authoring_reports.get(attempt_id)
         )
         for attempt_id, attempt in attempts.items()
-        if not metadata.get("simulation_only")
+        if attempt_id not in metered_ids
+        and not metadata.get("simulation_only")
         and (
             attempt.authoring_usage_report is not None
             or attempt_id in legacy_authoring_reports
@@ -1804,6 +1833,8 @@ def harness_consumption(
         and not runtimes
         and not authoring_spend
         and turn_credits is None
+        and meter_credits is None
+        and not metered_ids
     ):
         return None
 
@@ -1826,7 +1857,9 @@ def harness_consumption(
         for report in authoring_reports.values()
         for record in report["records"]
     )
-    consumption["ai_credits"] = (turn_credits or 0) + authored_credits
+    consumption["ai_credits"] = (
+        (turn_credits or 0) + authored_credits + (meter_credits or 0)
+    )
     authoring_estimate_unavailable = False
     if authoring_spend and not is_oss():
         for attempt_id, attempt in attempts.items():
@@ -1840,7 +1873,7 @@ def harness_consumption(
                     "Authoring credit estimate unavailable for job %s", job.id
                 )
                 authoring_estimate_unavailable = True
-    if authoring_estimate_unavailable:
+    if authoring_estimate_unavailable or (metered_ids and meter_credits is None):
         consumption["ai_credits"] = None
     consumption["sandbox_seconds"] = sum(
         observation["seconds"] for observation in runtimes.values()

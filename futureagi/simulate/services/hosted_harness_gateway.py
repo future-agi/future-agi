@@ -241,6 +241,7 @@ MODEL_ROUTING_EXPORTS = frozenset(
     {
         "ALK_HARNESS",
         "ALK_HARNESS_MODEL",
+        "ALK_AUTHORING_GATEWAY_API_KEY",
         "AGENTCC_BASE_URL",
         "AGENTCC_API_KEY",
         "ALK_CLAUDE_GATEWAY_URL",
@@ -5414,6 +5415,18 @@ class HostedHarnessGateway:
         allowed_cidrs = _webrtc_egress_cidrs(payload, secrets_map)
         sandbox = None
         try:
+            from simulate.services.harness_authoring_meter import (
+                authoring_preflight,
+                bind_authoring_key,
+            )
+
+            bind_authoring_key(job, simulator_env, attempt=attempt)
+            cache_attempt_redaction_values(
+                attempt.id,
+                redaction_values(
+                    {**secrets_map, **simulator_env}, extra=export_plan.redaction_values
+                ),
+            )
             if connector_error is not None:
                 raise connector_error
             if assembly_error is not None:
@@ -5638,6 +5651,7 @@ class HostedHarnessGateway:
                     "AGENTCC_API_KEY",
                     "ALK_CLAUDE_GATEWAY_URL",
                     "ALK_CLAUDE_GATEWAY_API_KEY",
+                    "ALK_AUTHORING_GATEWAY_API_KEY",
                 }
             }
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
@@ -5854,6 +5868,10 @@ class HostedHarnessGateway:
                     and (solvability := _solvability_step(job, dispatch_payload))
                 ):
                     steps.append(solvability)
+            if preflight := authoring_preflight(simulator_env):
+                steps.insert(
+                    0, SandboxCommandStep(preflight.removesuffix(" && "))
+                )
             # Decided with the telephony above: a release run and a build that is not
             # reviewed end with the entrypoint.
             if runs_entrypoint:
@@ -6194,6 +6212,19 @@ class HostedHarnessGateway:
         )
         if capability is None:
             return None  # The attempt, not this chat, owns the shared sandbox.
+        from simulate.services.harness_authoring_meter import (
+            authoring_preflight,
+            bind_authoring_key,
+        )
+
+        bind_authoring_key(job, simulator_env, attempt=attempt, lease=capability.lease)
+        cache_attempt_redaction_values(
+            attempt.id,
+            (
+                *(cached_attempt_redaction_values(attempt.id) or ()),
+                *redaction_values(simulator_env),
+            ),
+        )
         sandbox.fs.upload_file(
             json.dumps(
                 capability.document, sort_keys=True, separators=(",", ":")
@@ -6257,6 +6288,7 @@ class HostedHarnessGateway:
                 "AGENTCC_API_KEY",
                 "ALK_CLAUDE_GATEWAY_URL",
                 "ALK_CLAUDE_GATEWAY_API_KEY",
+                "ALK_AUTHORING_GATEWAY_API_KEY",
                 "CLAUDE_CODE_USE_VERTEX",
             }
         }
@@ -6271,7 +6303,8 @@ class HostedHarnessGateway:
                 env=chat_exports,
                 command=(
                     "umask 077 && "
-                    "python -m fi.alk.harness.hosted_chat_entrypoint "
+                    + authoring_preflight(simulator_env)
+                    + "python -m fi.alk.harness.hosted_chat_entrypoint "
                     f"--job {reviewed_builds.controller_args(job)} --source /work/source "
                     "--workspace /work/authoring "
                     f"--capabilities {_CHAT_CAPABILITIES_PATH} "
@@ -6715,6 +6748,12 @@ class HostedHarnessGateway:
             )
             if capability is None:
                 return None
+            from simulate.services.harness_authoring_meter import (
+                authoring_preflight,
+                bind_authoring_key,
+            )
+
+            bind_authoring_key(job, simulator_env, lease=capability.lease)
             sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
             sandbox.fs.upload_file(workspace_archive, "/work/conversation.tar.gz")
             provider_hosts = _remote_browser_provider_hosts(
@@ -6807,7 +6846,8 @@ class HostedHarnessGateway:
                     # Settings go in the environment, never on the command line a process listing shows.
                     env=chat_exports,
                     command=(
-                        "python -m fi.alk.harness.hosted_chat_entrypoint "
+                        authoring_preflight(simulator_env)
+                        + "python -m fi.alk.harness.hosted_chat_entrypoint "
                         f"--job {reviewed_builds.PRIVATE_CONTROLLER_JOB if reviewed else '/work/job.json'} --source /work/source "
                         "--workspace /work/authoring "
                         f"--capabilities {_CHAT_CAPABILITIES_PATH} "

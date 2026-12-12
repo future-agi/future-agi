@@ -893,6 +893,12 @@ logging:
 #   url: "http://localhost:8000"
 #   admin_token: "${CONTROL_PLANE_ADMIN_TOKEN}"
 #   webhook_secret: "${CONTROL_PLANE_WEBHOOK_SECRET}"
+# Hosted authoring keys require auth, Redis, and this authenticated webhook.
+# Their usage outbox is independent of optional request logging and is retained
+# at <redis.prefix>authoring:usage:v1 until the platform accepts it. Use persistent
+# Redis (AOF or snapshots) with noeviction; do not expire or trim this hash.
+# Deploy the platform's authoring-meter migration and compatible ALK runtime
+# before launching authoring with scoped keys. A missing meter refuses requests.
 #   sync_on_startup: true
 #   sync_interval: 5m                  # 0 = disabled
 

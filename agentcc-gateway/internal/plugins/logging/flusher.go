@@ -67,6 +67,7 @@ type logEntry struct {
 	ResolvedModel      string            `json:"resolved_model,omitempty"`
 	Provider           string            `json:"provider"`
 	PromptTokens       int               `json:"prompt_tokens"`
+	CachedPromptTokens int               `json:"cached_prompt_tokens,omitempty"`
 	CompletionTokens   int               `json:"completion_tokens"`
 	TotalTokens        int               `json:"total_tokens"`
 	StatusCode         int               `json:"status_code"`
@@ -208,6 +209,7 @@ func encodeLogs(records []TraceRecord) ([]byte, error) {
 			Provider:           rec.Provider,
 			PromptTokens:       rec.PromptTokens,
 			CompletionTokens:   rec.CompletionTokens,
+			CachedPromptTokens: rec.CachedPromptTokens,
 			TotalTokens:        rec.TotalTokens,
 			StatusCode:         rec.StatusCode,
 			LatencyMs:          rec.LatencyMs,

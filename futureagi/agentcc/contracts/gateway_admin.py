@@ -554,6 +554,7 @@ class KeyListResponse(GatewayAdminContractModel):
 
 
 class SyncedKey(GatewayAdminContractModel):
+    key_type: str | None = Field(None, validation_alias=AliasChoices('key_type', 'keyType'))
     id: str
     name: str | None = None
     owner: str | None = None
