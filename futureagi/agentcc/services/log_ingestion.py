@@ -6,7 +6,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import structlog
-from django.db import DataError, transaction
+from django.db import DataError, connection, models, transaction
+from django.utils import timezone
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
@@ -895,3 +896,79 @@ def _metadata_org_id(entry):
     if not isinstance(metadata, dict):
         return ""
     return str(metadata.get("org_id") or "")
+
+
+# --- Gateway V2 additive helpers ---
+
+_SHORTENED_COLUMNS = frozenset(
+    {
+        "model",
+        "provider",
+        "resolved_model",
+        "routing_strategy",
+        "app_title",
+        "app_referer",
+        "end_user",
+        "endpoint_id",
+        "upstream_provider",
+        "error_message",
+    }
+)
+
+
+def _retention_cutoff(org, now=None):
+    """The start time before which the org keeps no request log, from its
+    active config's privacy.retention.request_log_days, or None (kept forever).
+    """
+    from agentcc.models.org_config import AgentccOrgConfig
+    from agentcc.services.retention import retention_policy
+
+    config = (
+        AgentccOrgConfig.no_workspace_objects.filter(organization=org, is_active=True)
+        .only("privacy")
+        .first()
+    )
+    if config is None:
+        return None
+    days = retention_policy(config.privacy).request_log_days
+    if days is None:
+        return None
+    return (now or timezone.now()) - timedelta(days=days)
+
+
+def _fit_to_columns(row):
+    """Make every value fit its column, so one oversized value cannot fail an
+    org's whole insert. Over-long display text is shortened; an over-long
+    identifier or enum value, or an out-of-range number, is not stored (NULL,
+    or the column's default)."""
+    for field in row._meta.concrete_fields:
+        value = getattr(row, field.attname)
+        if value is None or _fits(field, value):
+            continue
+        logger.warning(
+            "log_value_does_not_fit_column",
+            table=row._meta.db_table,
+            column=field.name,
+        )
+        if isinstance(field, models.CharField) and field.name in _SHORTENED_COLUMNS:
+            setattr(row, field.attname, value[: field.max_length])
+        else:
+            setattr(row, field.attname, None if field.null else field.get_default())
+
+
+def _fits(field, value):
+    if isinstance(field, models.CharField):
+        return not isinstance(value, str) or len(value) <= field.max_length
+    if isinstance(field, models.IntegerField):
+        if not isinstance(value, int):
+            return True
+        low, high = connection.ops.integer_field_range(field.get_internal_type())
+        return (low is None or value >= low) and (high is None or value <= high)
+    if isinstance(field, models.DecimalField):
+        try:
+            return abs(Decimal(str(value))) < Decimal(10) ** (
+                field.max_digits - field.decimal_places
+            )
+        except InvalidOperation:
+            return False
+    return True

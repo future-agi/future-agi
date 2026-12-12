@@ -201,3 +201,49 @@ def sync_guardrail_policies(org, user=None, *, push=True):
             policy_count=len(policies),
         )
     return synced
+
+
+# --- Gateway V2 additive helpers ---
+def policy_guardrails(org):
+    """The guardrails section a policy sync writes for ``org``, and the number
+    of policies it merged: the checks of the org's active global policies,
+    by priority, the last policy winning per check name, as a checks list
+    whose entries name their policy (``_policy``).
+
+    The Guardrails page's switch and edit on such a section write the version
+    they save with this section too (guardrail_policy_checks), so a later
+    sync keeps what they changed.
+    """
+    # Gather only SCOPE_GLOBAL active policies ordered by priority
+    policies = list(
+        AgentccGuardrailPolicy.no_workspace_objects.filter(
+            organization=org,
+            is_active=True,
+            deleted=False,
+            scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+        ).order_by("priority", "name")
+    )
+
+    # Merge checks — last policy wins per check name
+    merged_checks = {}
+    for policy in policies:
+        for check in policy.checks:
+            name = check.get("name")
+            if name:
+                merged_checks[name] = {
+                    **check,
+                    "_policy": str(policy.id),
+                    "_policy_name": policy.name,
+                    "_mode": policy.mode,
+                    "_scope": policy.scope,
+                }
+
+    # With no check left in any active global policy, the section is an empty
+    # checks list, which the push sends as an empty section, so the gateway
+    # stops running the checks it had. Earlier releases stored
+    # {"enabled": false, "checks": []} here, a push the gateway contract
+    # refused (release round 6B, fix (a)).
+    merged_guardrails = {"checks": list(merged_checks.values())}
+    if merged_checks:
+        merged_guardrails = {"enabled": True, **merged_guardrails}
+    return merged_guardrails, len(policies)

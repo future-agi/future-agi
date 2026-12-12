@@ -296,3 +296,46 @@ def build_ssrf_safe_session(
     session.mount("http://", adapter)
     session.mount("https://", adapter)
     return session
+
+
+# --- Gateway V2 additive helpers ---
+SMTP_HOST_ERROR = (
+    "Invalid SMTP host: loopback, link-local and cloud metadata addresses, and "
+    "database ports, are never allowed"
+)
+
+SMTP_PRIVATE_HOST_ERROR = (
+    "SMTP host points to a private network address, which is refused by "
+    "default. A self-hosted deployment can allow a private/LAN SMTP host by "
+    f"setting {ALLOW_PRIVATE_PROVIDER_URLS_ENV}=true on the backend."
+)
+
+
+def _port_number(port) -> int | None:
+    """``port`` as an int when it is one (or all digits), else None."""
+    if isinstance(port, bool):
+        return None
+    if isinstance(port, int):
+        return port
+    if isinstance(port, str) and port.strip().isdigit():
+        return int(port.strip())
+    return None
+
+
+def smtp_connect_addresses(host: str, port=None) -> list[str]:
+    """The addresses an SMTP connection to ``host`` may open, in the
+    resolver's order: ``host`` is resolved once and every address checked on
+    ``ensure_smtp_host_allowed``'s terms (one that does not resolve is refused
+    here). The caller tries them in this order and never resolves the name
+    again (email_sender._PinnedSMTP), so every address connected to is an
+    address checked. Raises ``ValueError``."""
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError(SMTP_HOST_ERROR)
+    return _checked_addresses(
+        host.strip(),
+        _port_number(port),
+        SMTP_HOST_ERROR,
+        ValueError,
+        allow_private=private_provider_urls_allowed(),
+        private_message=SMTP_PRIVATE_HOST_ERROR,
+    )

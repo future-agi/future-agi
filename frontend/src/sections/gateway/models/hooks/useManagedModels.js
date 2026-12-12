@@ -1,22 +1,44 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { creditKeys } from "src/sections/settings/BillingV2/gateway-credits/api";
 
 import {
   postConfigPatch,
   refreshAfterConfigSave,
 } from "../../hooks/useConfigPatch";
 
+import { SavedButNotAppliedError } from "../../providers/hooks/useGatewayConfig";
+import { draftFromAuto } from "../autoRouting";
+
 export { postConfigPatch, saveErrorMessage } from "../../hooks/useConfigPatch";
+
+export const autoApplyReceiptKey = (gatewayId, scope = null) => ["gateway-auto-apply-receipt", gatewayId, scope];
+export const autoApplyWarning = (result) => {
+  if (result?.gateway_synced === true) return "";
+  return result?.gateway_synced === false
+    ? new SavedButNotAppliedError(result).message
+    : "Saved, but gateway apply was not confirmed. Try applying again to confirm the live routing settings.";
+};
 
 const REQUEST_CONFIG = { timeout: 30000 };
 
 export const MANAGED_MODELS_QUERY_KEY = "agentcc-managed-models";
 export const MANAGED_CATALOG_QUERY_KEY = "agentcc-managed-models-catalog";
 
+// A successful enablement change supersedes retained status even when no
+// catalog reader is mounted. Tie the generation to the Query so it expires
+// with that cache entry and cannot affect another QueryClient.
+const managedReadVersions = new WeakMap();
+export const managedModelsReadVersion = (query) =>
+  managedReadVersions.get(query) ?? 0;
+
 // Whether this deployment offers managed models, whether the org opted in,
-// and its prepaid credit.
+// and its prepaid credit. The Models pages report a failed read themselves
+// (one error with Try again), so the app-wide toast stays off. `enabled: false`
+// skips the read (the rail reads it on AI Gateway pages only).
 export function useManagedModelsStatus({ enabled = true } = {}) {
   return useQuery({
+    enabled,
     queryKey: [MANAGED_MODELS_QUERY_KEY],
     queryFn: async () => {
       const { data } = await axios.get(
@@ -25,7 +47,6 @@ export function useManagedModelsStatus({ enabled = true } = {}) {
       );
       return data.result;
     },
-    enabled,
     staleTime: 30000,
     meta: { errorHandled: true },
   });
@@ -61,8 +82,39 @@ export function useSetManagedModelsEnabled() {
         { managed_models: { enabled } },
         "Saving managed models",
       ),
-    onSuccess: () =>
-      refreshAfterConfigSave(queryClient, [MANAGED_MODELS_QUERY_KEY]),
+    onSuccess: (_result, { enabled }) => {
+      const query = queryClient.getQueryCache().find({
+        queryKey: [MANAGED_MODELS_QUERY_KEY],
+        exact: true,
+      });
+      if (query) {
+        managedReadVersions.set(query, managedModelsReadVersion(query) + 1);
+      }
+      // A saved disable must close cached managed offers and wallets even
+      // when inactive or when their refresh fails. Preserve other fields;
+      // do not invent status or enabled credit data when opting in.
+      if (enabled === false) {
+        queryClient.setQueryData([MANAGED_MODELS_QUERY_KEY], (previous) =>
+          previous ? { ...previous, enabled: false } : previous,
+        );
+        queryClient.setQueryData(creditKeys.summary, (previous) =>
+          previous?.data?.result
+            ? {
+                ...previous,
+                data: {
+                  ...previous.data,
+                  result: { ...previous.data.result, enabled: false },
+                },
+              }
+            : previous,
+        );
+      }
+      return refreshAfterConfigSave(
+        queryClient,
+        [MANAGED_MODELS_QUERY_KEY],
+        creditKeys.all,
+      );
+    },
     meta: { errorHandled: true },
   });
 }
@@ -75,7 +127,25 @@ export function useSaveAutoRouting() {
   return useMutation({
     mutationFn: ({ gatewayId, auto }) =>
       postConfigPatch(gatewayId, { routing: { auto } }, "Saving auto routing"),
-    onSuccess: () => refreshAfterConfigSave(queryClient),
+    onSuccess: (result, { gatewayId, auto, receiptScope }) => {
+      const warning = autoApplyWarning(result);
+      // Hook-level callbacks still run if the settings page unmounts while
+      // saving; keep the outcome with the gateway whose patch was submitted.
+      const key = autoApplyReceiptKey(gatewayId, receiptScope);
+      queryClient.setQueryDefaults(key, { gcTime: Infinity });
+      queryClient.setQueryData(key, warning
+        ? { auto, draft: draftFromAuto(auto), warning }
+        : null);
+      return refreshAfterConfigSave(queryClient);
+    },
+    // The browser gives up at 30 s, the server does not: a save that timed
+    // out or failed can still have been stored. Re-read the config so the
+    // page shows what is stored (a stored change clears "Unsaved changes",
+    // edits that were not stored stay). Not returned, so the caller's error
+    // toast is not held back until the re-read answers.
+    onError: () => {
+      refreshAfterConfigSave(queryClient);
+    },
     meta: { errorHandled: true },
   });
 }

@@ -1,19 +1,24 @@
-from django.urls import path
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from agentcc.urls_account_pools import urlpatterns as account_pools_urlpatterns
-from agentcc.urls_connector_catalog import urlpatterns as connector_catalog_urlpatterns
-from agentcc.urls_mcp_registry import urlpatterns as mcp_registry_urlpatterns
 from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
 from agentcc.views.blocklist import AgentccBlocklistViewSet
+from agentcc.views.cap_daily import CapDailyView
+from agentcc.views.console_models import ConsoleModelsView
+from agentcc.views.console_run import (
+    ConsoleRunAuthorizationsView,
+    ConsoleRunSignView,
+)
 from agentcc.views.custom_property import AgentccCustomPropertySchemaViewSet
+from agentcc.views.decision_models import DecisionModelsView
 from agentcc.views.email_alert import AgentccEmailAlertViewSet
 from agentcc.views.gateway import AgentccGatewayViewSet
 from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
 from agentcc.views.guardrail_feedback import AgentccGuardrailFeedbackViewSet
 from agentcc.views.guardrail_policy import AgentccGuardrailPolicyViewSet
+from agentcc.views.managed_models import AgentccManagedModelsViewSet
 from agentcc.views.org_config import AgentccOrgConfigViewSet
 from agentcc.views.org_config_bulk import OrgConfigBulkView
 from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
@@ -85,8 +90,29 @@ router.register(
     AgentccProviderCredentialViewSet,
     basename="agentcc-provider-credential",
 )
+router.register(
+    r"managed-models",
+    AgentccManagedModelsViewSet,
+    basename="agentcc-managed-models",
+)
 
 urlpatterns = [
+    path(
+        "decisions/models/",
+        DecisionModelsView.as_view(),
+        name="agentcc-decision-models",
+    ),
+    path("console-models/", ConsoleModelsView.as_view(), name="agentcc-console-models"),
+    path(
+        "console-run/authorizations/",
+        ConsoleRunAuthorizationsView.as_view(),
+        name="agentcc-console-run-authorizations",
+    ),
+    path(
+        "console-run/sign/",
+        ConsoleRunSignView.as_view(),
+        name="agentcc-console-run-sign",
+    ),
     path("webhook/logs/", GatewayWebhookView.as_view(), name="agentcc-webhook-logs"),
     path(
         "webhook/shadow-results/",
@@ -98,8 +124,45 @@ urlpatterns = [
     ),
     path("api-keys/bulk/", APIKeyBulkView.as_view(), name="agentcc-api-key-bulk"),
     path("spend-summary/", SpendSummaryView.as_view(), name="agentcc-spend-summary"),
-    *mcp_registry_urlpatterns,
-    *connector_catalog_urlpatterns,
-    *account_pools_urlpatterns,
+    path("caps/daily/", CapDailyView.as_view(), name="agentcc-cap-daily"),
+    # One module per console concern. They come before the router so that a
+    # detail route such as analytics/<pk>/ cannot shadow an explicit path.
+    path("", include("agentcc.urls_billing")),
+    # Settled-entry stream for enterprise billing service credentials.
+    path("", include("agentcc.urls_settled_entries")),
+    path("", include("agentcc.urls_catalog")),
+    path("", include("agentcc.urls_policy")),
+    path("", include("agentcc.urls_analytics_v2")),
+    path("", include("agentcc.urls_playground")),
+    path("", include("agentcc.urls_capabilities")),
+    # MCP routes. /.well-known/ lives at the site root in tfc/urls.py.
+    path("", include("agentcc.urls_mcp_credentials")),
+    path("", include("agentcc.urls_mcp_toolcalls")),
+    path("", include("agentcc.urls_siem")),
+    path("", include("agentcc.urls_mcp_revisions")),
+    path("", include("agentcc.urls_mcp_approvals")),
+    path("", include("agentcc.urls_mcp_connect")),
+    path("", include("agentcc.urls_hosted_connect")),
+    path("", include("agentcc.urls_hosted_connect_accounts")),
+    path("", include("agentcc.urls_mcp_oauth")),
+    path("", include("agentcc.urls_mcp_registry")),
+    path("", include("agentcc.urls_mcp_doctor")),
+    path("", include("agentcc.urls_mcp_review_pack")),
+    path("", include("agentcc.urls_mcp_policy")),
+    path("", include("agentcc.urls_mcp_vendors")),
+    # Enterprise MCP service provisioning API (ensure, detach, and agent-key routes).
+    path("", include("agentcc.urls_mcp_service_provisioning")),
+    path("", include("agentcc.urls_run_envelope")),
+    path("", include("agentcc.urls_identity")),
+    path("", include("agentcc.urls_importers")),
+    path("", include("agentcc.urls_enterprise_evidence")),
+    path("", include("agentcc.urls_budgets")),
+    path("", include("agentcc.urls_memory")),
+    # Connector catalog and add-from-catalog routes, ahead of the router.
+    path("", include("agentcc.urls_connector_catalog")),
+    # Organization-managed OAuth clients used by the connector sign-in flow.
+    path("", include("agentcc.urls_connector_oauth_clients")),
+    # Connected Accounts (BYO API-key + OAuth2 account pools) proxy to Go Gateway.
+    path("", include("agentcc.urls_account_pools")),
     *router.urls,
 ]

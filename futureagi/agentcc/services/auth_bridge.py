@@ -16,6 +16,7 @@ from agentcc.services.key_metadata import (
     platform_key_metadata,
     platform_speech_relay,
 )
+from agentcc.validators import RESERVED_KEY_METADATA
 
 if TYPE_CHECKING:
     from accounts.models import Organization
@@ -423,3 +424,63 @@ def _restore_missing_keys(client, org, gateway_key_ids):
         return 0
     logger.info("sync_keys_restored", pushed=len(payload), loaded=loaded)
     return loaded
+
+
+# --- Gateway V2 additive helpers ---
+
+
+def bound_key_metadata(metadata, organization_id):
+    """Key metadata as the gateway may hold it, bound to ``organization_id``.
+
+    org_id is always the key's own organization, never a stored or supplied
+    value, and the other reserved entries are dropped: the gateway reads them
+    as authority (see ``RESERVED_KEY_METADATA``), so none may come from a
+    tenant, including metadata stored before they were rejected.
+    """
+    bound = {
+        key: value
+        for key, value in (metadata if isinstance(metadata, dict) else {}).items()
+        if key not in RESERVED_KEY_METADATA
+    }
+    if organization_id:
+        bound["org_id"] = str(organization_id)
+    return bound
+
+
+def revoke_keys_with_readback(keys):
+    """Revoke locally even on a failed push; never report confirmation without GET.
+
+    An absent key in a successful complete GET /-/keys list is also confirmed:
+    a negative sync may have removed it before readback. Unknown/unreadable state
+    is pending, not success. No raw key or hash is returned in the report.
+    """
+    ids = []
+    for key in keys:
+        revoke_key(key)
+        ids.append(key.gateway_key_id)
+    if not ids:
+        return {"revoked": [], "pending": [], "message": ""}
+    try:
+        body = get_gateway_client().list_keys()
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, list) or any(
+            not isinstance(row, dict)
+            or not isinstance(row.get("id"), str)
+            or not row["id"]
+            or row.get("status") not in ("active", "revoked", "expired")
+            for row in data
+        ):
+            raise ValueError("Incomplete gateway key readback")
+        states = {row["id"]: row["status"] for row in data}
+        if len(states) != len(data):
+            raise ValueError("Ambiguous gateway key readback")
+        pending = [
+            key_id for key_id in ids if states.get(key_id, "revoked") != "revoked"
+        ]
+    except (GatewayClientError, ValueError, TypeError):
+        pending = ids
+    return {
+        "revoked": [key_id for key_id in ids if key_id not in pending],
+        "pending": pending,
+        "message": "gateway revocation pending" if pending else "",
+    }

@@ -26,10 +26,23 @@ class AgentccWebhook(BaseModel):
     name = models.CharField(max_length=255)
     url = models.URLField(max_length=2048)
     secret = models.CharField(max_length=255, blank=True, default="")
+    # Explicit codec boundaries only; no auto-decryption or plaintext fallback.
+    encrypted_headers = models.BinaryField(
+        default=b"", db_default=b"", blank=True, editable=False
+    )
+    encrypted_secret = models.BinaryField(
+        default=b"", db_default=b"", blank=True, editable=False
+    )
+    credential_storage_version = models.PositiveSmallIntegerField(
+        default=0, db_default=0, editable=False
+    )
     events = models.JSONField(default=list, blank=True)
     is_active = models.BooleanField(default=True)
     headers = models.JSONField(default=dict, blank=True)
     description = models.TextField(blank=True, default="")
+    # budget.exceeded keys this webhook already received ({key: expires_at}),
+    # so a refusal storm yields one event per budget level and period.
+    budget_event_keys = models.JSONField(default=dict, blank=True, db_default={})
 
     class Meta:
         db_table = "agentcc_webhook"

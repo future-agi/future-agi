@@ -27,12 +27,21 @@ from agentcc.contracts.gateway_admin import (
 )
 from agentcc.contracts.gateway_admin import AlertRuleConfig as GatewayAlertRuleConfig
 from agentcc.contracts.gateway_admin import GatewayAdminContractModel
+from agentcc.contracts.gateway_admin import IdentityConfig as GatewayIdentityConfig
+from agentcc.contracts.gateway_admin import (
+    IdentityIdPConfig as GatewayIdentityIdPConfig,
+)
 from agentcc.contracts.gateway_admin import (
     KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
+)
+from agentcc.contracts.gateway_admin import (
+    ManagedModelsConfig as GatewayManagedModelsConfig,
 )
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
 from agentcc.contracts.gateway_admin import PrivacyConfig as GatewayPrivacyConfig
 from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderConfig
+from agentcc.contracts.gateway_admin import RolloutConfig as GatewayRolloutConfig
+from agentcc.contracts.gateway_admin import RoutingConfig as GatewayRoutingConfig
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
@@ -2304,3 +2313,192 @@ def push_all_org_configs_activity():
     pushing every organization's config while the user's request waits.
     """
     push_all_org_configs()
+
+
+# --- Gateway V2 additive helpers ---
+
+
+class UnsupportedProviderCredentialFields(ValueError):
+    def __init__(self, provider_name, fields):
+        self.provider_name = provider_name
+        self.fields = tuple(sorted(fields))
+        super().__init__(
+            "Unsupported gateway credential fields for provider "
+            f"{provider_name}: {', '.join(self.fields)}"
+        )
+
+
+def field_input_names(contract_model, field_name):
+    """Every spelling the contract accepts for one field (snake and camel)."""
+    field = contract_model.model_fields[field_name]
+    names = {field_name}
+    if field.alias:
+        names.add(field.alias)
+    validation_alias = field.validation_alias
+    if validation_alias is not None:
+        choices = getattr(validation_alias, "choices", (validation_alias,))
+        for choice in choices:
+            if isinstance(choice, str):
+                names.add(choice)
+    return names
+
+
+_ROLLOUT_INPUTS = field_input_names(GatewayRoutingConfig, "rollout")
+
+_ROLLOUT_MANAGED_INPUTS = field_input_names(GatewayRolloutConfig, "managed_models")
+
+
+def guardrail_check_items(checks):
+    """(name, check) pairs of a guardrail checks list, or of a map keyed by
+    name. A list entry is named by its "name" key; anything else yields none."""
+    if isinstance(checks, list):
+        return [
+            (check.get("name"), check) for check in checks if isinstance(check, dict)
+        ]
+    if isinstance(checks, dict):
+        return [
+            (name, check) for name, check in checks.items() if isinstance(check, dict)
+        ]
+    return []
+
+
+def guardrail_policy_id(check):
+    """The canonical id of the policy a check's `_policy` names, or None when
+    it names none. A value that is not a UUID names no policy."""
+    try:
+        return str(uuid.UUID(str(check.get("_policy"))))
+    except ValueError:
+        return None
+
+
+_POLICY_REF_PREFIX_CHARS = 8
+
+
+def guardrail_policy_ref(check):
+    """How a log or a message names the policy a check's `_policy` names: its
+    canonical id. A string that is not a UUID is named by its first 8
+    characters and its length, any other value by its type, so a value
+    pasted there by mistake never reaches a log whole."""
+    pid = guardrail_policy_id(check)
+    if pid is not None:
+        return pid
+    value = check.get("_policy")
+    if isinstance(value, str):
+        return f"{value[:_POLICY_REF_PREFIX_CHARS]}... ({len(value)} chars)"
+    return f"<{type(value).__name__}>"
+
+
+def org_guardrail_policies(org_id, policy_ids):
+    """The org's own live guardrail policies among `policy_ids`.
+
+    `_policy` comes from a stored config a client can write, so a policy is
+    read only when it belongs to the org being pushed. With no org, none is.
+    """
+    from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+
+    if org_id is None or not policy_ids:
+        return AgentccGuardrailPolicy.no_workspace_objects.none()
+    return AgentccGuardrailPolicy.no_workspace_objects.filter(
+        id__in=policy_ids, organization_id=org_id, deleted=False
+    )
+
+
+def _section_present(section, names):
+    return sorted(names & section.keys()) if isinstance(section, dict) else []
+
+
+def _managed_models_enabled(config):
+    """True when the org, or its rollout candidate, opts in to managed models."""
+    managed_models = config.managed_models
+    if isinstance(managed_models, dict) and managed_models.get("enabled") is True:
+        return True
+    routing = config.routing if isinstance(config.routing, dict) else {}
+    for rollout_key in _section_present(routing, _ROLLOUT_INPUTS):
+        for managed_key in _section_present(
+            routing[rollout_key], _ROLLOUT_MANAGED_INPUTS
+        ):
+            overlay = routing[rollout_key][managed_key]
+            if isinstance(overlay, dict) and overlay.get("enabled") is True:
+                return True
+    return False
+
+
+def pushed_guardrails(config):
+    """The guardrails section a push of `config` sends, as the gateway
+    contract dumps it: credentials decrypted and injected, names and provider
+    defaults as the gateway reads them, each check's `enabled` a bool.
+
+    Raises pydantic's ValidationError when the contract cannot read the
+    section; validate_org_config refuses such a version first.
+    """
+    section = _transform_guardrails(
+        config.guardrails, org_id=str(config.organization_id)
+    )
+    dumped = GatewayOrgConfig.model_validate({"guardrails": section}).model_dump(
+        by_alias=True, exclude_none=True
+    )
+    return dumped.get("guardrails") or {}
+
+
+class SecretInConfig(OrgConfigRejected):
+    """A config to be saved holds a push-only secret: managed upstream keys,
+    or the identity section's IdP client secret or delegated grants."""
+
+    code = "secret_in_config"
+
+    def __init__(self, paths):
+        self.paths = tuple(paths)
+        super().__init__(
+            f"{', '.join(self.paths)} cannot be saved in an org config. Push-only "
+            "secrets (per-org managed upstream keys, the IdP client secret and "
+            "delegated grants) are added at push time and never stored."
+        )
+
+
+class MCPCredentialPlacementRefused(OrgConfigRejected):
+    """A push would carry an MCP credential secret the gateway cannot place as
+    it states (see mcp_credential_placement), so the write that
+    pushes it is refused (400, ``param`` naming the field) and rolled back:
+    the secret is never sent elsewhere or in part. The message never holds the
+    value."""
+
+    code = "mcp_credential_placement_unsupported"
+
+    def __init__(self, param, reason):
+        self.param = param
+        super().__init__(f"{param}: {reason}")
+
+
+_UPSTREAM_KEYS_INPUTS = field_input_names(GatewayManagedModelsConfig, "upstream_keys")
+
+_IDENTITY_GRANTS_INPUTS = field_input_names(GatewayIdentityConfig, "delegated_grants")
+
+_IDENTITY_IDP_INPUTS = field_input_names(GatewayIdentityConfig, "idp")
+
+_IDP_SECRET_INPUTS = field_input_names(GatewayIdentityIdPConfig, "client_secret")
+
+
+def push_only_secret_paths(*, managed_models=None, routing=None, identity=None):
+    """Paths in saved config sections that hold push-only secrets: managed
+    upstream keys, and the identity section's IdP
+    client secret and delegated grants."""
+    paths = [
+        f"managed_models.{key}"
+        for key in _section_present(managed_models, _UPSTREAM_KEYS_INPUTS)
+    ]
+    paths += [
+        f"identity.{key}" for key in _section_present(identity, _IDENTITY_GRANTS_INPUTS)
+    ]
+    for idp_key in _section_present(identity, _IDENTITY_IDP_INPUTS):
+        paths += [
+            f"identity.{idp_key}.{key}"
+            for key in _section_present(identity[idp_key], _IDP_SECRET_INPUTS)
+        ]
+    for rollout_key in _section_present(routing, _ROLLOUT_INPUTS):
+        rollout = routing[rollout_key]
+        for managed_key in _section_present(rollout, _ROLLOUT_MANAGED_INPUTS):
+            paths += [
+                f"routing.{rollout_key}.{managed_key}.{key}"
+                for key in _section_present(rollout[managed_key], _UPSTREAM_KEYS_INPUTS)
+            ]
+    return paths
