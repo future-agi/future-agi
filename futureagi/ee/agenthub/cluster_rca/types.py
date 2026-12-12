@@ -4,7 +4,7 @@ No raw dicts at function boundaries — dataclasses everywhere.
 """
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Optional, TypedDict
+from typing import Any, Optional, Self, TypedDict
 
 from ee.agenthub.cluster_rca.constants import Confidence, FindingType
 
@@ -87,6 +87,164 @@ class ClusterAnalysisResult:
     # persist gate refuses: a model-authored synthesis is a conclusion even
     # when a budget pushed the model to write it.
     synthesis_is_last_resort: bool = False
+
+
+# --- Agent event contract ----------------------------------------------------
+# The agent emits a fixed set of ``(event_type, payload)`` callbacks to its
+# caller (the Falcon bridge or a CLI harness). Each event below is a frozen
+# dataclass whose fields are the exact ``payload`` dict produced via
+# ``asdict(self)`` (excluding the ``EVENT_TYPE`` discriminator). Constructing
+# these at the agent's emit sites keeps the agent→bridge boundary typed and
+# lets contract tests pin every field consumed downstream.
+
+
+@dataclass(frozen=True)
+class _AgentEvent:
+    """Base for ``ClusterAnalysisAgent.on_event`` payloads.
+
+    Subclasses set ``EVENT_TYPE`` and declare the exact payload fields.
+    """
+
+    EVENT_TYPE: str = field(init=False, default="")
+
+    def to_payload(self) -> dict[str, Any]:
+        """Render the payload dict derived from this event's fields."""
+        return {k: v for k, v in asdict(self).items() if k != "EVENT_TYPE"}
+
+
+@dataclass(frozen=True)
+class AgentStatusEvent(_AgentEvent):
+    """Lightweight setup progress ping before the first LLM turn."""
+
+    phase: str
+    detail: str
+    EVENT_TYPE: str = field(init=False, default="status")
+
+
+@dataclass(frozen=True)
+class AgentReasoningEvent(_AgentEvent):
+    """Per-turn model thinking and/or verbalized content."""
+
+    turn: int
+    reasoning: str | None = None
+    content: str | None = None
+    EVENT_TYPE: str = field(init=False, default="reasoning")
+
+
+@dataclass(frozen=True)
+class AgentToolCallEvent(_AgentEvent):
+    """Emitted before a tool runs; returning ``False`` declines the step."""
+
+    tool: str
+    args: dict[str, Any]
+    turn: int
+    EVENT_TYPE: str = field(init=False, default="tool_call")
+
+
+@dataclass(frozen=True)
+class AgentToolResultEvent(_AgentEvent):
+    """Emitted after a tool call finishes with its handler return value."""
+
+    tool: str
+    result: Any
+    turn: int
+    EVENT_TYPE: str = field(init=False, default="tool_result")
+
+
+@dataclass(frozen=True)
+class AgentFindingEvent(_AgentEvent):
+    """Emitted when ``submit_finding`` records a cluster observation."""
+
+    finding_id: str
+    finding_type: FindingType
+    title: str
+    description: str
+    confidence: Confidence
+    evidence_trace_ids: list[str] = field(default_factory=list)
+    evidence_span_ids: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+    EVENT_TYPE: str = field(init=False, default="finding")
+
+    @classmethod
+    def from_finding(cls, finding_id: str, finding: ClusterFinding) -> Self:
+        """Build an event from a recorded ``ClusterFinding``."""
+        return cls(
+            finding_id=finding_id,
+            finding_type=finding.finding_type,
+            title=finding.title,
+            description=finding.description,
+            confidence=finding.confidence,
+            evidence_trace_ids=list(finding.evidence_trace_ids),
+            evidence_span_ids=list(finding.evidence_span_ids),
+            metadata=dict(finding.metadata),
+        )
+
+
+@dataclass(frozen=True)
+class AgentSynthesisEvent(_AgentEvent):
+    """Emitted when a terminal or fallback synthesis is produced."""
+
+    synthesis: str
+    fix: str
+    confidence: Confidence
+    evidence_trace_ids: list[str] = field(default_factory=list)
+    suggested_questions: list[str] = field(default_factory=list)
+    EVENT_TYPE: str = field(init=False, default="synthesis")
+
+    @classmethod
+    def from_synthesis(cls, synthesis: ClusterSynthesis) -> Self:
+        """Build an event from a ``ClusterSynthesis``."""
+        return cls(
+            synthesis=synthesis.synthesis,
+            fix=synthesis.fix,
+            confidence=synthesis.confidence,
+            evidence_trace_ids=list(synthesis.evidence_trace_ids),
+            suggested_questions=list(synthesis.suggested_questions),
+        )
+
+
+@dataclass(frozen=True)
+class AgentDoneEvent(_AgentEvent):
+    """Emitted once when ``ClusterAnalysisAgent.run()`` finishes."""
+
+    turn_count: int
+    terminated_reason: str
+    error: str | None = None
+    finding_count: int = 0
+    has_synthesis: bool = False
+    EVENT_TYPE: str = field(init=False, default="done")
+
+
+@dataclass(frozen=True)
+class AgentErrorEvent(_AgentEvent):
+    """Emitted when an investigation turn raises an unhandled error."""
+
+    message: str
+    turn: int
+    EVENT_TYPE: str = field(init=False, default="error")
+
+
+AgentEvent = (
+    AgentStatusEvent
+    | AgentReasoningEvent
+    | AgentToolCallEvent
+    | AgentToolResultEvent
+    | AgentFindingEvent
+    | AgentSynthesisEvent
+    | AgentDoneEvent
+    | AgentErrorEvent
+)
+
+AGENT_EVENT_TYPES: tuple[type[_AgentEvent], ...] = (
+    AgentStatusEvent,
+    AgentReasoningEvent,
+    AgentToolCallEvent,
+    AgentToolResultEvent,
+    AgentFindingEvent,
+    AgentSynthesisEvent,
+    AgentDoneEvent,
+    AgentErrorEvent,
+)
 
 
 # --- WebSocket event contract --------------------------------------------------
@@ -175,3 +333,22 @@ class RcaErrorEvent(_WsEvent):
     message_id: str
     error: str = "Cluster analysis failed"
     TYPE: str = field(init=False, default="error")
+
+
+WsEvent = (
+    RcaStatusEvent
+    | RcaReasoningEvent
+    | RcaStepStartEvent
+    | RcaStepResultEvent
+    | RcaSynthesisEvent
+    | RcaErrorEvent
+)
+
+WS_EVENT_TYPES: tuple[type[_WsEvent], ...] = (
+    RcaStatusEvent,
+    RcaReasoningEvent,
+    RcaStepStartEvent,
+    RcaStepResultEvent,
+    RcaSynthesisEvent,
+    RcaErrorEvent,
+)
