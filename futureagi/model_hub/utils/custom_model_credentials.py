@@ -111,7 +111,7 @@ _SAVED_CONFIG_DENIED = (
     *_AWS_ROLE_FIELDS,
 )
 _PAYLOAD_DENIED = (*_ROUTING_FIELDS, *_AMBIENT_AWS_FIELDS, *_AWS_ROLE_FIELDS)
-_ENDPOINT_FIELDS = ("api_base", "azure_endpoint")
+_ENDPOINT_FIELDS = ("api_base", "apiBase", "azure_endpoint")
 _CONFIG_ENDPOINT_FIELDS = ("api_base", "apiBase", "azure_endpoint")
 _VERTEX_NON_CREDENTIAL_KEYS = ("key", "api_key", "api_base")
 _SECRET_REFERENCES = ("os.environ/", "oidc/")
@@ -119,6 +119,7 @@ _SECRET_REFERENCES = ("os.environ/", "oidc/")
 _PAYLOAD_CREDENTIAL_FIELDS = (
     "api_key",
     "api_base",
+    "apiBase",
     "api_version",
     "azure_ad_token",
     "azure_endpoint",
@@ -171,7 +172,7 @@ def _config_endpoint_url_error(config) -> str | None:
                 continue
             if is_secret_reference(endpoint):
                 continue
-            error = api_base_url_error(endpoint)
+            error = api_base_url_error(endpoint, allow_unresolvable=True)
             if error:
                 return error
     return None
@@ -182,7 +183,7 @@ def _payload_endpoint_url_error(payload) -> str | None:
         endpoint = payload.get(field)
         if endpoint in (None, ""):
             continue
-        error = api_base_url_error(endpoint)
+        error = api_base_url_error(endpoint, allow_unresolvable=False)
         if error:
             return error
     return None

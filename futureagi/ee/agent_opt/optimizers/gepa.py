@@ -26,6 +26,7 @@ from ..utils.template_variables import (
     validate_template_variables,
     repair_template_variables,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from simulate.utils.llm import litellm_credential_kwargs
 
@@ -62,12 +63,16 @@ class GEPAOptimizer(BaseOptimizer):
         """Fail fast on a rejected key: gepa swallows reflection errors mid-run,
         which would burn the metric budget and return the seed prompt as success."""
         try:
-            litellm.completion(
-                messages=[{"role": "user", "content": "ping"}],
-                max_tokens=1,
-                drop_params=True,
-                **self._llm_kwargs,
-            )
+            with guarded_litellm_client(
+                self._llm_kwargs, provider=self.api_key_provider
+            ) as client_kwargs:
+                litellm.completion(
+                    messages=[{"role": "user", "content": "ping"}],
+                    max_tokens=1,
+                    drop_params=True,
+                    **self._llm_kwargs,
+                    **client_kwargs,
+                )
         except (litellm.AuthenticationError, litellm.PermissionDeniedError) as e:
             raise RuntimeError(
                 f"Reflection model rejected the configured API key: {e}"
@@ -102,11 +107,15 @@ class GEPAOptimizer(BaseOptimizer):
                 if isinstance(prompt, list)
                 else [{"role": "user", "content": prompt}]
             )
-            response = litellm.completion(
-                messages=messages,
-                drop_params=True,
-                **self._llm_kwargs,
-            )
+            with guarded_litellm_client(
+                self._llm_kwargs, provider=self.api_key_provider
+            ) as client_kwargs:
+                response = litellm.completion(
+                    messages=messages,
+                    drop_params=True,
+                    **self._llm_kwargs,
+                    **client_kwargs,
+                )
             return response.choices[0].message.content or ""
 
         return _reflection_lm

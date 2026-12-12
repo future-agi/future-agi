@@ -780,11 +780,9 @@ class EditCustomModel(APIView):
                             res, (CustomModelCredentialError, CustomEndpointError)
                         ):
                             return self._gm.bad_request(str(res))
-                        return self._gm.bad_request(
-                            "Model_validation Failed. Please enter correct details."
-                        )
+                        return self._gm.bad_request(MODEL_VALIDATION_FAILED)
                 except Exception:
-                    return self._gm.bad_request("Model Validation failed.")
+                    return self._gm.bad_request(MODEL_VALIDATION_FAILED)
 
             model.user_model_id = model_name if model_name else model.user_model_id
             if input_token_cost is not None:

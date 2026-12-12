@@ -35,6 +35,7 @@ from model_hub.utils.custom_model_credentials import (
     service_account_info,
     vertex_location,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from sockets.targets import relay_delivery
 from tfc.settings.settings import (
     HUGGINGFACE_API_TOKEN,
@@ -371,7 +372,8 @@ def _validated_completion(provider, **kwargs):
     # Last check on what LiteLLM receives before the validation call, which
     # always carries the credentials being saved.
     check_litellm_payload_credentials(kwargs, provider, org_credential=True)
-    return litellm.completion(**kwargs)
+    with guarded_litellm_client(kwargs, provider=provider) as client_kwargs:
+        return litellm.completion(**kwargs, **client_kwargs)
 
 
 def validate_model_working(model_name, api_key, provider):
