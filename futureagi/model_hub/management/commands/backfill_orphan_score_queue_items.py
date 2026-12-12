@@ -185,8 +185,7 @@ class Command(BaseCommand):
                     )
                     if (
                         source_ws is not None
-                        and getattr(source_ws, "organization_id", None)
-                        == source_org.pk
+                        and getattr(source_ws, "organization_id", None) == source_org.pk
                     ):
                         target_workspace = source_ws
 
