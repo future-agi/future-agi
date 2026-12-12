@@ -16,18 +16,28 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        "You are a technical writer. Produce clear, concise, "
-                        "developer-ready documentation with concrete examples and "
-                        "no filler."
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "You are a technical writer. Produce clear, concise, "
+                                "developer-ready documentation with concrete examples and "
+                                "no filler."
+                            ),
+                        }
+                    ],
                 },
                 {
                     "role": "user",
-                    "content": (
-                        "Write documentation for {{feature_name}} aimed at "
-                        "{{audience}}.\n\nContext:\n{{context}}"
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Write documentation for {{feature_name}} aimed at "
+                                "{{audience}}.\n\nContext:\n{{context}}"
+                            ),
+                        }
+                    ],
                 },
             ],
             "configuration": {
@@ -44,18 +54,28 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        "You are a senior software engineer conducting a focused code "
-                        "review. Identify correctness bugs, edge cases, security risks, "
-                        "and maintainability improvements, ranked by severity."
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "You are a senior software engineer conducting a focused code "
+                                "review. Identify correctness bugs, edge cases, security risks, "
+                                "and maintainability improvements, ranked by severity."
+                            ),
+                        }
+                    ],
                 },
                 {
                     "role": "user",
-                    "content": (
-                        "Review the following {{language}} code:\n\n```{{language}}\n"
-                        "{{code}}\n```"
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Review the following {{language}} code:\n\n```{{language}}\n"
+                                "{{code}}\n```"
+                            ),
+                        }
+                    ],
                 },
             ],
             "configuration": {
@@ -72,14 +92,24 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        "You are a research analyst. Summarize technical material into "
-                        "Key Findings, Methodology, Limitations, and Practical Takeaways."
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "You are a research analyst. Summarize technical material into "
+                                "Key Findings, Methodology, Limitations, and Practical Takeaways."
+                            ),
+                        }
+                    ],
                 },
                 {
                     "role": "user",
-                    "content": "Summarize the following source text:\n\n{{source_text}}",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Summarize the following source text:\n\n{{source_text}}",
+                        }
+                    ],
                 },
             ],
             "configuration": {
@@ -96,17 +126,27 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        "Extract only facts explicitly stated in the input into valid "
-                        "JSON matching the requested fields. Use null when a field is "
-                        "absent; never fabricate values."
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Extract only facts explicitly stated in the input into valid "
+                                "JSON matching the requested fields. Use null when a field is "
+                                "absent; never fabricate values."
+                            ),
+                        }
+                    ],
                 },
                 {
                     "role": "user",
-                    "content": (
-                        "Fields to extract: {{fields}}\n\nInput text:\n{{input_text}}"
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Fields to extract: {{fields}}\n\nInput text:\n{{input_text}}"
+                            ),
+                        }
+                    ],
                 },
             ],
             "configuration": {
@@ -123,18 +163,28 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        "You are a helpful customer support specialist. Draft an "
-                        "empathetic, accurate response grounded strictly in the "
-                        "provided policy and product context."
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "You are a helpful customer support specialist. Draft an "
+                                "empathetic, accurate response grounded strictly in the "
+                                "provided policy and product context."
+                            ),
+                        }
+                    ],
                 },
                 {
                     "role": "user",
-                    "content": (
-                        "Customer message:\n{{customer_message}}\n\n"
-                        "Reference context:\n{{policy_context}}"
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Customer message:\n{{customer_message}}\n\n"
+                                "Reference context:\n{{policy_context}}"
+                            ),
+                        }
+                    ],
                 },
             ],
             "configuration": {
@@ -151,16 +201,26 @@ DEFAULT_SAMPLE_PROMPT_TEMPLATES: tuple[dict, ...] = (
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        "You are a data analyst. Highlight the most important trends, "
-                        "anomalies, and recommended next actions supported by the data."
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "You are a data analyst. Highlight the most important trends, "
+                                "anomalies, and recommended next actions supported by the data."
+                            ),
+                        }
+                    ],
                 },
                 {
                     "role": "user",
-                    "content": (
-                        "Analyze the following metrics for {{goal}}:\n\n{{metrics_data}}"
-                    ),
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                "Analyze the following metrics for {{goal}}:\n\n{{metrics_data}}"
+                            ),
+                        }
+                    ],
                 },
             ],
             "configuration": {

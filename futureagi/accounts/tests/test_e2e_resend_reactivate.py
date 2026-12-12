@@ -2229,12 +2229,10 @@ class TestResendAccountIdentity:
                 },
                 format="json",
             )
-        assert open_signup.status_code == status.HTTP_400_BAD_REQUEST, (
-            open_signup.content
-        )
+        assert open_signup.status_code == status.HTTP_200_OK, open_signup.content
         assert (
-            open_signup.json()["message"]
-            == "Unable to complete sign-up with the provided details."
+            open_signup.json()["result"]["message"]
+            == "User Created Successfully, Please Check your email to proceed"
         )
         account = User.objects.get(email__iexact=address)
         assert not account.is_active

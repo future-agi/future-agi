@@ -9,12 +9,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from typing import Optional
+from typing import Any
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
+from ee.falcon_ai.tool_scope import accessible_connectors, connector_for_execution
 
 logger = logging.getLogger(__name__)
 
@@ -48,15 +49,15 @@ def _build_pydantic_model(name: str, json_schema: dict) -> type[PydanticBaseMode
     properties = json_schema.get("properties", {})
     required = set(json_schema.get("required", []))
 
-    field_definitions = {}
+    field_definitions: dict[str, Any] = {}
     for field_name, field_spec in properties.items():
         field_type = _json_type_to_python(field_spec)
         if field_name in required:
             field_definitions[field_name] = (field_type, ...)
         else:
-            # Optional fields: use Optional[type] with None default
+            # Optional fields accept None with a None default.
             field_definitions[field_name] = (
-                Optional[field_type],
+                field_type | None,
                 field_spec.get("default", None),
             )
 
@@ -81,14 +82,6 @@ def _json_type_to_python(spec: dict) -> type:
     if t == "object":
         return dict
     return str  # default to string
-
-
-def _enabled_tool_schemas(connector):
-    # An empty selection means all currently discovered tools are enabled.
-    enabled = set(connector.enabled_tool_names or [])
-    for schema in connector.discovered_tools or []:
-        if not enabled or schema.get("name", "") in enabled:
-            yield schema
 
 
 class MCPToolWrapper(BaseTool):
@@ -136,66 +129,35 @@ class MCPToolWrapper(BaseTool):
             return {"type": "object", "properties": {}}
         return schema
 
-    def _get_connector_for_call(self):
-        """Resolve against current settings, not the reply's tool snapshot."""
-        from ee.falcon_ai.models import MCPConnector
-
-        try:
-            connector = MCPConnector.objects.get(id=self._connector.id)
-        except MCPConnector.DoesNotExist:
-            return None, f"Connector '{self._connector.name}' no longer exists"
-
-        if (
-            connector.is_active
-            and connector.is_verified
-            and any(
-                schema.get("name") == self._remote_tool_name
-                for schema in _enabled_tool_schemas(connector)
-            )
-        ):
-            return connector, None
-        return None, f"Tool '{self._remote_tool_name}' is no longer available"
-
-    def _caller_has_access(self, connector, context) -> bool:
-        """Whether the turn's user can still use the connector's workspace
-        and the turn's own workspace."""
-        from accounts.models import Workspace
-        from accounts.models.user import User
-
-        caller = getattr(context, "user", None)
-        if caller is None:
-            return False
-        user = User.objects.filter(pk=caller.pk, is_active=True).first()
-        if user is None or not user.can_access_organization(connector.organization):
-            return False
-        turn_workspace = getattr(context, "workspace", None)
-        workspace_ids = {connector.workspace_id, getattr(turn_workspace, "id", None)}
-        for workspace_id in workspace_ids - {None}:
-            live = Workspace.no_workspace_objects.filter(
-                id=workspace_id,
-                organization_id=connector.organization_id,
-                is_active=True,
-            ).first()
-            if live is None or not user.can_access_workspace(live):
-                return False
-        return True
-
-    def _connector_for_attempt(self, context):
-        """The connector settings and the user's access, read now."""
-        connector, error = self._get_connector_for_call()
-        if error is None and not self._caller_has_access(connector, context):
-            return None, f"Tool '{self._remote_tool_name}' is no longer available"
-        return connector, error
-
-    def _check_attempt(self, context) -> None:
+    def _check_attempt(self, context: ToolContext) -> None:
+        """Recheck connector/workspace/background authorization before each attempt."""
+        from ee.falcon_ai._compat import background_tool_denial
         from ee.falcon_ai.mcp_proxy import AttemptRefused
 
-        _, error = self._connector_for_attempt(context)
-        if error:
-            raise AttemptRefused(error)
+        refusal = ToolResult.background_refusal(context)
+        if refusal is not None:
+            raise AttemptRefused(refusal.content)
+        denial = background_tool_denial(self, context)
+        if denial is not None:
+            raise AttemptRefused(denial.content)
+        guard = getattr(context, "background_analysis", None)
+        if guard is not None:
+            guard.check()
+        connector = connector_for_execution(
+            self._connector.pk, self._remote_tool_name, context
+        )
+        if connector is None:
+            raise AttemptRefused(
+                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
+            )
 
     def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
         """Execute by calling the MCP server synchronously (fallback)."""
+        from ee.falcon_ai._compat import background_tool_denial
+
+        denial = background_tool_denial(self, context)
+        if denial is not None:
+            return denial
         result = self._call_mcp_sync(params, context)
         content = result.get("content", "No response")
         is_error = result.get("is_error", False)
@@ -217,7 +179,12 @@ class MCPToolWrapper(BaseTool):
 
         from channels.db import database_sync_to_async
 
+        from ee.falcon_ai._compat import background_tool_denial
         from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+        denial = background_tool_denial(self, context)
+        if denial is not None:
+            return denial
 
         raw_params = (
             params.model_dump(exclude_none=True)
@@ -226,19 +193,29 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        async def before_send():
-            await database_sync_to_async(self._check_attempt)(context)
-
-        connector, error = await database_sync_to_async(self._connector_for_attempt)(
-            context
+        connector = await database_sync_to_async(connector_for_execution)(
+            self._connector.pk, self._remote_tool_name, context
         )
-        if error:
-            return ToolResult.error(error)
+        if connector is None:
+            return ToolResult.permission_denied(
+                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
+            )
 
         proxy = MCPConnectorProxy()
+        guard = getattr(context, "background_analysis", None)
+        if guard is not None:
+            proxy.background_analysis = guard
+
+        async def before_send():
+            if guard is not None:
+                await guard.checkpoint()
+            await database_sync_to_async(self._check_attempt)(context)
+
         result = await proxy.execute_tool(
             connector, self._remote_tool_name, raw_params, before_send=before_send
         )
+        if guard is not None:
+            await guard.checkpoint()
 
         content = result.get("content", "No response")
         is_error = result.get("is_error", False)
@@ -257,44 +234,67 @@ class MCPToolWrapper(BaseTool):
         )
         raw_params = {k: v for k, v in raw_params.items() if v is not None}
 
-        connector, error = self._connector_for_attempt(context)
-        if error:
-            return {"content": error, "is_error": True}
+        connector = connector_for_execution(
+            self._connector.pk, self._remote_tool_name, context
+        )
+        if connector is None:
+            return {
+                "content": f"Tool '{self._remote_tool_name}' is no longer available in this workspace.",
+                "is_error": True,
+            }
 
         proxy = MCPConnectorProxy()
-        return proxy.execute_tool_sync(
+        guard = getattr(context, "background_analysis", None)
+        if guard is not None:
+            proxy.background_analysis = guard
+        result = proxy.execute_tool_sync(
             connector,
             self._remote_tool_name,
             raw_params,
             before_send=lambda: self._check_attempt(context),
         )
+        if guard is not None:
+            guard.check()
+        return result
 
 
-def load_mcp_tools(organization, workspace=None) -> list[MCPToolWrapper]:
+def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWrapper]:
     """Load enabled MCP connector tools for the given org/workspace.
 
     Returns a list of MCPToolWrapper instances ready to be used by the agent.
     """
-    from ee.falcon_ai.models import MCPConnector
-
     try:
-        from django.db.models import Q
-
-        connectors = MCPConnector.objects.filter(
-            organization=organization,
-            is_active=True,
-            is_verified=True,
-        )
-        if workspace:
-            # Filter to workspace-scoped or org-wide connectors
-            connectors = connectors.filter(
-                Q(workspace=workspace) | Q(workspace__isnull=True),
+        if user is not None:
+            connectors = accessible_connectors(
+                ToolContext(user, organization, workspace)
             )
+        else:
+            from django.db.models import Q
+
+            from ee.falcon_ai.models import MCPConnector
+
+            qs = MCPConnector.objects.filter(
+                organization=organization,
+                is_active=True,
+                is_verified=True,
+            )
+            if workspace is not None:
+                qs = qs.filter(Q(workspace=workspace) | Q(workspace__isnull=True))
+            else:
+                qs = qs.filter(workspace__isnull=True)
+            connectors = list(qs)
 
         tools = []
         for connector in connectors:
-            for tool_schema in _enabled_tool_schemas(connector):
+            discovered = connector.discovered_tools or []
+            enabled = connector.enabled_tool_names or []
+
+            for tool_schema in discovered:
                 tool_name = tool_schema.get("name", "")
+                # If enabled list is empty, all tools are enabled
+                if enabled and tool_name not in enabled:
+                    continue
+
                 try:
                     wrapper = MCPToolWrapper(connector, tool_schema)
                     tools.append(wrapper)
@@ -309,7 +309,7 @@ def load_mcp_tools(organization, workspace=None) -> list[MCPToolWrapper]:
         logger.info(
             "Loaded %d MCP tools from %d connectors",
             len(tools),
-            connectors.count(),
+            len(connectors),
         )
         return tools
 
