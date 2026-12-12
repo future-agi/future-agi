@@ -116,6 +116,7 @@ func (w *Worker) processJob(jobID string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutMs)*time.Millisecond)
 	defer cancel()
+	ctx = models.WithLogSecretBag(ctx)
 
 	if !w.store.start(jobID, cancel) {
 		return
@@ -134,9 +135,11 @@ func (w *Worker) processJob(jobID string) {
 		if err != nil {
 			job.Status = StatusFailed
 			if apiErr, ok := err.(*models.APIError); ok {
-				job.Error = apiErr
+				copied := *apiErr
+				copied.Message = models.RedactForContext(ctx, copied.Message)
+				job.Error = &copied
 			} else {
-				job.Error = models.ErrInternal(err.Error())
+				job.Error = models.ErrInternal(models.RedactForContext(ctx, err.Error()))
 			}
 		} else {
 			job.Status = StatusCompleted
@@ -168,7 +171,7 @@ func (w *Worker) processJob(jobID string) {
 				"code", apiErr.Code, "status", apiErr.Status)
 		} else {
 			slog.Debug("async job failed", "job_id", jobID,
-				"error", models.RedactSecrets(err.Error()))
+				"error", models.RedactForContext(ctx, err.Error()))
 		}
 	} else {
 		slog.Debug("async job completed", "job_id", jobID)

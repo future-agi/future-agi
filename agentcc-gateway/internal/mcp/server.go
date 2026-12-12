@@ -432,7 +432,7 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, msg *Me
 			"tool", params.Name,
 			"server", regTool.Server,
 			"duration", duration,
-			"error", models.RedactSecrets(err.Error()),
+			"error", models.RedactForContext(ctx, err.Error(), client.LogSecrets()...),
 		)
 		writeJSONRPCError(w, msg.ID, ErrCodeInternal, "tool call failed: "+models.RedactForCaller(err.Error()))
 		return

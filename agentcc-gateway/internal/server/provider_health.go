@@ -33,7 +33,7 @@ func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers
 	}
 	if err != nil {
 		h.healthMonitor.RecordFailureLatency(provider.ID(), elapsed)
-		h.healthMonitor.RecordError(provider.ID(), err)
+		h.healthMonitor.RecordErrorWithSecrets(provider.ID(), err, models.LogSecretsFromContext(ctx)...)
 		return
 	}
 	h.healthMonitor.RecordLatency(provider.ID(), elapsed)

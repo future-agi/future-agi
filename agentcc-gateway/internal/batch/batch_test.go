@@ -487,3 +487,34 @@ func TestErrorResultsOmitProviderCredential(t *testing.T) {
 		t.Errorf("the batch result lost its diagnosis: %q", got)
 	}
 }
+
+func TestErrorResultsOmitRequestOrgSecret(t *testing.T) {
+	orgKey := "batch-org-unshaped-secret-" + strings.Repeat("2", 16)
+
+	p := NewProcessor(func(ctx context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		models.AddContextLogSecrets(ctx, orgKey)
+		return nil, nil, errors.New("upstream rejected org key " + orgKey)
+	})
+	b := p.Submit(makeRequests(1), 1)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		b2, _ := p.Get(b.ID)
+		if b2.GetStatus() == "completed" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	b, _ = p.Get(b.ID)
+	results := b.GetResults()
+	if len(results) != 1 || results[0] == nil || results[0].Status != "error" {
+		t.Fatalf("want one error result, got %+v", results)
+	}
+	if strings.Contains(results[0].Error, orgKey) {
+		t.Error("request org secret reached batch error result")
+	}
+	if !strings.Contains(results[0].Error, "upstream rejected org key") {
+		t.Errorf("batch error result lost diagnosis: %q", results[0].Error)
+	}
+}
