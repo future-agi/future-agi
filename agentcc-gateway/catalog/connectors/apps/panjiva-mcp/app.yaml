@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "panjiva-mcp"
+version: "1.0.0"
+name: "S&P Panjiva Trade MCP"
+description: "Inspect global maritime bills of lading, supplier networks, and HS trade flows via Panjiva MCP."
+vendor:
+  name: "S&P Global Market Intelligence"
+  domains:
+    - "panjiva.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "trade-intelligence"
+  - "customs"
+  - "mcp"
+tags:
+  - "panjiva"
+  - "bol"
+  - "suppliers"
+  - "mcp"
+docsUrl: "https://panjiva.com/data-feeds"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://panjiva.com/data-feeds"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

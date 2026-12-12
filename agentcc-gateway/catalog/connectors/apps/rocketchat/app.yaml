@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rocketchat"
+version: "1.0.0"
+name: "Rocket.Chat"
+description: "Open-source secure team communications and omnichannel chat server with full room control."
+vendor:
+  name: "Rocket.Chat"
+  domains:
+    - "rocket.chat"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "team-messaging"
+  - "omnichannel-chat"
+  - "open-source-chat"
+tags:
+  - "rocketchat"
+  - "channels"
+  - "livechat"
+  - "self-hosted"
+docsUrl: "https://developer.rocket.chat/reference/api/rest-api"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.rocket.chat/reference/api/rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "google-compute-engine"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/google-compute-engine/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Google Compute Engine API key"
+      help: "API credential from your Google Compute Engine developer settings."
+      helpUrl: "https://cloud.google.com/compute/docs/reference/rest/v1"
+  verify:
+    tool: "list_gce_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://cloud.google.com/compute/docs/reference/rest/v1"
+    format: "openapi-3"
+    sha256: "da32daa04f4a83f11279abbc580505920cb090b078c81da7ffa6a1f18e8180a9"
+    licence: "Vendor API specification at cloud.google.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://cloud.google.com/compute/docs/reference/rest/v1"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,756 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-headless.circle.so/",
+    "sha256": "5346e1491a9accafeeabb016152657d45f0c8bd37fb2eb4f699303559bf222ce"
+  },
+  "tools": [
+    {
+      "name": "list_circle_spaces",
+      "title": "List Circle circle spaces",
+      "description": "Retrieve a paginated list of circle spaces from Circle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/v2/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circle spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circle_space",
+      "title": "Get Circle circle space",
+      "description": "Fetch full details for one Circle circle space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/v2/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Circle circle space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_circle_space",
+      "title": "Create Circle circle space",
+      "description": "Create a new circle space record in Circle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/v2/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Community space title"
+          },
+          "space_group_id": {
+            "type": "integer",
+            "description": "Space group ID"
+          },
+          "space_type": {
+            "type": "string",
+            "description": "basic, event, or course"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "name",
+          "space_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_circle_space",
+      "title": "Update Circle circle space",
+      "description": "Update fields on an existing Circle circle space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/admin/v2/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Circle circle space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Community space title"
+          },
+          "space_group_id": {
+            "type": "integer",
+            "description": "Space group ID"
+          },
+          "space_type": {
+            "type": "string",
+            "description": "basic, event, or course"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_circle_space",
+      "title": "Delete Circle circle space",
+      "description": "Permanently delete a circle space from Circle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/admin/v2/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Circle circle space identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_circle_posts",
+      "title": "List Circle circle posts",
+      "description": "Retrieve a paginated list of circle posts from Circle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/v2/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circle posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circle_post",
+      "title": "Get Circle circle post",
+      "description": "Fetch full details for one Circle circle post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/v2/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Circle circle post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_circle_post",
+      "title": "Create Circle circle post",
+      "description": "Create a new circle post record in Circle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/v2/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "integer",
+            "description": "Target space ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Post title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML post body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "space_id",
+          "name",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_circle_post",
+      "title": "Update Circle circle post",
+      "description": "Update fields on an existing Circle circle post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/admin/v2/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Circle circle post identifier"
+          },
+          "space_id": {
+            "type": "integer",
+            "description": "Target space ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Post title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML post body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_circle_post",
+      "title": "Delete Circle circle post",
+      "description": "Permanently delete a circle post from Circle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/admin/v2/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Circle circle post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_community_members",
+      "title": "List Circle community members",
+      "description": "Retrieve a paginated list of community members from Circle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/v2/community_members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum community members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_community_member",
+      "title": "Get Circle community member",
+      "description": "Fetch full details for one Circle community member by member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/v2/community_members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Circle community member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_community_member",
+      "title": "Create Circle community member",
+      "description": "Create a new community member record in Circle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/v2/community_members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name"
+          },
+          "space_ids": {
+            "type": "array",
+            "description": "Assigned spaces",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "email",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_community_member",
+      "title": "Update Circle community member",
+      "description": "Update fields on an existing Circle community member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/admin/v2/community_members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Circle community member identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name"
+          },
+          "space_ids": {
+            "type": "array",
+            "description": "Assigned spaces",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_member_tags",
+      "title": "List Circle member tags",
+      "description": "Retrieve a paginated list of member tags from Circle.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/v2/member_tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum member tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_member_tag",
+      "title": "Get Circle member tag",
+      "description": "Fetch full details for one Circle member tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/admin/v2/member_tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Circle member tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_member_tag",
+      "title": "Create Circle member tag",
+      "description": "Create a new member tag record in Circle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/v2/member_tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Member badge tag title"
+          },
+          "color": {
+            "type": "string",
+            "description": "Badge hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_member_tag",
+      "title": "Delete Circle member tag",
+      "description": "Permanently delete a member tag from Circle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/admin/v2/member_tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Circle member tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invite_circle_member",
+      "title": "Invite member to Circle community",
+      "description": "Send an invitation granting a new member access to specific Circle spaces.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/v2/community_members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Invitee email"
+          },
+          "space_ids": {
+            "type": "array",
+            "description": "Granted space IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skip_invitation": {
+            "type": "boolean",
+            "description": "Silent enrollment flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "email",
+          "space_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_circle_comment",
+      "title": "Post comment on Circle post",
+      "description": "Add a community reply comment onto an existing Circle discussion post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/admin/v2/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "integer",
+            "description": "Post ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Comment text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.circle.so",
+        "required": [
+          "post_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

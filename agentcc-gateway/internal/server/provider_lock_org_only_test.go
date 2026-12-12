@@ -84,7 +84,15 @@ func TestProviderLockCredentialsByKeyType(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(fmt.Sprintf("stream=%t/%s", stream, tc.name), func(t *testing.T) {
 				var witness lockedFallbackWitness
-				_, gateway := orgOnlyLockGateway(t, &witness, tc.org, nil)
+				var configure func(*config.Config)
+				if tc.key == lockedFallbackInternalKey {
+					configure = func(cfg *config.Config) {
+						pa := cfg.Providers["a"]
+						pa.Models = append(pa.Models, "backup-model")
+						cfg.Providers["a"] = pa
+					}
+				}
+				_, gateway := orgOnlyLockGateway(t, &witness, tc.org, configure)
 				status, body, headers := adaptiveHTTPResponse(t, gateway, "backup-model", tc.key, stream, http.Header{"X-Agentcc-Provider-Lock": {"a"}})
 				calls := witness.snapshot()
 				switch tc.refusal {
@@ -146,8 +154,8 @@ func TestLockedFallbackForManagedKeyNeedsCredits(t *testing.T) {
 	}
 }
 
-// waitAsyncJob polls the job store until the job finishes.
-func waitAsyncJob(t *testing.T, srv *Server, id string) *async.Job {
+// waitLockAsyncJob polls the job store until the job finishes.
+func waitLockAsyncJob(t *testing.T, srv *Server, id string) *async.Job {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -197,6 +205,15 @@ func TestAsyncJobProviderByKeyType(t *testing.T) {
 				headers.Set("X-Agentcc-Provider-Lock", tc.lock)
 			}
 			status, body, _ := adaptiveHTTPResponse(t, gateway, "backup-model", tc.key, false, headers)
+			if tc.key != lockedFallbackInternalKey {
+				if status != http.StatusBadRequest || !strings.Contains(body, "deferred_run_unavailable") {
+					t.Fatalf("org key async submit: status=%d body=%s, want 400 deferred_run_unavailable", status, body)
+				}
+				if calls := witness.snapshot(); len(calls) != 0 {
+					t.Fatalf("refused org async reached upstream: calls=%q", calls)
+				}
+				return
+			}
 			if status != http.StatusAccepted {
 				t.Fatalf("submit: status=%d body=%s", status, body)
 			}
@@ -206,7 +223,7 @@ func TestAsyncJobProviderByKeyType(t *testing.T) {
 			if err := json.Unmarshal([]byte(body), &submitted); err != nil || submitted.JobID == "" {
 				t.Fatalf("submit response: %s", body)
 			}
-			job := waitAsyncJob(t, srv, submitted.JobID)
+			job := waitLockAsyncJob(t, srv, submitted.JobID)
 			if tc.want == "" {
 				if job.Status != async.StatusFailed || job.Error == nil || job.Error.Status != http.StatusPaymentRequired || job.Error.Type != "insufficient_credits" {
 					t.Fatalf("job without credits: status=%q error=%+v", job.Status, job.Error)

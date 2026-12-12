@@ -217,8 +217,8 @@ test(
   },
 );
 
-// Public synthetic fixture credential used only by the local managed stack.
-const LOCAL_FIXTURE_TOKEN = "local-dev-only-admin-token-replace-me";
+// The managed stack's generated gateway admin token (bin/e2e).
+const LOCAL_FIXTURE_TOKEN = E2E.gatewayAdminToken;
 
 // A companion case of the existing catalog entry, not a second @flow ID.
 test("GW-E2E-024: model-only edit of stored negative concurrency preserves inheritance", async ({

@@ -106,6 +106,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Fail builds whose agent reading outlived its deadline",
     ),
     ScheduleConfig(
+        schedule_id="sweep-held-builds",
+        activity_name="sweep_held_builds",
+        interval_seconds=300,
+        queue="default",
+        description="Start or fail builds held on an agent version check, and fail those held past their deadline",
+    ),
+    ScheduleConfig(
         schedule_id="seal-unsealed-hosted-harness-usage",
         activity_name="seal_unsealed_hosted_harness_usage",
         interval_seconds=600,

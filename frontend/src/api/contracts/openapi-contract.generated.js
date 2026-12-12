@@ -78583,6 +78583,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -78734,6 +78737,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Environments count",
           type: "integer",
           readOnly: true,
+        },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
         source: {
           $ref: "#/definitions/AgentVersionSource",
@@ -82961,6 +82967,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           readOnly: true,
         },
+        ttfw_ms: {
+          title: "Ttfw ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        media_connected_offset_ms: {
+          title: "Media connected offset ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        provider_end_reason: {
+          title: "Provider end reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
         rerun_snapshots: {
           title: "Rerun snapshots",
           type: "string",
@@ -83582,6 +83607,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Processing skip reason",
           type: "string",
           readOnly: true,
+        },
+        ttfw_ms: {
+          title: "Ttfw ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        media_connected_offset_ms: {
+          title: "Media connected offset ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        provider_end_reason: {
+          title: "Provider end reason",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
         },
         rerun_snapshots: {
           title: "Rerun snapshots",
@@ -100102,6 +100146,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         source_selection: {
           $ref: "#/definitions/HarnessDesignSourceSelection",
+        },
+        hold_until_checked: {
+          title: "Hold until checked",
+          description:
+            "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+          type: "boolean",
         },
         schema_version: {
           title: "Schema version",
@@ -140005,6 +140055,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           minLength: 1,
         },
+        entry_options: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/FoundAgentEntryOption",
+          },
+          readOnly: true,
+          default: [],
+        },
         framework: {
           $ref: "#/definitions/FoundAgentFramework",
         },
@@ -140241,6 +140299,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        reading_environment: {
+          $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -140426,6 +140487,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
         },
       },
+    },
+    AgentVersionReadingEnvironment: {
+      description:
+        "The environment still reading this version; nothing is built from it until the read finishes.",
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     AgentVersionSource: {
       required: ["kind"],
@@ -159119,6 +159200,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 512,
           "x-nullable": true,
         },
+        entry: {
+          title: "Entry",
+          type: "string",
+          pattern:
+            "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+          maxLength: 512,
+          "x-nullable": true,
+        },
         archive_artifact_id: {
           title: "Archive artifact id",
           type: "string",
@@ -159877,6 +159966,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Whether the agent version is already this environment's default.",
           type: "boolean",
+        },
+        first_build: {
+          title: "First build",
+          description:
+            "An offer to try a stopped first build again on a newer version.",
+          type: "boolean",
+        },
+        reuse: {
+          $ref: "#/definitions/HarnessNudgeReuse",
         },
         environment_diff: {
           title: "Environment diff",
@@ -189148,6 +189246,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    FoundAgentEntryOption: {
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["start_command", "serves", "picked", "runnable"],
+          readOnly: true,
+        },
+      },
+      default: {},
+    },
     FoundAgentEstimates: {
       type: "object",
       properties: {
@@ -199079,6 +199195,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessNudgeReuse: {
+      description:
+        "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
+      required: ["status", "runs_again_from", "steps_again", "reason"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["checking", "keep", "start_over"],
+        },
+        runs_again_from: {
+          title: "Runs again from",
+          type: "string",
+          enum: ["start", "world", "scenarios", "validation", "checks"],
+          "x-nullable": true,
+        },
+        steps_again: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -212296,7 +212443,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     StoredExtension: {
-      required: ["framework", "source", "model_source"],
+      required: ["framework", "source", "model_source", "tool_binding"],
       type: "object",
       properties: {
         framework: {
@@ -212307,6 +212454,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         model_source: {
           $ref: "#/definitions/StoredModelSource",
+        },
+        tool_binding: {
+          $ref: "#/definitions/StoredToolBinding",
         },
       },
     },
@@ -220387,6 +220537,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    StoredToolBinding: {
+      required: ["tools"],
+      type: "object",
+      properties: {
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/StoredToolBindingEntry",
+          },
+        },
+      },
+      "x-nullable": true,
+    },
     StoredToolEndpoint: {
       required: ["url"],
       type: "object",
@@ -221565,6 +221728,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    StoredToolBindingEntry: {
+      required: ["name", "binding", "path", "line"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        binding: {
+          title: "Binding",
+          type: "string",
+          minLength: 1,
+        },
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        line: {
+          title: "Line",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
     },
     AgentPromptOptimiserComponentEvalResult: {
       type: "object",

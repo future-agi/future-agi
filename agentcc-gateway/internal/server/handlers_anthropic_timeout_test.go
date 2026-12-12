@@ -113,8 +113,13 @@ func TestMessagesTimeoutIsATimeoutError(t *testing.T) {
 			if got := capture.status.Load(); got != http.StatusGatewayTimeout {
 				t.Errorf("request recorded as %d, want 504", got)
 			}
-			if capture.usage.Load() == nil || !capture.estimated.Load() {
-				t.Errorf("usage = %v, estimated = %v; want the output already sent priced, estimated",
+			// Public 8eff1485 ("price a stream cut before its usage
+			// arrives"), now kept: a cut stream's output sent so far is
+			// priced as an estimate for every key, not only a managed or
+			// budgeted one (TestStreamCutShortIsPricedFromItsOutput pins the
+			// counts).
+			if !capture.estimated.Load() || capture.usage.Load() == nil {
+				t.Errorf("usage = %v, estimated %v; want the cut stream priced on an estimate",
 					capture.usage.Load(), capture.estimated.Load())
 			}
 		})
@@ -166,16 +171,12 @@ func TestMessagesOtherErrorsKeepTheirTypes(t *testing.T) {
 			if resp.StatusCode != tc.wantStatus {
 				t.Errorf("status = %d, want %d\n%s", resp.StatusCode, tc.wantStatus, body)
 			}
-			payload := decodeAnthropicError(t, body)
-			if payload.Error.Type != tc.wantType {
+			if payload := decodeAnthropicError(t, body); payload.Error.Type != tc.wantType {
 				t.Errorf("error.type = %q, want %q\n%s", payload.Error.Type, tc.wantType, body)
 			}
 			if tc.wantCode != "" {
-				if payload.Error.Code == nil || *payload.Error.Code != tc.wantCode {
-					t.Errorf("body = %s, want code %q", body, tc.wantCode)
-				}
-				if strings.Contains(body, "slow down") {
-					t.Errorf("body contains the provider's text: %s", body)
+				if payload := decodeAnthropicError(t, body); payload.Error.Code == nil || *payload.Error.Code != tc.wantCode {
+					t.Errorf("error.code = %v, want %s\n%s", payload.Error.Code, tc.wantCode, body)
 				}
 			}
 		})

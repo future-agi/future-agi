@@ -1,0 +1,641 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.changehealthcare.com/",
+    "sha256": "fc9783a852bbd9f1e395e65053abc04cd8a29a7c94f733ac811353bfa267b29e"
+  },
+  "tools": [
+    {
+      "name": "list_prior_auths",
+      "title": "List Change Healthcare prior auths",
+      "description": "Retrieve a paginated list of prior auths from Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/priorauth/v1/submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prior auths per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prior_auth",
+      "title": "Get Change Healthcare prior auth",
+      "description": "Fetch full details for one Change Healthcare prior auth by auth_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/priorauth/v1/submissions/{auth_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_id": {
+            "type": "string",
+            "description": "Change Healthcare prior auth identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "auth_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prior_auth",
+      "title": "Create Change Healthcare prior auth",
+      "description": "Create a new prior auth record in Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/medicalnetwork/priorauth/v1/submissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Health plan payer code"
+          },
+          "procedure_code": {
+            "type": "string",
+            "description": "Requested CPT code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "payer_id",
+          "procedure_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prior_auth",
+      "title": "Update Change Healthcare prior auth",
+      "description": "Update fields on an existing Change Healthcare prior auth.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/medicalnetwork/priorauth/v1/submissions/{auth_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_id": {
+            "type": "string",
+            "description": "Change Healthcare prior auth identifier"
+          },
+          "payer_id": {
+            "type": "string",
+            "description": "Health plan payer code"
+          },
+          "procedure_code": {
+            "type": "string",
+            "description": "Requested CPT code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "auth_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dental_claims",
+      "title": "List Change Healthcare dental claims",
+      "description": "Retrieve a paginated list of dental claims from Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/dentalclaims/v1/submission"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dental claims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dental_claim",
+      "title": "Get Change Healthcare dental claim",
+      "description": "Fetch full details for one Change Healthcare dental claim by dental_claim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/dentalclaims/v1/submission/{dental_claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dental_claim_id": {
+            "type": "string",
+            "description": "Change Healthcare dental claim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "dental_claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dental_claim",
+      "title": "Create Change Healthcare dental claim",
+      "description": "Create a new dental claim record in Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/medicalnetwork/dentalclaims/v1/submission"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cdt_codes": {
+            "type": "array",
+            "description": "ADA CDT dental codes",
+            "items": {
+              "type": "string"
+            }
+          },
+          "provider_npi": {
+            "type": "string",
+            "description": "Dentist NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "cdt_codes",
+          "provider_npi"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dental_claim",
+      "title": "Update Change Healthcare dental claim",
+      "description": "Update fields on an existing Change Healthcare dental claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/medicalnetwork/dentalclaims/v1/submission/{dental_claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dental_claim_id": {
+            "type": "string",
+            "description": "Change Healthcare dental claim identifier"
+          },
+          "cdt_codes": {
+            "type": "array",
+            "description": "ADA CDT dental codes",
+            "items": {
+              "type": "string"
+            }
+          },
+          "provider_npi": {
+            "type": "string",
+            "description": "Dentist NPI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "dental_claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_claim_attachments",
+      "title": "List Change Healthcare claim attachments",
+      "description": "Retrieve a paginated list of claim attachments from Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/attachments/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum claim attachments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_claim_attachment",
+      "title": "Get Change Healthcare claim attachment",
+      "description": "Fetch full details for one Change Healthcare claim attachment by attachment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/attachments/v1/{attachment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "description": "Change Healthcare claim attachment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "attachment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_claim_attachment",
+      "title": "Create Change Healthcare claim attachment",
+      "description": "Create a new claim attachment record in Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/medicalnetwork/attachments/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Associated medical claim ID"
+          },
+          "pwk_type": {
+            "type": "string",
+            "description": "PWK clinical attachment code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "claim_id",
+          "pwk_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_claim_attachment",
+      "title": "Delete Change Healthcare claim attachment",
+      "description": "Permanently delete a claim attachment from Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/medicalnetwork/attachments/v1/{attachment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "description": "Change Healthcare claim attachment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "attachment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_benefit_summaries",
+      "title": "List Change Healthcare benefit summaries",
+      "description": "Retrieve a paginated list of benefit summaries from Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/eligibility/v3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum benefit summaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_benefit_summary",
+      "title": "Get Change Healthcare benefit summary",
+      "description": "Fetch full details for one Change Healthcare benefit summary by benefit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/eligibility/v3/{benefit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "benefit_id": {
+            "type": "string",
+            "description": "Change Healthcare benefit summary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "benefit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_benefit_summary",
+      "title": "Create Change Healthcare benefit summary",
+      "description": "Create a new benefit summary record in Change Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/medicalnetwork/eligibility/v3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Subscriber member ID"
+          },
+          "service_code": {
+            "type": "string",
+            "description": "Benefit category code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "member_id",
+          "service_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_medical_claim",
+      "title": "Validate claim before submission",
+      "description": "Run CCI and payer-specific scrubbing edits against an 837 claim JSON.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/medicalnetwork/professionalclaims/v3/validation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_payload": {
+            "type": "object",
+            "description": "Structured 837P claim payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "claim_payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "poll_prior_auth_278",
+      "title": "Poll 278 prior auth decision",
+      "description": "Check health plan determination status on a pending prior authorization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/medicalnetwork/priorauth/v1/submissions/{auth_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_id": {
+            "type": "string",
+            "description": "Prior authorization tracking ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "auth_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_dental_claim",
+      "title": "Void submitted dental claim",
+      "description": "Submit a frequency-code 8 void transaction to cancel a dental claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/medicalnetwork/dentalclaims/v1/{dental_claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dental_claim_id": {
+            "type": "string",
+            "description": "Dental claim ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apigw.changehealthcare.com",
+        "required": [
+          "dental_claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

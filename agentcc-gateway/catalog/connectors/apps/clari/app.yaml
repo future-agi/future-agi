@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clari"
+version: "1.0.0"
+name: "Clari"
+description: "Enterprise revenue platform for sales forecasting, pipeline inspection, and deal health."
+vendor:
+  name: "Clari"
+  domains:
+    - "clari.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "revenue-ops"
+  - "forecasting"
+  - "sales"
+tags:
+  - "revops"
+  - "forecasting"
+  - "pipeline"
+  - "enterprise"
+docsUrl: "https://developer.clari.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.clari.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

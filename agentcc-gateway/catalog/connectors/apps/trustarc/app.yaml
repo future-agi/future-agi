@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "trustarc"
+version: "1.0.0"
+name: "TrustArc"
+description: "Enterprise privacy platform for DPIAs, Article 30 RoPA inventories, and regulatory mapping."
+vendor:
+  name: "TrustArc"
+  domains:
+    - "trustarc.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "privacy"
+  - "compliance"
+  - "grc"
+tags:
+  - "trustarc"
+  - "nymph"
+  - "pia"
+  - "ropa"
+  - "cookie-consent"
+docsUrl: "https://docs.trustarc.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.trustarc.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

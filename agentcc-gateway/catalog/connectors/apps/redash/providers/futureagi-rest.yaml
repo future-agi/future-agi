@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "redash"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/redash/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Key "
+      secret: true
+      label: "Redash API key"
+      help: "API credential from your Redash developer settings."
+      helpUrl: "https://redash.io/help"
+  verify:
+    tool: "list_redash_queries"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://redash.io/help"
+    format: "openapi-3"
+    sha256: "2d444cef37cab4e0dbcef2fe9919d35ef7036c2b8e3f62924323bfc042cad824"
+    licence: "Vendor API specification at redash.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://redash.io/help"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dun-bradstreet"
+version: "1.0.0"
+name: "Dun & Bradstreet Direct+"
+description: "Global commercial credit and corporate hierarchy API anchored by D-U-N-S numbers and PAYDEX scores."
+vendor:
+  name: "Dun & Bradstreet"
+  domains:
+    - "dnb.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "credit-bureau"
+  - "risk"
+  - "master-data"
+tags:
+  - "dnb"
+  - "duns"
+  - "paydex"
+  - "beneficial-ownership"
+docsUrl: "https://directplus.documentation.dnb.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://directplus.documentation.dnb.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

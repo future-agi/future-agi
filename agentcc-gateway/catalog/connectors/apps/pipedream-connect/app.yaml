@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pipedream-connect"
+version: "1.0.0"
+name: "Pipedream Connect"
+description: "Developer-first serverless workflows, event sources, and Pipedream Connect."
+vendor:
+  name: "Pipedream"
+  domains:
+    - "pipedream.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "workflow-automation"
+  - "serverless-workflows"
+  - "event-sources"
+tags:
+  - "pipedream"
+  - "sources"
+  - "workflows"
+  - "connect"
+docsUrl: "https://pipedream.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://pipedream.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

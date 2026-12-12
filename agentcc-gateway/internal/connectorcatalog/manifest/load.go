@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -25,15 +28,69 @@ const maxFileBytes = 16 << 20
 // LoadDir returns nil and every problem it found, each naming its file and
 // none quoting a secret.
 func LoadDir(fsys fs.FS) (*Catalog, error) {
-	l := &loader{fsys: fsys, apps: map[string]*App{}, generated: map[string]*ToolsGenerated{},
+	l := &loader{fsys: fsys, apps: map[string]*App{}, appDirSeen: map[string]bool{},
+		generated:     map[string]*ToolsGenerated{},
 		generatedSeen: map[string]bool{}, providerDirs: map[string]string{}}
+	var files []walkedFile
 	for _, root := range []string{"apps", "platforms"} {
 		if _, err := fs.Stat(fsys, root); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err := fs.WalkDir(fsys, root, l.visit); err != nil {
+		if err := fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				l.fail("%s: %v", path, err)
+				return nil
+			}
+			if d.IsDir() || d.Name() == ".DS_Store" {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				l.fail("%s: %v", path, err)
+				return nil
+			}
+			if info.Size() > maxFileBytes {
+				l.fail("%s: is larger than %d bytes", path, maxFileBytes)
+				return nil
+			}
+			files = append(files, walkedFile{path: path})
+			return nil
+		}); err != nil {
 			l.errs = append(l.errs, err)
 		}
+	}
+	results := make([]fileResult, len(files))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(files) {
+		workers = len(files)
+	}
+	if workers <= 1 {
+		for i, f := range files {
+			results[i] = loadOneFile(fsys, f.path)
+		}
+	} else {
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					idx := int(next.Add(1) - 1)
+					if idx >= len(files) {
+						return
+					}
+					results[idx] = loadOneFile(fsys, files[idx].path)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	for _, r := range results {
+		l.applyResult(r)
 	}
 	cat := l.assemble()
 	if len(l.errs) > 0 {
@@ -45,11 +102,30 @@ func LoadDir(fsys fs.FS) (*Catalog, error) {
 	return cat, nil
 }
 
+type walkedFile struct {
+	path string
+}
+
+type fileResult struct {
+	errs          []error
+	appDir        string
+	appKey        string
+	app           *App
+	provider      *Provider
+	platform      *Platform
+	providerDirK  string
+	providerDirV  string
+	generatedKey  string
+	generatedSeen bool
+	generated     *ToolsGenerated
+}
+
 type loader struct {
 	fsys          fs.FS
 	errs          []error
 	apps          map[string]*App
 	appDirs       []string // directories under apps/ that hold any file
+	appDirSeen    map[string]bool
 	providers     []*Provider
 	platforms     []*Platform
 	generated     map[string]*ToolsGenerated // by "<app>/<provider>"
@@ -61,117 +137,124 @@ func (l *loader) fail(format string, args ...any) {
 	l.errs = append(l.errs, fmt.Errorf(format, args...))
 }
 
-func (l *loader) visit(path string, d fs.DirEntry, err error) error {
+func (l *loader) applyResult(r fileResult) {
+	l.errs = append(l.errs, r.errs...)
+	if r.appDir != "" && !l.appDirSeen[r.appDir] {
+		l.appDirSeen[r.appDir] = true
+		l.appDirs = append(l.appDirs, r.appDir)
+	}
+	if r.providerDirK != "" {
+		l.providerDirs[r.providerDirK] = r.providerDirV
+	}
+	if r.generatedSeen {
+		l.generatedSeen[r.generatedKey] = true
+	}
+	if r.generated != nil {
+		l.generated[r.generatedKey] = r.generated
+	}
+	if r.app != nil {
+		l.apps[r.appKey] = r.app
+	}
+	if r.provider != nil {
+		l.providers = append(l.providers, r.provider)
+	}
+	if r.platform != nil {
+		l.platforms = append(l.platforms, r.platform)
+	}
+}
+
+func loadOneFile(fsys fs.FS, path string) fileResult {
+	var res fileResult
+	fail := func(format string, args ...any) {
+		res.errs = append(res.errs, fmt.Errorf(format, args...))
+	}
+	f, err := fsys.Open(path)
 	if err != nil {
-		l.fail("%s: %v", path, err)
-		return nil
-	}
-	if d.IsDir() || d.Name() == ".DS_Store" {
-		return nil
-	}
-	if d.Type()&fs.ModeSymlink != 0 {
-		l.fail("%s: symlinks are not allowed in catalog inputs", path)
-		return nil
-	}
-	info, err := d.Info()
-	if err != nil {
-		l.fail("%s: %v", path, err)
-		return nil
-	}
-	if !info.Mode().IsRegular() {
-		l.fail("%s: must be a regular file", path)
-		return nil
-	}
-	if info.Size() > maxFileBytes {
-		l.fail("%s: is larger than %d bytes", path, maxFileBytes)
-		return nil
-	}
-	f, err := l.fsys.Open(path)
-	if err != nil {
-		l.fail("%s: %v", path, err)
-		return nil
+		fail("%s: %v", path, err)
+		return res
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
 	_ = f.Close()
 	if err != nil {
-		l.fail("%s: %v", path, err)
-		return nil
+		fail("%s: %v", path, err)
+		return res
 	}
 	if len(data) > maxFileBytes {
-		l.fail("%s: is larger than %d bytes", path, maxFileBytes)
-		return nil
+		fail("%s: is larger than %d bytes", path, maxFileBytes)
+		return res
 	}
 	secrets := scanFile(path, data)
-	l.errs = append(l.errs, secrets...)
+	res.errs = append(res.errs, secrets...)
 
 	parts := strings.Split(path, "/")
-	if parts[0] == "apps" && len(parts) >= 3 && !slices.Contains(l.appDirs, parts[1]) {
-		l.appDirs = append(l.appDirs, parts[1])
+	if parts[0] == "apps" && len(parts) >= 3 {
+		res.appDir = parts[1]
 	}
 	kind := classify(parts)
 	if kind == "" {
-		l.fail("%s: not a catalog file (see catalog/connectors/README.md for the layout)", path)
-		return nil
+		fail("%s: not a catalog file (see catalog/connectors/README.md for the layout)", path)
+		return res
 	}
 	if kind == "scan" {
-		l.providerDirs[parts[1]+"/"+parts[3]] = path
-		return nil
+		res.providerDirK, res.providerDirV = parts[1]+"/"+parts[3], path
+		return res
 	}
 	if !utf8.Valid(data) {
-		l.fail("%s: is not UTF-8", path)
-		return nil
+		fail("%s: is not UTF-8", path)
+		return res
 	}
 	if len(secrets) > 0 {
 		// The record is not decoded: a check of the value would quote it.
 		if kind == "generated" {
 			key := parts[1] + "/" + parts[3]
-			l.providerDirs[key], l.generatedSeen[key] = path, true
+			res.providerDirK, res.providerDirV = key, path
+			res.generatedKey, res.generatedSeen = key, true
 		}
-		return nil
+		return res
 	}
 	stem := strings.TrimSuffix(parts[len(parts)-1], ".yaml")
 	switch kind {
 	case "app":
 		a, errs := parseApp(path, data)
-		l.errs = append(l.errs, errs...)
+		res.errs = append(res.errs, errs...)
 		if a != nil {
 			if a.ID != parts[1] {
-				l.fail("%s: id %s must equal its directory name %s", path, a.ID, parts[1])
+				fail("%s: id %s must equal its directory name %s", path, a.ID, parts[1])
 			}
-			l.apps[parts[1]] = a
+			res.appKey, res.app = parts[1], a
 		}
 	case "provider":
 		p, errs := parseProvider(path, data)
-		l.errs = append(l.errs, errs...)
+		res.errs = append(res.errs, errs...)
 		if p != nil {
 			if p.ID != stem {
-				l.fail("%s: id %s must equal its file name %s", path, p.ID, stem)
+				fail("%s: id %s must equal its file name %s", path, p.ID, stem)
 			}
 			if p.App != parts[1] {
-				l.fail("%s: app %s must equal its directory name %s", path, p.App, parts[1])
+				fail("%s: app %s must equal its directory name %s", path, p.App, parts[1])
 			}
-			l.providers = append(l.providers, p)
+			res.provider = p
 		}
 	case "generated":
 		key := parts[1] + "/" + parts[3]
-		l.providerDirs[key] = path
-		l.generatedSeen[key] = true
+		res.providerDirK, res.providerDirV = key, path
+		res.generatedKey, res.generatedSeen = key, true
 		g, errs := parseGenerated(path, data)
-		l.errs = append(l.errs, errs...)
+		res.errs = append(res.errs, errs...)
 		if g != nil && len(errs) == 0 {
-			l.generated[key] = g
+			res.generated = g
 		}
 	case "platform":
 		p, errs := parsePlatform(path, data)
-		l.errs = append(l.errs, errs...)
+		res.errs = append(res.errs, errs...)
 		if p != nil {
 			if p.ID != stem {
-				l.fail("%s: id %s must equal its file name %s", path, p.ID, stem)
+				fail("%s: id %s must equal its file name %s", path, p.ID, stem)
 			}
-			l.platforms = append(l.platforms, p)
+			res.platform = p
 		}
 	}
-	return nil
+	return res
 }
 
 // classify names what a path under apps/ or platforms/ holds, or "" when it

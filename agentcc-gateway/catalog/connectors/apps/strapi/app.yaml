@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "strapi"
+version: "1.0.0"
+name: "Strapi"
+description: "Leading open-source headless CMS for customizable content types, localization, and media."
+vendor:
+  name: "Strapi"
+  domains:
+    - "strapi.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "headless-cms"
+  - "cms"
+  - "content-api"
+tags:
+  - "open-source-cms"
+  - "rest-cms"
+  - "content-types"
+  - "i18n"
+docsUrl: "https://docs.strapi.io/dev-docs/api/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.strapi.io/dev-docs/api/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

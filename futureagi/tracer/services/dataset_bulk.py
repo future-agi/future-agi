@@ -1,0 +1,150 @@
+"""Bounded, synchronous Observe imports with transactionally durable receipts."""
+
+from django.conf import settings
+from django.db import transaction
+
+from model_hub.models.develop_dataset import Column, Dataset
+from tracer.models.dataset_import import DatasetImportReceipt
+from tracer.models.project import Project
+from tracer.services.clickhouse.v2 import get_reader, reader_with_server_cap
+from tracer.tasks.dataset import write_spans_to_dataset
+
+BULK_IMPORT_MAX_ITEMS = 200
+SPANS_UNAVAILABLE = "One or more selected spans are unavailable in this project"
+
+
+def import_spans_bulk(
+    *,
+    dataset_id,
+    project_id,
+    organization,
+    workspace,
+    span_ids,
+    column_span_mapping,
+    source_context=None,
+):
+    """Import once per (dataset, project, span), including across retries.
+
+    The caller passes serialized writer mappings (column_id/span_field). Every
+    selected ID is validated, including previously imported IDs. Rows, cells and
+    receipts commit together. Dataset locking serializes concurrent bulk calls.
+    """
+    ids = [str(value) for value in span_ids]
+    added = import_spans_bulk_added_ids(
+        dataset_id=dataset_id,
+        project_id=project_id,
+        organization=organization,
+        workspace=workspace,
+        span_ids=ids,
+        column_span_mapping=column_span_mapping,
+        source_context=source_context,
+    )
+    return {
+        "added": len(added),
+        "skipped": len(ids) - len(added),
+        "rows_created": len(added),
+    }
+
+
+def import_spans_bulk_added_ids(
+    *,
+    dataset_id,
+    project_id,
+    organization,
+    workspace,
+    span_ids,
+    column_span_mapping,
+    source_context=None,
+):
+    """``import_spans_bulk``, returning the span ids this call added.
+
+    The others already had a receipt for this dataset and project, read under
+    the dataset lock, so they were left as they were.
+    """
+    from tracer.views.dataset import _workspace_scope_q
+
+    ids = [str(value) for value in span_ids]
+    if not ids or len(ids) > BULK_IMPORT_MAX_ITEMS:
+        raise ValueError("Select between 1 and 200 spans for a bulk import")
+    if any(not value or len(value) > 255 for value in ids):
+        raise ValueError("Invalid span ID")
+    unique_ids = list(dict.fromkeys(ids))
+    if not Project.no_workspace_objects.filter(
+        _workspace_scope_q("workspace", workspace, organization),
+        id=project_id,
+        organization=organization,
+    ).exists():
+        raise ValueError("Project unavailable in this workspace")
+
+    with transaction.atomic():
+        dataset = (
+            Dataset.no_workspace_objects.select_for_update(of=("self",))
+            .filter(
+                _workspace_scope_q("workspace", workspace, organization),
+                id=dataset_id,
+                organization=organization,
+                deleted=False,
+            )
+            .first()
+        )
+        if dataset is None:
+            raise ValueError("Dataset unavailable in this workspace")
+        column_ids = {str(item["column_id"]) for item in column_span_mapping}
+        if not column_ids or column_ids != {
+            str(value)
+            for value in Column.no_workspace_objects.filter(
+                dataset=dataset,
+                deleted=False,
+                id__in=column_ids,
+            ).values_list("id", flat=True)
+        }:
+            raise ValueError("Column unavailable in this dataset")
+        # Read under the dataset lock, so the server stops it at the
+        # interactive wall instead of holding the lock for as long as it runs.
+        cap_ms = int(settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
+        with reader_with_server_cap(cap_ms, get_reader) as reader:
+            spans = reader.list_by_ids(
+                unique_ids,
+                project_id=str(project_id),
+                org_id=str(organization.id),
+            )
+        if {str(span.id) for span in spans} != set(unique_ids) or any(
+            str(span.project_id) != str(project_id) for span in spans
+        ):
+            raise ValueError(SPANS_UNAVAILABLE)
+
+        traces_by_span = {}
+        for span in spans:
+            traces_by_span.setdefault(str(span.id), set()).add(str(span.trace_id))
+        if any(len(trace_ids) != 1 for trace_ids in traces_by_span.values()):
+            raise ValueError("Selected span IDs are ambiguous across traces")
+
+        imported = set(
+            DatasetImportReceipt.objects.filter(
+                dataset=dataset,
+                project_id=project_id,
+                span_id__in=unique_ids,
+            ).values_list("span_id", flat=True)
+        )
+        pending = [sid for sid in unique_ids if sid not in imported]
+        if pending:
+            result = write_spans_to_dataset(
+                pending,
+                str(dataset.id),
+                column_span_mapping,
+                project_id=str(project_id),
+                org_id=str(organization.id),
+                source_context=source_context,
+            )
+            DatasetImportReceipt.objects.bulk_create(
+                [
+                    DatasetImportReceipt(
+                        dataset=dataset,
+                        project_id=project_id,
+                        span_id=sid,
+                        row_id=row_id,
+                    )
+                    for sid, row_id in zip(pending, result["row_ids"], strict=True)
+                ]
+            )
+        return pending

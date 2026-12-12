@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "missive"
+version: "1.0.0"
+name: "Missive"
+description: "Collaborative team inbox combining shared customer email, SMS, WhatsApp, and live chat."
+vendor:
+  name: "Missive"
+  domains:
+    - "missiveapp.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "shared-inbox"
+  - "team-email"
+  - "customer-support"
+tags:
+  - "shared-inbox"
+  - "collaborative-email"
+  - "drafts"
+  - "teams"
+docsUrl: "https://missiveapp.com/help/api-documentation/rest-endpoints"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://missiveapp.com/help/api-documentation/rest-endpoints"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

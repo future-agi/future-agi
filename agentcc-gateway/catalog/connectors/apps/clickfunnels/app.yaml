@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "clickfunnels"
+version: "1.0.0"
+name: "ClickFunnels"
+description: "Marketing funnel builder creating lead-capture sequences, order bumps, and conversion pages."
+vendor:
+  name: "Etison"
+  domains:
+    - "clickfunnels.com"
+    - "myclickfunnels.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-funnels"
+  - "landing-pages"
+  - "marketing"
+tags:
+  - "funnels"
+  - "opt-ins"
+  - "upsells"
+  - "leads"
+docsUrl: "https://developers.myclickfunnels.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.myclickfunnels.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

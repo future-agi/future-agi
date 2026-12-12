@@ -1,0 +1,747 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.zoho.com/books/api/v3/introduction/",
+    "sha256": "dd825c42bf5eab21b12fe350ddb4e77e2f93713297174743139520ae94344312"
+  },
+  "tools": [
+    {
+      "name": "list_zb_invoices",
+      "title": "List Zoho Books zb invoices",
+      "description": "Retrieve a paginated list of zb invoices from Zoho Books.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/overdue/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zb invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zb_invoice",
+      "title": "Get Zoho Books zb invoice",
+      "description": "Fetch full details for one Zoho Books zb invoice by zb_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/invoices/{zb_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/overdue/paid"
+          },
+          "zb_invoice_id": {
+            "type": "string",
+            "description": "Zoho Books zb invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "zb_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_zb_invoices",
+      "title": "Search Zoho Books zb invoices",
+      "description": "Search and filter Zoho Books zb invoices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/invoices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/overdue/paid"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for zb invoices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zb_invoice",
+      "title": "Create Zoho Books zb invoice",
+      "description": "Create a new zb invoice record in Zoho Books.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/books/v3/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/overdue/paid"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Zoho contact ID"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Invoice line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "customer_id",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zb_invoice",
+      "title": "Update Zoho Books zb invoice",
+      "description": "Update fields on an existing Zoho Books zb invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/books/v3/invoices/{zb_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/sent/overdue/paid"
+          },
+          "zb_invoice_id": {
+            "type": "string",
+            "description": "Zoho Books zb invoice identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Zoho contact ID"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Invoice line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "zb_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zb_bills",
+      "title": "List Zoho Books zb bills",
+      "description": "Retrieve a paginated list of zb bills from Zoho Books.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/overdue/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zb bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zb_bill",
+      "title": "Get Zoho Books zb bill",
+      "description": "Fetch full details for one Zoho Books zb bill by zb_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/bills/{zb_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/overdue/paid"
+          },
+          "zb_bill_id": {
+            "type": "string",
+            "description": "Zoho Books zb bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "zb_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zb_bill",
+      "title": "Create Zoho Books zb bill",
+      "description": "Create a new zb bill record in Zoho Books.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/books/v3/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/overdue/paid"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Vendor contact ID"
+          },
+          "bill_number": {
+            "type": "string",
+            "description": "Supplier bill number"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Expense lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "vendor_id",
+          "bill_number",
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zb_bill",
+      "title": "Delete Zoho Books zb bill",
+      "description": "Permanently delete a zb bill from Zoho Books.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/books/v3/bills/{zb_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/overdue/paid"
+          },
+          "zb_bill_id": {
+            "type": "string",
+            "description": "Zoho Books zb bill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "zb_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zb_bank_txns",
+      "title": "List Zoho Books zb bank txns",
+      "description": "Retrieve a paginated list of zb bank txns from Zoho Books.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/banktransactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "uncategorized/matched/categorized"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zb bank txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zb_bank_txn",
+      "title": "Get Zoho Books zb bank txn",
+      "description": "Fetch full details for one Zoho Books zb bank txn by zb_bank_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/banktransactions/{zb_bank_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "uncategorized/matched/categorized"
+          },
+          "zb_bank_txn_id": {
+            "type": "string",
+            "description": "Zoho Books zb bank txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "zb_bank_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zb_bank_txn",
+      "title": "Create Zoho Books zb bank txn",
+      "description": "Create a new zb bank txn record in Zoho Books.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/books/v3/banktransactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "uncategorized/matched/categorized"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Bank account ID"
+          },
+          "transaction_type": {
+            "type": "string",
+            "description": "deposit/expense/transfer"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Transaction amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "account_id",
+          "transaction_type",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zb_bank_txn",
+      "title": "Delete Zoho Books zb bank txn",
+      "description": "Permanently delete a zb bank txn from Zoho Books.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/books/v3/banktransactions/{zb_bank_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "uncategorized/matched/categorized"
+          },
+          "zb_bank_txn_id": {
+            "type": "string",
+            "description": "Zoho Books zb bank txn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "zb_bank_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zb_chart_accts",
+      "title": "List Zoho Books zb chart accts",
+      "description": "Retrieve a paginated list of zb chart accts from Zoho Books.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/chartofaccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zb chart accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zb_chart_acct",
+      "title": "Get Zoho Books zb chart acct",
+      "description": "Fetch full details for one Zoho Books zb chart acct by zb_chart_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/books/v3/chartofaccounts/{zb_chart_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zb_chart_acct_id": {
+            "type": "string",
+            "description": "Zoho Books zb chart acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "zb_chart_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zb_chart_acct",
+      "title": "Create Zoho Books zb chart acct",
+      "description": "Create a new zb chart acct record in Zoho Books.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/books/v3/chartofaccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_name": {
+            "type": "string",
+            "description": "Ledger account name"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "expense/income/asset"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "account_name",
+          "account_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zb_chart_acct",
+      "title": "Update Zoho Books zb chart acct",
+      "description": "Update fields on an existing Zoho Books zb chart acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/books/v3/chartofaccounts/{zb_chart_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zb_chart_acct_id": {
+            "type": "string",
+            "description": "Zoho Books zb chart acct identifier"
+          },
+          "account_name": {
+            "type": "string",
+            "description": "Ledger account name"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "expense/income/asset"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "zb_chart_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "email_zb_invoice",
+      "title": "Email Zoho Books Invoice",
+      "description": "Send a finalized Zoho Books invoice PDF directly to the customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/books/v3/invoices/{invoice_id}/email"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Zoho invoice ID"
+          },
+          "to_mail_ids": {
+            "type": "array",
+            "description": "Recipient emails",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "invoice_id",
+          "to_mail_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_zb_invoice",
+      "title": "Void Zoho Books Invoice",
+      "description": "Mark an unpaid Zoho Books invoice as void without deleting history.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/books/v3/invoices/{invoice_id}/status/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Zoho invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.zohoapis.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "clerk"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/clerk/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "Clerk API credential"
+      help: "Credential from your Clerk developer dashboard."
+      helpUrl: "https://clerk.com/docs/reference/backend-api"
+  verify:
+    tool: "list_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://clerk.com/docs/reference/backend-api"
+    format: "openapi-3"
+    sha256: "8bd1518b54c0539f17288c5490f61a67a7412e9265a4a1dff5e5747c99c335be"
+    licence: "Vendor API specification at clerk.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://clerk.com/docs/reference/backend-api"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

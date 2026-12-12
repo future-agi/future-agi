@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "vwo"
+version: "1.0.0"
+name: "VWO"
+description: "Conversion rate optimization suite for A/B split tests, goals, and funnels."
+vendor:
+  name: "Wingify"
+  domains:
+    - "vwo.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "cro"
+  - "ab-testing"
+  - "experimentation"
+tags:
+  - "vwo"
+  - "split-testing"
+  - "cro"
+  - "conversion"
+docsUrl: "https://developers.vwo.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.vwo.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
