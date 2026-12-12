@@ -1403,7 +1403,8 @@ def _score_and_finish(
         cand_row = cand_by_key.get(key)
         cand_passed = _in_most_trials(cand_row)
         if _in_most_trials(base_row) is True:
-            if cand_passed is None:
+            # A case missing from the check run is unjudged, like one with undecided trials.
+            if cand_row is None or cand_passed is None:
                 must_pass_regressions.append(f"{key}: unjudged")
             elif cand_passed is False:
                 if cand_row.failing_sub_goals:
