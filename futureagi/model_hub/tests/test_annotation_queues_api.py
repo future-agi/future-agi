@@ -19,8 +19,10 @@ import pytest
 from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.urls import resolve
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
@@ -1440,6 +1442,100 @@ class TestArchiveAndRestoreQueue:
         ids = [str(r["id"]) for r in resp.data["results"]]
         assert str(archived_queue_id) in ids
         assert all(r["deleted"] is True for r in resp.data["results"])
+
+    def test_archived_filter_returns_no_rows_without_resolvable_organization(
+        self, organization, workspace, user
+    ):
+        other_org = Organization.objects.create(
+            name=f"Other Archived Org {uuid.uuid4().hex[:6]}"
+        )
+        other_ws = Workspace.no_workspace_objects.create(
+            name=f"Other Archived Ws {uuid.uuid4().hex[:6]}",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        own_archived = AnnotationQueue.no_workspace_objects.create(
+            name="Own Archived Queue",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            deleted=True,
+        )
+        AnnotationQueue.no_workspace_objects.create(
+            name="Other Org Archived Queue",
+            organization=other_org,
+            workspace=other_ws,
+            created_by=user,
+            deleted=True,
+        )
+        AnnotationQueue.no_workspace_objects.create(
+            name="Own Active Queue",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            deleted=False,
+        )
+
+        unset = object()
+
+        def list_archived(actor, *, org=unset, ws=unset):
+            clear_workspace_context()
+            request = APIRequestFactory().get(QUEUE_URL, {"archived": "true"})
+            if org is not unset:
+                request.organization = org
+            if ws is not unset:
+                request.workspace = ws
+            force_authenticate(request, user=actor)
+            match = resolve(request.path)
+            response = match.func(request, **match.kwargs)
+            assert response.status_code == status.HTTP_200_OK, response.data
+            return [str(row["id"]) for row in response.data["results"]]
+
+        # Control: matching org + workspace lists only this org's archived queue.
+        expected_ids = [str(own_archived.pk)]
+        assert list_archived(user, org=organization, ws=workspace) == expected_ids
+
+        # Missing or None request.organization always yields no archived rows,
+        # even when request.workspace is set or the caller is an org owner.
+        assert list_archived(user, org=None, ws=None) == []
+        assert list_archived(user, org=None, ws=workspace) == []
+        assert list_archived(user) == []
+        assert list_archived(user, ws=workspace) == []
+
+        # Mismatched workspace/organization yields no archived rows.
+        assert list_archived(user, org=organization, ws=other_ws) == []
+
+        # Deactivated org membership with legacy User.organization yields no rows.
+        deactivated_owner = User.objects.create_user(
+            email=f"deactivated-owner-{uuid.uuid4().hex[:6]}@example.test",
+            password="testpassword123",
+            name="Deactivated Owner",
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=deactivated_owner,
+            organization=organization,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+            is_active=False,
+        )
+        assert list_archived(deactivated_owner, org=organization, ws=None) == []
+
+        # Full DRF client dispatch for an authenticated user with no organization.
+        no_org_user = User.objects.create_user(
+            email=f"no-org-{uuid.uuid4().hex[:6]}@example.test",
+            password="testpassword123",
+            name="No Org User",
+        )
+        client = APIClient()
+        client.force_authenticate(user=no_org_user)
+        clear_workspace_context()
+        resp = client.get(QUEUE_URL, {"archived": "true"})
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["results"] == []
 
     def test_restore_archived_queue(self, auth_client):
         """TC-20: Restore archived queue."""
