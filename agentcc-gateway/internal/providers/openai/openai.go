@@ -976,6 +976,103 @@ func escapedPath(path string) string {
 	return strings.Join(segments, "/")
 }
 
+// baseURLUnreadable is what a request-build error names in place of a base
+// URL whose scheme and host cannot be told apart from the rest of it.
+const baseURLUnreadable = "the provider base URL"
+
+// requestBuildError is the error for an Assistants or Vector Stores request,
+// what, that could not be built on baseURL. The request URL did not parse,
+// and the parse error quotes it whole, userinfo, port, path and query
+// included, any of which can hold a credential: the error names the base URL
+// by its scheme and host only (baseURLOrigin), and none of the parse error's
+// text.
+func requestBuildError(what, baseURL string) *models.APIError {
+	return models.ErrInternal(fmt.Sprintf("creating %s request: base URL %s does not parse", what, baseURLOrigin(baseURL)))
+}
+
+// baseURLOrigin is baseURL as an error names it: its scheme and host,
+// lower-cased, with no userinfo, port, path, query or fragment. A password
+// can hold a "/", "?" or "#", which net/url cannot read; the host is then
+// what follows the last "@". When that "@" could as well be part of a path,
+// query or fragment net/url reads, or the host holds a byte no host name
+// does, it is baseURLUnreadable.
+func baseURLOrigin(baseURL string) string {
+	scheme, rest, found := strings.Cut(strings.TrimSpace(baseURL), "://")
+	if !found || !isURLScheme(scheme) {
+		return baseURLUnreadable
+	}
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	if at := strings.LastIndexByte(rest, '@'); at >= len(authority) {
+		if _, err := url.Parse(baseURL); err == nil {
+			return baseURLUnreadable
+		}
+		authority = rest[at+1:]
+		if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+			authority = authority[:end]
+		}
+	} else if at >= 0 {
+		authority = authority[at+1:]
+	}
+	host := authority
+	if strings.HasPrefix(host, "[") {
+		end := strings.IndexByte(host, ']')
+		if end < 0 {
+			return baseURLUnreadable
+		}
+		host = host[:end+1]
+	} else if colon := strings.IndexByte(host, ':'); colon >= 0 {
+		host = host[:colon]
+	}
+	if !isHostText(host) {
+		return baseURLUnreadable
+	}
+	return strings.ToLower(scheme) + "://" + strings.ToLower(host)
+}
+
+// isURLScheme reports whether s is a URL scheme: a letter, then letters,
+// digits, "+", "-" or ".".
+func isURLScheme(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (i == 0 || !(c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.')) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// isHostText reports whether host is a host name or an IPv4 address (letters,
+// digits, ".", "-" and "_"), or an IPv6 address in brackets (hex digits, ":"
+// and ".").
+func isHostText(host string) bool {
+	if host == "" {
+		return false
+	}
+	if strings.HasPrefix(host, "[") {
+		if len(host) < 3 || !strings.HasSuffix(host, "]") {
+			return false
+		}
+		for i := 1; i < len(host)-1; i++ {
+			c := host[i]
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == ':' || c == '.') {
+				return false
+			}
+		}
+		return true
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // ProxyAssistantsRequest forwards a non-streaming Assistants API request to OpenAI.
 func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, path string, body []byte, queryParams url.Values) ([]byte, int, http.Header, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
@@ -995,7 +1092,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
-		return nil, 0, nil, models.ErrInternal("assistants request could not be built")
+		return nil, 0, nil, requestBuildError("assistants", p.baseURL)
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -1064,7 +1161,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 	httpReq, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
 		p.releaseSemaphore()
-		return nil, 0, nil, models.ErrInternal("streaming assistants request could not be built")
+		return nil, 0, nil, requestBuildError("streaming assistants", p.baseURL)
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -1116,7 +1213,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, upstreamURL, bodyReader)
 	if err != nil {
-		return nil, 0, nil, models.ErrInternal("vector stores request could not be built")
+		return nil, 0, nil, requestBuildError("vector stores", p.baseURL)
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")

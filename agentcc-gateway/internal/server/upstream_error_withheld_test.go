@@ -51,7 +51,9 @@ import (
 // kind of failure only, not the URL called or the connection's addresses, so
 // nothing a base URL holds reaches the caller through it, nor the logs, but
 // for a stream's operator log line for a failed read, which records the read
-// error as every request error is recorded, with its credentials removed.
+// error as every request error is recorded, with its credentials removed. On
+// the Assistants and Vector Stores routes the error for a request that could
+// not be built names the base URL by its scheme and host only.
 
 // withheldFixtureValue is registered by the tests in this file and by no other
 // test. encoding/json escapes its '&', so its JSON-escaped spelling differs.
@@ -1181,34 +1183,45 @@ func TestAssistantsProviderErrorWithCredentialIsWithheld(t *testing.T) {
 }
 
 // Assistants and Vector Stores calls that the upstream refuses with a 400
-// whose body is not an OpenAI error object. The OpenAI provider then reports
-// an error whose message is the body with a fixed prefix, and the 400 beside
-// it; the caller gets the 400, typed as an invalid request. An error that
-// quotes a registered value or the org provider key the request carries, in
-// either spelling, is withheld: the same status and type, with the fixed
-// message, and the operator log records the 400. Any other carries the
-// provider's message.
+// whose body is not an OpenAI error object. The OpenAI provider reports that
+// as the upstream's failure, a 502 typed upstream_error, whose message is the
+// body after a fixed prefix; the error constructor that builds it replaces a
+// registered value, as supplied or JSON-escaped, so such an error reaches the
+// caller with the rest of the provider's message. An error that quotes the
+// org provider key the request carries, as supplied or JSON-escaped, is
+// withheld: the same status and type, with the fixed message, and the
+// operator log records the 400. Any other carries the provider's message.
+// Neither the answer nor the operator log line for the failed provider call
+// holds a registered value, or the org key the request carries.
 func TestAssistantsProviderErrorFromPlainBodyWithCredentialIsWithheld(t *testing.T) {
 	models.AddConfigSecrets(withheldFixtureValue)
+	const callFailed = "provider call failed"
 	for _, route := range assistantsErrorRoutes() {
 		t.Run(route.name, func(t *testing.T) {
 			for _, tc := range providerErrorCases() {
 				t.Run(tc.name, func(t *testing.T) {
 					gateway := orgKeyGateway(t, rejectingUpstreamOn(t, withheldStatus, tc.message, route.upstreamSuffix))
-					logged := captureErrorLogs(t, withheldLogMessage)
+					logged := captureErrorLogs(t, withheldLogMessage, callFailed)
 
 					resp, body := gatewayCall(t, route.method, gateway+route.path, tc.caller, route.body)
 
-					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, withheldStatus)
+					registered := strings.Contains(tc.message, withheldFixtureValue) || strings.Contains(tc.message, withheldFixtureEscaped)
+					withheld := tc.withheld && !registered
+					assertWithheldLoggedStatus(t, logged(withheldLogMessage), withheld, withheldStatus)
 					var payload models.ErrorResponse
 					if err := json.Unmarshal([]byte(body), &payload); err != nil {
 						t.Fatalf("not an OpenAI error body: %v\n%s", err, body)
 					}
-					if resp.StatusCode != withheldStatus || payload.Error.Type != models.ErrTypeInvalidRequest {
-						t.Errorf("error = %d %q, want the provider's %d %q",
-							resp.StatusCode, payload.Error.Type, withheldStatus, models.ErrTypeInvalidRequest)
+					if resp.StatusCode != http.StatusBadGateway || payload.Error.Type != models.ErrTypeUpstream {
+						t.Errorf("error = %d %q, want the upstream's failure %d %q",
+							resp.StatusCode, payload.Error.Type, http.StatusBadGateway, models.ErrTypeUpstream)
 					}
-					assertWithheldMessage(t, resp.StatusCode, body, payload.Error.Message, tc.withheld)
+					assertWithheldMessage(t, resp.StatusCode, body, payload.Error.Message, withheld)
+					credentials := []string{withheldFixtureValue, withheldFixtureEscaped}
+					if tc.caller == withheldOrgCaller {
+						credentials = append(credentials, withheldOrgKey, withheldOrgKeyEscaped)
+					}
+					assertNoPieces(t, body, strings.Join(logged(callFailed), "\n"), credentials...)
 				})
 			}
 		})
@@ -1909,24 +1922,52 @@ func TestAssistantsBodyReadFailureNamesTheKindOnly(t *testing.T) {
 }
 
 // Assistants and Vector Stores calls, through the full handler chain, to an
-// OpenAI provider whose base URL has an escape no URL parser accepts right
-// after a key-shaped segment in its path, so no request can be built. The
-// caller gets a 500 coded internal_error whose message says the request could
-// not be built and names no URL, and neither the answer nor any line logged
-// during the call holds a piece of the base URL.
-func TestAssistantsRequestBuildFailureLeavesOutTheBaseURL(t *testing.T) {
-	for _, route := range assistantsErrorRoutes() {
-		t.Run(route.name, func(t *testing.T) {
-			gateway := gatewayOn(t, unbuildableBase)
-			logs := captureEveryLogLine(t)
+// OpenAI provider whose base URL no URL parser accepts, so no request can be
+// built, with a credential in one part of it: a key in its query, a
+// key-shaped segment in its path, a password in its userinfo, or a port that
+// is not a number (which can be a password's front). The caller gets a 500
+// coded internal_error whose message names the base URL by its scheme and
+// host only, and neither the answer nor any line logged during the call holds
+// the credential, the port, any other piece of the base URL, or the parse
+// error's own text.
+func TestAssistantsRequestBuildFailureNamesOnlySchemeAndHost(t *testing.T) {
+	const (
+		password    = "SYNTHPWbuild0601"
+		portText    = "portSYNTH0602"
+		origin      = "http://127.0.0.1"
+		hostAndPort = "127.0.0.1:"
+	)
+	for _, tc := range []struct {
+		name, baseURL string
+		pieces        []string
+	}{
+		{"key in the query", unreachableProviderBase + "/%zz?key=" + baseURLPathKey,
+			[]string{baseURLPathKey, "%zz", "invalid URL escape"}},
+		{"key-shaped path segment", unbuildableBase, unbuildablePieces},
+		{"userinfo with a password", "http://svc-user:" + password + "%zz@127.0.0.1:1",
+			[]string{"svc-user", password, "%zz", "invalid URL escape"}},
+		{"port that is not a number", "http://127.0.0.1:" + portText,
+			[]string{portText, "invalid port"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, route := range assistantsErrorRoutes() {
+				t.Run(route.name, func(t *testing.T) {
+					gateway := gatewayOn(t, tc.baseURL)
+					logs := captureEveryLogLine(t)
 
-			status, body := plainCall(t, route.method, gateway+route.path, route.body)
+					status, body := plainCall(t, route.method, gateway+route.path, route.body)
 
-			message := openAIErrorAnswer(t, status, body, http.StatusInternalServerError, models.ErrTypeServer, "internal_error")
-			if !strings.HasSuffix(message, "request could not be built") {
-				t.Errorf("message = %q, want one that says the request could not be built", message)
+					message := openAIErrorAnswer(t, status, body, http.StatusInternalServerError, models.ErrTypeServer, "internal_error")
+					if !strings.Contains(message, "base URL "+origin+" does not parse") {
+						t.Errorf("message = %q, want one that names the base URL as %s only", message, origin)
+					}
+					// The answer names no port at all; a log line may name the
+					// gateway's own listener, so the logs are checked for the
+					// pieces of the base URL only.
+					assertNoPieces(t, body, "", hostAndPort)
+					assertNoPieces(t, body, logs(), tc.pieces...)
+				})
 			}
-			assertNoPieces(t, body, logs(), unbuildablePieces...)
 		})
 	}
 }

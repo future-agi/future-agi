@@ -46,7 +46,13 @@ func TestRedactFinal2BaseURLPasswordThatEndsTheAuthority(t *testing.T) {
 				if e.Type != controlErr.Type || e.Code != controlErr.Code {
 					t.Errorf("type/code = %s/%s, want %s/%s", e.Type, e.Code, controlErr.Type, controlErr.Code)
 				}
-				if !strings.Contains(e.Message, "https://svc:REDACTED@provider.invalid/") {
+				if call.name == "create_run" {
+					// The Assistants call names the base URL by its scheme
+					// and host only.
+					if !strings.Contains(e.Message, "https://provider.invalid ") || strings.Contains(e.Message, "svc") {
+						t.Errorf("the URL is not the base_url's scheme and host only: %q", e.Message)
+					}
+				} else if !strings.Contains(e.Message, "https://svc:REDACTED@provider.invalid/") {
 					t.Errorf("the URL is not the base_url with its password removed: %q", e.Message)
 				}
 			})
