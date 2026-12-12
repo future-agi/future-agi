@@ -24,6 +24,7 @@ type Failover struct {
 	useCircuitBreaker func(string) bool
 	independentHealth func(string) bool
 	admit             func(context.Context, string) (*ProbeLease, error)
+	admitTarget       func(context.Context, string, string) (*ProbeLease, error)
 	// orgBreakers holds BYOK breakers keyed by (org, provider). breakerScope is
 	// the org a request-scoped copy records into; empty means no org breaker.
 	orgBreakers  *ScopedCircuitBreakerRegistry
@@ -136,6 +137,16 @@ func (f *Failover) WithIndependentHealth(independent func(string) bool) *Failove
 func (f *Failover) WithAdmission(admit func(context.Context, string) (*ProbeLease, error)) *Failover {
 	scoped := *f
 	scoped.admit = admit
+	scoped.admitTarget = nil
+	return &scoped
+}
+
+// WithTargetAdmission is WithAdmission receiving both the selected target's
+// provider ID and its configured model_override, if any.
+func (f *Failover) WithTargetAdmission(admit func(context.Context, string, string) (*ProbeLease, error)) *Failover {
+	scoped := *f
+	scoped.admit = nil
+	scoped.admitTarget = admit
 	return &scoped
 }
 
@@ -205,7 +216,7 @@ func (f *Failover) execute(ctx context.Context, model string, call FailoverCallF
 	var circuitRefused bool
 	var originalProvider string
 	independent := f.independentHealth
-	if f.admit == nil && f.breakerScope != "" && f.useCircuitBreaker != nil {
+	if f.admit == nil && f.admitTarget == nil && f.breakerScope != "" && f.useCircuitBreaker != nil {
 		// A routing-owned traversal uses its own credential filter. A server
 		// traversal instead supplies the resolved adapter at both boundaries.
 		independent = func(id string) bool { return !f.useCircuitBreaker(id) }
@@ -250,7 +261,9 @@ func (f *Failover) execute(ctx context.Context, model string, call FailoverCallF
 		// Resolve and admit before retrying; refusal is explicit local provenance.
 		var lease *ProbeLease
 		var admissionErr error
-		if f.admit != nil {
+		if f.admitTarget != nil {
+			lease, admissionErr = f.admitTarget(ctx, result.Target.ProviderID, result.Target.ModelOverride)
+		} else if f.admit != nil {
 			lease, admissionErr = f.admit(ctx, result.Target.ProviderID)
 		} else {
 			cb := f.circuitBreakerFor(result.Target.ProviderID)
@@ -270,7 +283,7 @@ func (f *Failover) execute(ctx context.Context, model string, call FailoverCallF
 				excluded[result.Target.ProviderID] = true
 				continue
 			}
-			if policy := exclusionOf(admissionErr); f.admit != nil && policy != nil {
+			if policy := exclusionOf(admissionErr); (f.admit != nil || f.admitTarget != nil) && policy != nil {
 				if DispatchRejection(policy.exhausted) != nil {
 					rejectionErr = policy.exhausted
 				} else {

@@ -339,6 +339,14 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			rc.Metadata[k] = v
 		}
 
+		handlers.peekKeyOrgID(rc)
+		orgID, orgCfg := handlers.resolveOrgConfig(rc)
+		if orgID != "" {
+			rc.Metadata["org_id"] = orgID
+		}
+		handlers.applyOrgRoutingOverrides(orgCfg, rc)
+		handlers.applyOrgModelMapOverrides(orgCfg, rc)
+
 		var provider providers.Provider
 		if handlers.orgProvidersOnly(ctx, rc) {
 			// The queuing key is limited to its org's own providers, so the job
@@ -350,19 +358,37 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 				rc.Release()
 				return nil, nil, err
 			}
+			// Keep rc.Model as the requested model so policy plugins key on
+			// the same model on async and sync; send only the wire name upstream.
 			if upstreamModel != req.Model {
 				queued := *req
 				queued.Model = upstreamModel
-				rc.Model, rc.Request = upstreamModel, &queued
+				rc.Request = &queued
 			}
 			provider = p
-		} else {
-			p, err := registry.Resolve(req.Model)
+		} else if rc.Metadata["provider_locked"] == "true" {
+			lockTarget := rc.Metadata["provider_lock_target"]
+			p, err := handlers.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
 			if err != nil {
 				rc.Release()
-				return nil, nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
+				return nil, nil, err
 			}
-			rc.Provider = p.ID()
+			rc.Provider = lockTarget
+			provider = p
+		} else {
+			p, upstreamModel, err := handlers.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, err
+			}
+			if shouldApplyOrgProviderOverride(rc) {
+				p = handlers.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, p)
+			}
+			if upstreamModel != req.Model {
+				queued := *req
+				queued.Model = upstreamModel
+				rc.Request = &queued
+			}
 			provider = p
 		}
 
@@ -378,7 +404,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return nil
 		}
 
-		err := engine.Process(ctx, rc, providerCall)
+		err := handlers.engine.Process(ctx, rc, providerCall)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v

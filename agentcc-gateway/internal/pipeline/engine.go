@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -105,6 +106,26 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 			e.RunPostPlugins(ctx, rc)
 			return result.Error
 		}
+		// A primary alias or conditional route that rewrites the request to
+		// another target model passes each plugin's model check at that
+		// plugin's place in the order, failing with the direct denial.
+		if rc.FallbackModel == "" {
+			if target := rc.Flags.UpstreamOverride.Upstream; target != "" && target != rc.Model {
+				if admission, ok := p.(ModelAdmission); ok {
+					if err := admission.AdmitModel(pluginCtx, rc, target); err != nil {
+						slog.Warn("target model refused",
+							"plugin", p.Name(),
+							"error", rc.RedactForLog(err.Message),
+							"request_id", rc.RequestID,
+						)
+						rc.Flags.ShortCircuited = true
+						rc.AddError(err)
+						e.RunPostPlugins(ctx, rc)
+						return err
+					}
+				}
+			}
+		}
 		// A fallback model chosen before the pre-plugins ran passes each
 		// plugin's model check at that plugin's place in the order, as the
 		// requested model does, and so does the provider resolved for it. A
@@ -115,6 +136,11 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 			providerRefused := false
 			if admission, ok := p.(ModelAdmission); ok {
 				err = admission.AdmitModel(pluginCtx, rc, rc.FallbackModel)
+				if err == nil && !rc.FallbackUnbound {
+					if target := rc.Flags.UpstreamOverride.Upstream; target != "" && target != rc.FallbackModel && !isProviderPrefixedModel(rc.FallbackModel, boundProvider, target) {
+						err = admission.AdmitModel(pluginCtx, rc, target)
+					}
+				}
 			}
 			if err == nil && !rc.FallbackUnbound {
 				if admission, ok := p.(ProviderAdmission); ok {
@@ -236,6 +262,15 @@ func (e *Engine) CheckAccess(ctx context.Context, rc *models.RequestContext) *mo
 		if result := p.ProcessRequest(ctx, rc); result.Error != nil {
 			return result.Error
 		}
+		if rc.FallbackModel == "" {
+			if target := rc.Flags.UpstreamOverride.Upstream; target != "" && target != rc.Model {
+				if admission, ok := p.(ModelAdmission); ok {
+					if err := admission.AdmitModel(ctx, rc, target); err != nil {
+						return err
+					}
+				}
+			}
+		}
 	}
 	for _, p := range e.plugins {
 		if admission, ok := p.(selectedRequestAdmission); ok {
@@ -303,14 +338,24 @@ func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestCon
 		admitted := true
 		for _, p := range e.plugins[:through+1] {
 			if admission, ok := p.(ModelAdmission); ok {
-				if admission.AdmitModel(ctx, rc, model) != nil {
+				if admitErr := admission.AdmitModel(ctx, rc, model); admitErr != nil {
+					slog.Warn("fallback candidate refused",
+						"plugin", p.Name(),
+						"error", rc.RedactForLog(admitErr.Message),
+						"request_id", rc.RequestID,
+					)
 					admitted = false
 					break
 				}
 			}
 			if model == boundFallback && boundProvider != "" {
 				if admission, ok := p.(ProviderAdmission); ok {
-					if admission.AdmitProvider(ctx, rc, boundProvider) != nil {
+					if admitErr := admission.AdmitProvider(ctx, rc, boundProvider); admitErr != nil {
+						slog.Warn("fallback candidate provider refused",
+							"plugin", p.Name(),
+							"error", rc.RedactForLog(admitErr.Message),
+							"request_id", rc.RequestID,
+						)
 						rc.RefusedFallbackProvider = boundProvider
 						admitted = false
 						break
@@ -323,6 +368,13 @@ func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestCon
 		}
 	}
 	return ""
+}
+
+// isProviderPrefixedModel reports whether upstream is simply model with its
+// matching "<provider>/" prefix stripped, rather than an alias to another model.
+func isProviderPrefixedModel(model, providerID, upstream string) bool {
+	prefix, bare, ok := strings.Cut(model, "/")
+	return ok && strings.EqualFold(prefix, providerID) && bare == upstream
 }
 
 // RunPostPlugins runs post-processing plugins with optimized execution:
